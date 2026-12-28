@@ -1,6 +1,5 @@
 //! The messages between this crate and a platform half, in the layouts of
-//! `plugins/file-picker/wire-vectors.txt`: the request this crate writes, here, and the reply it
-//! reads, in `decode`, with the error codes a platform half answers in place of a reply.
+//! `plugins/file-picker/wire-vectors.txt`.
 
 use framebind_core::plugin::{PluginError, Writer};
 
@@ -13,40 +12,38 @@ pub(crate) use decode::decode_bytes;
 pub(crate) use decode::decode_reply;
 
 /// The one method of the channel: show the picker and answer with the reply. A platform half
-/// answers any other method as unknown. Kotlin twin `FilePickerPlugin.PICK`.
+/// answers any other method as unknown.
 pub const PICK: u32 = 0;
 
-/// The version byte that starts every message; a message of another version is refused.
+/// The first byte of every message. Another version is refused.
 pub(crate) const VERSION: u8 = 1;
 
-/// The result byte of a closed picker: nothing follows it.
+/// The result byte of a closed picker. Nothing follows it.
 pub(crate) const CLOSED: u8 = 0;
 
-/// The result byte of a picked file: the name, the type, the size field and the bytes follow.
+/// The result byte of a picked file. The name, the type, the size field and the bytes follow.
 pub(crate) const PICKED: u8 = 1;
 
-/// The error codes a platform half answers a `PICK` with in place of a reply, the same for every
-/// half and listed in `plugins/file-picker/wire-vectors.txt`. `PickError` reads each as the
-/// variant its doc names; the bridge's own code, -1, and any other code are
-/// `PickError::Unreadable`. Kotlin twin `FilePickerErrorCode`.
+/// The error codes a platform half answers a [`PICK`] with in place of a reply. The app reads each
+/// as the [`PickError`](crate::PickError) of the same name, and any other code as
+/// `PickError::Unreadable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
-    /// Code 1: the file is over `MAX_PICKED_FILE_BYTES`. `PickError::TooLarge`.
+    /// Code 1: the file is over [`MAX_PICKED_FILE_BYTES`](crate::MAX_PICKED_FILE_BYTES).
     TooLarge,
-    /// Code 2: the file could not be opened or read. `PickError::Unreadable`.
+    /// Code 2: the file could not be opened or read.
     Unreadable,
     /// Code 3: the request holds a type outside the grammar or its limits.
-    /// `PickError::BadType`.
     BadType,
-    /// Code 4: a pick of this half is already running. `PickError::Busy`.
+    /// Code 4: a pick of this half is already running.
     Busy,
-    /// Code 5: the pick was cancelled. `PickError::Cancelled`.
+    /// Code 5: the pick was cancelled.
     Cancelled,
 }
 
 impl ErrorCode {
-    /// The number on the wire, 1 to 5.
+    /// The number in the message, 1 to 5.
     pub fn code(self) -> i32 {
         match self {
             ErrorCode::TooLarge => 1,
@@ -57,7 +54,7 @@ impl ErrorCode {
         }
     }
 
-    /// The fixed English sentence a half answers with the code; it never holds a name, a type, a
+    /// The fixed English sentence a half answers with the code. It never holds a name, a type, a
     /// path or a byte of the file, and the Rust half never reads it.
     pub fn message(self) -> &'static str {
         match self {
@@ -69,7 +66,6 @@ impl ErrorCode {
         }
     }
 
-    /// The code numbered `code`, or `None` for a number outside 1 to 5.
     pub(crate) fn from_code(code: i32) -> Option<ErrorCode> {
         [
             ErrorCode::TooLarge,
@@ -83,7 +79,6 @@ impl ErrorCode {
     }
 }
 
-/// What a platform half answers a call with: the code and its sentence.
 impl From<ErrorCode> for PluginError {
     fn from(code: ErrorCode) -> PluginError {
         PluginError::Plugin {
@@ -93,9 +88,8 @@ impl From<ErrorCode> for PluginError {
     }
 }
 
-/// The request of a `PICK`: the version and the types, in order. The types are the app's own
-/// choice, not the user's data, so the writer is a plain one; the call still goes on the
-/// sensitive channel.
+/// The request of a `PICK`: the version and the types, in order. The types are the app's own choice
+/// and not the user's data, so the writer need not wipe them.
 pub(crate) fn encode_request(options: &PickOptions) -> Vec<u8> {
     let types = options.types();
     let count = u32::try_from(types.len()).expect("at most MAX_TYPES, checked by with_types");

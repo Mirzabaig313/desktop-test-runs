@@ -1,6 +1,3 @@
-//! What only the Windows half promises, against the loopback server: what WinHTTP sends, once,
-//! and what it hands back.
-
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,8 +22,8 @@ fn headers_sent(half: &Arc<HttpsHalf>, wire: &Wire) -> String {
         .to_ascii_lowercase()
 }
 
-/// The names in `headers`, in alphabetical order, but for `connection`, which says whether the
-/// connection stays open and depends on the Windows version.
+/// The names in `headers`, in alphabetical order, without `connection`, which depends on the
+/// Windows version.
 fn names(headers: &str) -> Vec<String> {
     let mut names: Vec<String> = headers
         .trim_matches(|c| "[]".contains(c))
@@ -202,7 +199,6 @@ fn the_connect_bound_covers_the_handshake() {
         "the connect bound, not the deadline"
     );
     drop(silent);
-    // Nobody listens now.
     let wire = wire.connect_timeout_ms(15_000);
     assert_eq!(Running::send(&half, 2, &wire).code(), CONNECT);
     assert!(start.elapsed() < LONG + Duration::from_secs(5));

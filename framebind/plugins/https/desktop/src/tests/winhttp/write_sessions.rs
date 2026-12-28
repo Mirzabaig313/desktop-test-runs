@@ -1,5 +1,3 @@
-//! Which write goes through which session, with numbers in place of sessions.
-
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -7,7 +5,7 @@ use framebind_plugin_https::platform::{ErrorCode, MAX_CONCURRENCY};
 
 use crate::winhttp_rules::write_sessions::WriteSessions;
 
-/// A session that is closed when the last count of it drops.
+/// Stands for a session, which is closed when the last count of it drops.
 type Session = Arc<u32>;
 
 /// The sessions of a half that opened one, and what opens the next, numbered from 1 on.

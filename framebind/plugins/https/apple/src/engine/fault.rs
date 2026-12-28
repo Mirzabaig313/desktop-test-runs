@@ -1,6 +1,5 @@
 use std::cell::Cell;
 
-/// The entry point that panics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryPoint {
     Body,
@@ -11,7 +10,7 @@ thread_local! {
     static ASKED: Cell<Option<EntryPoint>> = const { Cell::new(None) };
 }
 
-/// The next call of `at` on this thread panics.
+/// Makes the next call of `at` on this thread panic.
 pub(crate) fn panic_at(at: EntryPoint) {
     ASKED.with(|asked| asked.set(Some(at)));
 }

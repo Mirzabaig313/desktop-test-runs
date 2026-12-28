@@ -1,14 +1,10 @@
-//! The Secure store card: the secure store plugin (`framebind-plugin-secure-store`, channel
-//! `framebind.secure_store`) driven from buttons, with one made-up value of this file.
+//! The Secure store card: stores, reads and deletes one made-up value.
 //!
-//! The value read back is shown in a read-only secret field: bullets until the eye is pressed. It is
-//! shown only when it is the value this card stores. On Windows and Linux any program of the user can
-//! put another one in its place, so anything else is named and never shown.
+//! The value is shown in a masked field, and only when it is the one this card stores. On Windows
+//! and Linux another program of the user can replace it. "App" is the first strength because it
+//! refuses to store anything there; a weaker store is the user's choice.
 //!
-//! The strength starts at "App", which stores nothing on Windows and Linux: a weaker store
-//! is a person's choice here too. Each call runs on a pool thread ([`framebind_core::spawn`]) and
-//! brings back what the store says of its protection. No call is made before a tap: on Linux a call
-//! can start the user's keyring.
+//! Nothing is called before a tap, since on Linux a call can start the user's keyring.
 
 use std::rc::Rc;
 
@@ -26,11 +22,10 @@ use super::platform::rebuilt;
 use super::{Calls, WAITING};
 use crate::card_header;
 
-/// The made-up value the card stores, and its name in the store.
+/// The made-up value.
 pub(crate) const SAMPLE: &str = "made-up value 4711";
 const NAME: &str = "gallery-sample";
 
-/// Which store a press uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Asked {
     AppOnly,
@@ -38,7 +33,7 @@ pub(crate) enum Asked {
     InHardware,
 }
 
-/// The choices in the order of the control, which starts on the first.
+/// In the order of the control.
 const CHOICES: [(Asked, &str); 3] = [
     (Asked::AppOnly, "App"),
     (Asked::AnyStrength, "Any"),
@@ -54,7 +49,6 @@ impl Asked {
         }
     }
 
-    /// The choice in a sentence.
     fn words(self) -> &'static str {
         match self {
             Asked::AppOnly => "Store only where no other program of yours can read it",
@@ -64,7 +58,6 @@ impl Asked {
     }
 }
 
-/// What a button asks of the store.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Store,
@@ -72,11 +65,10 @@ enum Action {
     Delete,
     Clear,
     Unlock,
-    /// Only what the store says of its protection.
+    /// Asks only how the store protects its values.
     Look,
 }
 
-/// What came of it.
 enum Answer {
     Done(&'static str),
     /// The card's own value, read back.
@@ -84,14 +76,14 @@ enum Answer {
     Refused(SecureStoreError),
 }
 
-/// An answer, and what the store says of its protection; `None` where it was not asked.
+/// `security` is `None` when the store was not asked.
 struct Told {
     answer: Answer,
     security: Option<Result<StoreSecurity, SecureStoreError>>,
 }
 
-/// Pool thread: does `action`, then asks for the protection, but not of a store that does not
-/// answer now, which would hold the thread a second time.
+/// Does `action` and then asks how the value is protected, unless the store gave no answer. A
+/// second call would block the thread again. Runs on a pool thread.
 fn tell(store: &SecureStore, action: Action, token: &CancelToken) -> Told {
     let answer = answer(store, action, token).unwrap_or_else(Answer::Refused);
     let is_silent = matches!(
@@ -138,20 +130,19 @@ fn answer(
     })
 }
 
-/// What the card's parts share.
 #[derive(Clone)]
 struct StoreCard {
     calls: Rc<Calls>,
     asked: Signal<Asked>,
     outcome: Signal<&'static str>,
     protection: Signal<String>,
-    /// The value read back, in a buffer that wipes itself; empty while there is none to show.
+    /// The value read back, or an empty buffer. It wipes itself.
     value: Signal<EditBuffer>,
 }
 
 impl StoreCard {
-    /// Asks the store of the chosen strength. A press while a call runs cancels it; the value on
-    /// screen goes at once.
+    /// Runs `action` on the store of the chosen strength. A call in flight is cancelled, and the
+    /// value on screen goes at once.
     fn ask(&self, action: Action) {
         let asked = self.asked.get_untracked();
         let store = asked.store();
@@ -195,7 +186,6 @@ impl StoreCard {
         self.value.with(|buffer| !buffer.text().is_empty())
     }
 
-    /// Wipes the value on screen.
     fn forget_value(&self) {
         if untrack(|| self.has_value()) {
             self.value
@@ -204,7 +194,6 @@ impl StoreCard {
     }
 }
 
-/// The card.
 pub(crate) fn secure_store_card() -> impl View {
     let state = StoreCard {
         calls: Calls::scoped(),
@@ -215,8 +204,8 @@ pub(crate) fn secure_store_card() -> impl View {
     };
     let (outcome, protection, value) = (state.outcome, state.protection, state.value);
     let read_back = state.clone();
-    // Only whether there is one: the caret and the selection are in the same buffer, and a field
-    // built again for each of them would mask the value and lose the focus.
+    // A memo, because the buffer also holds the caret and the selection. Building the field again
+    // for those would mask the value and lose the focus.
     let has_value = memo(move || read_back.has_value());
     card((
         card_header("Secure store", "a made-up value"),
@@ -231,7 +220,7 @@ pub(crate) fn secure_store_card() -> impl View {
         ))
         .wrap()
         .gap(SPACE.s),
-        // No gap of the column's own, which would show while there is no value.
+        // No gap, which would show while there is no value.
         column((
             text(move || outcome.get().to_owned())
                 .name("Secure store result")
@@ -262,7 +251,6 @@ fn action_button(
     button(label).on_tap(move || state.ask(action))
 }
 
-/// The strength of the next call, and what it asks for in a sentence.
 fn strength_part(state: StoreCard) -> impl View {
     let asked = state.asked;
     column((
@@ -282,12 +270,12 @@ fn strength_part(state: StoreCard) -> impl View {
     .gap(SPACE.s)
 }
 
-/// Who can read the value on this system, and where its key is.
+/// Who can read the value, and where its key is.
 fn protection_words(security: StoreSecurity) -> String {
     let readers = match security.readers {
         Readers::ThisApp => "Only this app can read it.",
         Readers::AnyProgramOfTheUser => "Any program that you run can read and replace it.",
-        // `Readers` may grow.
+        // `Readers` is `#[non_exhaustive]`.
         _ => "Who can read it is not known.",
     };
     let key = match security.key {
@@ -298,13 +286,13 @@ fn protection_words(security: StoreSecurity) -> String {
         KeyHolder::Software => "Its key is held by software of the system.",
         KeyHolder::SignInPassword => "Its key comes from your sign-in password.",
         KeyHolder::NotMade => "There is no key: the first value stored makes it.",
-        // `Unknown`, and a holder the plugin gains later.
+        // `Unknown`, or a holder added later.
         _ => "The system does not say where its key is.",
     };
     format!("{readers} {key}")
 }
 
-/// Why the store did not do it, in plain words. The store's errors hold no name and no value.
+/// Why the store did nothing.
 pub(crate) fn refusal_words(error: SecureStoreError, asked: Asked) -> &'static str {
     match error {
         SecureStoreError::TooWeak if asked == Asked::AppOnly => {
@@ -331,8 +319,7 @@ pub(crate) fn refusal_words(error: SecureStoreError, asked: Asked) -> &'static s
         SecureStoreError::TimedOut => "The store did not answer in time",
         SecureStoreError::Cancelled => "Cancelled",
         SecureStoreError::Closed => "The app is closing",
-        // The card's own name and value keep the store's rules, so what is left is an error the
-        // plugin gains later.
+        // The card's name and value meet the store's rules, so only an error added later is left.
         _ => "The store refused",
     }
 }

@@ -1,6 +1,3 @@
-//! The engine over a fake picker: what each call answers, that one pick runs at a time, and what
-//! a cancel and the close do.
-
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -23,7 +20,6 @@ use crate::{CHANNEL, MAX_MESSAGE_BYTES};
 type Shows = Result<Shown, PluginError>;
 type Reads = Result<PickReply, PluginError>;
 
-/// A picker whose `show` is the test's closure.
 struct FakePicker<F>(F);
 
 impl<F> PickerSource for FakePicker<F>
@@ -35,7 +31,6 @@ where
     }
 }
 
-/// A picked item whose `read` is the test's closure.
 struct FakeItem<F>(F);
 
 impl<F: FnOnce(&ItemReader<'_>) -> Reads> PickedItem for FakeItem<F> {
@@ -55,8 +50,8 @@ where
     Arc::new(FilePickerEngine::new(FakePicker(show)))
 }
 
-/// A picker that says on the first channel when it shows, then waits for the second one's word
-/// to be closed, whatever its cancel says.
+/// A picker that reports when it shows, then waits for the sender to be closed, whatever its cancel
+/// says.
 fn blocking_picker() -> (Arc<impl PlatformHalf>, Receiver<PickCancel>, Sender<()>) {
     let (shown_to, shown) = mpsc::channel();
     let (go, go_from) = mpsc::channel();
@@ -76,7 +71,6 @@ fn next<T>(from: &Receiver<T>, what: &str) -> T {
     from.recv_timeout(HANG_GUARD).expect(what)
 }
 
-/// A request for `types`.
 fn request(types: &[&str]) -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(1)
@@ -161,7 +155,7 @@ fn a_second_pick_is_busy() {
 
 #[test]
 fn an_answer_finds_the_place_free() {
-    // The answer of the first pick makes another, as an app that picks again at once.
+    // The answer of the first pick starts another, as an app that picks again at once.
     let engine = engine(|_, _| Ok(Shown::Closed));
     let (second, second_answer) = call_by_hand(2, &Arc::default());
     let second = Mutex::new(Some(second));
@@ -282,7 +276,6 @@ fn a_cancel_hook_runs_with_no_lock() {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .send(());
-        // Up until the second pick was answered, so it is `Busy`.
         next(&in_show, "the second pick is answered");
         Ok(Shown::Closed)
     }));
@@ -301,7 +294,7 @@ fn a_cancel_hook_runs_with_no_lock() {
 
 #[test]
 fn a_pick_cancelled_early_is_not_shown() {
-    // The host's cancel came before the call registered its pick: only the flag says so.
+    // The host's cancel came before the call registered its pick, so only the flag tells of it.
     let shows = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&shows);
     let engine = engine(move |_, _| {
@@ -351,10 +344,10 @@ fn a_cancelled_pick_is_code_five() {
     }
 }
 
-/// A marker no other text of a test holds.
+/// Unique to this test's file, for the search of freed blocks.
 const MARKER: &str = "marked-picked-file";
 
-/// A file that holds the marker and runs `at_end` in the read that finds its end.
+/// Holds the marker and runs `at_end` in the read that finds its end.
 struct Ending<F> {
     left: &'static [u8],
     at_end: F,
@@ -409,7 +402,7 @@ fn a_file_read_as_its_pick_ends_is_wiped() {
 
 #[test]
 fn the_hosts_flag_alone_ends_a_pick() {
-    // The host sets the flag first; the half's `cancel` may wait behind another half's hook.
+    // The host sets the flag first. The half's `cancel` may wait behind another half's hook.
     for while_shown in [true, false] {
         let flag = Arc::new(AtomicBool::new(false));
         let reads = Arc::new(AtomicUsize::new(0));
@@ -453,7 +446,6 @@ fn a_cancel_of_another_call_changes_nothing() {
 
 #[test]
 fn a_cancel_stops_a_running_read() {
-    /// Says when it is read, waits for `go`, and gives a byte.
     struct Slow {
         read_to: Sender<()>,
         go: Arc<Mutex<Receiver<()>>>,
@@ -493,7 +485,7 @@ fn the_hooks_return_while_the_picker_blocks() {
     driver.cancel(&ticket);
     driver.wait_for_hooks();
     assert!(cancel.is_cancelled());
-    // The cancelled pick's picker is still up, as Android's, so another is busy.
+    // The cancelled pick's picker is still up, as on Android.
     let second = driver.call(PICK, any_file()).answer();
     assert_eq!(second, Err(answered(ErrorCode::Busy)));
     driver.close();
@@ -508,7 +500,7 @@ fn a_close_cancels_the_pick() {
     let driver = HalfDriver::new(Arc::clone(&engine) as Arc<dyn PlatformHalf>);
     let _ticket = driver.call(PICK, any_file());
     let cancel = next(&shown, "the picker shows");
-    // By hand: the driver's close runs the call's `cancel` first.
+    // Called directly, as the driver's close would run the call's `cancel` first.
     engine.close();
     assert!(cancel.is_cancelled());
     go.send(()).expect("the picker waits");

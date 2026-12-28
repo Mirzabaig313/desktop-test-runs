@@ -9,9 +9,8 @@ import dev.framebind.host.plugin.OwnNotifications
 import dev.framebind.host.plugin.TaggedNotifications
 
 /**
- * [Poster] on the platform's `NotificationManager` and `Notification.Builder`, with no AndroidX.
- * [PostPlan] holds what the unit tests cover; the tests read this source, and it is checked on a
- * device. Nothing here logs or keeps a text. [context] is the application's.
+ * [Poster] on the platform's classes, without AndroidX. Checked on a device; the logic is in
+ * [PostPlan]. Nothing here logs or keeps a text.
  */
 internal class AndroidPoster(
     private val context: Context,
@@ -19,7 +18,6 @@ internal class AndroidPoster(
 ) : Poster, OwnNotifications by notifications {
     private val manager = notifications.manager
 
-    /** The icon and the lock screen's part, as every plugin builds them. */
     private val parts =
         NotificationParts(context, ICON_META_DATA, R.drawable.framebind_notifications_icon)
 
@@ -58,10 +56,9 @@ internal class AndroidPoster(
     }
 
     internal companion object {
-        /** The tag of every notification of the plugin, so its ids never meet the app's own. */
+        /** Keeps the plugin's ids apart from the app's own. */
         const val TAG = NoticeWire.CHANNEL
 
-        /** The manifest `meta-data` entry that names the app's small icon (a drawable). */
         const val ICON_META_DATA = "dev.framebind.plugin.notifications.icon"
     }
 }

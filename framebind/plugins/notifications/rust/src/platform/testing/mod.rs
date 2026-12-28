@@ -1,10 +1,11 @@
 //! For the tests of a half written in Rust: an engine whose clock only the test moves, a
 //! [`LatePost`] of the test's own, and the checks that every half runs over a fake of its system
-//! ([`check_random_orders`]). It is [outside the version promise](framebind_core#what-is-promised).
+//! ([`check_random_orders`]). It is
+//! [outside the version promise](framebind_core#what-is-promised).
 //!
-//! A half's own tests hold its surface to each method's docs. The random orders then hold the
-//! surface and the engine together to what an app relies on: nothing that was posted before a clear
-//! or a remove is left, and nothing that was shown after it is taken away.
+//! A half's own tests hold its surface to each method's docs. The random orders hold the surface
+//! and the engine together to what an app relies on: nothing that was posted before a clear or a
+//! remove is left, and nothing that was shown after it is taken away.
 
 mod orders;
 
@@ -17,14 +18,14 @@ pub use orders::{TestSystem, check_random_orders};
 use super::surface::Landing;
 use super::{LatePost, NoticeEngine, NoticeSurface, TapSink};
 
-/// A hang guard only.
+/// Only stops a hang.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 /// How often [`run_until_idle`] looks.
 const LOOK: Duration = Duration::from_micros(100);
 
-/// An engine whose clock stands still until [`pass_time`] moves it. Every wait of it is one for
-/// that clock: a surface that does not return is given up on once 5 s of it passed.
+/// An engine whose clock stands still until [`pass_time`] moves it. A surface that does not return
+/// is given up on once 5 s of that clock passed.
 ///
 /// For the tests of a half, [outside the version promise](framebind_core#what-is-promised).
 pub fn engine_with_held_clock<S: NoticeSurface>(
@@ -35,8 +36,8 @@ pub fn engine_with_held_clock<S: NoticeSurface>(
     engine
 }
 
-/// Moves the held clock of `engine` and has every wait look at it. The engine's threads do then
-/// what is due; this waits for none of it.
+/// Moves the held clock of `engine` and has every wait look at it. The engine's threads then do
+/// what is due; this does not wait for them.
 ///
 /// For the tests of a half, [outside the version promise](framebind_core#what-is-promised).
 ///
@@ -89,7 +90,7 @@ pub fn run_until_idle<S: NoticeSurface>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LateEnd {
-    /// The surface told that the post landed.
+    /// The surface said that the post landed.
     Landed,
     /// The value dropped, after `Landed` too.
     Dropped,

@@ -1,18 +1,21 @@
-// The glass weight of the cost model from the log lines of `scripts/glass-weight.sh`: the gallery's calibration
-// scene of the glass pass under replay, drawn with glass and with its solid fallback, in turn.
+// Works out the glass weight of the renderer's cost model from the log of
+// `scripts/glass-weight.sh`.
 //   bun scripts/glass-weight.ts <log file>
-// The file holds a line `arm=<solid|glass> round=<n>` before the lines of each start. The two weights go into
-// `POCO_WEIGHTS.glass` in crates/framebind-gallery/src/tests/scene_set/weights.rs, whose model they belong to.
+// The file holds a line `arm=<solid|glass> round=<n>` before the lines of each start. The two
+// weights go into `POCO_WEIGHTS.glass` in crates/framebind-gallery/src/tests/scene_set/weights.rs.
 import { readFileSync } from "node:fs";
 
 /** What one round measured: times in ns, areas in px of the surface or of the pass's own images. */
 export type Figures = {
   /** The page, the shrink and the blur of one frame. */
   passNs: number;
-  /** One replay pass of the scene with its glass composited, and with the solid fallback in its place. */
+  /**
+   * One replay pass of the scene with its glass composited, and with the solid fallback in its
+   * place.
+   */
   glassNs: number;
   solidNs: number;
-  /** `GlassCost`'s areas: the backdrop and the blur in half-size pixels. */
+  /** The areas of `GlassCost`: the backdrop and the blur in half-size pixels. */
   backdropPx: number;
   blurPx: number;
   compositePx: number;
@@ -21,12 +24,12 @@ export type Figures = {
 /** In ns per px, as `GlassWeights` in weights.rs. */
 export type Weights = { pass: number; composite: number };
 
-/** The page's pixels for one of the half-size backdrop: `PAGE_PER_BACKDROP` in weights.rs. */
+/** The page's pixels for one of the half-size backdrop, as in weights.rs. */
 const PAGE_PER_BACKDROP = 4;
 
 /**
- * The weights that give back what was measured: the pass's time over every pixel it writes (the page, the
- * half-size backdrop, the blur), and what the composite costs past the solid fallback over the surface.
+ * The pass's time over every pixel it writes (the page, the half-size backdrop, the blur), and
+ * the composite's cost past the solid fallback over the surface.
  */
 export function glassWeights(f: Figures): Weights {
   if (![f.passNs, f.glassNs, f.solidNs, f.backdropPx, f.blurPx, f.compositePx].every((n) => Number.isFinite(n) && n > 0)) {
@@ -41,7 +44,6 @@ export function glassWeights(f: Figures): Weights {
   };
 }
 
-/** The middle value, or the mean of the two middle ones. */
 export function median(values: number[]): number {
   if (values.length === 0) throw new Error("no value to take a median of");
   const sorted = [...values].sort((a, b) => a - b);
@@ -63,7 +65,7 @@ function numbers(lines: Fields[], key: string): number[] {
   return lines.map((l) => Number(l[key])).filter((n) => Number.isFinite(n));
 }
 
-/** The runs of a log. Throws at a warning that says the figures are not of what was asked for. */
+/** The runs of a log. Throws at a warning that the figures are not of what was asked for. */
 export function parseRuns(text: string): Run[] {
   const runs: Run[] = [];
   for (const raw of text.split("\n")) {
@@ -83,15 +85,14 @@ export function parseRuns(text: string): Run[] {
   return runs;
 }
 
-/** The figures of one round from its two runs. */
 function figuresOf(solid: Run, glass: Run): Figures {
   for (const run of [solid, glass]) {
     if (run.replays.length <= MIN_LINES) {
       throw new Error(`round ${run.round}, ${run.arm}: ${run.replays.length} replay lines, more than ${MIN_LINES} wanted`);
     }
   }
-  // The first report may be of a frame before the scene; the last is of the scene. The solid one holds the
-  // model of its surface too, and no time of a glass pass, since none ran.
+  // The first report may be of a frame before the scene, so the last one counts. The solid arm
+  // models its surface too but has no time of a glass pass.
   const [solidReport, report] = [solid.reports.at(-1), glass.reports.at(-1)];
   if (solidReport?.glass_surfaces !== "1" || solidReport.glass_gpu_ns !== "--") {
     throw new Error(`round ${solid.round}, solid: no report of the scene with its surface solid`);
@@ -111,7 +112,6 @@ function figuresOf(solid: Run, glass: Run): Figures {
   };
 }
 
-/** The figures of every round, in order. */
 export function roundsOf(text: string): Figures[] {
   const runs = parseRuns(text);
   const rounds = [...new Set(runs.map((r) => r.round))];
@@ -123,7 +123,7 @@ export function roundsOf(text: string): Figures[] {
   });
 }
 
-/** What the script prints: a line for each round, then the weights and where they go. */
+/** A line for each round, then the weights and where they go. */
 export function summary(rounds: Figures[]): string {
   const weights = rounds.map(glassWeights);
   const lines = rounds.map((f, i) => {

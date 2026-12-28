@@ -1,17 +1,14 @@
-//! What the desktop portal's three values mean for the plugin. They come from another process, so
-//! a value outside its range, or two that contradict each other, is "not known" (`None`), never
+//! What the desktop portal's three values mean for the plugin. They come from another process: a
+//! value out of its range, or two that contradict each other, is "not known" (`None`), never
 //! offline.
 
 use framebind_plugin_connectivity::{Connectivity, NetworkKind};
 
-/// "Local only", the lowest connectivity (`org.freedesktop.portal.NetworkMonitor`,
-/// `GetConnectivity`).
+/// "Local only", the lowest result of the portal's `GetConnectivity`.
 const LOCAL_ONLY: u32 = 1;
-/// "Full network": the host can reach the full internet; the highest connectivity.
+/// "Full network", the highest.
 const FULL_NETWORK: u32 = 4;
 
-/// The state of the portal's `available`, `metered` and `connectivity`; `None` when they give
-/// none.
 pub(crate) fn connectivity_of(
     available: bool,
     metered: bool,

@@ -1,42 +1,24 @@
 #!/usr/bin/env bash
-# The RUSTC_WRAPPER of forge builds (spec docs/specs/2026-12-14-forge-codegen.md, section 4.1).
-# Cargo runs `forge-rustc.sh <rustc> <arguments>...` for every rustc call. Every call runs
-# without the inherited variables whose names start with __FORGE_ (forge's internal switches),
-# and in a forge build without every FORGE_* one but FORGE_OPT_DISABLE (forge-pin.sh,
-# forge_unset_knobs).
-# With FRAMEBIND_FORGE_PLUGIN unset or empty, every call runs otherwise unchanged. With it set
-# to the plugin's absolute path, a call runs on forge only when it compiles a target unit of a
-# forge triple: its arguments hold --target with one of the triples of forge-pin.sh and
-# -C metadata= (cargo passes it for each unit, a build script's probe does not), it is no
-# proc-macro and no build script, and its crate is not in llvm_units of scripts/forge/pin.txt.
-# Such a call gets -Zcodegen-backend=<plugin>, RUSTC_BOOTSTRAP=1 and FORGE_OPT_DISABLE with
-# heap2stack added to the caller's value (forge-pin.sh, forge_opt_disable); every other call
-# runs without RUSTC_BOOTSTRAP and with the caller's FORGE_OPT_DISABLE, so no build script,
-# proc-macro or probe turns on unstable features.
+# The RUSTC_WRAPPER of forge builds. Cargo runs `forge-rustc.sh <rustc> <arguments>...`.
 #
-# forge's heap2stack pass takes small heap blocks off the heap, out of ZeroOnFree's reach, and
-# cargo rebuilds no unit for a changed environment variable that the compiler does not record,
-# nor for a plugin whose bytes changed at the same path. So the first forge call writes
-# $CARGO_TARGET_DIR/framebind-forge-flags, one line "FORGE_OPT_DISABLE=<value>
-# plugin_sha256=<hash>", the hash being the pin's plugin_sha256 (scripts/forge/pin.txt, on Linux
-# the machine's pin-linux-<machine>.txt). Before that first write the call hashes the plugin itself
-# (about 0.1 s, once a folder) and stops when it is not the pin's: build-android.sh,
-# build-apple.sh and build-desktop.sh run forge-pin.sh check before they set
-# FRAMEBIND_FORGE_PLUGIN, and a build run by hand runs no check. Later calls read the hash from the pin. A forge call stops when
-# that file holds another line: with other flags, or with the same flags and another plugin hash
-# or none (a folder marked before the hash was recorded); or when it is missing and the units log
-# already holds a forge line (a folder built before the flag): delete the folder and build again.
-# A marker that cannot be written or read stops the call too.
+# FRAMEBIND_FORGE_PLUGIN is the plugin's absolute path. Without it every call goes to rustc
+# unchanged, less the __FORGE_* variables. With it, a call runs on forge when it compiles a unit (it
+# has -C metadata=) for a triple of forge-pin.sh, and is no proc-macro, no build script and not in
+# llvm_units of scripts/forge/pin.txt. Only such a call gets -Zcodegen-backend, RUSTC_BOOTSTRAP=1
+# and a FORGE_OPT_DISABLE with heap2stack (see forge-pin.sh).
 #
-# Each call with a forge triple and -C metadata= appends one line to
-# $CARGO_TARGET_DIR/framebind-forge-units.log: "forge <crate> <target> <metadata> <profile>
-# FORGE_OPT_DISABLE=<value> plugin_sha256=<hash>", or "llvm <crate> <target> <metadata>
-# <profile> <reason>" with the reason proc-macro, build-script or listed. <profile> is the
-# folder after <target>/ in the unit's --out-dir (cargo writes a unit to
-# <target dir>/<target>/<profile>/...: release, debug for the dev profile, android-dev), or
-# "unknown" when the path has no such folder.
-# scripts/forge-units.sh check reads it. CARGO_TARGET_DIR must be an absolute path: cargo runs
-# rustc in each crate's own folder. A forge build set up wrong exits 2 before rustc runs.
+# Two files in CARGO_TARGET_DIR, which must be an absolute path since cargo runs rustc in each
+# crate's folder:
+#   framebind-forge-flags      "FORGE_OPT_DISABLE=<value> plugin_sha256=<hash>". Cargo rebuilds
+#                              nothing when only the flags or the plugin's bytes change, so a forge
+#                              call stops when the line differs, or is missing beside forge output:
+#                              delete the folder and build again.
+#   framebind-forge-units.log  one line per unit of a forge triple, read by forge-units.sh:
+#                              "forge <crate> <target> <metadata> <profile> <the flags line>" or
+#                              "llvm <crate> <target> <metadata> <profile> <reason>", where the
+#                              reason is proc-macro, build-script or listed. <profile> is the
+#                              folder after <target>/ in --out-dir, or "unknown".
+# Exit code: rustc's own; 2 for a forge build that is set up wrong, before rustc runs.
 set -euo pipefail
 
 if [ $# -eq 0 ]; then
@@ -50,8 +32,6 @@ wrapper_fail() {
 
 # shellcheck source=forge-pin.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/forge-pin.sh"
-# No call keeps an inherited forge switch (forge-pin.sh, forge_unset_internal), whatever it
-# decides below.
 forge_unset_internal || wrapper_fail "$(forge_unset_refusal __FORGE_)"
 plugin="${FRAMEBIND_FORGE_PLUGIN:-}"
 if [ -z "$plugin" ]; then
@@ -130,19 +110,19 @@ if [ -z "$reason" ]; then
   esac
 fi
 log="$target_dir/framebind-forge-units.log"
-# One printf of one short line: an append that parallel rustc calls do not interleave.
+# One printf of one short line, so parallel rustc calls do not interleave.
 if [ -n "$reason" ]; then
   printf '%s\n' "llvm $crate $target $metadata $profile $reason" >>"$log"
   unset RUSTC_BOOTSTRAP
   exec "$rustc" "$@"
 fi
-# Succeeds when target folder $1's units log holds a forge line.
+# Whether the units log of target folder $1 holds a forge line.
 units_log_has_forge() {
   [ -f "$1/framebind-forge-units.log" ] && grep -q '^forge ' "$1/framebind-forge-units.log"
 }
 
 flags="FORGE_OPT_DISABLE=$opt_disable plugin_sha256=$plugin_hash"
-# A folder about to be marked is marked only for the plugin the pin names.
+# Hashed once, when the folder is marked: a build started by hand has not run forge-pin.sh check.
 if [ "$(forge_flags_state "$target_dir" "$flags")" = none ] &&
   ! units_log_has_forge "$target_dir" && [ "$(sha256_of "$plugin")" != "$plugin_hash" ]; then
   wrapper_fail "FRAMEBIND_FORGE_PLUGIN is not the plugin pin.txt names (its SHA-256 differs)"

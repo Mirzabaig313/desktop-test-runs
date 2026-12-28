@@ -1,7 +1,4 @@
-//! The HTTPS card and the HTTPS lab screen's runs, driven through `TestApp` with `TestNative` as
-//! the Kotlin half of `framebind.https`: the card shows the status of an answer or a fixed line
-//! for an error, the runs send their requests one after another and report the times, and
-//! nothing runs at rest.
+//! The HTTPS card and the lab screen's runs, with `TestNative` as the platform half.
 
 use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver};
@@ -20,31 +17,27 @@ use super::{
 };
 use crate::plugins::https::lab::{REQUESTS, START_WAIT_MS, runs_card};
 use crate::plugins::https::{self, Size, https_card};
-use crate::tests::support::https_reply;
+use crate::tests::support::{self, https_reply};
 
 const CHANNEL: &str = "framebind.https";
 
-/// The measure server's host as the lab start gives it.
 const HOST: &str = "localhost:8443";
 
-/// How long a test waits for a worker before it fails instead of hanging; no answer below takes
-/// it.
+/// How long a test waits for a worker before it fails.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// The body every answer here carries.
 const BODY: &[u8] = b"measure body";
 
-/// What the fake clock's step grows by at each read.
+/// How much the fake clock's step grows at each read.
 const TICK: Duration = Duration::from_millis(1);
 
 thread_local! {
-    /// The fake clock's time and its reads so far, on the thread that reads it.
+    /// The fake clock's time and the number of its reads.
     static CLOCK: Cell<(Duration, u32)> = const { Cell::new((Duration::ZERO, 0)) };
 }
 
-/// A clock on each thread of its own whose step grows by [`TICK`] at each read: on a fresh pool
-/// thread, the requests of a run, each timed with two reads, take 2, 4, ..., 20 ms, so the
-/// median, the least and the most differ.
+/// A clock for each thread. A run reads it twice per request, so its requests take 2, 4, ..., 20
+/// ms, and the median, the least and the most differ.
 fn ticking_clock() -> Duration {
     CLOCK.with(|clock| {
         let (now, reads) = clock.get();
@@ -55,12 +48,12 @@ fn ticking_clock() -> Duration {
     })
 }
 
-/// The platform half answering every call 200 with [`BODY`].
+/// Answers every call with status 200 and [`BODY`].
 fn answers_200(native: &TestNative) {
     native.answer(CHANNEL, |_, _| Ok(https_reply(200, BODY)));
 }
 
-/// The platform half failing every call with code 1, a connect failure.
+/// Fails every call with code 1, a failure to connect.
 fn fails_to_connect(native: &TestNative) {
     native.answer(CHANNEL, |_, _| {
         Err(PluginError::Plugin {
@@ -70,7 +63,6 @@ fn fails_to_connect(native: &TestNative) {
     });
 }
 
-/// The card alone, for `host`, with `TestNative` answering as `set_answers` says.
 fn card_app(
     host: &'static str,
     set_answers: impl FnOnce(&TestNative),
@@ -81,8 +73,7 @@ fn card_app(
     )
 }
 
-/// The runs card alone, on the fake clock and with a start wait that takes no time, with
-/// `TestNative` answering as `set_answers` says.
+/// The runs card alone, on the fake clock and without the wait before a run.
 fn runs_app(set_answers: impl FnOnce(&TestNative)) -> (TestApp, Arc<TestNative>) {
     TestApp::with_native(
         || column((runs_card(HOST, ticking_clock, |_| {}),)).padding(SPACE.l),
@@ -90,20 +81,13 @@ fn runs_app(set_answers: impl FnOnce(&TestNative)) -> (TestApp, Arc<TestNative>)
     )
 }
 
-/// Sets a wake hook that tells the test of each value sent to the UI thread.
+/// A wake hook that reports each value sent to the UI thread.
 pub(in crate::tests) fn wake_channel(app: &mut TestApp) -> Receiver<()> {
-    let (tx, rx) = mpsc::channel();
-    let tx = Mutex::new(tx);
-    app.app_mut().set_wake(Arc::new(move || {
-        let tx = tx.lock().unwrap_or_else(PoisonError::into_inner);
-        // The test may have failed and dropped the receiver: nothing is left to tell.
-        let _ = tx.send(());
-    }));
-    rx
+    support::wake_channel(app.app_mut())
 }
 
-/// Waits until `read` gives something other than `pending`, settling after each wake, and
-/// returns it. The worker may have finished before the wait starts: `read` is looked at first.
+/// Waits until `read` returns something other than `pending`. The worker may already be done, so it
+/// reads before it waits.
 pub(in crate::tests) fn wait_until_changed(
     app: &mut TestApp,
     woken: &Receiver<()>,
@@ -122,7 +106,7 @@ pub(in crate::tests) fn wait_until_changed(
     }
 }
 
-/// The card's line, once the call it started has ended.
+/// The card's line once the call has ended.
 fn card_line_after_send(app: &mut TestApp) -> String {
     let woken = wake_channel(app);
     press_button(app, "Send request");
@@ -131,8 +115,7 @@ fn card_line_after_send(app: &mut TestApp) -> String {
     })
 }
 
-/// The run line of `size`: the one text whose words (its value in the tree) start with
-/// `https size=<name> `.
+/// The text that starts with `https size=<name> `.
 fn run_line(app: &mut TestApp, size: Size) -> String {
     let prefix = format!("https size={} ", size.name());
     let labels: Vec<String> = app
@@ -146,7 +129,6 @@ fn run_line(app: &mut TestApp, size: Size) -> String {
     labels.into_iter().next().unwrap_or_default()
 }
 
-/// Presses the run button of `size` and returns its line once the run has ended.
 fn run_and_wait(app: &mut TestApp, size: Size) -> String {
     let woken = wake_channel(app);
     press_button(app, size.button());
@@ -154,14 +136,12 @@ fn run_and_wait(app: &mut TestApp, size: Size) -> String {
     wait_until_changed(app, &woken, &running, |app| run_line(app, size))
 }
 
-/// Whether `payload` asks for `path` on the measure server: the wire carries the host and the
-/// path as two strings.
+/// The host and the path are two strings on the wire.
 fn asks_for(payload: &[u8], path: &str) -> bool {
     let holds = |part: &str| payload.windows(part.len()).any(|w| w == part.as_bytes());
     holds("localhost") && holds(path)
 }
 
-/// The warnings of `kind` drained from the app.
 fn warned(warnings: &[Warning], kind: &str) -> Option<u64> {
     warnings.iter().find(|w| w.kind == kind).map(|w| w.count)
 }
@@ -264,7 +244,7 @@ fn each_run_waits_once_before_its_clock() {
     let start_wait = Duration::from_millis(START_WAIT_MS.into());
     for size in Size::ALL {
         let (tx, waits) = mpsc::channel();
-        // Tells of each wait with the clock's reads so far on the worker's thread.
+        // Reports each wait with the number of clock reads before it.
         let wait = move |time: Duration| {
             let _ = tx.send((time, CLOCK.with(|clock| clock.get().1)));
         };
@@ -289,7 +269,7 @@ fn leaving_during_the_wait_sends_nothing() {
         let _ = gate.recv_timeout(HANG_GUARD);
     };
     let open: Cell<Option<Signal<bool>>> = Cell::new(None);
-    // Taken by the one build, so only the screen and its run hold the wait's sender.
+    // Moved into the build, so that only the screen and its run hold the sender.
     let wait = Cell::new(Some(wait));
     let (mut app, native) = TestApp::with_native(
         || {
@@ -313,7 +293,7 @@ fn leaving_during_the_wait_sends_nothing() {
     app.update(|| shown.set(false));
     app.settle();
     release.send(()).expect("the run waits at the gate");
-    // The screen is gone, so the run holds the last sender: it ends when the run does.
+    // The run holds the last sender, so the channel closes when the run ends.
     assert_eq!(
         entered.recv_timeout(HANG_GUARD),
         Err(mpsc::RecvTimeoutError::Disconnected),
@@ -323,9 +303,8 @@ fn leaving_during_the_wait_sends_nothing() {
     app.assert_at_rest();
 }
 
-/// The id of the next call that reaches the fake native side, which holds it unanswered. The
-/// call is made on a pool thread, which wakes nothing on the UI thread, so the test looks until
-/// it is there.
+/// The next call that reaches the native side, unanswered. It comes from a pool thread, which wakes
+/// nothing, so the test polls.
 fn next_call(native: &TestNative) -> u64 {
     let since = Instant::now();
     loop {
@@ -345,9 +324,8 @@ fn a_replaced_run_shows_only_the_newest_runs_value() {
     press_button(&mut app, Size::Small.button());
     let first = next_call(&native);
     while woken.try_recv().is_ok() {}
-    // The second tap cancels the first run, whose request is still unanswered, and starts a
-    // second run. The first run ends cancelled, and its value is the only one sent to the UI
-    // thread: the second run's request waits for its answer.
+    // The second tap cancels the first run and starts another. Only the first run's end is sent to
+    // the UI thread, since the second still waits for its answer.
     press_button(&mut app, Size::Small.button());
     let second = next_call(&native);
     woken
@@ -359,8 +337,7 @@ fn a_replaced_run_shows_only_the_newest_runs_value() {
         running,
         "the replaced run's end is not shown"
     );
-    // The first request's answer comes late, after its cancel, and changes nothing; the second
-    // run's requests are answered.
+    // The first request's answer comes after its cancel and changes nothing.
     answers_200(&native);
     let bridge = app.app().plugin_bridge();
     bridge.reply(first, Ok(https_reply(200, BODY)));
@@ -373,8 +350,7 @@ fn a_replaced_run_shows_only_the_newest_runs_value() {
     app.assert_at_rest();
 }
 
-/// The platform half of a build that does not allow the measure server: every call refused
-/// with code 6.
+/// A build that does not allow the measure server: every call is refused with code 6.
 fn refuses(native: &TestNative) {
     native.answer(CHANNEL, |_, _| {
         Err(PluginError::Plugin {
@@ -384,8 +360,7 @@ fn refuses(native: &TestNative) {
     });
 }
 
-/// The calls of the HTTPS channel that reached the fake native side since the last look: on the
-/// Plugins page the Connectivity card asks on its own channel too.
+/// Only the HTTPS channel's calls. The Connectivity card on the page has its own.
 fn https_calls(native: &TestNative) -> Vec<PluginCall> {
     plugin_calls(native)
         .into_iter()
@@ -393,14 +368,11 @@ fn https_calls(native: &TestNative) -> Vec<PluginCall> {
         .collect()
 }
 
-/// The Plugins page with `TestNative` answering as `set_answers` says, scrolled until the HTTPS
-/// card is in the tree.
+/// The Plugins page, scrolled to the HTTPS card.
 fn plugins_page_at_card(set_answers: impl FnOnce(&TestNative)) -> (Phone, Arc<TestNative>) {
     let mut p = phone();
     let native = TestNative::install_with(&mut p.app, set_answers);
     p.open(PLUGINS);
-    // The card sits above the live update card, below the fold: scroll a page at a time until
-    // it is in the tree.
     let mut shown = false;
     for _ in 0..12 {
         let trees = scroll_through(&mut p, "Plugins", 0);
@@ -417,15 +389,8 @@ fn plugins_page_at_card(set_answers: impl FnOnce(&TestNative)) -> (Phone, Arc<Te
     (p, native)
 }
 
-/// Clicks "Send request" on the Plugins page and returns the card's line once the call ended.
 fn page_line_after_send(p: &mut Phone) -> String {
-    let (tx, woken) = mpsc::channel();
-    let tx = Mutex::new(tx);
-    p.app.set_wake(Arc::new(move || {
-        let tx = tx.lock().unwrap_or_else(PoisonError::into_inner);
-        // The test may have failed and dropped the receiver: nothing is left to tell.
-        let _ = tx.send(());
-    }));
+    let woken = support::wake_channel(&mut p.app);
     click(p, "Send request");
     loop {
         let now = line(p, "HTTPS");

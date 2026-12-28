@@ -1,6 +1,6 @@
 //! The half over the real notification center of a Mac or of an iPhone simulator, for the app of
 //! `App.swift`, which calls the functions here and then reads the system's own lists. `run.sh`
-//! builds both and runs them; nobody has to look.
+//! builds and runs both.
 #![cfg(target_vendor = "apple")]
 
 use std::ffi::{CStr, c_char};
@@ -18,7 +18,6 @@ use framebind_test::plugin::half::{CallTicket, HalfDriver};
 static NOTES: OnceLock<HalfDriver> = OnceLock::new();
 static LIVE: OnceLock<HalfDriver> = OnceLock::new();
 
-/// A call that did what it was asked, one that the user's settings refused, and one that failed.
 const DONE: i32 = 0;
 const OFF: i32 = 1;
 const FAILED: i32 = -1;
@@ -41,14 +40,13 @@ fn code(answer: Result<Vec<u8>, PluginError>) -> i32 {
     }
 }
 
-/// `run.sh` prints this beside the report. An answer holds no text of a notification.
+/// An answer holds no text of a notification.
 fn failed(answer: &Result<Vec<u8>, PluginError>) -> i32 {
     eprintln!("a call was answered {answer:?}");
     FAILED
 }
 
-/// The answer to `call`. A busy simulator can take longer than the driver's own 10 seconds, which
-/// this says: no call of the half's takes so long by itself.
+/// A busy simulator can take longer than the driver's own 10 seconds.
 fn wait_for(call: &CallTicket) -> i32 {
     let asked = Instant::now();
     while asked.elapsed() < Duration::from_secs(60) {
@@ -90,7 +88,7 @@ fn request(
     w.finish()
 }
 
-/// Makes the half, as a host does. Main thread, before the launch ends.
+/// Main thread, before the launch ends.
 #[unsafe(no_mangle)]
 pub extern "C" fn notes_start() {
     let made = NOTES.set(HalfDriver::new(Arc::new(NotificationsHalf::new())));
@@ -150,19 +148,16 @@ pub extern "C" fn notes_clear() -> i32 {
     wait_for(&notes().call(CLEAR, Vec::new()))
 }
 
-/// Clears and returns at once.
 #[unsafe(no_mangle)]
 pub extern "C" fn notes_begin_clear() {
     let _answer = notes().call(CLEAR, Vec::new());
 }
 
-/// Whether the half says that it tells the app of taps.
 #[unsafe(no_mangle)]
 pub extern "C" fn notes_tells_taps() -> bool {
     notes().call(ABILITIES, Vec::new()).answer() == Ok(vec![1, 0, 1, 1, 1, 1])
 }
 
-/// Closes the half as a host does, and returns once it closed.
 #[unsafe(no_mangle)]
 pub extern "C" fn notes_close() {
     notes().close();
@@ -195,7 +190,6 @@ pub extern "C" fn live_end_all() -> i32 {
     wait_for(&live().call(END_ALL, Vec::new()))
 }
 
-/// The first call of a run, which takes away what an earlier one left.
 #[unsafe(no_mangle)]
 pub extern "C" fn live_access() -> i32 {
     let access = live().call(ACCESS, Vec::new()).answer();
@@ -206,7 +200,7 @@ pub extern "C" fn live_access() -> i32 {
     }
 }
 
-/// A quit as the Mac host makes one: it tells the half to close and waits for nothing.
+/// A quit as the Mac host makes one: it tells the half to close and does not wait.
 #[unsafe(no_mangle)]
 pub extern "C" fn live_begin_close() {
     live().close();

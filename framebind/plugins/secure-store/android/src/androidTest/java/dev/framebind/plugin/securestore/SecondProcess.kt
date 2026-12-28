@@ -7,10 +7,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 
-/**
- * The app's second process, with a store of its own: [put] and [get] below run there, and return
- * when it answered. It offers no data.
- */
+/** A second process of the app with a store of its own. It offers no data. */
 class SecondProcess : ContentProvider() {
     private val store by lazy { LabStore(checkNotNull(context)) }
 
@@ -51,7 +48,6 @@ class SecondProcess : ContentProvider() {
         private const val SEED = "seed"
         private const val ANSWER = "answer"
 
-        /** Any other process of the app. */
         fun put(context: Context, name: String, seed: Int): String =
             ask(context, PUT, name, Bundle().apply { putInt(SEED, seed) })
 

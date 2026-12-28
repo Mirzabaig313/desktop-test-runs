@@ -1,6 +1,3 @@
-//! The one end of a pick: the first counts, whatever comes after it, and a lost one still ends
-//! the wait.
-
 use std::sync::mpsc;
 
 use framebind_plugin_file_picker::platform::ErrorCode;
@@ -8,10 +5,8 @@ use framebind_plugin_file_picker::platform::ErrorCode;
 use super::fake::{DropTell, FakeFile};
 use crate::outcome::{Outcome, PickAnswer, PickRefusal, new_pick};
 
-/// One way a pick ends, by its name.
 type End = (&'static str, fn(&PickAnswer, &PickRefusal, FakeFile));
 
-/// Every end a picker or a cancel can give.
 const ENDS: [End; 4] = [
     ("picked", |answer, _, file| answer.picked(Box::new(file))),
     ("closed", |answer, _, _| answer.closed()),
@@ -45,7 +40,7 @@ fn the_first_end_counts_in_any_order() {
             let outcome = wait.wait();
             let case = (first.0, second.0);
             assert_eq!(name_of(&outcome), first.0, "{case:?}");
-            // The first pick's file is kept for the read; every other one is let go.
+            // The first pick's file is kept for the read. Every other one is dropped.
             let kept = usize::from(first.0 == "picked");
             assert_eq!(dropped.try_iter().count(), 2 - kept, "{case:?}");
         }

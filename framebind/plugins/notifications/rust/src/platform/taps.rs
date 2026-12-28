@@ -1,9 +1,8 @@
-//! The way of a tap from the system to the app: two checked numbers, and the newest one kept until
-//! the app listens.
+//! The way of a tap from the system to the app.
 //!
-//! One lock guards it. No event is sent under it. A tap that comes while another one is being sent
-//! leaves its numbers there, and the thread that sends takes them next, so the newest one is the
-//! last to go out, and a flood of taps waits nowhere.
+//! One lock guards it, and no event is sent under it. A tap that comes while another one is being
+//! sent leaves its numbers there, and the thread that sends takes them next. So the newest tap is
+//! the last to go out, and a flood of taps does not queue.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,11 +12,8 @@ use framebind_core::plugin::HalfEvents;
 use super::reply::tap_event;
 use crate::{NotificationId, Place, Tap, wire};
 
-/// Where a surface tells of a tap, from any thread. [`NoticeEngine::new`](super::NoticeEngine::new)
-/// hands it to the surface.
-///
-/// The sink keeps one tap, the newest, until the app listens. `Debug` shows whether it has one and
-/// whether the app listens.
+/// Where a surface tells of a tap, from any thread. It keeps one tap, the newest, until the app
+/// listens.
 #[derive(Clone)]
 pub struct TapSink {
     taps: Arc<Mutex<Taps>>,
@@ -25,7 +21,7 @@ pub struct TapSink {
 
 #[derive(Default)]
 struct Taps {
-    /// The one that waits, for the app or for the tap being sent.
+    /// For the app, or for the tap being sent.
     waiting: Option<Tap>,
     /// `Some` while the app listens.
     events: Option<HalfEvents>,
@@ -41,12 +37,10 @@ impl TapSink {
         }
     }
 
-    /// The user tapped the notification `id`, which leads to `place`. Any other program can have
-    /// made the two numbers up, so they come as the system gave them: with an `id` that is none, or
-    /// a `place` that is no `u32`, the tap tells the app nothing. A tap whose numbers cannot be
-    /// read is not told here at all.
-    ///
-    /// It waits for nothing. After the close it does nothing.
+    /// The user tapped the notification `id`, which leads to `place`. Another program can have made
+    /// the numbers up, so pass them as the system gave them: a tap with an `id` that is none, or a
+    /// `place` that is no `u32`, is ignored, and so is every tap after the close. If the numbers
+    /// cannot be read, do not call this. It does not wait.
     pub fn tell(&self, id: i64, place: i64) {
         let id = u32::try_from(id).ok().and_then(NotificationId::try_new);
         let place = u32::try_from(place).ok().map(Place::new);
@@ -62,7 +56,7 @@ impl TapSink {
         self.send_waiting();
     }
 
-    /// The app listens through `events`; false once closed.
+    /// Returns false once closed.
     pub(super) fn listen(&self, events: HalfEvents) -> bool {
         let mut taps = self.lock();
         if taps.is_closed {
@@ -75,13 +69,13 @@ impl TapSink {
         true
     }
 
-    /// The app no longer listens. A tap waits for the next listener again.
+    /// A tap waits for the next listener again.
     pub(super) fn unlisten(&self) {
         let ended = self.lock().events.take();
         drop(ended);
     }
 
-    /// The half closes: no tap is told or kept from now on.
+    /// No tap is told or kept from now on.
     pub(super) fn close(&self) {
         let mut taps = self.lock();
         taps.is_closed = true;
@@ -98,7 +92,6 @@ impl TapSink {
         }
     }
 
-    /// The waiting tap and where it goes, unless another thread sends.
     fn next_to_send(&self) -> Option<(Tap, HalfEvents)> {
         let mut taps = self.lock();
         if taps.is_sending {
@@ -116,7 +109,7 @@ impl TapSink {
     }
 }
 
-/// An event being sent, which is over when this drops, by a panic in the host's end too.
+/// An event being sent. It is over when this drops, by a panic in the host's end too.
 struct Sending<'a>(&'a TapSink);
 
 impl Drop for Sending<'_> {

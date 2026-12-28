@@ -1,6 +1,3 @@
-//! The half as a host sees it: its channel, its concurrency, its replies against the plugin's
-//! vectors, and a half with no picker.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::{PlatformHalf, PluginError};
@@ -47,7 +44,7 @@ fn every_reply_is_its_vector() {
             _ => panic!("{}", vector.line),
         }
         let expected = hex_field(vector.hex).expect("a vector's hex");
-        // Not `assert_eq!`: one of them is 32 MiB.
+        // `assert_eq!` would print 32 MiB.
         assert!(ticket.answer() == Ok(expected), "{}", vector.line);
         read += 1;
     }
@@ -69,7 +66,6 @@ fn a_wrong_call_shows_nothing() {
     assert_eq!(asked.try_recv().ok(), None);
 }
 
-/// Checks that every call to `half` is answered `Missing`.
 fn assert_unavailable(half: FilePickerHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     for (method, payload) in [(PICK, request(&[])), (PICK, vec![0]), (PICK + 1, vec![])] {

@@ -1,4 +1,3 @@
-// Tests of scripts/glass-weight.ts on figures and log lines written here. Run: bun test scripts/glass-weight.test.ts
 import { describe, expect, test } from "bun:test";
 import { type Figures, glassWeights, median, roundsOf, summary } from "./glass-weight.ts";
 
@@ -32,7 +31,7 @@ const areas = "glass_backdrop_area_px=100000 glass_blur_area_px=100000 glass_com
 const report = (glassNs: string, reused = 0) => log(`report ui_ns=1 gpu_ns=2 glass_surfaces=1 ${areas} glass_reused=${reused} glass_gpu_ns=${glassNs}`);
 const many = (line: string) => Array.from({ length: 6 }, () => line);
 
-/** A round's log; the first line of each run is of other frames. */
+/** A round's log. The first line of each run is of other frames. */
 const solid = (n: number) => [`arm=solid round=${n}`, replay(999_999), ...many(replay(200_000)), report("--")];
 const glass = (n: number, ns = 280_000) => [`arm=glass round=${n}`, replay(999_999, times("--")), ...many(replay(ns, times(900_000))), report("3")];
 

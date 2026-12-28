@@ -1,8 +1,6 @@
-//! `CGRect`, for the windows of the two programs a person runs.
-
 use objc2::encode::{Encode, Encoding};
 
-/// `CoreGraphics/CGGeometry.h`: the origin, then the size.
+/// `CGRect`: the origin, then the size.
 #[repr(C)]
 pub struct Rect(pub [f64; 2], pub [f64; 2]);
 

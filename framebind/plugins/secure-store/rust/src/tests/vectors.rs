@@ -1,6 +1,5 @@
-//! `plugins/secure-store/wire-vectors.txt` against this crate: the requests that the app's side
-//! writes, the replies in both directions, and the error codes. `platform::tests::request_reader`
-//! reads the requests.
+//! The app's side against `plugins/secure-store/wire-vectors.txt`.
+//! `platform::tests::request_reader` reads the requests.
 
 use framebind_test::wire_vectors::{self, Vector, hex_field, sections, text_field};
 
@@ -11,12 +10,11 @@ use crate::{KeyHolder, Readers, Secret, SecureStoreError, StoreSecurity};
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// The valid lines and the invalid lines of the file, in file order.
 pub(crate) fn vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     sections(VECTORS).expect("every vector line has three parts")
 }
 
-/// The bytes a hex field gives; `-` is none, and `{n}` repeats the byte before it.
+/// `-` is no byte, and `{n}` repeats the byte before it.
 pub(crate) fn bytes(hex: &str) -> Vec<u8> {
     hex_field(hex).unwrap_or_else(|e| panic!("{e}: {hex}"))
 }
@@ -25,7 +23,6 @@ pub(crate) fn is_reply(line: &Vector) -> bool {
     line.name.ends_with("-reply")
 }
 
-/// The number of the method that a request line or a reply line names.
 pub(crate) fn method_of(name: &str) -> u32 {
     match name.trim_end_matches("-reply") {
         "put" => PUT,
@@ -38,7 +35,6 @@ pub(crate) fn method_of(name: &str) -> u32 {
     }
 }
 
-/// What a request line's fields name.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct RequestFields {
     pub(crate) switches: Option<Switches>,
@@ -110,7 +106,6 @@ fn named<T: Copy>(table: &[(&str, T)], name: &str) -> T {
         .1
 }
 
-/// What a reply says.
 #[derive(Debug, PartialEq, Eq)]
 enum Said {
     Nothing,
@@ -119,7 +114,6 @@ enum Said {
     Security(StoreSecurity),
 }
 
-/// What a reply line's fields name.
 fn said_by(fields: &str) -> Said {
     match pairs(fields)[..] {
         [] => Said::Nothing,
@@ -134,7 +128,6 @@ fn said_by(fields: &str) -> Said {
     }
 }
 
-/// What the app's side reads.
 fn read(method: u32, message: Vec<u8>) -> Result<Said, Malformed> {
     match method {
         GET => reply::read_found(message.into())
@@ -145,7 +138,6 @@ fn read(method: u32, message: Vec<u8>) -> Result<Said, Malformed> {
     }
 }
 
-/// What a platform half writes.
 fn written(said: Said) -> Vec<u8> {
     let reply = match said {
         Said::Nothing => half_reply::empty(),

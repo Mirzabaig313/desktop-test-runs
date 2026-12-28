@@ -11,11 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Every line of `plugins/connectivity/wire-vectors.txt`, the file the Rust half's tests read too
- * (through `:host`'s [WireVectors], from the path `android/gradle/wire-vectors.gradle.kts`
- * gives). A `state` request goes through the plugin; a `state-reply` or `changed` line is
- * written by [ConnectivityModel.write] from its fields. The Kotlin half never reads a reply or
- * an event, so the invalid lines of those two are counted and skipped.
+ * The vectors the Rust tests read too. Kotlin never reads a reply or an event, so their invalid
+ * lines are only counted.
  */
 class WireVectorsTest {
     @Test
@@ -46,7 +43,6 @@ class WireVectorsTest {
         assertEquals(invalid.size, refused.size + skipped)
     }
 
-    /** A `state` call with [payload] to a plugin on a fake network. */
     private fun stateCall(payload: ByteArray): PluginAnswer? {
         val plugin = ConnectivityPlugin { FakeNetworkSource() }
         plugin.onAttach(TestPluginHost())
@@ -58,7 +54,6 @@ class WireVectorsTest {
         return answer
     }
 
-    /** The `online | metered | kind` fields of a line, each key once and in that order. */
     private fun parse(fields: String): ConnectivityState {
         val pairs = fields.split(" | ").map { it.split("=") }
         require(pairs.map { it[0] } == listOf("online", "metered", "kind")) { "bad fields" }

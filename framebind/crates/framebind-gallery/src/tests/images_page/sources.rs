@@ -1,9 +1,5 @@
-//! The canvas card and the network card: the canvas paints its photos through `Painter::image`,
-//! the network card fetches its picture from its host through the HTTPS plugin, and with no host
-//! it sends nothing.
-
-use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use accesskit::Role;
 use framebind_core::image::ImageDecoder;
@@ -18,24 +14,11 @@ use framebind_widgets::show_when;
 use super::{MAX_WAITS, WAIT};
 use crate::images::photos::{self, PHOTOS};
 use crate::images::sources::{self, NETWORK_LABEL, NO_HOST, NetworkPicture};
-use crate::tests::support::https_reply;
+use crate::tests::support::{https_reply, wake_channel};
 
 const CHANNEL: &str = "framebind.https";
 
-/// A wake hook on `app` that reports on the returned channel.
-fn wakes(app: &mut TestApp) -> Receiver<()> {
-    let (tx, woke) = mpsc::channel();
-    let tx = Mutex::new(tx);
-    app.app_mut().set_wake(Arc::new(move || {
-        tx.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .send(())
-            .ok();
-    }));
-    woke
-}
-
-/// Settles and takes the picture steps until `done` holds, waiting for the pool's wakes.
+/// Settles until `done` holds, waiting for the pool's wakes.
 fn settle_until(app: &mut TestApp, woke: &Receiver<()>, done: impl Fn(&mut TestApp) -> bool) {
     for _ in 0..MAX_WAITS {
         app.settle();
@@ -49,8 +32,7 @@ fn settle_until(app: &mut TestApp, woke: &Receiver<()>, done: impl Fn(&mut TestA
     panic!("the card never reached the state the test waits for");
 }
 
-/// Whether a node of `app`'s tree reads exactly `line`, as its label or its value (a text is a
-/// label node with its text as the value).
+/// A text's words are its node's value.
 fn shows_line(app: &mut TestApp, line: &str) -> bool {
     let tree = app.tree();
     tree.nodes
@@ -58,8 +40,8 @@ fn shows_line(app: &mut TestApp, line: &str) -> bool {
         .any(|(_, n)| n.label() == Some(line) || n.value() == Some(line))
 }
 
-/// An app with the fake decoder whose root makes the network picture for `host` once and shows
-/// its card once the returned signal is set, so a test installs its native side first.
+/// The card for `host`, shown once the signal is set, so that a test can install its native side
+/// first.
 fn network_app(host: Option<&'static str>) -> (TestApp, Signal<bool>, Arc<FakeDecoder>) {
     let made = Rc::new(Cell::new(None));
     let out = Rc::clone(&made);
@@ -81,7 +63,6 @@ fn network_app(host: Option<&'static str>) -> (TestApp, Signal<bool>, Arc<FakeDe
 
 #[test]
 fn the_canvas_card_paints_its_photos() {
-    // The page's images, with a picture the fake decoder reads for every photo.
     let shown: Vec<Option<Image>> = (0..PHOTOS.len())
         .map(|i| Image::from_bytes(FakeDecoder::encode(64, 48, [i as u8, 50, 90, 255])).ok())
         .collect();
@@ -89,7 +70,7 @@ fn the_canvas_card_paints_its_photos() {
         move || sources::canvas_card(&shown),
         Arc::new(FakeDecoder::new()) as Arc<dyn ImageDecoder>,
     );
-    let woke = wakes(&mut app);
+    let woke = wake_channel(app.app_mut());
     settle_until(&mut app, &woke, |app| {
         app.scene().picture_instances().len() == sources::CANVAS_PHOTOS.len()
     });
@@ -111,18 +92,18 @@ fn the_network_card_shows_its_fetched_picture() {
     let native = app.install_native(move |native| {
         native.answer(CHANNEL, move |_, _| Ok(https_reply(200, &encoded)));
     });
-    let woke = wakes(&mut app);
+    let woke = wake_channel(app.app_mut());
     app.update(|| shown.set(true));
     settle_until(&mut app, &woke, |app| shows_line(app, "Picture: shown"));
     assert_eq!(app.scene().picture_instances().len(), 1);
     assert_eq!(native.take().len(), 1, "one fetch");
-    // Its own label: the hero's stays the one `compare.sh` finds.
+    // `scripts/compare.sh` finds the hero by its label, so this one must differ.
     let named = Finder::label(NETWORK_LABEL).and_role(Role::Image);
     assert_eq!(app.nodes(&named).len(), 1);
     assert_ne!(NETWORK_LABEL, photos::HERO_LABEL);
     app.assert_at_rest();
 
-    // The card goes and comes back: the same picture, no request and no decode again.
+    // A new card shows the same picture, without a request or a decode.
     let decodes = decoder.decodes();
     app.update(|| shown.set(false));
     app.settle();

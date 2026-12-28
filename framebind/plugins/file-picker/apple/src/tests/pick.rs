@@ -1,6 +1,3 @@
-//! A pick over the fake picker: what each end answers, and what a cancel and the close do before,
-//! during and after it.
-
 use std::sync::mpsc::{self, Receiver};
 
 use framebind_core::plugin::PluginError;
@@ -11,7 +8,6 @@ use framebind_test::plugin::half::HalfDriver;
 use super::fake::{Asked, DropTell, FakeFile, FakeScreen};
 use super::{LONG, Reply, coded, file_of, request};
 
-/// What the picker was asked next.
 fn next(asked: &Receiver<Asked>) -> Asked {
     asked
         .recv_timeout(LONG)
@@ -71,7 +67,6 @@ fn a_closed_picker_answers_no_file() {
     let driver = HalfDriver::new(screen.half());
     let ticket = driver.call(PICK, request(&[]));
     next(&asked);
-    // The system may tell of one swipe twice.
     let answer = screen.answer(0);
     answer.closed();
     answer.closed();
@@ -86,7 +81,7 @@ fn a_picker_that_never_showed_is_unreadable() {
     next(&asked);
     screen.answer(0).failed();
     assert_eq!(ticket.answer(), coded(ErrorCode::Unreadable));
-    // A picker that went away with no word ends its pick too.
+    // A picker that went away without a word ends its pick too.
     let ticket = driver.call(PICK, request(&[]));
     next(&asked);
     screen.drop_answers();

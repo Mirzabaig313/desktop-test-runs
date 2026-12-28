@@ -1,6 +1,3 @@
-//! Each answer of the channel and of a platform half as the store's error, and the errors' fixed
-//! sentences.
-
 use framebind_core::plugin::{HALF_FAILED_CODE, PluginError};
 
 use crate::SecureStoreError;

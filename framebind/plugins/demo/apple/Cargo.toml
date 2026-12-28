@@ -9,15 +9,13 @@ description = "The demo plugin's platform half for Apple systems, for Framebind 
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 
-# The system frameworks an Apple app links for this crate: a static library's own link line does not
-# reach the app's `swiftc` link.
+# A static library's own link line does not reach the app's `swiftc` link, so the app links these.
 [package.metadata.framebind.apple]
 frameworks = ["UserNotifications"]
 
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-plugin-demo = { path = "../rust", version = "=0.1.0" }
-# `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
 framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
@@ -32,8 +30,6 @@ objc2-foundation = { workspace = true, features = [
     "NSString",
 ] }
 
-# `framebind-test` gives the tests the driver that runs a half as a host does and
-# `plugin::assert_no_logging`.
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }
 

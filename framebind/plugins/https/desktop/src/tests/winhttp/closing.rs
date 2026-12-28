@@ -1,5 +1,3 @@
-//! One close of a request's handle, whoever asks for it.
-
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::winhttp_rules::closing::Closing;

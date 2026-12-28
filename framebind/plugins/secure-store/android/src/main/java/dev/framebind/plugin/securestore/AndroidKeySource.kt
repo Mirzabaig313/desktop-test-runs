@@ -12,7 +12,6 @@ import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
-/** The key in the Android Keystore, under [KeySpecValues.ALIAS]. A test gives [find] an [sdk]. */
 internal class AndroidKeySource(
     private val sdk: Int = Build.VERSION.SDK_INT,
     private val openKeyStore: () -> KeyStore = {
@@ -20,12 +19,11 @@ internal class AndroidKeySource(
     },
 ) : KeySource {
     /**
-     * From API 31 `getKey` gives null only for a key that is not there, and throws for all else.
-     * On API 30 it gives null also when the service did not answer, and a new key made then would
-     * take the place of the good one. So there a null counts only when the service has answered
-     * in between: a delete throws when it did not, and [NO_KEY_ALIAS] names no key.
-     *
-     * `containsAlias` is no way to ask: it answers false for every failure, on every API.
+     * From API 31 `getKey` returns null only for a missing key and throws otherwise. On API 30 it
+     * also returns null when the Keystore service does not answer, and a new key would then replace
+     * the good one. So there a null counts only if the service answers in between: a delete throws
+     * when it does not. `containsAlias` cannot be used, as it returns false for every failure on
+     * every API.
      */
     override fun find(): SecretKey? {
         val store = openKeyStore()
@@ -63,28 +61,26 @@ internal class AndroidKeySource(
     override fun delete() = openKeyStore().deleteEntry(KeySpecValues.ALIAS)
 
     companion object {
-        /** An alias that no key ever has. */
+        /** No key ever has this alias. */
         const val NO_KEY_ALIAS = "framebind.secure_store.none"
 
-        /** What a `SECURITY_LEVEL_*` of [KeyProperties] says. One it does not name is unknown. */
         fun holderAt(level: Int): KeyHolder = when (level) {
             KeyProperties.SECURITY_LEVEL_STRONGBOX -> KeyHolder.STRONG_BOX
             KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> KeyHolder.TRUSTED_ENVIRONMENT
-            // "At least" a trusted environment, by the constant's own documentation.
+            // "At least" a trusted environment, as the constant's documentation says.
             KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE -> KeyHolder.TRUSTED_ENVIRONMENT
             KeyProperties.SECURITY_LEVEL_SOFTWARE -> KeyHolder.SOFTWARE
             else -> KeyHolder.UNKNOWN
         }
 
-        /** The same on API 30, which says no more than this. */
+        /** API 30 says no more than this. */
         fun holderWithoutLevel(isInsideSecureHardware: Boolean): KeyHolder =
             if (isInsideSecureHardware) KeyHolder.TRUSTED_ENVIRONMENT else KeyHolder.SOFTWARE
     }
 }
 
 /**
- * The platform's cipher. It names no provider: the platform takes the Keystore's for a key of the
- * Keystore's, and a JVM test gets the JDK's.
+ * Names no provider: the platform picks the Keystore's for its keys, and JVM tests get the JDK's.
  */
 internal class PlatformCipher : KeyCipher {
     private val cipher = Cipher.getInstance(KeySpecValues.TRANSFORMATION)

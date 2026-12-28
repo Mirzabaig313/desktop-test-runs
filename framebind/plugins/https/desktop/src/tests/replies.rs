@@ -1,6 +1,3 @@
-//! The reply built from a transfer's events: the reply vectors, the header lines, the caps and
-//! the error codes.
-
 use std::sync::Arc;
 
 use framebind_plugin_https::platform::ErrorCode;
@@ -8,7 +5,6 @@ use framebind_plugin_https::platform::ErrorCode;
 use super::{Fake, GET, IO, TOO_LARGE, Wire, answer_to, code_of, feed, vector, vectors_of};
 use crate::engine::{Flow, MAX_RESPONSE_HEADER_BYTES};
 
-/// A fake that answers with `lines` and then `body`.
 fn answering(lines: &'static [&'static str], body: &'static [u8]) -> Arc<Fake> {
     Fake::new(move |_, exchange| {
         feed(exchange, lines);
@@ -17,7 +13,6 @@ fn answering(lines: &'static [&'static str], body: &'static [u8]) -> Arc<Fake> {
     })
 }
 
-/// The kept value of `ETag` in the reply to `lines`: `None` when the reply holds none.
 fn etag(lines: &'static [&'static str]) -> Option<String> {
     let reply =
         answer_to(&answering(lines, b""), Wire::new(GET).keep("ETag").encode()).expect("a reply");
@@ -31,7 +26,6 @@ fn etag(lines: &'static [&'static str]) -> Option<String> {
     }
 }
 
-/// The error code of the answer to `lines` for a request that keeps `ETag`.
 fn refused(lines: &'static [&'static str]) -> i32 {
     let payload = Wire::new(GET).keep("ETag").encode();
     code_of(answer_to(&answering(lines, b""), payload))

@@ -1,12 +1,10 @@
-//! A folder on the disk for one test.
-
 use std::fs;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// An empty folder of this test alone, removed with what is in it when the value drops.
+/// Removed with what is in it when the value drops.
 pub(crate) struct TemporaryFolder(PathBuf);
 
 impl TemporaryFolder {
@@ -34,7 +32,6 @@ impl Drop for TemporaryFolder {
     }
 }
 
-/// The names in `folder`, sorted.
 pub(crate) fn names_in(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
         .expect("the folder is there")

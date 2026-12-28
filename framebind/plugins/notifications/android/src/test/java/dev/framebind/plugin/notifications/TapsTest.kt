@@ -6,7 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The way of a tap: two checked numbers, the newest one kept, each told once. */
 class TapsTest {
     private fun Rig.told(): List<String> = host.events.map {
         assertEquals(1, it.event)
@@ -46,7 +45,6 @@ class TapsTest {
 
     @Test
     fun aTapThatStartedTheAppIsKept() {
-        // The tap comes before there is a plugin.
         val rig = Rig()
         rig.taps.tell(Tap(1, 2))
         rig.attach()
@@ -130,7 +128,6 @@ class TapsTest {
     fun aTapAsTheAppStopsListeningIsKept() {
         val rig = Rig().attach()
         rig.host.listen(rig.plugin)
-        // Rust's last listener has left, and the plugin does not know yet.
         rig.host.leave()
         rig.taps.tell(Tap(5, 5))
         assertEquals(listOf(false), rig.host.events.map { it.whileListening })

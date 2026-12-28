@@ -1,10 +1,6 @@
-//! A build without the photos: one notice stands in the place of the photos and of the cards that
-//! need them, and the rest of the page stays.
-
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use framebind_core::image::{AssetReader, ImageDecoder};
 use framebind_core::{BuildCx, ElementId, Signal, View, signal};
@@ -16,9 +12,9 @@ use super::{MAX_WAITS, WAIT, photo_assets, photo_nodes_above};
 use crate::images::NO_PHOTOS;
 use crate::images::photos::HERO_LABEL;
 use crate::tests::accessibility::holding;
+use crate::tests::support::wake_channel;
 
-/// The page as a screen of its own over `assets`, on a screen that shows all of it, once `done`
-/// holds.
+/// The page over `assets`, on a screen that shows all of it, once `done` holds.
 fn page_over(assets: Arc<FakeAssets>, done: impl Fn(&mut TestApp) -> bool) -> TestApp {
     let made = Rc::new(Cell::new(None));
     let out = Rc::clone(&made);
@@ -26,7 +22,7 @@ fn page_over(assets: Arc<FakeAssets>, done: impl Fn(&mut TestApp) -> bool) -> Te
         height_px: 12_000,
         ..TestAppConfig::default()
     };
-    // The page is shown once the reader is there, as a host installs it before the first frame.
+    // A host installs the reader before the first frame.
     let mut app = TestApp::from_config(config, move || {
         move |cx: &mut BuildCx| -> ElementId {
             let shown = signal(false);
@@ -39,12 +35,7 @@ fn page_over(assets: Arc<FakeAssets>, done: impl Fn(&mut TestApp) -> bool) -> Te
     app.app_mut().set_image_decoder(Some(decoder));
     app.app_mut()
         .set_asset_reader(Some(assets as Arc<dyn AssetReader>));
-    let (tx, woken) = mpsc::channel();
-    let tx = Mutex::new(tx);
-    app.app_mut().set_wake(Arc::new(move || {
-        // The test may have failed and dropped the receiver.
-        let _ = tx.lock().unwrap_or_else(PoisonError::into_inner).send(());
-    }));
+    let woken = wake_channel(app.app_mut());
     app.update(|| shown.set(true));
     for _ in 0..MAX_WAITS {
         app.settle();
@@ -67,8 +58,7 @@ fn a_build_without_photos_says_so_once() {
     let mut app = page_over(Arc::new(FakeAssets::new()), says_no_photos);
     app.settle();
     assert_eq!(holding(app.tree(), NO_PHOTOS).len(), 1);
-    // The two pictures in the program and the three avatars carry a photo's label each; no hero and
-    // no thumbnail stays.
+    // The two bundled pictures and the three avatars are labelled as photos too.
     assert_eq!(photo_nodes_above(app.tree(), f64::INFINITY), 5);
     assert!(holding(app.tree(), HERO_LABEL).is_empty());
     for heading in [

@@ -10,13 +10,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Every line of `plugins/file-picker/wire-vectors.txt`, the file the Rust half's tests read too
- * (through `:host`'s [WireVectors], from the path `android/gradle/wire-vectors.gradle.kts`
- * gives). A valid `pick` line's bytes go through the plugin, which starts the picker with the
- * line's types, and this test's own [requestOf] must write the same bytes. A valid `pick-reply`
- * line is the plugin's reply when the picker is closed, or when the provider gives the line's
- * name, type and bytes. An invalid `pick` line is answered code 3 before any picker. The Kotlin
- * half never reads a reply, so the invalid `pick-reply` lines are counted and skipped.
+ * The vectors the Rust tests read too. Kotlin never reads a reply, so the invalid `pick-reply`
+ * lines are only counted.
  */
 class WireVectorsTest {
     @Test
@@ -76,7 +71,7 @@ class WireVectorsTest {
         assertTrue(v.middle.take(80), answer.payload.contentEquals(expected))
     }
 
-    /** A text value: `-` is empty, and a character followed by `{n}` is n of it. */
+    /** `-` is empty; a character followed by `{n}` is repeated n times. */
     private fun text(value: String): String {
         if (value == "-") return ""
         val out = StringBuilder()

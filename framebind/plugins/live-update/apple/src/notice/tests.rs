@@ -1,12 +1,10 @@
-//! What a hidden live update posts, and what the center's delegate is told about one.
-
 use framebind_core::plugin::{HALF_FAILED_CODE, PluginError};
 use framebind_notice_center::{Names, NoticeError, Removal as Answer};
 use framebind_plugin_live_update::platform::{PostedContent, PostedLockScreen, Removal};
 
 use super::{NAMES, error, notice_of, removal};
 
-/// The engine gives a hidden live update's title only; the notice does not rely on it.
+/// The engine gives only a hidden live update's title; the notice does not rely on it.
 #[test]
 fn a_hidden_notice_drops_its_text() {
     let mut content = PostedContent::new("T");
@@ -23,7 +21,7 @@ fn the_names_never_change() {
     assert_eq!(NAMES, expected);
 }
 
-/// An app that reads these has read them since the plugin's first version.
+/// An app can match on these texts.
 #[test]
 fn each_failure_keeps_its_answer() {
     assert_eq!(error(NoticeError::NoCenter), PluginError::Missing);

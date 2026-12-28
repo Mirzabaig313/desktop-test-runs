@@ -1,5 +1,3 @@
-//! What each call does and answers.
-
 use super::*;
 use crate::platform::{ABILITIES, ACCESS, CLEAR, OPEN_SETTINGS, REQUEST_ACCESS, SCHEDULE, SHOW};
 use crate::tests::vectors::invalid_requests;
@@ -27,7 +25,6 @@ fn an_unknown_method_is_refused() {
     assert_eq!(desk.system.take_asked(), []);
 }
 
-/// What the system has on screen, and scheduled, for a post with a text at `lock_screen`.
 fn given(lock_screen: PostedLockScreen<'_>) -> [Notice; 2] {
     let desk = Desk::new();
     let mut notification = PostedNotification::new("a title");

@@ -7,11 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Reads the Android code that builds the notification, which the JVM tests cannot run, and checks
- * that it asks for no colour: a colour or a colorized notification is the older promotion rule
- * that Google's rules for a Live Update forbid. The segment and point colours of a journey come
- * from the app's content and are allowed. The build file declares `src/main` as an input of the
- * test task, so an edit of these files runs this test again.
+ * A requested color or colorization would make the notification ineligible for promotion. Journey
+ * colors come from the app's content and are allowed.
  */
 class NoColorSourceTest {
     private fun source(name: String): String {

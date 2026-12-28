@@ -20,14 +20,12 @@ mod pacing;
 pub(crate) mod vectors;
 mod wipe;
 
-/// The counting allocator pins that a live update that waits makes no heap operation in a
-/// steady frame.
+/// Shows that a live update that waits makes no heap operation in a steady frame.
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 
-/// `count` segments of `length` each.
 fn segments(count: usize, length: u32) -> Vec<Segment> {
     vec![
         Segment {
@@ -45,7 +43,6 @@ fn point(position: u32) -> Point {
     }
 }
 
-/// Content with a journey of the given parts.
 fn journey(value: u32, segments: Vec<Segment>, points: Vec<Point>) -> LiveContent {
     LiveContent {
         progress: Progress::Journey {
@@ -57,7 +54,6 @@ fn journey(value: u32, segments: Vec<Segment>, points: Vec<Point>) -> LiveConten
     }
 }
 
-/// A call that reached the native side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sent {
     id: u64,
@@ -67,12 +63,10 @@ struct Sent {
 }
 
 /// An app with a bare root and a fake native side that answers nothing unless a test says so.
-/// The calls it received are kept in `log`, oldest first.
 struct Phone {
     app: TestApp,
     native: Arc<TestNative>,
     log: Vec<Sent>,
-    /// The ids of the calls Rust cancelled.
     cancels: Vec<u64>,
 }
 
@@ -88,7 +82,6 @@ impl Phone {
         }
     }
 
-    /// Answers every call of the plugin's channel with `answer(method)`.
     fn answer_with(
         &self,
         answer: impl Fn(u32) -> Result<Vec<u8>, PluginError> + Send + Sync + 'static,
@@ -101,14 +94,11 @@ impl Phone {
         self.app.update(f)
     }
 
-    /// Delivers what waits for the UI thread until nothing is left, then files the calls the
-    /// native side received.
     fn deliver(&mut self) {
         self.app.deliver_plugins();
         self.file();
     }
 
-    /// Files the calls the native side received since the last time.
     fn file(&mut self) {
         let sent = self.native.take();
         self.log
@@ -125,7 +115,6 @@ impl Phone {
         }
     }
 
-    /// The calls of `method` so far, oldest first.
     fn calls(&mut self, method: u32) -> Vec<Sent> {
         self.file();
         self.log
@@ -135,7 +124,6 @@ impl Phone {
             .collect()
     }
 
-    /// The native side answers the call `id`, and the answer is delivered.
     fn reply(&mut self, id: u64, result: Result<Vec<u8>, PluginError>) {
         self.app.app().plugin_bridge().reply(id, result);
         self.deliver();
@@ -156,14 +144,12 @@ fn fill_the_inbox(phone: &mut Phone) {
     }
 }
 
-/// A scope that stands for a screen. Code run with `screen.run(..)` has the same owner as code in
-/// a tap handler: `Channel::call` gives a call to the scope the handler was made in, so ending
-/// this scope ends what a tap on that screen made.
+/// Stands for a screen: a call made in `screen.run(..)` has the same owner as one in a tap handler
+/// there, and ends with this scope.
 fn screen(phone: &mut Phone) -> framebind_core::Scope {
     phone.update(|| framebind_core::create_scope(None))
 }
 
-/// Content with a title and the defaults.
 fn titled_as(title: &str) -> LiveContent {
     LiveContent {
         title: title.to_owned(),
@@ -171,13 +157,11 @@ fn titled_as(title: &str) -> LiveContent {
     }
 }
 
-/// A show's answer: shown, with `promotion` as the wire writes it (0 promoted, 1 requested, 2 not
-/// allowed, 3 unsupported).
+/// `promotion` is as the wire writes it: 0 promoted, 1 requested, 2 not allowed, 3 unsupported.
 fn shown(promotion: u8) -> Result<Vec<u8>, PluginError> {
     Ok(vec![0, promotion])
 }
 
-/// The id and the content of a show the native side received.
 fn show_of(sent: &Sent) -> (u32, LiveContent) {
     match vectors::decode("show", &sent.payload) {
         Ok(vectors::Request::Show(id, content)) => (id, content),
@@ -185,7 +169,6 @@ fn show_of(sent: &Sent) -> (u32, LiveContent) {
     }
 }
 
-/// The titles of the shows in `calls`, in order.
 fn titles(calls: &[Sent]) -> Vec<String> {
     calls.iter().map(|sent| show_of(sent).1.title).collect()
 }

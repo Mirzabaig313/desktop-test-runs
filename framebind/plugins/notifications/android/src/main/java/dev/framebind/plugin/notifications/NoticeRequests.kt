@@ -6,28 +6,22 @@ import dev.framebind.host.plugin.MessageReader
 import dev.framebind.host.plugin.OutsideText
 import dev.framebind.host.plugin.OutsideTextError
 
-/** Why a request that decodes is refused: a number out of range, or a broken rule of a text. */
 internal enum class Fault { BadId, BadDelay, Empty, TooLong, BadCharacter }
 
-/** The text a [Fault] names: the Rust `Field`. */
 internal enum class Field { ChannelId, ChannelName, Title, Text, PublicTitle }
 
-/**
- * A request was refused. It names the fault and the field and never the text, so it is safe to let
- * it travel up a stack.
- */
+/** Names the fault and field, never the text. */
 internal class RequestRefusal(val fault: Fault, val field: Field?) :
     Exception(if (field == null) fault.name else "${fault.name}(${field.name})")
 
-/** How much a channel's notifications ask for attention: the Rust `Importance`. */
 internal enum class Importance { Silent, Normal, Urgent }
 
-/** The channel of a notification. A null [name] is the default channel's, the app's label. */
+/** A null [name] means the default channel, named after the app. */
 internal class NoticeChannel(val id: String, val name: String?, val importance: Importance)
 
 /**
- * A notification as it was read from the wire. The texts leave the app: they are shown outside it
- * and read by apps with notification access. [toString] prints lengths and numbers.
+ * The texts are visible outside the app and to apps with notification access. [toString] prints
+ * none.
  */
 internal class Notice(
     val channel: NoticeChannel,
@@ -42,13 +36,11 @@ internal class Notice(
             "lock=${lockScreen.javaClass.simpleName})"
 }
 
-/** A show: its [id] and its [notice]. */
 internal class ShowRequest(val id: Int, val notice: Notice)
 
 /**
- * A schedule: its [id], its [notice], in how many ms it is due, and [message], the same
- * notification as the message of a show, which is what the alarm carries. Whoever has the request
- * zero-fills [message] after use.
+ * [message] is the same notification as a show message, which the alarm carries. The holder
+ * zero-fills it.
  */
 internal class ScheduleRequest(
     val id: Int,
@@ -58,54 +50,39 @@ internal class ScheduleRequest(
 )
 
 /**
- * The requests, their limits and their checks: plain Kotlin with no Android class. The constants
- * are the twins of the Rust crate's (`plugins/notifications/rust/src/limits.rs`), each under the
- * same name. Every message is hostile input: a refusal is a [RequestRefusal] or a
- * [DecodeException], and both are answered as a bad message. What an alarm carries is read by the
- * same [readShow].
+ * The requests and their limits, which are the Rust crate's (`limits.rs`), under the same names.
+ * Messages are hostile input. An alarm's message is read by the same [readShow].
  */
 internal object NoticeRequests {
-    /**
-     * How many ids there are, 0 to 23, for shown and scheduled notifications together. The Rust
-     * twin is `MAX_NOTIFICATIONS`.
-     */
+    /** Ids 0 to 23, shown and scheduled together. */
     const val MAX_NOTIFICATIONS = 24
 
-    /**
-     * The longest title, public title and channel name, in UTF-8 bytes. The Rust twin is
-     * `MAX_TITLE_BYTES`.
-     */
+    /** UTF-8 bytes. */
     const val MAX_TITLE_BYTES = 96
 
-    /** The longest text, in UTF-8 bytes. The Rust twin is `MAX_TEXT_BYTES`. */
+    /** UTF-8 bytes. */
     const val MAX_TEXT_BYTES = 192
 
-    /** The longest channel id, in bytes. The Rust twin is `MAX_CHANNEL_ID_BYTES`. */
     const val MAX_CHANNEL_ID_BYTES = 32
 
-    /** The longest delay of a schedule: 30 days. The Rust twin is `MAX_SCHEDULE_AHEAD_MS`. */
     const val MAX_SCHEDULE_AHEAD_MS = 2_592_000_000L
 
     /**
-     * How long after its post a show is answered. The Rust half sends the next one then, which
-     * keeps an app under the 5 posts a second Android takes. The Rust twin is
-     * `MIN_SHOW_INTERVAL_MS`.
+     * The Rust half sends the next show at the answer, which keeps the app under Android's 5 posts
+     * a second.
      */
     const val MIN_SHOW_INTERVAL_MS = 1_250L
 
-    /** The largest message, in both directions. The Rust twin is `MAX_MESSAGE_BYTES`. */
     const val MAX_MESSAGE_BYTES = 1_024
 
-    /** Every id there is. */
     val EVERY_ID: List<Int> = (0 until MAX_NOTIFICATIONS).toList()
 
-    /** The channel id that needs no name. */
     private const val DEFAULT_CHANNEL_ID = "default"
 
-    /** A u8 and a u32: the version and the id that a show and a schedule both start with. */
+    /** u8 version, u32 id. */
     private const val HEAD_BYTES = 5
 
-    /** The u32 of the delay, which a schedule has after them and a show has not. */
+    /** Only a schedule has the u32 delay. */
     private const val DELAY_BYTES = 4
 
     fun readShow(payload: ByteArray): ShowRequest {
@@ -139,7 +116,6 @@ internal object NoticeRequests {
 
     fun readEmpty(payload: ByteArray) = MessageReader(payload).finish()
 
-    /** The message of a schedule without its delay, which is the message of a show. */
     private fun showMessage(schedule: ByteArray): ByteArray {
         val message = ByteArray(schedule.size - DELAY_BYTES)
         schedule.copyInto(message, 0, 0, HEAD_BYTES)
@@ -147,7 +123,7 @@ internal object NoticeRequests {
         return message
     }
 
-    /** Refused before anything behind it is read: another version can have another layout. */
+    /** Checked first, since another version may have another layout. */
     private fun readVersion(reader: MessageReader) {
         if (reader.u8() != NoticeWire.VERSION) throw DecodeException(DecodeException.Kind.BadTag)
     }
@@ -197,7 +173,6 @@ internal object NoticeRequests {
         throw RequestRefusal(fault, Field.ChannelId)
     }
 
-    /** The rules of a text, and that it shows something. */
     private fun checkTitle(title: String, field: Field) {
         checkText(title, field, MAX_TITLE_BYTES)
         if (!OutsideText.showsSomething(title)) throw RequestRefusal(Fault.Empty, field)

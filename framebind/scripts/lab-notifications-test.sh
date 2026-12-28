@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Tests lab-notifications.sh with no device: the arguments it refuses, what a verdict makes of a
-# row, what is done between a schedule and its time, and that the test app is removed at the end. A
-# stub adb writes its calls to a file and answers each step from STUB_FAIL, a word of a step that is
-# to fail.
+# Tests lab-notifications.sh with a stub adb that logs its calls and fails the step named in
+# STUB_FAIL. No device.
 # Usage: scripts/lab-notifications-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 

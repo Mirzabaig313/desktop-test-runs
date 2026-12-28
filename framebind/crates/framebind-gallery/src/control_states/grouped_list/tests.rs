@@ -1,5 +1,3 @@
-//! The grouped list card builds, a tap counts and a selectable row follows its tap.
-
 use accesskit::Role;
 use framebind_test::{Finder, TestApp};
 

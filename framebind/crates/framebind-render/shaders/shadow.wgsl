@@ -1,13 +1,11 @@
-// Gaussian-blurred rounded rectangle, after Evan Wallace's "Fast Rounded
-// Rectangle Shadows" (https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/):
-// exact blur along x through erf, four samples along y in the corner zones, and along the straight
-// edges the product of two exact blurs. `blur` is the Gaussian sigma in pixels. Output is
-// premultiplied.
-// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main, gaussian, erf2,
-// shadow_x, blurred_rect, on_straight_edge, four_samples, shadow_alpha and fs_main; a snapshot test in `src/testing/reference/tests/` fails when these change.
+// Gaussian-blurred rounded rectangle, after Evan Wallace's "Fast Rounded Rectangle Shadows"
+// (https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/): exact blur along x through erf,
+// four samples along y in the corner zones, and along the straight edges the product of two exact
+// blurs. `blur` is the Gaussian sigma in pixels. Output is premultiplied.
+// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main, the helper functions and
+// fs_main. Snapshot tests in `src/testing/reference/tests/` fail when they change.
 
-// Per-instance attributes; same order and sizes as `ShadowInstance` (the
-// trailing `_pad` is not read).
+// Same order and sizes as `ShadowInstance`. The trailing `_pad` is not read.
 struct ShadowInput {
     @location(0) bounds: vec4<f32>,
     @location(1) color: vec4<f32>,
@@ -35,9 +33,9 @@ const MIN_SIGMA: f32 = 0.001;
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32, shadow: ShadowInput) -> ShadowVarying {
     let corner = unit_corner(vertex_index);
-    // Past 3 sigma the Gaussian is below 0.3%, so the drawn quad stops there. A negative
-    // blur draws a hard edge (`MIN_SIGMA`) and grows the quad by nothing, as `shadow_spread`
-    // in scene.rs; the scene drops a NaN blur, so none reaches here.
+    // Less than 0.3% of the Gaussian lies past 3 sigma, so the drawn quad stops there. A negative
+    // blur draws a hard edge (`MIN_SIGMA`) and grows the quad by nothing, as `shadow_spread` in
+    // src/scene/mod.rs. The scene drops a NaN blur.
     let spread = 3.0 * max(shadow.blur, 0.0);
     let origin = shadow.bounds.xy - vec2<f32>(spread);
     let size = shadow.bounds.zw + vec2<f32>(2.0 * spread);
@@ -82,10 +80,9 @@ fn blurred_rect(p: vec2<f32>, sigma: f32, half_size: vec2<f32>) -> f32 {
     return 0.25 * (across.y - across.x) * (down.y - down.x);
 }
 
-// Whether `p` is farther than `radius + 3 sigma` from the rounded corners along an edge, in
-// either direction: there the blurred rounded rectangle equals the blurred plain one, up to
-// the Gaussian's 0.3% beyond 3 sigma. A negative radius (a rectangle of negative size) takes no
-// fast path.
+// Whether `p` is farther than `radius + 3 sigma` from the rounded corners along an edge, in either
+// direction. There the blurred rounded rectangle equals the blurred plain one, up to the Gaussian's
+// 0.3% beyond 3 sigma. A negative radius (a rectangle of negative size) takes no fast path.
 fn on_straight_edge(p: vec2<f32>, sigma: f32, radius: f32, half_size: vec2<f32>) -> bool {
     let reach = half_size - vec2<f32>(radius + 3.0 * sigma);
     return radius >= 0.0 && (abs(p.x) <= reach.x || abs(p.y) <= reach.y);
@@ -109,8 +106,8 @@ fn four_samples(p: vec2<f32>, sigma: f32, radius: f32, half_size: vec2<f32>) -> 
     return alpha;
 }
 
-// Blurred coverage at `p`: the closed form along a straight edge, which costs two `erf2` and no
-// `exp` or `sqrt`, and the four samples in a corner zone. The branch adds no `discard`.
+// The closed form along a straight edge costs two `erf2` and no `exp` or `sqrt`. Corner zones take
+// the four samples. The branch adds no `discard`.
 fn shadow_alpha(p: vec2<f32>, sigma: f32, radius: f32, half_size: vec2<f32>) -> f32 {
     if on_straight_edge(p, sigma, radius, half_size) {
         return blurred_rect(p, sigma, half_size);

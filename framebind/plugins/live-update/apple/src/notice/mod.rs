@@ -15,15 +15,14 @@ use crate::failure::failed;
 #[cfg(test)]
 mod tests;
 
-/// The names of the live updates' notifications, the same in every version of the app: an end
-/// reaches what an earlier run left by its name.
+/// The same in every version of the app: an end reaches what an earlier run left by its name.
 pub(crate) const NAMES: Names = Names::new("dev.framebind.live_update.", MAX_LIVE_UPDATES);
 
-/// What the center's delegate asks about a live update's notification.
+/// Answers the center's delegate about a live update's notification.
 pub(crate) struct LiveOwner;
 
 impl NoticeOwner for LiveOwner {
-    /// A first show raises a banner, and a later one is in the list only.
+    /// A first show raises a banner, and a later one is only in the list.
     fn present(&self, arrival: Arrival) -> Presentation {
         if arrival.raises_banner {
             Presentation::ListAndBanner
@@ -36,7 +35,7 @@ impl NoticeOwner for LiveOwner {
     fn tapped(&self, _tap: Tap) {}
 }
 
-/// `content`, as much as its lock screen mode lets out: a hidden one shows its title only. A mode
+/// `content`, as much as its lock screen mode lets out: a hidden one shows only its title. A mode
 /// this crate does not know counts as hidden.
 fn notice_of<'a>(content: &PostedContent<'a>) -> Notice<'a> {
     let shows_text = matches!(
@@ -48,7 +47,6 @@ fn notice_of<'a>(content: &PostedContent<'a>) -> Notice<'a> {
     notice
 }
 
-/// Posts `content` in `slot`.
 pub(crate) fn show(
     notices: &Notices,
     slot: usize,
@@ -64,8 +62,7 @@ pub(crate) fn show(
     }
 }
 
-/// What a removal's answer means. One that says anything but that the notification is gone is made
-/// again.
+/// Anything but "it is gone" has the removal made again.
 pub(crate) fn removal(
     answer: Result<framebind_notice_center::Removal, NoticeError>,
 ) -> Result<Removal, PluginError> {
@@ -75,7 +72,6 @@ pub(crate) fn removal(
     }
 }
 
-/// What an app reads of a failure.
 pub(crate) fn error(error: NoticeError) -> PluginError {
     match error {
         NoticeError::NoCenter => PluginError::Missing,

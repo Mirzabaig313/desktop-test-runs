@@ -12,20 +12,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Every array that held the file's bytes, its name or its type is zero-filled once the pick is
- * done: the reply array the plugin hands on (zero-filled by the host once Rust copied it, the
- * channel being sensitive), each array a growth or the trim left behind, and every array of a
- * read that ended in a refusal, a failure or a cancel. The request payload is zero-filled too.
- * The name and the type are written straight into the reply array, so no other array holds them.
- */
 class WipeTest {
-    /** A small cap, so growth reaches it in a few steps. */
     private val cap = 64 * 1024
 
     private fun secret(size: Int) = ByteArray(size) { (it % 251 + 1).toByte() }
 
-    /** Picks with [read] under [cap]; returns the harness once the read ended, and the answer. */
     private fun run(read: FakeRead): Pair<Harness, dev.framebind.host.plugin.PluginAnswer> {
         val h = Harness(FakeSource(FakeDocument(read = read)), cap)
         val pending = h.pick(listOf("text/plain"))
@@ -44,21 +35,18 @@ class WipeTest {
 
     @Test
     fun everyArrayIsZeroFilled() {
-        // The size known and right: one array, handed on.
         val exact = secret(20_000)
         val (one, answer) = run(FakeRead(exact, name = "Secret name.txt", type = "text/plain"))
         assertArrayEquals(exact, pickedOf(answer).data)
         assertEquals(1, one.allocated.size)
         assertWiped("exact", one)
 
-        // A small file: the 16 KiB array, then the trim.
         val small = secret(10)
         val (trimmed, smallAnswer) = run(FakeRead(small))
         assertArrayEquals(small, pickedOf(smallAnswer).data)
         assertEquals(2, trimmed.allocated.size)
         assertWiped("trim", trimmed)
 
-        // An unknown size: the arrays of each growth, then the trim.
         val grown = secret(40_000)
         val (growth, grownAnswer) = run(FakeRead(-1, ByteArrayInputStream(grown)))
         assertArrayEquals(grown, pickedOf(grownAnswer).data)
@@ -100,7 +88,7 @@ class WipeTest {
         assertWiped("cancel", h)
     }
 
-    /** Gives [first], then blocks until closed, as a provider that stalls part way does. */
+    /** Gives [first], then blocks until closed. */
     private class HalfThenBlock(first: ByteArray) : InputStream() {
         private val head = ByteArrayInputStream(first)
         val blocked = BlockingStream()

@@ -1,7 +1,5 @@
-//! The gallery's look parameter and the Lab page's look switch. The looks here are two test
-//! looks that differ in their fill colour (the second also in its background), so a look that is
-//! installed shows in a quad's fill and in the surface's clear colour; the switch's "Soft" button
-//! installs the real `SOFT`, which shows in the tonal buttons' fill.
+//! The gallery's looks and the Lab page's Look control. The two test looks differ in their fill
+//! colour, and `GLASS` also in its background.
 
 use accesskit::{Action, Role};
 use framebind_core::{BackEvent, Density, Rgba};
@@ -42,7 +40,7 @@ fn glass_theme(input: LookInput) -> Theme {
 const START: Look = Look::new(start_theme);
 const GLASS: Look = Look::new(glass_theme);
 
-/// A phone on the gallery that starts with `START` and offers `GLASS` as its "Glass" look.
+/// A gallery that starts with `START` and installs `GLASS` for "Glass".
 fn looking_phone() -> Phone {
     let app = app_on(
         || gallery_with_looks(START, GLASS, Layout::Soft),
@@ -60,7 +58,6 @@ fn looking_phone() -> Phone {
     }
 }
 
-/// Whether the home screen shows a filled button of `fill`: the "+1" button is one.
 fn home_fills(p: &mut Phone, fill: Rgba) -> bool {
     !quads(&p.settle(), fill).is_empty()
 }
@@ -92,8 +89,7 @@ fn lab_look_soft_button_installs_soft() {
     click(&mut p, "Glass");
     click(&mut p, "Soft");
     assert!(p.app.back(BackEvent::Invoked));
-    // The tonal buttons rest on the look's tonal fill, which Soft sets apart from the default
-    // look's `surface_pressed`.
+    // A tonal button shows Soft: its fill differs from the default look's.
     let soft = SOFT.theme(LookInput::new(false, Density::Touch));
     let soft = soft.colors.get(soft.controls.tonal_fill);
     assert_ne!(soft, default_theme(false).colors.surface_pressed);
@@ -123,11 +119,10 @@ fn lab_look_segments_mark_the_chosen_one() {
         [is_chosen(&u, "Glass"), is_chosen(&u, "Soft")],
         [Some(false), Some(true)]
     );
-    // The choice outlives the page: the Lab page opened again shows it.
+    // The choice outlives the page.
     assert!(p.app.back(BackEvent::Invoked));
     p.settle();
-    // By its label: with Soft installed the tonal buttons have Soft's fill, which `Phone::open`
-    // does not look for.
+    // `Phone::open` looks for the default fill, so this clicks by label.
     click(&mut p, "Lab");
     let u = tree(&mut p.app);
     assert_eq!(is_chosen(&u, "Soft"), Some(true));
@@ -144,7 +139,7 @@ fn lab_look_switch_acts_through_the_tree() {
     assert!(home_fills(&mut p, GLASS_FILL));
 }
 
-/// The colour the surface is cleared to once the app rests: the root box's background.
+/// The colour of the root box, which the surface is cleared to.
 fn surface_clear(p: &mut Phone) -> Rgba {
     settle_app_with_clear(&mut p.app, &mut p.now).1
 }
@@ -168,12 +163,11 @@ fn look_choice_survives_a_frames_back() {
     let mut p = looking_phone();
     p.open(LAB_PAGE);
     click(&mut p, "Glass");
-    // A frame replaces the shell; Back builds a new shell that opens the Lab page again.
+    // The frame replaces the shell, and Back builds a new one.
     click(&mut p, &frame_label(SceneId::SmallChange, 0));
     assert!(p.app.back(BackEvent::Invoked));
     p.settle();
-    // Back lands where the list was (S6's row), so the Look card is above the screen: a row
-    // below the fold is not in the tree.
+    // Back lands where the list was, with the Look card above the screen.
     scroll_to_top(&mut p);
     let u = tree(&mut p.app);
     assert_eq!(is_chosen(&u, "Glass"), Some(true), "the choice is kept");
@@ -186,7 +180,6 @@ fn look_choice_survives_a_frames_back() {
 fn lab_look_control_installs_the_look_and_layout() {
     let mut p = looking_phone();
     p.open(LAB_PAGE);
-    // The control always has a choice: the gallery's layout, Soft here.
     let u = tree(&mut p.app);
     assert_eq!(
         [is_chosen(&u, "Glass"), is_chosen(&u, "Soft")],
@@ -195,7 +188,6 @@ fn lab_look_control_installs_the_look_and_layout() {
     );
     assert_eq!(p.app.update(|| p.g.navigation.layout.get()), Layout::Soft);
 
-    // Glass installs its look and its layout together, through one control.
     click(&mut p, "Glass");
     let u = tree(&mut p.app);
     assert_eq!(
@@ -209,7 +201,6 @@ fn lab_look_control_installs_the_look_and_layout() {
         "the Glass look is installed"
     );
 
-    // Soft puts both back.
     click(&mut p, "Soft");
     assert_eq!(p.app.update(|| p.g.navigation.layout.get()), Layout::Soft);
     assert_ne!(surface_clear(&mut p), GLASS_BACKGROUND, "Soft's look");

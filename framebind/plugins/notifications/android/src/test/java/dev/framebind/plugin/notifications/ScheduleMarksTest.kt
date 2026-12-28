@@ -6,11 +6,9 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The marks: which alarm counts, at once in the process and, once saved, in the next one. */
 class ScheduleMarksTest {
     private val disk = FakeDisk()
 
-    /** The marks of a new process. */
     private fun marks() = ScheduleMarks { FakePreferences(disk) }
 
     @Test

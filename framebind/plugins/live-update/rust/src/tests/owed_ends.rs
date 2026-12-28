@@ -9,7 +9,7 @@ use crate::registry::registry;
 use crate::wire::{END, END_ALL, SHOW};
 use crate::{LiveUpdate, LiveUpdateError, MAX_BUSY_RETRIES, MAX_LIVE_UPDATES, end_all, start};
 
-/// The sends of an end before it is owed: the first and each retry at once.
+/// The first send and each retry at once.
 const SENDS: usize = 1 + MAX_BUSY_RETRIES as usize;
 
 /// A phone that shows everything, and whose queue refuses every end while the flag is set.
@@ -33,7 +33,6 @@ fn started(phone: &mut Phone, title: &str) -> LiveUpdate {
     live
 }
 
-/// The wait is over, and what it woke is delivered.
 fn wait_over(phone: &mut Phone, timer: &EndTimer) {
     timer.end_wait();
     phone.deliver();
@@ -46,7 +45,6 @@ fn a_busy_end_is_sent_until_it_is_taken() {
     phone.deliver();
     assert_eq!(phone.calls(END).len(), SENDS);
     for tries in 1..=8 {
-        // Nothing goes out before the wait is over.
         phone.deliver();
         assert_eq!(phone.calls(END).len(), SENDS + tries - 1);
         wait_over(&mut phone, &timer);
@@ -62,7 +60,6 @@ fn a_busy_end_is_sent_until_it_is_taken() {
     assert!(ends.iter().all(|sent| sent.payload == ends[0].payload));
     assert!(!timer.has_thread(), "nothing is owed");
 
-    // The next one begins with the shortest wait again.
     is_full.store(true, Ordering::SeqCst);
     drop(started(&mut phone, "B"));
     phone.deliver();
@@ -239,7 +236,6 @@ fn owed_ends_ask_for_no_frame() {
     phone.app.assert_steady();
     phone.file();
     assert_eq!(phone.calls(END).len(), 2 * SENDS, "no frame sends one");
-    // Two ends are owed, and one thread waits.
     assert_eq!(timer.waits(1), [1_000]);
     wait_over(&mut phone, &timer);
     assert_eq!(phone.calls(END).len(), 2 * SENDS + 2);
@@ -257,7 +253,6 @@ fn the_end_thread_leaves_with_the_app() {
     timer.wait_until_gone();
 }
 
-/// The real wait, which the other tests leave out.
 #[test]
 fn a_real_wait_wakes_the_plugin() {
     let mut phone = Phone::new();

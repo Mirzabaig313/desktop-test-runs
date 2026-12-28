@@ -1,5 +1,3 @@
-//! A post that lands after its show gave up on it.
-
 use super::*;
 use crate::platform::END_ALL;
 

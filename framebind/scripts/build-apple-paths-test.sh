@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Tests that build-apple.sh keeps the folder paths of whoever builds out of the app, on the stub tools
-# of build-apple-test-support.sh: the flags that give the folders neutral names, their place among the
-# caller's own rustflags, and the check of the finished bundle.
+# Tests that build-apple.sh keeps the folder paths of whoever builds out of the app, on the stub
+# tools of build-apple-test-support.sh.
 # Usage: scripts/build-apple-paths-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
 # shellcheck source=build-apple-test-support.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build-apple-test-support.sh"
 
-# A builder whose home folder has a space in its name. The tree is outside it.
+# A home folder with a space in its name. The tree is outside it.
 unset CARGO_HOME RUSTUP_HOME
 export HOME="$work/Some Body"
 mkdir -p "$HOME"
@@ -22,7 +21,6 @@ encoded_for() {
   printf '%s\n' "$rustflags" | awk -F'|' -v t="$1" '$1 == "cargo" && index(" " $7 " ", " --target " t " ") { print $3 }'
 }
 
-# --- the flags of each cargo call ---------------------------------------------------------------------
 for codegen_arg in llvm forge; do
   for route in $routes; do
     use_route "$route"
@@ -33,7 +31,7 @@ for codegen_arg in llvm forge; do
       for want in "$HOME/.cargo=/cargo" "$HOME/.rustup=/rustup" "$fb=/src" "$HOME=/home"; do
         if [[ "$line" != *"--config build.rustflags=["*"\"--remap-path-prefix=$want\""* ]]; then fail "$label: a cargo call has no '$want' ($line)"; fi
       done
-      # rustc takes the last of the prefixes that fit, so the home folder comes before those in it.
+      # rustc takes the last prefix that fits, so the home folder comes before those in it.
       if [[ "$line" != *"$HOME=/home"*"$HOME/.rustup=/rustup"*"$HOME/.cargo=/cargo"* ]]; then fail "$label: the home folder is not first ($line)"; fi
     done < <(cargo_lines)
   done
@@ -57,10 +55,8 @@ expect_status "a newline in a folder" 2
 expect_err "a newline in a folder" "a folder of this build has a control character in its name"
 expect_one_line "a newline in a folder"
 
-# --- beside the caller's flags --------------------------------------------------------------------------
-# Cargo takes one source of rustflags: CARGO_ENCODED_RUSTFLAGS, else RUSTFLAGS, else the target's, else
-# the build's, of the last two the variable and the config files joined. The flags go where the
-# caller's are, so both hold.
+# Cargo reads one source of rustflags: CARGO_ENCODED_RUSTFLAGS, else RUSTFLAGS, else the target's,
+# else the build's. The script's flags go where the caller's are, so both hold.
 path_flag="--remap-path-prefix=$HOME/.cargo=/cargo"
 target=aarch64-apple-ios
 use_route ipa
@@ -82,7 +78,6 @@ unset CARGO_ENCODED_RUSTFLAGS
 run ipa --codegen forge
 expect_status "RUSTFLAGS on forge" 0
 if [ "$(encoded_for $target)" != unset ] || [[ "$(cargo_lines)" != *"--config build.rustflags=["*"$path_flag"* ]]; then fail "RUSTFLAGS on forge: '$(encoded_for $target)', $(cargo_lines)"; fi
-# A measure build's flag is beside them too.
 printf 'pem\n' >"$work/lab.pem"
 run ipa --lab-https-ca "$work/lab.pem"
 expect_status "RUSTFLAGS in a measure build" 0
@@ -98,7 +93,7 @@ expect_status "the target's variable on forge" 0
 if [[ "$(cargo_lines)" != *"--config build.rustflags=["*"$path_flag"* ]]; then fail "the target's variable on forge: $(cargo_lines)"; fi
 unset CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS
 
-# The config files: this folder's, those above it, and the one in cargo's home.
+# The config files of this folder, of those above it and of cargo's home.
 try_config() {
   local label="$1" file="$2" text="$3" want="$4"
   mkdir -p "$(dirname "$file")"
@@ -113,7 +108,7 @@ try_config "a [target.cfg] above the tree" "$work/.cargo/config.toml" "[target.'
 try_config "a dotted target in cargo's home" "$HOME/.cargo/config" "target.$target.rustflags = [\"-Cx\"]" "target.$target"
 try_config "a [build]" "$fb/.cargo/config.toml" "[build]\nrustflags = [\"-Cx\"]" build
 try_config "a target with no rustflags" "$fb/.cargo/config.toml" "[target.$target]\nlinker = \"x\" # rustflags\n[profile.dev]\ndebug = 1" build
-# With both, which of them cargo takes depends on the target: refused, so none is lost unseen.
+# With both, which one cargo takes depends on the target, so the script refuses.
 printf '[build]\nrustflags = ["-Cx"]\n[target.%s]\nrustflags = ["-Cy"]\n' "cfg(windows)" >"$fb/.cargo/config.toml"
 run ipa
 expect_status "both in the config files" 2
@@ -121,7 +116,6 @@ expect_one_line "both in the config files"
 expect_err "both in the config files" "cargo's config files set rustflags for a target and for every build"
 rm "$fb/.cargo/config.toml"
 
-# --- swiftc and the linker --------------------------------------------------------------------------------
 for route in $routes twin twin-mac twin-ipa twin-sim; do
   use_route "$route"
   case "$route" in
@@ -136,16 +130,15 @@ for route in $routes twin twin-mac twin-ipa twin-sim; do
     for want in -enable-upcoming-feature ConciseMagicFile -file-prefix-map "$fb=/src"; do
       if ! has_line "$file" "$want"; then fail "swiftc, $route: $(basename "$file") has no '$want'"; fi
     done
-    # A debug build writes a source's path as it was given into some code, whatever the flags say.
+    # A debug build writes a source's path as given into some code, whatever the flags say.
     if command grep -q '^/.*[.]swift$' "$file"; then fail "swiftc, $route: $(basename "$file") has a source with its folder"; fi
-    # The linker writes the path of the Rust archive for a debugger, less this folder.
+    # The linker notes the Rust archive's path for a debugger, less this folder.
     if [[ "$route" != twin* ]] && { ! has_line "$file" -oso_prefix || ! has_line "$file" "$fb/target/"; }; then fail "swiftc, $route: $(basename "$file") has no -oso_prefix"; fi
   done
 done
 
-# --- the finished bundle ------------------------------------------------------------------------------------
-# A folder of the builder's in any file fails the route before the app's signature. One line names the
-# file, and nothing the script prints names the folder.
+# A builder's folder in any file fails the route before the app's signature. The one line names the
+# file, and nothing printed names the folder.
 expect_leak() {
   local label="$1" route="$2" want="$3" app="$4"
   expect_status "$label" 1
@@ -181,7 +174,7 @@ for entry in "CARGO_HOME|$work/ch|$work/ch/registry/x.rs" "RUSTUP_HOME|$work/ru|
   unset CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR
 done
 rm -rf "$work/elsewhere"
-# The other files: the extension, the compiled catalog and an asset.
+# The extension, the compiled catalog and an asset.
 for route in ipa sim; do
   use_route "$route"
   export LEAK="$HOME/x.swift" LEAK_IN=FramebindLiveUpdate-arm64
@@ -205,7 +198,8 @@ use_route twin-ipa
 export OTOOL_FIXTURE="$ios_otool" LEAK="$fb/benchmarks/x.swift" LEAK_IN=FramebindSwiftUITwin
 run twin-ipa
 expect_leak "leak in the twin" twin-ipa FramebindSwiftUITwin "Framebind SwiftUI Twin.app"
-# A home folder with a short name is looked for as a folder: another word that begins with it passes.
+# A home folder with a short name is looked for with a slash, so another word that begins with it
+# passes.
 use_route ipa
 kept_home="$HOME"
 export HOME=/root LEAK=/rootless/x LEAK_IN=FramebindGallery

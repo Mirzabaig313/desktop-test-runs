@@ -1,14 +1,13 @@
 //! A stand-in for Windows' encryption, for the tests and the fuzz target. **It protects nothing.**
 //!
 //! A sealed value is 4 bytes that stand for the entropy, then the plain bytes with every bit
-//! turned, so a test sees when plain bytes get into a file. The digest is no SHA-256: a fuzzer can
-//! find one that fits, and so reaches what comes behind the check.
+//! flipped, so a test sees when plain bytes get into a file. The digest is no SHA-256: a fuzzer can
+//! find one that fits, and so reaches what comes after the check.
 
 use zeroize::Zeroizing;
 
 use super::{Protector, codes};
 
-/// See the module's docs.
 pub(crate) struct StandIn;
 
 impl Protector for StandIn {

@@ -1,17 +1,21 @@
-// The loopback tests' TLS server: Bun's `Bun.serve` on 127.0.0.1, a port the system picks, with
-// the certificate and key the test made for this run. It prints `port=<n>` once it listens,
-// `stall-seen` once `/stall` has its request and `slow-sent` once `/slow` has sent its first
-// chunk. Run by `server.rs`, for the tests of every half, from a temporary folder, never from the
-// repository: `bun server.ts <cert.pem> <key.pem> <mode>`. The mode is `serve`;
-// `dying`, a server that answers the first request of a connection and closes the connection with
-// no answer at a later one, and prints `seen <method> <path> fresh|reused` for each; or `proxy`, a
-// CONNECT proxy that prints each request's head as JSON and opens the tunnel, or refuses it for
-// the port 1; or `tls-proxy`, the same behind the certificate; or `http2`, a server of HTTP/2 and
-// HTTP/1.1 that prints `h2 <method> <path> <connection>` or `h1 <method> <path> <body length>` for
-// each request, and resets any HTTP/2 request but a `GET` with `HTTP_1_1_REQUIRED` once it read it;
-// or `raw`, a server that writes its answers by hand, ahead of any body it is sent, and then closes:
-// bodies whole and cut short, `/flood`, 400 KiB of headers, `/early`, a 401, and an empty 200 to
-// anything else.
+// The loopback tests' TLS server, on 127.0.0.1 with the certificate and key the test made.
+// `server.rs` runs it from a temporary folder: `bun server.ts <cert.pem> <key.pem> <mode>`. It
+// prints `port=<n>` once it listens.
+//
+// The modes:
+// - `serve`: prints `stall-seen` once `/stall` has its request and `slow-sent` once `/slow` has
+//   sent its first chunk.
+// - `dying`: answers the first request of a connection and closes the connection with no answer at
+//   a later one. Prints `seen <method> <path> fresh|reused` for each.
+// - `proxy`: a CONNECT proxy that prints each request's head as JSON and opens the tunnel, or
+//   refuses it for the port 1.
+// - `tls-proxy`: the same behind the certificate.
+// - `http2`: serves HTTP/2 and HTTP/1.1. Prints `h2 <method> <path> <connection>` or `h1 <method>
+//   <path> <body length>` for each request. Resets any HTTP/2 request but a `GET` with
+//   `HTTP_1_1_REQUIRED` once it read it.
+// - `raw`: writes its answers by hand, ahead of any body it is sent, and then closes: bodies whole
+//   and cut short, `/flood`, 400 KiB of headers, `/early`, a 401, and an empty 200 to anything
+//   else.
 
 import { constants, createSecureServer } from "node:http2";
 
@@ -248,12 +252,12 @@ function raw() {
     end(): void;
     terminate(): void;
   };
-  // A socket takes as much as its buffer holds; the rest goes when it drains.
+  // A socket takes as much as its buffer holds. The rest goes when it drains.
   function flush(socket: Answering) {
     if (socket.data.rest.length === 0) return;
     socket.data.rest = socket.data.rest.subarray(socket.write(socket.data.rest));
     if (socket.data.rest.length > 0) return;
-    // Cut: the connection goes with no word of TLS that this is the end, once the bytes are there.
+    // Cut: the connection ends without TLS's closing message, once the bytes are there.
     if (socket.data.isCut) setTimeout(() => socket.terminate(), 200);
     else socket.end();
   }

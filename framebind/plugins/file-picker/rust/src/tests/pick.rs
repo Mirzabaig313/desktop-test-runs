@@ -1,7 +1,3 @@
-//! `FilePicker::pick` from a worker thread, with `TestNative` as the platform half: a picked
-//! file, a closed picker, a second pick, a missing half, a cancel, a closed bridge, every error
-//! code, the request on the wire, and what `Debug` shows.
-
 use framebind_core::plugin::{CancelToken, PluginError};
 use framebind_test::TestApp;
 
@@ -41,8 +37,7 @@ fn a_closed_picker_is_none() {
 
 #[test]
 fn a_second_pick_is_busy() {
-    // The platform half runs one pick at a time: the first stays open while the second is
-    // answered code 4 (BUSY).
+    // The first pick stays open while the second is answered code 4 (busy).
     let (app, native, picker, announced) = silent_picker();
     let token = CancelToken::new();
     let first = pick_on_worker(&picker, PickOptions::new(), &token);
@@ -56,7 +51,7 @@ fn a_second_pick_is_busy() {
     let sent = calls(&native.take());
     assert_eq!(sent.len(), 2);
     let bridge = app.app().plugin_bridge();
-    // The calls' order on the wire is the scheduler's: answer the later id as the second.
+    // The order of the calls is the scheduler's: answer the later id as the second.
     let (first_id, second_id) = (sent[0].0.min(sent[1].0), sent[0].0.max(sent[1].0));
     bridge.reply(second_id, Err(code(4)));
     bridge.reply(first_id, Ok(closed_reply()));
@@ -70,14 +65,12 @@ fn a_second_pick_is_busy() {
         .count();
     let closed = results.iter().filter(|r| matches!(r, Ok(None))).count();
     assert_eq!((busy, closed), (1, 1), "{results:?}");
-    // A queue on the way that is full is the same answer.
     let (_app, _native, picker) = picker_with(failing(PluginError::Busy));
     assert!(matches!(pick_and_wait(&picker), Err(PickError::Busy)));
 }
 
 #[test]
 fn no_half_answers_unavailable() {
-    // No platform half is registered, as on a platform with no half of this plugin.
     let mut app = TestApp::bare();
     let picker = app.update(FilePicker::new);
     assert!(matches!(
@@ -88,7 +81,6 @@ fn no_half_answers_unavailable() {
 
 #[test]
 fn a_cancelled_pick_answers_cancelled() {
-    // A token cancelled before the pick sends nothing.
     let (_app, native, picker) = picker_with(answering(closed_reply()));
     let token = CancelToken::new();
     token.cancel();
@@ -97,7 +89,6 @@ fn a_cancelled_pick_answers_cancelled() {
         .expect("the pick ends");
     assert!(matches!(result, Err(PickError::Cancelled)), "{result:?}");
     assert_eq!(native.take(), []);
-    // A cancel while the picker is open ends the wait and tells the platform half.
     let (_app, native, picker, announced) = silent_picker();
     let token = CancelToken::new();
     let result = pick_on_worker(&picker, PickOptions::new(), &token);

@@ -1,10 +1,7 @@
-//! What each lock-screen mode posts.
-
 use framebind_plugin_live_update::platform::{PostedContent, PostedLockScreen};
 
 use super::{DisplayHint, Priority, notice};
 
-/// Content with every text set.
 fn content(lock_screen: PostedLockScreen<'static>) -> PostedContent<'static> {
     let mut content = PostedContent::new("the title");
     content.text = Some("the text");

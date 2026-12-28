@@ -1,27 +1,11 @@
 //! The picture pipelines, one for each pipeline set and one for pass B. `Pipelines` makes each
 //! together with its set.
 
-use std::mem::{offset_of, size_of};
-
 use ash::vk;
 
-use crate::instances::PictureInstance;
-use crate::pipelines::{F1, F4, InstanceLayout, PICTURE_LAYOUT, PipelineSet, U1};
+pub(crate) use crate::pipelines::PICTURE_DEPTH_LAYOUT;
+use crate::pipelines::{InstanceLayout, PICTURE_LAYOUT, PipelineSet};
 use crate::shaders::{PictureForm, ShaderModuleWords};
-
-/// [`PICTURE_LAYOUT`] with the paint-order number, for `picture_depth.wgsl`.
-pub(crate) const PICTURE_DEPTH_LAYOUT: InstanceLayout = InstanceLayout {
-    stride: size_of::<PictureInstance>(),
-    attrs: &[
-        (F4, offset_of!(PictureInstance, bounds)),
-        (F4, offset_of!(PictureInstance, uv)),
-        (F4, offset_of!(PictureInstance, radii)),
-        (F4, offset_of!(PictureInstance, clip)),
-        (F1, offset_of!(PictureInstance, opacity)),
-        (F1, offset_of!(PictureInstance, color_factor)),
-        (U1, offset_of!(PictureInstance, sequence)),
-    ],
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::vulkan) enum PictureVariant {

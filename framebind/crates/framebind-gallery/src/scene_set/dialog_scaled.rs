@@ -1,13 +1,7 @@
-//! S8, dialog at 0.95: S3's page with a dialog over it, the dialog's panel drawn at
-//! `Transform::scale(0.95)` about its centre, settled: a scaled panel for the renderer to draw.
+//! S8: a settled dialog drawn at scale 0.95, for a scaled panel with text, an icon, a border, a
+//! shadow and a button.
 //!
-//! The dialog is not the `dialog` widget, whose motion has no scale: the scene builds a dialog
-//! of its own parts (a scrim, a centred panel, a box round the panel that carries the scale)
-//! from the public API of `framebind-core` and `framebind-widgets`, so the scale feature keeps
-//! a scene whatever the widget's motion is. The panel has what a scaled box has to draw: text,
-//! an icon, a border, a shadow and a button. The border and the icon are not the widget's (it
-//! has neither); the layout copies the widget's (a scrim over the window, a panel centred in
-//! the safe area, at most 560 dp wide) and can drift from it when the widget changes.
+//! The scene builds its own dialog, because the `dialog` widget never rests at a scale.
 
 use framebind_core::{
     Align, BuildCx, Dimension, Direction, Edges, ElementId, Justify, LayoutStyle, Offsets,
@@ -17,19 +11,16 @@ use framebind_widgets::{RADIUS, SPACE, TypeRole, button, default_theme, icon, ic
 
 use super::{Controls, sheets};
 
-/// The scale of the panel, about its centre.
+/// About the panel's centre.
 const PANEL_SCALE: f32 = 0.95;
-/// The widest the panel gets, in dp.
 const PANEL_MAX_WIDTH_DP: f32 = 560.0;
-/// The panel's border, in dp.
 const BORDER_DP: f32 = 1.0;
 
-/// S3's cards and sheet, and the scaled dialog over them, open while `c.dialog` holds.
 pub(super) fn page(c: Controls) -> impl View {
     sheets::page_over(c, scaled_dialog(c.dialog))
 }
 
-/// An absolute box `by` dp inside its parent's on every side (negative: outside).
+/// An absolute box `by` dp inside its parent on every side.
 fn inset(by: f32) -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -43,8 +34,7 @@ fn inset(by: f32) -> LayoutStyle {
     }
 }
 
-/// The dialog's layer, which holds the scrim and the panel while `open` holds and nothing
-/// otherwise.
+/// The dialog's layer, empty while the dialog is closed.
 fn scaled_dialog(open: Signal<bool>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let layer = cx.element();
@@ -61,7 +51,6 @@ fn scaled_dialog(open: Signal<bool>) -> impl View {
     }
 }
 
-/// The scrim and the centred, scaled panel, above everything else.
 fn overlay(cx: &mut BuildCx) -> ElementId {
     let (dark, safe_area) = (cx.env().dark, cx.env().safe_area);
     let overlay = cx.element();
@@ -108,8 +97,6 @@ fn overlay(cx: &mut BuildCx) -> ElementId {
     overlay
 }
 
-/// The panel: a surface with a border and a shadow, holding an icon and a title, a line of text
-/// and a button.
 fn panel(cx: &mut BuildCx, dark: Signal<bool>) -> ElementId {
     let heading = row((
         icon(icons::INFO),

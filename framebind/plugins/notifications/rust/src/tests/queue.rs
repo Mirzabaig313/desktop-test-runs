@@ -1,5 +1,3 @@
-//! The order and the pace of the calls that change what is on screen.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -125,7 +123,7 @@ fn a_waiting_show_of_its_id_is_replaced() {
     let first = phone.busy_with("one");
     let old = phone.show(1, Notification::fixed("old"));
     phone.show(2, Notification::fixed("other"));
-    // The old one's callback waits for its result alone, so only the queue holds it back.
+    // The old one's callback waits only for its result, so only the queue holds it back.
     phone.deliver();
     let new = phone.show(1, Notification::fixed("new"));
     assert_eq!(old.take(), [], "never from inside the call");

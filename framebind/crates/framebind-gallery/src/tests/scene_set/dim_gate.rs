@@ -1,21 +1,12 @@
-//! The gate of the navigator's dim without a blended layer: S7's four frames with a dimmed page
-//! below, drawn in three forms, at both configurations and in both themes, through the three
-//! routings:
-//! - form A, the navigator's look before it darkened the page: a black shield over the page,
-//!   `Rgba(0, 0, 0, round(dim × 255))`;
-//! - form B, a copy of the navigator's screen structure with no shield background and the page at
-//!   `Visual::darken(dim)`;
-//! - form C, the real navigator's own frames, whose page darkens itself;
-//! - form D, the real navigator in its lab mode that draws the old shield
-//!   (`navigator_with_blended_dim`), which must equal form A in every pixel.
+//! The navigator's dim, drawn in four forms that have to look the same:
 //!
-//! The criterion was fixed before the test ran: a channel of B or of C differs from A by at most
-//! 2 anywhere, and the sampled flat points are equal to A's bit for bit.
+//! - A: a translucent black shield over the page, `Rgba(0, 0, 0, round(dim × 255))`.
+//! - B: a copy of the navigator's structure with the page at `Visual::darken(dim)`.
+//! - C: the real navigator, which darkens its page.
+//! - D: the real navigator with `navigator_with_blended_dim`, which must equal A in every pixel.
 //!
-//! The test builds the navigator's screen structure itself (slot, page, content and shield, each
-//! filling its parent, the page on the theme background), at the positions and dim values the
-//! navigator's own frames hold, so `navigator/mod.rs` needs no seam. Form B against form C must be
-//! identical: a copy that drifted from the navigator would make the gate measure something else.
+//! A channel of B or C may differ from A by at most 2, and the sampled flat points must be equal. B
+//! must equal C, or the copy no longer matches the navigator.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -36,33 +27,30 @@ use crate::scene_set::feed;
 use crate::scene_set::text_page;
 use crate::scene_set::{Config, Controls, SAFE_AREA, SceneId};
 
-/// The most a channel may differ between the two forms, in levels of 255.
+/// In levels of 255.
 const MAX_CHANNEL_DELTA: u8 = 2;
-/// The routings the two forms are drawn through, as a failure names them.
+/// The renderer's three ways to draw a frame, as a failure names them.
 const ROUTINGS: [&str; 3] = ["depth", "runs", "clamped"];
-/// A flat sample sits this many dp below the top of the screen: inside the page's top padding.
+/// A sample of the background, in dp below the top of the screen, inside the page's top padding.
 const BACKGROUND_Y_DP: f32 = 52.0;
-/// A card's flat sample: below its top edge (64 dp) and above its title (80 dp), inside its
-/// padding.
+/// A sample inside a card, between its top edge (64 dp) and its title (80 dp).
 const CARD_Y_DP: f32 = 72.0;
-/// The x of the samples on the page below, in px: inside the strip of it that shows left of the
-/// screen sliding in.
+/// The x of the samples on the page below, in the strip that shows left of the incoming screen.
 const BELOW_X_PX: u32 = 24;
-/// The incoming page's sample sits this many px inside the right edge of the screen.
+/// How far the incoming page's sample is from the right edge.
 const INCOMING_INSET_PX: u32 = 3;
-/// How far a flat sample's neighbours are looked at, in px.
+/// How far around a sample the colour has to be the same.
 const NEIGHBOUR_PX: u32 = 2;
 
-/// Where the navigator puts both screens in one of S7's frames, read from its own frames
-/// (`Look::x` and `Look::dim` of each screen when the frame is drawn).
+/// Where the navigator puts both screens in a frame, read from its own frames.
 #[derive(Clone, Copy)]
 struct Pose {
     frame: &'static str,
-    /// The x of the screen below, in dp.
+    /// In dp.
     below_x: f32,
-    /// The x of the screen sliding in or out, in dp.
+    /// In dp.
     above_x: f32,
-    /// The dim over the screen below: black at this alpha.
+    /// The alpha of the black over the screen below.
     dim: f32,
 }
 
@@ -75,7 +63,6 @@ const fn frame_pose(frame: &'static str, below_x: f32, above_x: f32, dim: f32) -
     }
 }
 
-/// The Poco X8 Pro's four dimmed frames of S7.
 const POCO_POSES: [Pose; 4] = [
     frame_pose("slide frame 3", -21.547_024, 303.965_73, 0.066_272_4),
     frame_pose("slide frame 6", -63.068_054, 137.881_62, 0.193_979_04),
@@ -83,7 +70,6 @@ const POCO_POSES: [Pose; 4] = [
     frame_pose("back held half way", -93.636_92, 15.606_153_5, 0.288_000_02),
 ];
 
-/// The Pixel 6's four dimmed frames of S7.
 const PIXEL_6_POSES: [Pose; 4] = [
     frame_pose("slide frame 3", -22.721_964, 320.540_7, 0.066_272_4),
     frame_pose("slide frame 6", -66.507_095, 145.400_18, 0.193_979_04),
@@ -99,20 +85,17 @@ fn poses(config: Config) -> &'static [Pose; 4] {
     }
 }
 
-/// How the copied structure dims the page below. The real navigator's form C has no value here.
+/// How the copied structure dims the page below. Form C has no value here.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Form {
-    /// Form A, the navigator's earlier look: a shield over the page, black at `round(dim × 255)`
-    /// of 255. Its code is the one a guard matched against the navigator's own frames with no
-    /// differing pixel until the navigator darkened the page (`3c69fae0`), and it has not changed
-    /// since, so no test pins it against today's navigator.
+    /// Form A: a black shield over the page.
     Shield,
-    /// Form B: the page at `Visual::darken(dim)`, no shield background.
+    /// Form B: the page at `Visual::darken(dim)`.
     Darken,
 }
 
-/// One screen as the navigator builds it: a slot at `x` holding a page on the theme background
-/// that holds the content and the shield.
+/// A screen as the navigator builds it: a slot at `x` with a page that holds the content and the
+/// shield.
 fn screen(cx: &mut BuildCx, content: impl View, x: f32, dim: f32, form: Form) -> ElementId {
     let slot = cx.element();
     let page = cx.element();
@@ -140,7 +123,6 @@ fn screen(cx: &mut BuildCx, content: impl View, x: f32, dim: f32, form: Form) ->
     slot
 }
 
-/// The layout the navigator gives a slot, a page and a shield: absolute, every inset 0.
 fn fill_parent() -> LayoutStyle {
     LayoutStyle {
         position: Position::Absolute,
@@ -154,7 +136,7 @@ fn fill_parent() -> LayoutStyle {
     }
 }
 
-/// The navigator's container with the feed below and the text page above, as `pose` places them.
+/// The feed below and the text page above, placed by `pose`.
 fn screens(pose: Pose, form: Form) -> impl View {
     let (below_x, above_x, dim) = (pose.below_x, pose.above_x, pose.dim);
     move |cx: &mut BuildCx| {
@@ -178,7 +160,6 @@ fn screens(pose: Pose, form: Form) -> impl View {
     }
 }
 
-/// S7's root around the screens: the safe area over the theme background.
 fn root(pose: Pose, form: Form) -> Box<dyn View> {
     Box::new(
         column((screens(pose, form),))
@@ -188,7 +169,7 @@ fn root(pose: Pose, form: Form) -> Box<dyn View> {
     )
 }
 
-/// The harness around a scene of this test's own, set up as `Shown::new` sets up S7.
+/// The set-up of `Shown::new` for a scene of this test's own.
 fn shown_with(config: Config, dark: bool, form: Form, pose: &Pose) -> Shown {
     let slot = Rc::new(Cell::new(None));
     let put = Rc::clone(&slot);
@@ -215,7 +196,7 @@ fn shown_with(config: Config, dark: bool, form: Form, pose: &Pose) -> Shown {
     }
 }
 
-/// The images of one scene through the three routings, in the order of [`ROUTINGS`].
+/// In the order of [`ROUTINGS`].
 fn through_routings(shown: &mut Shown, scene: &Scene) -> [Image; 3] {
     shown.apply_uploads();
     let drawn = |ordering| {
@@ -227,14 +208,12 @@ fn through_routings(shown: &mut Shown, scene: &Scene) -> [Image; 3] {
     [depth, runs, clamped]
 }
 
-/// One form of one frame, drawn settled and rendered.
 fn drawn(config: Config, dark: bool, form: Form, pose: &Pose) -> [Image; 3] {
     let mut shown = shown_with(config, dark, form, pose);
     let scene = shown.settle();
     through_routings(&mut shown, &scene)
 }
 
-/// What one comparison of two images came to.
 struct Comparison {
     /// Frame, routing, configuration and theme, for a failure message.
     key: String,
@@ -251,8 +230,7 @@ fn compare(key: String, a: &Image, b: &Image) -> Comparison {
     }
 }
 
-/// The three places sampled in a frame: the page below's background, a card's interior on the
-/// page below, and the incoming page's background.
+/// The background of the page below, a card on it, and the background of the incoming page.
 fn sample_points(config: Config) -> [(&'static str, u32, u32); 3] {
     let px = |dp: f32| (dp * config.scale).round() as u32;
     [
@@ -276,7 +254,7 @@ fn pixel(image: &Image, x: u32, y: u32) -> [u8; 4] {
     ]
 }
 
-/// One sampled point of one routing in the three forms.
+/// A sampled point in the three forms.
 struct FlatSample {
     key: String,
     shield: [u8; 4],
@@ -284,9 +262,8 @@ struct FlatSample {
     navigator: [u8; 4],
 }
 
-/// Whether a sampled point lies in a flat region of the shield form: the pixels
-/// [`NEIGHBOUR_PX`] away on both axes hold its colour. A sample on an edge or in text would make
-/// "equal bit for bit" a check of nothing.
+/// Whether the pixels [`NEIGHBOUR_PX`] away have the same colour. On an edge or in text, an equal
+/// sample would prove nothing.
 fn is_flat(image: &Image, x: u32, y: u32) -> bool {
     let centre = pixel(image, x, y);
     [
@@ -299,18 +276,17 @@ fn is_flat(image: &Image, x: u32, y: u32) -> bool {
     .all(|&(nx, ny)| pixel(image, nx, ny) == centre)
 }
 
-/// Everything one frame at one configuration in one theme measured.
 struct FrameReport {
-    /// Form B against form A, in each routing.
+    /// Form B against form A.
     comparisons: Vec<Comparison>,
-    /// Form C against form A, in each routing.
+    /// Form C against form A.
     navigator: Vec<Comparison>,
-    /// Form B against form C, in each routing: the copy against the navigator.
+    /// Form B against form C.
     copy: Vec<Comparison>,
-    /// Form D against form A, in each routing: the navigator's blended mode against the shield.
+    /// Form D against form A.
     blended: Vec<Comparison>,
     samples: Vec<FlatSample>,
-    /// The points that are not flat regions, or whose colours do not differ, by name.
+    /// The points that are not flat, or whose colours do not differ.
     bad_points: Vec<String>,
 }
 
@@ -369,8 +345,7 @@ fn measure_frame(
     report
 }
 
-/// The images of the frames of S7 that the poses name, in the poses' order, each through the
-/// three routings, as `shown` draws them.
+/// S7's frames that the poses name, each through the three routings.
 fn frames_named_by_the_poses(mut shown: Shown, config: Config) -> Vec<[Image; 3]> {
     let mut images = Vec::new();
     for frame in SceneId::Transition.frames() {
@@ -382,7 +357,6 @@ fn frames_named_by_the_poses(mut shown: Shown, config: Config) -> Vec<[Image; 3]
     images
 }
 
-/// Every dimmed frame at one configuration in one theme.
 fn measure(config: Config, dark: bool) -> Vec<FrameReport> {
     let navigator =
         frames_named_by_the_poses(Shown::new(SceneId::Transition, config, dark), config);
@@ -394,7 +368,7 @@ fn measure(config: Config, dark: bool) -> Vec<FrameReport> {
         .collect()
 }
 
-/// Every dimmed frame, drawn once for every test, one thread for each configuration and theme.
+/// Every dimmed frame, drawn once for all tests, with a thread for each configuration and theme.
 fn reports() -> &'static [FrameReport] {
     static ALL: OnceLock<Vec<FrameReport>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -418,10 +392,9 @@ fn reports() -> &'static [FrameReport] {
     })
 }
 
-/// The comparisons of 4 frames at 2 configurations in 2 themes, through 3 routings.
+/// 4 frames, 2 configurations, 2 themes and 3 routings.
 const COMPARISONS: usize = 4 * 2 * 2 * 3;
 
-/// The lines of one set of comparisons, for the recorded counts and for a failure.
 fn record(all: &[&Comparison]) -> String {
     let lines: Vec<String> = all
         .iter()
@@ -435,7 +408,7 @@ fn record(all: &[&Comparison]) -> String {
     lines.join("\n")
 }
 
-/// The comparisons that differ by more than the criterion allows, one line each.
+/// A line for each comparison that differs too much.
 fn over_the_criterion(all: &[&Comparison]) -> Vec<String> {
     all.iter()
         .filter(|c| c.max_channel_delta > MAX_CHANNEL_DELTA)
@@ -452,7 +425,7 @@ fn over_the_criterion(all: &[&Comparison]) -> Vec<String> {
 fn the_darkened_page_stays_within_two_levels() {
     let all: Vec<&Comparison> = reports().iter().flat_map(|r| &r.comparisons).collect();
     assert_eq!(all.len(), COMPARISONS);
-    // The counts are recorded in the plan's Execution note; no bound holds them.
+    // For information. No bound holds these counts.
     eprintln!("dim gate, form B against A:\n{}", record(&all));
     let over = over_the_criterion(&all);
     assert!(over.is_empty(), "{}", over.join("\n"));
@@ -470,7 +443,7 @@ fn the_navigators_dim_stays_within_two_levels() {
 #[test]
 fn flat_points_are_equal_bit_for_bit() {
     let samples: Vec<&FlatSample> = reports().iter().flat_map(|r| &r.samples).collect();
-    // Four frames, two configurations, two themes, three routings, three points.
+    // Three points for each comparison.
     assert_eq!(samples.len(), COMPARISONS * 3);
     let unequal: Vec<String> = samples
         .iter()

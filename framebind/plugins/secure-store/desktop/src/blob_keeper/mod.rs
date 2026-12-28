@@ -3,9 +3,6 @@
 //!
 //! It deletes nothing because of an error, and a file that does not open stays: the old password or
 //! a restored profile can bring its key back.
-//!
-//! [`blob`]: crate::blob
-//! [`blob_files`]: crate::blob_files
 
 use framebind_plugin_secure_store::Secret;
 use framebind_plugin_secure_store::platform::{
@@ -23,7 +20,6 @@ mod tests;
 /// What `unlock` has Windows encrypt and decrypt, to learn whether it does.
 const TRIAL: &[u8] = b"framebind.secure_store.trial";
 
-/// The secrets of one app.
 pub(crate) struct BlobKeeper {
     app: AppId,
     files: BlobFiles,
@@ -31,8 +27,7 @@ pub(crate) struct BlobKeeper {
 }
 
 impl BlobKeeper {
-    /// The secrets of `app` in the folder that `find_base` gives, encrypted by `protector`. It asks
-    /// the system nothing until the first call.
+    /// The system is asked nothing until the first call.
     pub(crate) fn new(
         app: AppId,
         find_base: FindBase,
@@ -65,14 +60,12 @@ impl BlobKeeper {
     }
 }
 
-/// Where the key of a file of `kind` is.
 fn kept_in(kind: Kind) -> KeptIn {
     match kind {
         Kind::Basic => KeptIn::Software,
     }
 }
 
-/// A store that asks for hardware reads no secret that is kept without it.
 fn check_kind(kind: Kind, strength: Strength) -> Result<(), ErrorCode> {
     if strength.needs_hardware() && kept_in(kind) != KeptIn::Hardware {
         return Err(ErrorCode::TooWeak);
@@ -81,7 +74,7 @@ fn check_kind(kind: Kind, strength: Strength) -> Result<(), ErrorCode> {
 }
 
 impl SecretKeeper for BlobKeeper {
-    /// Windows asks only who the user is, so each of the user's programs gets an answer.
+    /// Windows asks only who the user is.
     fn readers(&self) -> Readers {
         Readers::AnyProgramOfTheUser
     }
@@ -136,7 +129,7 @@ impl SecretKeeper for BlobKeeper {
         self.files.clear()
     }
 
-    /// There is no window to show: it says whether the store can be used now.
+    /// Shows no window: it says whether the store can be used now.
     fn unlock(&self, strength: Strength, _: &UnlockCancel) -> Result<(), ErrorCode> {
         if strength.needs_hardware() {
             return Err(ErrorCode::NoHardware);

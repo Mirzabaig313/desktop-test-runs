@@ -1,24 +1,22 @@
 // Publishes the Kotlin libraries to Maven Central through the Central Portal's API
-// (https://central.sonatype.org/publish/publish-portal-api/), in steps the maintainer runs one by one.
+// (https://central.sonatype.org/publish/publish-portal-api/), one step at a time.
 //
 // Usage:
 //   bun scripts/publish-central.ts bundle --version <version> --key <fingerprint> [--out <zip>] <staging folder>...
 //       checks the folders Gradle's signed publish wrote and packs them; no network, no token
 //   bun scripts/publish-central.ts key <fingerprint>
-//       asks the key servers Central uses, several times each, whether they have the public key; no token
+//       asks the key servers Central uses whether they have the public key; no token
 //   bun scripts/publish-central.ts upload <zip>      [--keychain]
 //       sends the zip and waits for Central's checks; nothing is public by this
 //   bun scripts/publish-central.ts status <id>       [--keychain]
 //   bun scripts/publish-central.ts drop <id>         [--keychain]   throws an unpublished deployment away
 //   bun scripts/publish-central.ts release <id>      [--keychain]   makes it public, for good, after a typed answer
 //
-// The Portal token is `<user name>:<password>` on one line. It comes from the macOS keychain with
-// --keychain (the entry `framebind-central-portal`), else from standard input: typed or pasted at the
-// question, where it does not show, or piped. It is never an argument and never printed, also not in an
-// error. It goes to https://central.sonatype.com only, and no redirect is followed.
-// How a release goes from start to end: docs/guides/releasing.md
+// The Portal token is `<user name>:<password>` on one line, from the macOS keychain with --keychain
+// (the entry `framebind-central-portal`), else from standard input, where it does not show. It is
+// never an argument, never printed, and sent to https://central.sonatype.com only. No redirect is
+// followed. A release from start to end: docs/guides/releasing.md
 // Exit codes: 0 done, 1 stopped with a sentence that says why, 64 bad arguments.
-// Tests: bun test scripts/publish-central.test.ts
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -27,25 +25,30 @@ import { Stop, UsageError, askTerminal, printable, systemClock, type Clock } fro
 
 const PORTAL = "https://central.sonatype.com";
 const DEPLOYMENTS_PAGE = "https://central.sonatype.com/publishing/deployments";
-/** The keychain entry's service and account names. */
 const KEYCHAIN_SERVICE = "framebind-central-portal";
 const KEYCHAIN_ACCOUNT = "central";
 
 const REQUEST_MS = 60_000;
 const UPLOAD_MS = 30 * 60_000;
 const POLL_MS = 10_000;
-/** How long the tool watches Central's checks and Central's publishing before it leaves them to `status`. */
+/** How long to watch Central before leaving the rest to `status`. */
 const VALIDATION_WAIT_MS = 30 * 60_000;
 const PUBLISH_WAIT_MS = 60 * 60_000;
-/** How many questions in a row may fail for the network while the tool watches. */
+/** Polls in a row that may fail for the network. */
 const MAX_FAILED_POLLS = 6;
 
-/** How often `key` asks each server. One name can stand for several machines that do not know the same keys yet. */
+/**
+ * How often `key` asks each server. One name can stand for several machines that do not have the
+ * same keys yet.
+ */
 const KEY_TRIES = 10;
 const KEY_PAUSE_MS = 2_000;
 const KEY_REQUEST_MS = 10_000;
 
-/** The servers Central reads public keys from (https://central.sonatype.org/publish/requirements/gpg/). */
+/**
+ * The servers Central reads public keys from
+ * (https://central.sonatype.org/publish/requirements/gpg/).
+ */
 const KEY_SERVERS: KeyServer[] = [
   { name: "keyserver.ubuntu.com", url: (key) => `https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x${key}` },
   { name: "keys.openpgp.org", url: (key) => `https://keys.openpgp.org/vks/v1/by-fingerprint/${key}` },
@@ -64,7 +67,7 @@ interface KeyServer {
   url(key: string): string;
 }
 
-/** Everything outside the tool, so a test can put stand-ins in its place. */
+/** Everything outside the tool, for tests to replace. */
 export interface World {
   portal: string;
   keyServers: KeyServer[];
@@ -84,7 +87,7 @@ type Command =
   | { name: "bundle"; version: string; key: string; zip?: string; folders: string[] }
   | { name: "upload" | "status" | "drop" | "release"; subject: string; keychain: boolean };
 
-/** A key's whole fingerprint: a shorter id can belong to more than one key. */
+/** Asks for the whole fingerprint, since a shorter id can belong to more than one key. */
 function readFingerprint(text = ""): string {
   const key = text.replace(/^0x/i, "").replaceAll(" ", "").toUpperCase();
   if (!/^([0-9A-F]{40}|[0-9A-F]{64})$/.test(key)) throw new UsageError(`the key is missing, or is not a whole fingerprint (40 or 64 digits, 0-9 and A-F)\n${USAGE}`);
@@ -108,7 +111,7 @@ function readBundleArguments(args: string[]): Command {
   return { name: "bundle", version, key, zip: given["--out"], folders };
 }
 
-/** Reads the command line. No message repeats an argument: somebody may have pasted a token there. */
+/** No message repeats an argument: somebody may have pasted a token there. */
 export function readArguments(args: string[]): Command {
   const [name, ...rest] = args;
   if (name === "bundle") return readBundleArguments(rest);
@@ -124,7 +127,10 @@ function isDeploymentId(text: string): boolean {
   return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text);
 }
 
-/** Holds the token so that it can be sent and not shown: `hide` takes every form of it out of a text. */
+/**
+ * Holds the token so that it can be sent and not shown. `hide` takes every form of it out of a
+ * text.
+ */
 class Token {
   readonly #forms: string[];
   readonly #header: string;
@@ -152,7 +158,7 @@ interface Deployment {
   errors: unknown;
 }
 
-/** An answer or its lack that may be different a moment later. */
+/** No answer, or one that may be different a moment later. */
 class Unreachable extends Stop {}
 
 /** Central's API: one fixed host, the token in one header, no redirect. */
@@ -237,7 +243,6 @@ export function releaseVersion(purls: string[]): string | null {
   return versions.size === 1 ? [...versions][0]! : null;
 }
 
-/** The commands that talk to Central. */
 class Session {
   constructor(
     private readonly world: World,
@@ -251,7 +256,7 @@ class Session {
     if (deployment.state === "FAILED") for (const line of errorLines(deployment.errors)) this.out(`  ${line}`);
   }
 
-  /** Asks until the deployment is in one of `states`; null when `forMs` is over first. */
+  /** Asks until the deployment is in one of `states`, or returns null after `forMs`. */
   private async waitFor(id: string, states: string[], forMs: number): Promise<Deployment | null> {
     const { clock } = this.world;
     const end = clock.now() + forMs;
@@ -356,7 +361,7 @@ async function readToken(world: World, keychain: boolean): Promise<Token> {
   return new Token(read.stdout.toString());
 }
 
-/** Whether one server gives the key at this moment, or null when it gives no answer. */
+/** Whether one server has the key, or null when it gives no answer. */
 async function hasKey(url: string): Promise<boolean | null> {
   try {
     // A new connection each time, so that another machine behind the name can answer.
@@ -368,7 +373,7 @@ async function hasKey(url: string): Promise<boolean | null> {
   }
 }
 
-/** Says how often each key server gave the key. Exit 0 when at least one gave it every time. */
+/** Exit 0 when at least one server gave the key every time. */
 async function checkKeyServers(world: World, key: string): Promise<number> {
   world.out(`Asking each key server ${KEY_TRIES} times; this takes up to two minutes.`);
   const counts = await Promise.all(
@@ -390,14 +395,14 @@ async function checkKeyServers(world: World, key: string): Promise<number> {
   return reliable.length > 0 ? 0 : 1;
 }
 
-/** Settings of the environment that would print the request, or send it to a host nobody checked. */
+/** Settings of the environment that would print the request or weaken the connection. */
 export function unsafeSetting(env: Record<string, string | undefined>): string | null {
   if (env.BUN_CONFIG_VERBOSE_FETCH && !["0", "false"].includes(env.BUN_CONFIG_VERBOSE_FETCH)) return "BUN_CONFIG_VERBOSE_FETCH, which prints requests with their token";
   if (env.NODE_TLS_REJECT_UNAUTHORIZED === "0") return "NODE_TLS_REJECT_UNAUTHORIZED=0, which takes any server for Maven Central";
   return null;
 }
 
-/** Runs the tool and answers its exit code; every expected failure is one printed sentence. */
+/** Runs the tool and returns its exit code. Every expected failure is one printed sentence. */
 export async function main(args: string[], world: World): Promise<number> {
   let token: Token | undefined;
   const out = (line: string) => world.out(token ? token.hide(line) : line);
@@ -419,13 +424,13 @@ export async function main(args: string[], world: World): Promise<number> {
       out(`publish-central: ${error.message}`);
       return 64;
     }
-    // An unexpected error is named and not shown: its text or its stack may hold the request.
+    // An unexpected error is named and not shown: its text or stack may hold the request.
     out(`publish-central: ${error instanceof Stop ? error.message : `unexpected failure (${error instanceof Error ? error.name : "no error object"})`}`);
     return 1;
   }
 }
 
-/** One line typed at a terminal, not shown; or the first line of what is piped in. */
+/** One line typed at a terminal, not shown, or the first line of what is piped in. */
 async function tokenFromInput(): Promise<string> {
   const { stdin, stderr } = process;
   if (!stdin.isTTY) return (await Bun.stdin.text()).split("\n")[0] ?? "";

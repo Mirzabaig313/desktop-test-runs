@@ -1,5 +1,3 @@
-//! What is left after a remove and a clear: nothing of this plugin's, and everything of others'.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -109,7 +107,6 @@ fn one_that_comes_due_during_a_clear_goes() {
     }
 }
 
-/// In front it never gets on screen: the delegate knows of the clear.
 #[test]
 fn one_that_comes_due_in_front_never_shows() {
     for is_of_this_run in [true, false] {
@@ -168,7 +165,6 @@ fn a_clear_that_fails_is_made_again() {
     assert_eq!((app.on_screen().len(), app.scheduled().len()), (0, 0));
 }
 
-/// The app's show failed, and the system takes it after the clear.
 #[test]
 fn a_late_post_after_a_clear_is_removed() {
     for is_scheduled in [false, true] {
@@ -212,7 +208,7 @@ fn a_refused_show_leaves_the_second_removal() {
     assert!(app.on_screen().is_empty());
 }
 
-/// The second removal of what a show took the place of names the id that shows something now.
+/// The second removal of what a show replaced names the id that shows something now.
 #[test]
 fn a_second_removal_leaves_the_newer_show() {
     let center = Arc::new(FakeCenter::with(|state| {
@@ -241,7 +237,6 @@ fn a_silent_list_still_gets_the_removal() {
     }
 }
 
-/// The system brings a scheduled one on screen after the show that the app made behind its clear.
 #[test]
 fn a_cleared_one_never_covers_a_newer_show() {
     for is_of_this_run in [true, false] {
@@ -293,7 +288,7 @@ fn one_that_is_not_listed_goes_too() {
 }
 
 /// The system keeps 64 for an app, forgets the oldest and tells nobody, so a schedule of the app's
-/// own can take the place of one of these.
+/// own can replace one of these.
 #[test]
 fn the_oldest_of_65_is_forgotten_in_silence() {
     let center = Arc::new(FakeCenter::new());

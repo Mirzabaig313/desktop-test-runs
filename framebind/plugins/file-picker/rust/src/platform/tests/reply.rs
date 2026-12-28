@@ -1,6 +1,3 @@
-//! The reply writer and the capped read: the vectors, the name and type rules, the cap, the size
-//! hint, the read's ends, and that no copy of the bytes is left unwiped.
-
 use std::io::{self, Read};
 use std::sync::Arc;
 
@@ -15,7 +12,7 @@ use crate::platform::{ErrorCode, ItemReader, PickCancel, PickReply, READ_CHUNK_B
 use crate::tests::vectors::{bytes, reply_of, vectors};
 use crate::{MAX_MESSAGE_BYTES, MAX_PICKED_FILE_BYTES, wire};
 
-/// A marker no other text of a test holds.
+/// Unique to this test's file, for the search of freed blocks.
 const MARKER: &str = "marked-file-content";
 
 /// Reads all of `source` as the file of a pick with this cancel, whose call's flag is clear.
@@ -30,7 +27,6 @@ fn read_unless(
     ItemReader::new(cancel, &call).read(name, mime_type, size_hint, source)
 }
 
-/// Reads all of `source` as a file named `name`, as a pick that is not cancelled does.
 fn read(
     name: &str,
     mime_type: Option<&str>,
@@ -41,7 +37,6 @@ fn read(
         .map(|reply| reply.into_vec())
 }
 
-/// The name, the type and the bytes of a written reply, read back by the Rust half's decoder.
 fn decoded(reply: Vec<u8>) -> (String, String, Vec<u8>) {
     let file = wire::decode_bytes(Zeroizing::new(reply), MAX_PICKED_FILE_BYTES)
         .expect("the reply decodes")
@@ -53,7 +48,7 @@ fn decoded(reply: Vec<u8>) -> (String, String, Vec<u8>) {
     )
 }
 
-/// Bytes whose period divides no chunk, so a byte out of its place shows.
+/// The period divides no chunk, so a byte out of its place shows.
 fn sample(len: usize) -> Vec<u8> {
     (0_u8..251).cycle().take(len).collect()
 }
@@ -75,7 +70,7 @@ fn every_reply_line_is_written() {
                     .expect("within the cap")
             }
         };
-        // No `assert_eq`: a failure would print 32 MiB.
+        // `assert_eq!` would print 32 MiB.
         assert!(written == bytes(v.hex), "{}", v.line);
     }
 }
@@ -179,7 +174,6 @@ fn a_reported_size_over_the_cap_is_refused() {
     }
 }
 
-/// Counts the reads that reach another reader.
 struct Counted<'a, R>(&'a mut R, &'a mut usize);
 
 impl<R: Read> Read for Counted<'_, R> {
@@ -191,7 +185,6 @@ impl<R: Read> Read for Counted<'_, R> {
 
 #[test]
 fn an_endless_file_stops_past_the_cap() {
-    /// Counts the bytes it gave.
     struct Endless(usize);
     impl Read for Endless {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -211,7 +204,6 @@ fn an_endless_file_stops_past_the_cap() {
 
 #[test]
 fn the_hint_sets_the_first_capacity() {
-    // The room for the bytes of a reply with no name.
     let room = |size_hint, cap| {
         let writer = ReplyWriter::new("", None, size_hint, cap);
         writer.capacity() - writer.data_start()

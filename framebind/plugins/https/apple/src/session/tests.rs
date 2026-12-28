@@ -1,7 +1,3 @@
-//! The session with no network: its settings read back, a start after the close, the URL's
-//! read-back and its wipes, the stores' read-back, the body lent to the platform and the
-//! test-only trust's match.
-
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -18,13 +14,11 @@ use super::{NsSession, Trust};
 use crate::engine::{CallEvents, Session, StartError};
 use crate::tests::MARKER;
 
-/// A `GET` to `url` with no header and no body.
 fn get(url: &str) -> TaskSpec {
     get_owned(url.to_owned())
 }
 
-/// A `GET` with no header and no body, and `url`, taken with no copy, in place of its checked
-/// URL.
+/// `url` takes the place of the checked URL, so it can hold what the check refuses.
 fn get_owned(url: String) -> TaskSpec {
     let mut w = framebind_core::plugin::Writer::new();
     w.u8(1).str("api.example.com").u32(443).u8(0).str("/");
@@ -35,7 +29,6 @@ fn get_owned(url: String) -> TaskSpec {
     task
 }
 
-/// The task of the SEND request `payload`, which passes the check.
 fn accepted(payload: Vec<u8>) -> TaskSpec {
     let hosts = AllowedHosts::new(&["api.example.com"]).expect("a listed host");
     accept(payload.into(), &hosts)
@@ -114,7 +107,6 @@ fn a_start_after_the_close_makes_no_task() {
     session.close();
     let started = session.start(get("https://localhost:1/"), events());
     assert_eq!(started.err(), Some(StartError::Failed));
-    // A second close does nothing.
     session.close();
 }
 
@@ -141,7 +133,7 @@ fn a_url_that_reads_back_differently_is_refused() {
     session.close();
 }
 
-/// A checked `POST` of the marker to `api.example.com`, as the engine hands it to a session.
+/// A checked `POST` of the marker, as the engine hands it to a session.
 fn marked_post() -> TaskSpec {
     let mut w = framebind_core::plugin::Writer::new();
     w.u8(1).str("api.example.com").u32(443).u8(1).str("/upload");
@@ -155,14 +147,14 @@ fn marked_post() -> TaskSpec {
 fn the_body_is_lent_with_no_copy_and_wiped() {
     let dropped = BODIES_DROPPED.load(Ordering::SeqCst);
     let ((), freed) = watch(MARKER, || {
-        // The pool lets go of every autoreleased reference before the count is read.
+        // The pool releases every autoreleased reference before the count is read.
         autoreleasepool(|_| {
             let task = marked_post();
             let lent = task.body.as_ref().expect("a body").bytes().as_ptr();
             let request = build(task).expect("the request is built");
             assert_eq!(request.HTTPMethod().to_string(), "POST");
             let body = request.HTTPBody().expect("the request has a body");
-            // SAFETY: nothing changes the data while the slice is read; it is the test's own.
+            // SAFETY: nothing changes the data while the slice is read. It is the test's own.
             let bytes = unsafe { body.as_bytes_unchecked() };
             assert_eq!(bytes, MARKER.as_bytes());
             assert_eq!(

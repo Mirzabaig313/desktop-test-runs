@@ -9,7 +9,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The calls other than a show, the permission and the settings page, and the lifecycle. */
 class LiveUpdateCallsTest {
     private fun rig(platformLevel: Int = 36) = Rig(platformLevel).attach()
 
@@ -17,8 +16,6 @@ class LiveUpdateCallsTest {
 
     private fun accessReply(notifications: Boolean, promotion: Int, platformLevel: Long) =
         LiveWire.accessReply(notifications, promotion, platformLevel).map { it.toInt() and 0xff }
-
-    // access.
 
     @Test
     fun accessSaysWhatTheNotificationsAndPromotionAre() {
@@ -51,8 +48,6 @@ class LiveUpdateCallsTest {
         val call = rig.call(LiveWire.ACCESS, byteArrayOf(0))
         assertEquals(listOf<PluginAnswer>(PluginAnswer.BadMessage), rig.answersOf(call.id))
     }
-
-    // request_notifications.
 
     @Test
     fun requestNotificationsAsksFromApi33() {
@@ -115,8 +110,6 @@ class LiveUpdateCallsTest {
         assertTrue(rig.host.permissionRequests.isEmpty())
     }
 
-    // open_promotion_settings.
-
     @Test
     fun theSettingsPageOpensOnMain() {
         val rig = rig(36)
@@ -177,8 +170,6 @@ class LiveUpdateCallsTest {
         assertEquals(0, rig.mainThread.pending)
     }
 
-    // set_channel_name.
-
     @Test
     fun aChannelNameReachesTheChannel() {
         val rig = rig()
@@ -205,8 +196,6 @@ class LiveUpdateCallsTest {
             assertTrue(rig.notifications.channelCalls.isEmpty())
         }
     }
-
-    // The lifecycle.
 
     @Test
     fun attachRemovesWhatAFormerProcessLeft() {

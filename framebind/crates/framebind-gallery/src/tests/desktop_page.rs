@@ -1,7 +1,3 @@
-//! The Desktop page: its cards, each a group named by its title, the first holding the existing
-//! widgets the desktop tasks check; one tree for both looks and both layouts; and its row as the
-//! last of the pages.
-
 use accesskit::{Role, TreeUpdate};
 use framebind_widgets::{SOFT, icons, set_look};
 
@@ -13,7 +9,7 @@ use crate::build_counts::{Tree, count};
 use crate::plugins::PLUGIN_COUNT;
 use crate::{Layout, Page, desktop, home};
 
-/// A screen tall enough that the whole page, every card, is in the accessibility tree.
+/// Tall enough that the whole page is in the accessibility tree.
 const TALL_PX: u32 = 9000;
 
 #[test]
@@ -29,12 +25,10 @@ fn desktop_page_lists_its_cards() {
         "Existing widgets",
         "the first card"
     );
-    // A section is a group, which AccessKit names a generic container with a label.
+    // AccessKit has no group role, so a section is a generic container with a label.
     for card in desktop::CARDS {
         one(&u, Role::GenericContainer, card.title);
     }
-    // The first card's widgets, where the desktop tasks' checks look: a list with rows, chips,
-    // a slider and a field.
     let roles = |role: Role| u.nodes.iter().filter(|(_, n)| n.role() == role).count();
     assert_eq!(roles(Role::ListItem), 4, "a list with its four rows");
     one(&u, Role::Slider, "Volume");
@@ -64,14 +58,13 @@ fn the_expanders_card_says_which_are_open() {
     assert_eq!(reads(&u, "Created on 12 December"), 1, "the body shows");
 }
 
-/// Whether the expander named `name` is open, as its node says.
 fn expanded(u: &TreeUpdate, name: &str) -> Option<bool> {
     let id = one(u, Role::Button, name);
     let (_, node) = u.nodes.iter().find(|(i, _)| *i == id).expect("the node");
     node.is_expanded()
 }
 
-/// How many texts read `line`: a text's words are its node's value.
+/// A text's words are its node's value.
 fn reads(u: &TreeUpdate, line: &str) -> usize {
     u.nodes
         .iter()

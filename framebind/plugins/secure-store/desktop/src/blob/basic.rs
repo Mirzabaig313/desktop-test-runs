@@ -1,5 +1,5 @@
-//! Kind `01`, the basic protection: what `CryptProtectData` encrypts, and what it binds it to. All
-//! numbers have their lowest byte first, and no text has an ending zero.
+//! Kind `01`: what `CryptProtectData` encrypts, and what it binds it to. All numbers are
+//! little-endian, and no text has an ending zero.
 //!
 //! ```text
 //! encrypted     H, u16 length of N, N, u32 length of S, S
@@ -11,12 +11,12 @@
 //! A is the app's id in lower case, N the secret's name, S the secret.
 //!
 //! **Why a digest:** Microsoft writes that `CryptUnprotectData` can succeed with a changed output.
-//! The digest finds that, so what opens is the secret that was stored, for this name and this app.
-//! It does not cover Windows' own block, of which the 16 bytes that hold a provider's id, bytes 10
-//! to 25 of a file, are in no check: a file opens with them changed, as the same secret (seen on
-//! Windows Server 2022 and 2025 and Windows 11).
-//! **The digest proves no author,** and the entropy is no secret: a program of the
-//! same user can work out both and write a file that opens.
+//! The digest finds that, so what opens is the secret that was stored for this name and this app.
+//! It does not cover Windows' own block, where bytes 10 to 25 of a file, a provider's id, are in no
+//! check: with them changed a file opens as the same secret.
+//!
+//! **The digest proves no author,** and the entropy is no secret: a program of the same user can
+//! work out both and write a file that opens.
 
 use framebind_plugin_secure_store::platform::ErrorCode;
 use framebind_plugin_secure_store::{MAX_SECRET_BYTES, Secret};
@@ -24,18 +24,16 @@ use zeroize::Zeroizing;
 
 use super::{Owner, Protector, codes};
 
-/// The byte of this kind.
 pub(super) const KIND: u8 = 1;
 
-/// What the digest begins with, with the version and the kind at its end.
+/// With the version and the kind at its end.
 const DIGEST_START: &[u8] = b"framebind.secure_store.digest\x00\x01\x01";
 
-/// What the entropy begins with, with the version and the kind at its end.
+/// With the version and the kind at its end.
 const ENTROPY_START: &[u8] = b"framebind.secure_store\x00\x01\x01";
 
 const DIGEST_BYTES: usize = 32;
 
-/// The encrypted part of a file for `secret`.
 pub(super) fn seal(
     protector: &dyn Protector,
     owner: Owner<'_>,
@@ -47,7 +45,7 @@ pub(super) fn seal(
     sealed.map_err(codes::while_sealing)
 }
 
-/// The secret in `sealed`. What does not fit exactly is `Corrupt`.
+/// What does not fit exactly is `Corrupt`.
 pub(super) fn open(
     protector: &dyn Protector,
     owner: Owner<'_>,
@@ -63,8 +61,8 @@ pub(super) fn open(
     Ok(Secret::new(Zeroizing::new(secret.to_vec())))
 }
 
-/// The digest and the secret in `plain`; `None` when a length does not fit, for another name than
-/// `name`, and for a secret of a size that none has.
+/// The digest and the secret in `plain`. `None` when a length does not fit, for another name than
+/// `name`, and for a size that no secret has.
 fn read<'a>(plain: &'a [u8], name: &str) -> Option<(&'a [u8; DIGEST_BYTES], &'a [u8])> {
     let (digest, rest) = plain.split_first_chunk::<DIGEST_BYTES>()?;
     let (len, rest) = rest.split_first_chunk::<2>()?;
@@ -103,7 +101,6 @@ pub(super) fn digest_input(
     ]))
 }
 
-/// What is encrypted.
 pub(super) fn plain(
     digest: &[u8; DIGEST_BYTES],
     owner: Owner<'_>,
@@ -128,7 +125,7 @@ pub(super) fn entropy(owner: Owner<'_>) -> Result<Zeroizing<Vec<u8>>, ErrorCode>
     ]))
 }
 
-/// `parts` in one buffer that has its size from the start, so it never grows and leaves a copy.
+/// The buffer has its size from the start, so it never grows and leaves a copy.
 fn joined(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
     let len = parts.iter().map(|part| part.len()).sum();
     let mut all = Zeroizing::new(Vec::with_capacity(len));

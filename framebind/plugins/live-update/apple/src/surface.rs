@@ -2,8 +2,8 @@
 //! Activity or a notification.
 //!
 //! A live update keeps the one its first show took, so it never shows twice. One that ActivityKit
-//! refuses for good (the app has no entitlement, say) is a notification from that show on. An end goes to both: a
-//! slot's last run, or an earlier try, may have used the other.
+//! refuses for good (the app has no entitlement, say) is a notification from that show on. An end
+//! goes to both: a slot's last run, or an earlier try, may have used the other.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -23,8 +23,8 @@ use crate::failure::failed;
 use crate::half::OnClose;
 use crate::notice;
 
-/// The longest one call waits for the app's Swift code, in milliseconds: it waits for ActivityKit in
-/// turn. A show past it is answered as failed, and ended if it is posted after all.
+/// The longest one call waits for the app's Swift code, which waits for ActivityKit in turn. A show
+/// past it is answered as failed, and ended if it is posted after all.
 pub(crate) const MAX_SHIM_WAIT_MS: u32 = 10_000;
 
 pub(crate) struct AppleSurface {
@@ -47,13 +47,12 @@ impl AppleSurface {
         }
     }
 
-    /// What the half calls as it closes: a show that waits posts nothing more.
+    /// A show that waits posts nothing more.
     pub(crate) fn on_close(&self) -> OnClose {
         let notices = Arc::clone(&self.notices);
         Box::new(move || notices.close())
     }
 
-    /// The same surface, which waits for the Swift code no longer than `wait`.
     #[cfg(test)]
     pub(crate) fn with_shim_wait(self, wait: Duration) -> AppleSurface {
         AppleSurface {
@@ -62,7 +61,7 @@ impl AppleSurface {
         }
     }
 
-    /// How the live update in `slot` is promoted; a first show decides it.
+    /// A first show decides how the live update in `slot` is promoted.
     fn promotion(&self, slot: usize, is_first: bool) -> Promotion {
         let first = is_first.then(|| {
             let activities = self.activities.as_ref();
@@ -70,7 +69,7 @@ impl AppleSurface {
                 activity::promotion(activities.access())
             })
         });
-        // No code of anyone else's runs under the lock, so a poisoned one is whole.
+        // No other code runs under the lock, so a poisoned one is whole.
         let mut promotions = self
             .promotions
             .lock()
@@ -81,8 +80,8 @@ impl AppleSurface {
         promotions[slot]
     }
 
-    /// Shows `content` as a Live Activity: ActivityKit's answer, `None` past the wait, and `late`
-    /// again when nothing was posted.
+    /// Shows `content` as a Live Activity. Returns ActivityKit's answer, `None` past the wait, and
+    /// `late` again when nothing was posted.
     fn show_activity(
         &self,
         activities: &dyn Activities,
@@ -114,8 +113,9 @@ impl AppleSurface {
         (answer, unused)
     }
 
-    /// The live update in `slot`, which ActivityKit refused for good, is a notification from now on.
-    /// How it is promoted then: the user can have turned Live Activities off since the look.
+    /// The live update in `slot`, which ActivityKit refused for good, is a notification from now
+    /// on. Returns how it is promoted then: the user can have turned Live Activities off since the
+    /// look.
     fn keeps_to_notifications(&self, slot: usize, activities: &dyn Activities) -> Promotion {
         let promotion = match activity::promotion(activities.access()) {
             Promotion::Promoted => Promotion::Unsupported,
@@ -129,8 +129,8 @@ impl AppleSurface {
         promotion
     }
 
-    /// Ends live updates in both places: the notifications of `slots`, and the activities that `end`
-    /// asks for. Both are asked before either is waited for.
+    /// Ends live updates in both places: the notifications of `slots`, and the activities that
+    /// `end` asks for. Both are asked before either is waited for.
     fn end_both(
         &self,
         slots: &[usize],
@@ -150,7 +150,7 @@ impl AppleSurface {
         let notice = notice::removal(notice.finish());
         let activity = activity.map_or(Ok(Removal::Done), |(answer, forget)| {
             let answer = answer.wait(&bound);
-            // The engine makes an end again that has no answer in time: a later answer says nothing.
+            // The engine repeats an end that has no answer in time: a later answer says nothing.
             if let Some(forget) = forget {
                 forget();
             }
@@ -164,7 +164,6 @@ impl AppleSurface {
     }
 }
 
-/// What an app may do, with this answer about notifications.
 fn access(notifications: Authorization, activities: Option<&Arc<dyn Activities>>) -> Access {
     let promotion = activities.map_or(PromotionAccess::Unsupported, |activities| {
         activity::promotion_access(activities.access())
@@ -172,7 +171,6 @@ fn access(notifications: Authorization, activities: Option<&Arc<dyn Activities>>
     Access::new(notifications == Authorization::Allowed, promotion, 0)
 }
 
-/// The removal of a live update from both places: done when both are.
 fn both(
     activity: Result<Removal, PluginError>,
     notice: Result<Removal, PluginError>,

@@ -1,13 +1,11 @@
-//! The Text page: Latin, Japanese, Chinese, Korean, Arabic, digits and emoji (with ZWJ
-//! sequences and flags), and a long mixed paragraph that wraps. Each run is drawn with the
-//! first font of the system fallback chain that has it.
+//! The Text page: several scripts, emoji and a long mixed paragraph. Each run is drawn with the
+//! first system font that has its characters.
 
 use framebind_core::View;
 use framebind_widgets::{ColorRole, SPACE, TypeRole, card, column, scroll_view, text};
 
 use crate::{Gallery, card_header, color_line, top_bar};
 
-/// Runs in the screen's own scope.
 pub(crate) fn screen(g: Gallery) -> impl View {
     column((
         top_bar(g, "Text"),
@@ -19,7 +17,6 @@ pub(crate) fn screen(g: Gallery) -> impl View {
     .grow(1.0)
 }
 
-/// A caption naming the sample, then the sample in body type.
 fn sample(name: &'static str, s: &'static str) -> impl View {
     column((
         text(name)

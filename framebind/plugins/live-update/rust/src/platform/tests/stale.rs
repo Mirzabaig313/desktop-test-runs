@@ -1,5 +1,3 @@
-//! A live update with no show for its `stale_after_ms` goes, where the system leaves it.
-
 use super::*;
 use crate::LockScreen;
 
@@ -17,7 +15,6 @@ fn desk() -> Desk {
     desk
 }
 
-/// Shows `content` as live update 1, and lets the show be answered.
 fn answered(desk: &Desk, content: &LiveContent) {
     let show = desk.show(1, content);
     desk.driver.wait_for_calls();

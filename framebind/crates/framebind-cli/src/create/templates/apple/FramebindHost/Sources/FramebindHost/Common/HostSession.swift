@@ -246,6 +246,15 @@ final class HostSession {
         framebind_host_insets(handle, leftPixels, topPixels, rightPixels, bottomPixels)
     }
 
+    /// Where the soft keyboard is, down from the view's top. All 0 for none.
+    @discardableResult
+    func keyboard(
+        viewHeightPixels: Float, screenBottomPixels: Float, topPixels: Float, bottomPixels: Float
+    ) -> Bool {
+        framebind_host_keyboard(
+            handle, viewHeightPixels, screenBottomPixels, topPixels, bottomPixels)
+    }
+
     @discardableResult
     func frame(nowNanoseconds: Int64) -> Bool {
         framebind_host_frame(handle, nowNanoseconds)

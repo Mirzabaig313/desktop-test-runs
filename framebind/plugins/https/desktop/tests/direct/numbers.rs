@@ -1,5 +1,3 @@
-//! The numbers of one side's requests, and what a difference between two sides means.
-
 /// One request's cost, in ms.
 #[derive(Clone, Copy)]
 pub struct Cost {
@@ -8,13 +6,12 @@ pub struct Cost {
     pub cpu: f64,
 }
 
-/// The order statistics of one side's values.
 pub struct Summary {
     pub median: f64,
     pub p95: f64,
     pub min: f64,
     pub max: f64,
-    /// The distance between the quartiles: the spread a difference is held against.
+    /// The distance between the quartiles, which a difference is held against.
     pub spread: f64,
 }
 
@@ -50,7 +47,6 @@ pub fn summary(values: impl IntoIterator<Item = f64>) -> Summary {
     }
 }
 
-/// Prints one row of a side: `what` and `side`, then the order statistics.
 pub fn row(what: &str, side: &str, values: impl IntoIterator<Item = f64>) {
     let s = summary(values);
     println!(

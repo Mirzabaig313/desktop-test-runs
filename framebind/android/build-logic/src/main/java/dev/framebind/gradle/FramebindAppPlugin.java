@@ -13,44 +13,32 @@ import org.gradle.api.Project;
 import org.gradle.api.provider.Provider;
 
 /**
- * The Gradle plugin {@code dev.framebind.app}, applied by an app module of a Framebind app.
+ * The Gradle plugin {@code dev.framebind.app} for the app module of a Framebind app.
  *
- * <p>It applies {@code com.android.application} itself, so an app module's {@code plugins {}}
- * block holds this one line and the order of plugin lines cannot matter. It sets the NDK version
- * the framework builds with and the settings every app shares ({@link AndroidSettings}), reads
- * the app's manifest ({@code framebindApp { manifest }}) once the module's build file has run,
- * and sets the application id from it. Each variant gets three checks that transform its merged
- * manifest ({@link ManifestChecks}), so every task that uses the merged manifest runs them first,
- * and a fourth that reads the final merged manifest, after every transform, before the AGP tasks
- * that package it. A fifth reads the network security config that final manifest names, from the
- * variant's resources ({@link CheckNetworkConfigTask}), before the same tasks. The
- * {@code AndroidTest} APK's own merged manifest gets a check of its own, before the tasks that
- * process and package it. A module with dynamic features is refused. Each
- * variant's Rust library is built by the plugin and checked for the host's entry point before the
- * variant's jniLibs are merged, and every library the variant packages is checked for 16 KB pages
- * before the packaging tasks ({@link RustLibraryTasks}). CMake and ndk-build are refused. A
- * variant with unit tests also gets {@code generatePluginMetadata<Variant>}, which writes the
- * plugins' Rust-side metadata and a test of the Kotlin halves into those tests
- * ({@link GeneratePluginMetadataTask}).
+ * <p>It applies {@code com.android.application} itself, reads the app's {@link AppManifest
+ * manifest}, builds the Rust library for each variant and packages it. Before anything is packaged
+ * it checks the merged manifest ({@link ManifestChecks}), the network rules ({@link
+ * CheckNetworkConfigTask}) and the native libraries ({@link RustLibraryTasks}). The AndroidTest APK
+ * gets checks of its own. Unit tests get a generated check of the plugins ({@link
+ * GeneratePluginMetadataTask}).
+ *
+ * <p>Dynamic features, CMake and ndk-build are refused, since no check covers them.
  */
 public final class FramebindAppPlugin implements Plugin<Project> {
     /**
-     * The NDK the framework builds with. Without it AGP picks its own default NDK, a different
-     * one, to strip the packaged libraries; the Cargo task builds with the NDK of this version.
-     * The same version is written in AGENTS.md ("Toolchain") and in the NDK clippy line of the
-     * checks.
+     * The NDK that builds the Rust library and strips the packaged ones. Without it the Android
+     * plugin strips with an NDK of its own choice.
      */
     public static final String NDK_VERSION = "30.0.16248370";
 
-    /** The task that checks the manifest, one per app module. */
+    /** The task that checks the app's manifest. */
     public static final String CHECK_APP_MANIFEST = "checkAppManifest";
 
-    /** Creates the plugin; Gradle calls it once per module that applies the plugin. */
+    /** Called by Gradle. */
     public FramebindAppPlugin() {}
 
     /**
-     * Applies {@code com.android.application}, sets the NDK version and the shared settings,
-     * registers the extension and the checks, and reads the manifest when AGP finalizes its DSL.
+     * Sets the module up.
      *
      * @param project the app module
      */
@@ -68,8 +56,8 @@ public final class FramebindAppPlugin implements Plugin<Project> {
         extension
                 .getManifest()
                 .convention(project.getLayout().getProjectDirectory().file(AppManifest.FILE_NAME));
-        // Read through Gradle's providers, so the configuration cache sees the manifest as input.
-        // Bytes, not text: AppManifest decodes them as UTF-8 whatever the JVM's default charset.
+        // Read through a provider, so that the configuration cache notices a change. As bytes,
+        // since AppManifest decodes them as UTF-8 whatever the JVM's default is.
         Provider<byte[]> manifestBytes =
                 project.getProviders().fileContents(extension.getManifest()).getAsBytes();
         Provider<List<File>> filesChecked =
@@ -80,7 +68,7 @@ public final class FramebindAppPlugin implements Plugin<Project> {
                                 (file, bytes) -> AppManifest.parse(file.getAsFile(), bytes))
                         .map(AppManifest::getFilesChecked);
         ManifestChecks checks = new ManifestChecks(project, extension, filesChecked);
-        // The module's own check is for running by hand; the variant checks guard every path.
+        // For running by hand. Every build goes through the variant checks.
         checks.registerManifestCheck();
 
         File buildFile = project.getBuildFile();
@@ -93,17 +81,16 @@ public final class FramebindAppPlugin implements Plugin<Project> {
                         checks.pluginList(),
                         abis,
                         components.getSdkComponents().getNdkDirectory());
-        // The casts pick the Action overloads; the others take Kotlin function types.
+        // The casts pick the Action overloads. The others take Kotlin function types.
         components.finalizeDsl(
                 (Action<ApplicationExtension>)
                         dsl -> {
                             checkModuleSettings(buildFile, dsl, abis);
                             applyManifest(dsl, buildFile, extension, manifestBytes);
                         });
-        // The NDK and ABI checks run twice. In finalizeDsl they run before AGP's own validation,
-        // which refuses ABI splits beside ABI filters with a message of its own. A finalizeDsl
-        // callback the build file registers runs after the plugin's, so they run again here, once
-        // every callback has run and the DSL is final.
+        // Checked twice. The first time comes before the Android plugin's own validation, which has
+        // a less helpful message for ABI splits. The second time comes after every finalizeDsl
+        // callback of the build file, which can still change the settings.
         components.onVariants(
                 components.selector().all(),
                 (Action<ApplicationVariant>)
@@ -125,8 +112,6 @@ public final class FramebindAppPlugin implements Plugin<Project> {
             File buildFile, ApplicationExtension dsl, List<String> abis) {
         NdkVersionCheck.check(buildFile, dsl.getNdkVersion());
         AndroidSettings.checkModuleKeepsTheAbis(buildFile, dsl, abis);
-        // No check of the plugin was built or tested for dynamic-feature modules, so an app that
-        // names one is refused rather than left half checked.
         if (!dsl.getDynamicFeatures().isEmpty()) {
             throw new GradleException(
                     FailureMessage.of(
@@ -138,10 +123,6 @@ public final class FramebindAppPlugin implements Plugin<Project> {
         refuseExternalNativeBuild(buildFile, dsl);
     }
 
-    /**
-     * The app's native code is its Rust crate, which the plugin builds and checks; a CMake or
-     * ndk-build project in the app module would package libraries no check of the plugin reads.
-     */
     private static void refuseExternalNativeBuild(File buildFile, ApplicationExtension dsl) {
         if (dsl.getExternalNativeBuild().getCmake().getPath() != null
                 || dsl.getExternalNativeBuild().getNdkBuild().getPath() != null) {
@@ -155,12 +136,9 @@ public final class FramebindAppPlugin implements Plugin<Project> {
     }
 
     /**
-     * Reads the manifest and sets the application id from it. The id has one source: a module
-     * that sets {@code defaultConfig.applicationId} itself is refused, since the plugin would
-     * otherwise replace it with no message. The DSL's id is null until something sets it, and this
-     * runs after the module's build file, so a value here is the module's own. Whatever changes the
-     * id later (a suffix, a flavour, a later callback) is refused by the variant check, which
-     * compares the final id.
+     * Sets the application id from the manifest. A module that sets its own is refused, or the
+     * plugin would silently replace it. A later change, such as a suffix or a flavour, is refused
+     * by the variant check.
      */
     private static void applyManifest(
             ApplicationExtension dsl,
@@ -168,7 +146,7 @@ public final class FramebindAppPlugin implements Plugin<Project> {
             FramebindAppExtension extension,
             Provider<byte[]> manifestBytes) {
         File file = extension.getManifest().get().getAsFile();
-        // Checked first: Gradle's own error for an unreadable file names no key.
+        // Gradle's own error for an unreadable file names no key.
         if (!file.isFile()) {
             throw AppManifest.missingFile(file);
         }
@@ -176,8 +154,7 @@ public final class FramebindAppPlugin implements Plugin<Project> {
             throw AppManifest.unreadableFile(file, null);
         }
         byte[] bytes = manifestBytes.getOrNull();
-        // No test reaches this: the file was just found readable, so Gradle reads it; only a
-        // file deleted between the two checks gets here.
+        // Only when the file was deleted since the check above.
         if (bytes == null) {
             throw AppManifest.missingFile(file);
         }

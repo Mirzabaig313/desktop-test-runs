@@ -1,6 +1,4 @@
-//! The grouped list in the states the design's sheet draws: a row at rest, one that can be
-//! selected, a plain one, a disabled one, and a switch row in a section of its own. A press and
-//! the keyboard focus show while you press a row or Tab to it.
+//! The grouped list: a row in each state, and a section with a switch row.
 
 use framebind_core::{View, signal};
 use framebind_widgets::{
@@ -12,7 +10,6 @@ use crate::card_header;
 #[cfg(test)]
 mod tests;
 
-/// The card: a section of four rows and a section with a switch row.
 pub(super) fn grouped_list_card() -> impl View {
     let taps = signal(0_u32);
     let chosen = signal(false);

@@ -1,37 +1,33 @@
-// Parsers for probe 4 of scripts/lab-energy.sh: where the CPU power goes.
+// Parsers for the CPU part of lab-energy.sh. The step scripts in
+// android/lab-energy/src/androidTest/assets/ write two sources per arm:
+//   1. /proc and /sys snapshots before and after the window (`arm-NN-cpu-before.txt`,
+//      `-after.txt`): the uptime, /proc/stat, the time in each cpufreq frequency, and
+//      /proc/<pid>/task/*/stat of the app, surfaceflinger and system_server.
+//   2. A Perfetto trace of sched_switch, cpu_frequency and cpu_idle
+//      (`arm-NN-sched.perfetto-trace`), recorded into a ring buffer, so it holds the last part of
+//      the window.
 //
-// Two sources per arm, both written by android/lab-energy/src/androidTest/assets/probe4-*.sh:
-//  1. Raw /proc and /sys snapshots before and after the window (`arm-NN-cpu-before.txt` and
-//     `-after.txt`): the uptime, the per-CPU totals of /proc/stat, the time in each frequency of
-//     each cpufreq policy, and /proc/<pid>/task/*/stat of the app, surfaceflinger and system_server.
-//  2. A Perfetto trace of sched_switch, cpu_frequency and cpu_idle (`arm-NN-sched.perfetto-trace`),
-//     recorded into a ring buffer, so it holds the last part of the window.
-//
-// Perfetto field numbers, read from the published protos (github.com/google/perfetto,
-// protos/perfetto/trace/trace_packet.proto, ftrace/ftrace_event_bundle.proto, ftrace/ftrace_event.proto,
-// ftrace/sched.proto, ftrace/power.proto, ps/process_tree.proto) on 2026-11-30:
-//   Trace.packet = 1.
-//   TracePacket: ftrace_events = 1 (FtraceEventBundle), process_tree = 2 (ProcessTree).
-//   FtraceEventBundle: cpu = 1, event = 2 (repeated FtraceEvent). With compact_sched on, sched_switch
-//     moves into FtraceEventBundle.compact_sched (4); the probe turns it off, so it is not read here.
+// Field numbers from github.com/google/perfetto, protos/perfetto/trace:
+//   Trace: packet = 1
+//   TracePacket: ftrace_events = 1, process_tree = 2
+//   FtraceEventBundle: cpu = 1, event = 2 (compact_sched = 4 is turned off in the probe's config)
 //   FtraceEvent: timestamp = 1 (ns), pid = 2, sched_switch = 4, cpu_frequency = 11, cpu_idle = 13,
-//     task_newtask = 235, task_rename = 236.
-//   TaskNewtaskFtraceEvent: pid = 1, comm = 2, clone_flags = 3 (the event's own pid, FtraceEvent.pid,
-//     is the thread that made the new one). TaskRenameFtraceEvent: pid = 1, oldcomm = 2, newcomm = 3.
-//   SchedSwitchFtraceEvent: prev_comm = 1, prev_pid = 2, prev_prio = 3, prev_state = 4, next_comm = 5,
-//     next_pid = 6, next_prio = 7.
-//   CpuFrequencyFtraceEvent and CpuIdleFtraceEvent: state = 1 (kHz for frequency), cpu_id = 2.
-//   ProcessTree: processes = 1 (Process: pid = 1, ppid = 2, cmdline = 3, uid = 5), threads = 2
-//     (Thread: tid = 1, name = 2, tgid = 3).
-// The timestamps are the boot clock (the trace's FtraceEventBundle.ftrace_clock is omitted for it),
-// the clock of SystemClock.elapsedRealtime that the meta file's window uses, here in nanoseconds.
+//     task_newtask = 235, task_rename = 236
+//   task_newtask: pid = 1, comm = 2, clone_flags = 3
+//   task_rename: pid = 1, oldcomm = 2, newcomm = 3
+//   sched_switch: prev_comm = 1, prev_pid = 2, prev_prio = 3, prev_state = 4, next_comm = 5,
+//     next_pid = 6, next_prio = 7
+//   cpu_frequency and cpu_idle: state = 1 (kHz for frequency), cpu_id = 2
+//   ProcessTree: processes = 1 (pid = 1, ppid = 2, cmdline = 3, uid = 5), threads = 2 (tid = 1,
+//     name = 2, tgid = 3)
+// The timestamps are the boot clock, that of SystemClock.elapsedRealtime in the meta files.
 import { firstNumber, firstText, readFields } from "./lab-energy-report.ts";
 
 export type SchedEvent =
   | { kind: "switch"; ts: number; cpu: number; prevTid: number; nextTid: number; prevComm: string; nextComm: string }
   | { kind: "freq"; ts: number; cpu: number; khz: number }
   | { kind: "idle"; ts: number; cpu: number; state: number }
-  // A thread was created: its tid and name, and the thread that created it (the event's own pid).
+  // The event's own pid is the thread that created the new one.
   | { kind: "newtask"; ts: number; cpu: number; creatorTid: number; tid: number; comm: string }
   | { kind: "rename"; ts: number; cpu: number; tid: number; oldComm: string; newComm: string };
 
@@ -39,7 +35,7 @@ export type SchedTrace = {
   events: SchedEvent[];
   /** The process (tgid) of each thread, from the process tree. */
   tgidOf: Map<number, number>;
-  /** The command line (first word) of each process, from the process tree. */
+  /** The first word of each process's command line, from the process tree. */
   processName: Map<number, string>;
   firstTs: number;
   lastTs: number;
@@ -93,7 +89,8 @@ function readProcessTree(bytes: Uint8Array, trace: SchedTrace): void {
     if (typeof entry.value === "number") continue;
     const f = readFields(entry.value);
     if (entry.field === 1) {
-      // The scan lists a process's main thread only here, not among its threads: its tid is the pid.
+      // The scan lists a process's main thread only here, not among its threads: its tid is the
+      // pid.
       const pid = firstNumber(f, 1);
       trace.processName.set(pid, firstText(f, 3));
       trace.tgidOf.set(pid, pid);
@@ -103,7 +100,7 @@ function readProcessTree(bytes: Uint8Array, trace: SchedTrace): void {
   }
 }
 
-/** The scheduling, frequency and idle events of a trace, sorted by time, and its process tree. */
+/** The events are sorted by time. */
 export function parseSched(trace: Uint8Array): SchedTrace {
   const result: SchedTrace = { events: [], tgidOf: new Map(), processName: new Map(), firstTs: Infinity, lastTs: 0 };
   for (const packet of readFields(trace)) {
@@ -134,23 +131,23 @@ export type ThreadUsage = {
   pid: number | null;
   /** CPU time inside the window, in ns. */
   ns: number;
-  /** The same time split by cluster index. */
+  /** The same time by cluster index. */
   clusterNs: number[];
-  /** Sum of time times frequency (ns times kHz) and the time that had a known frequency. */
+  /** Sum of time times frequency (ns x kHz), and the time that had a known frequency. */
   freqWeighted: number;
   freqKnownNs: number;
 };
 
-/** The time-weighted average frequency in MHz, or null when no time had a known frequency. */
+/** Time-weighted, or null when no time had a known frequency. */
 export function averageMhz(usage: { freqWeighted: number; freqKnownNs: number }): number | null {
   return usage.freqKnownNs === 0 ? null : usage.freqWeighted / usage.freqKnownNs / 1000;
 }
 
 /**
- * CPU time of each thread inside [startNs, endNs], by cluster and by frequency. A CPU runs the
- * thread of its last sched_switch until the next one; pid 0 is idle. The frequency of a CPU is its
- * last cpu_frequency event (unknown until the first). Time is counted only from a CPU's first
- * event on, and not past the last event of the trace.
+ * CPU time of each thread inside [startNs, endNs], by cluster and frequency. A CPU runs the
+ * thread of its last sched_switch until the next one; pid 0 is idle. Its frequency is unknown
+ * until its first cpu_frequency event. Time counts from a CPU's first event to the last event of
+ * the trace.
  */
 export function threadUsage(
   trace: SchedTrace,
@@ -201,14 +198,14 @@ export function threadUsage(
 export type NameEntry = { ts: number; name: string; how: "new" | "rename" | "seen"; from?: string };
 export type ThreadHistory = {
   tid: number;
-  /** The thread that created it, when the trace holds the creation. */
+  /** Null when the trace does not hold the thread's creation. */
   creatorTid: number | null;
   createdTs: number | null;
-  /** Its names over time: the name at creation, each rename (old to new), or its name when first seen. */
+  /** The name at creation or when first seen, then each rename. */
   names: NameEntry[];
 };
 
-/** The creation, the creator and every rename of each thread the trace saw, from the task events. */
+/** The creation, the creator and every rename of each thread in the trace. */
 export function threadHistories(trace: SchedTrace): Map<number, ThreadHistory> {
   const histories = new Map<number, ThreadHistory>();
   const historyOf = (tid: number): ThreadHistory => {
@@ -235,7 +232,7 @@ export function threadHistories(trace: SchedTrace): Map<number, ThreadHistory> {
   return histories;
 }
 
-/** The name of a thread at time [ts]: the last name entry at or before it, else the first. */
+/** The thread's name at time [ts], or its first one before that. */
 export function nameAt(history: ThreadHistory | undefined, ts: number): string {
   if (!history || history.names.length === 0) return "?";
   let name = history.names[0].name;
@@ -246,9 +243,8 @@ export function nameAt(history: ThreadHistory | undefined, ts: number): string {
 }
 
 /**
- * The threads of one process: the threads [known] (the tids the /proc snapshot lists), and every
- * thread that a thread of the process created, found from the creation events, including threads that
- * ended before the snapshot.
+ * The threads [known] of one process and every thread they created, also those that ended before
+ * the snapshot.
  */
 export function processThreads(trace: SchedTrace, known: Iterable<number>): Set<number> {
   const tids = new Set(known);
@@ -274,25 +270,24 @@ export function pidsNamed(trace: SchedTrace, name: string): Set<number> {
   return pids;
 }
 
-// ---- /proc and /sys snapshots ----
-
 export type ProcessSnapshot = { name: string; pid: number; threads: Map<number, { comm: string; ticks: number }> };
 export type PolicySnapshot = { name: string; cpus: number[]; timeInState: Map<number, number> };
 export type Snapshot = {
   uptimeS: number;
-  /** Per CPU: busy and total ticks of /proc/stat. */
+  /** Per CPU, from /proc/stat. */
   cpuTicks: Map<number, { busy: number; total: number }>;
   policies: PolicySnapshot[];
   processes: ProcessSnapshot[];
 };
 
-/** Clock ticks of /proc are 10 ms (USER_HZ is 100 on Android). */
+/** USER_HZ is 100 on Android. */
 export const TICK_MS = 10;
 
 function parseThreadStat(line: string): { tid: number; comm: string; ticks: number } | null {
   const found = /^(\d+) \((.*)\) (.*)$/.exec(line);
   if (!found) return null;
-  // After the name: state, ppid, pgrp, session, tty_nr, tpgid, flags, minflt, cminflt, majflt, cmajflt, utime, stime.
+  // After the name: state, ppid, pgrp, session, tty_nr, tpgid, flags, minflt, cminflt, majflt,
+  // cmajflt, utime, stime.
   const rest = found[3].split(" ");
   const utime = Number(rest[11]);
   const stime = Number(rest[12]);
@@ -300,7 +295,7 @@ function parseThreadStat(line: string): { tid: number; comm: string; ticks: numb
   return { tid: Number(found[1]), comm: found[2], ticks: utime + stime };
 }
 
-/** Reads a `arm-NN-cpu-before.txt` or `-after.txt` file. Lines that do not parse are skipped. */
+/** Reads a snapshot file. Lines that do not parse are skipped. */
 export function parseSnapshot(text: string): Snapshot {
   const snapshot: Snapshot = { uptimeS: 0, cpuTicks: new Map(), policies: [], processes: [] };
   let section = "";
@@ -348,7 +343,10 @@ function addThread(snapshot: Snapshot, line: string): void {
 
 export type ThreadDelta = { tid: number; comm: string; ms: number };
 
-/** CPU time in ms of each thread of the processes named [name] between two snapshots, largest first. */
+/**
+ * CPU time in ms of each thread of the processes named [name] between two snapshots, largest
+ * first.
+ */
 export function threadDeltas(before: Snapshot, after: Snapshot, name: string): ThreadDelta[] {
   const earlier = new Map<number, number>();
   for (const process of before.processes.filter((p) => p.name === name)) {
@@ -363,7 +361,7 @@ export function threadDeltas(before: Snapshot, after: Snapshot, name: string): T
   return deltas.sort((a, b) => b.ms - a.ms);
 }
 
-/** The share of ticks each CPU was busy between two snapshots, 0 to 1. */
+/** The share of ticks each CPU was busy, 0 to 1. */
 export function cpuBusy(before: Snapshot, after: Snapshot): Map<number, number> {
   const busy = new Map<number, number>();
   for (const [cpu, now] of after.cpuTicks) {
@@ -374,7 +372,7 @@ export function cpuBusy(before: Snapshot, after: Snapshot): Map<number, number> 
   return busy;
 }
 
-/** Per policy: the time-weighted average frequency in MHz between two snapshots, and the cpus of the policy. */
+/** Per policy: its cpus and their time-weighted average frequency in MHz. */
 export function policyAverages(before: Snapshot, after: Snapshot): Array<{ name: string; cpus: number[]; mhz: number | null }> {
   return after.policies.map((policy) => {
     const earlier = before.policies.find((p) => p.name === policy.name)?.timeInState;
@@ -389,11 +387,11 @@ export function policyAverages(before: Snapshot, after: Snapshot): Array<{ name:
   });
 }
 
-/** The cluster index of each CPU and the cluster names, from the policies' `related_cpus`; ordered by first CPU. */
+/** The cluster index of each CPU and the cluster names, ordered by first CPU. */
 export function clustersOf(policies: PolicySnapshot[]): { clusterOf: (cpu: number) => number; names: string[] } {
   const sorted = [...policies].filter((p) => p.cpus.length > 0).sort((a, b) => Math.min(...a.cpus) - Math.min(...b.cpus));
   if (sorted.length === 0) {
-    // The Pixel 8: CPUs 0 to 3 little, 4 to 7 mid, 8 big.
+    // The Pixel 8.
     return { clusterOf: (cpu) => (cpu < 4 ? 0 : cpu < 8 ? 1 : 2), names: ["little", "mid", "big"] };
   }
   const names = sorted.length === 3 ? ["little", "mid", "big"] : sorted.map((_, i) => `cluster${i}`);

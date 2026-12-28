@@ -4,24 +4,12 @@ import dev.framebind.host.plugin.ReplyArray
 import java.io.InputStream
 
 /**
- * The reply to a PICK with a file, built in one array in the layout of
- * `plugins/file-picker/wire-vectors.txt`: the version, result 1, the name and the type are
- * written first, then the file's bytes are read from the stream straight into the same array,
- * and the size field and the bytes' length are written in place.
+ * The reply for a picked file, built in one array with the bytes read straight into it. The cap
+ * counts the bytes read, never the reported size. [type] has passed [FileTypes.fileType], so each
+ * char is one byte. Name and type are written char by char, so no other array holds them.
  *
- * The name is the display name cut at a code point boundary within
- * [FilePickerPlugin.MAX_FILE_NAME_BYTES] of UTF-8 (a lone surrogate written as U+FFFD), and
- * [type] passed [FileTypes.fileType], so each char is one byte. Both are written char by char
- * into the array, so no other array ever holds them.
- *
- * The array, its sizes, the cap and every wipe are `:host`'s [ReplyArray]: the first array is
- * at least [ReplyArray.MIN_BUFFER_BYTES], pre-sized from [statSize] up to [cap], grown by
- * doubling up to the prefix plus [cap], each outgrown array zero-filled. The cap is counted on
- * the bytes the stream gives, never on the reported size, which may lie or be -1. This class
- * writes the file picker's prefix, the size field and the bytes' length.
- *
- * Owns its array until [take] hands it on; on any other end the caller calls [wipe]. Each array
- * comes from [allocate], the tests' seam for checking that every one is zero-filled.
+ * The array is owned here until [take] hands it on; otherwise the caller must call [wipe].
+ * [allocate] lets tests watch every array.
  */
 internal class PickReply(
     name: String,
@@ -30,11 +18,9 @@ internal class PickReply(
     cap: Int,
     allocate: (Int) -> ByteArray,
 ) {
-    /** How many chars of the name are kept, and their length in UTF-8. */
     private val nameChars: Int = keptChars(name, FilePickerPlugin.MAX_FILE_NAME_BYTES)
     private val nameBytes: Int = utf8Length(name, nameChars)
 
-    /** The prefix; its last eight bytes are the size field and the bytes' length. */
     private val reply = ReplyArray(
         1 + 1 + U32_BYTES + nameBytes + U32_BYTES + type.length + U32_BYTES + U32_BYTES,
         statSize,
@@ -48,7 +34,7 @@ internal class PickReply(
             writeName(name)
             reply.u32(type.length.toLong())
             for (char in type) reply.u8(char.code)
-            // The size field and the bytes' length, written by take once the file is read.
+            // The size and length fields, filled in by [take].
             reply.skip(2 * U32_BYTES)
         } catch (e: Throwable) {
             reply.wipe()
@@ -56,17 +42,13 @@ internal class PickReply(
         }
     }
 
-    /**
-     * Reads [stream] to its end into the array, checking [stopped] before each read. Leaves
-     * the stream open: the caller closes it.
-     */
+    /** Leaves the stream open. */
     fun readData(stream: InputStream, stopped: () -> Boolean): ReplyArray.End =
         reply.readBody(stream, stopped)
 
     /**
-     * The finished reply: writes the size field and the bytes' length in place, then hands the
-     * array on, trimmed with one copy (the larger array zero-filled) when the array is larger
-     * than the reply. The reply is spent: the caller hands the array to `PluginCall.reply`.
+     * Fills in the size fields and hands the array on, trimmed with one copy if it is too large
+     * (the old one is zero-filled).
      */
     fun take(): ByteArray {
         val size = reply.bodyBytes.toLong()
@@ -75,10 +57,8 @@ internal class PickReply(
         return reply.take()
     }
 
-    /** Zero-fills the array: every end of a read but a reply handed on. */
     fun wipe() = reply.wipe()
 
-    /** The first [nameChars] chars of [name] as UTF-8. */
     private fun writeName(name: String) {
         var i = 0
         while (i < nameChars) {
@@ -110,15 +90,13 @@ internal class PickReply(
     }
 
     companion object {
-        /** The `result` byte of a picked file; 0 is a closed picker. */
         private const val PICKED = 1
         private const val CLOSED = 0
         private const val U32_BYTES = 4
 
-        /** The reply when the user closed the picker: the version and result 0. */
         fun closed(): ByteArray = byteArrayOf(RequestRead.VERSION.toByte(), CLOSED.toByte())
 
-        /** The code point at [i], or U+FFFD for a lone surrogate, which UTF-8 cannot carry. */
+        /** A lone surrogate becomes U+FFFD. */
         private fun codePointAt(text: String, i: Int): Int {
             val point = Character.codePointAt(text, i)
             return if (point in 0xd800..0xdfff) REPLACEMENT else point
@@ -133,7 +111,7 @@ internal class PickReply(
             else -> 4
         }
 
-        /** How many chars of [text] fit in [maxBytes] of UTF-8, whole code points only. */
+        /** Counts whole code points only. */
         fun keptChars(text: String, maxBytes: Int): Int {
             var bytes = 0
             var i = 0
@@ -147,7 +125,6 @@ internal class PickReply(
             return i
         }
 
-        /** The UTF-8 length of the first [chars] chars of [text]. */
         private fun utf8Length(text: String, chars: Int): Int {
             var bytes = 0
             var i = 0

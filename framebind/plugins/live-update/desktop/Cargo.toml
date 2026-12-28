@@ -12,16 +12,16 @@ readme = "README.md"
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-plugin-live-update = { path = "../rust", version = "=0.1.0" }
-# `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
+# For `drop_panic_payload`.
 framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
-# Wipes the texts of a live update; already used by framebind-core.
+# Wipes the texts of a live update.
 zeroize.workspace = true
 
-# The desktop portal's Notification, over the session bus. Linux only.
+# The desktop portal's Notification, over the session bus.
 [target.'cfg(target_os = "linux")'.dependencies]
 framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
 
-# The notification area's icon and the taskbar button's progress. Windows only.
+# The notification area's icon and the taskbar button's progress.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",

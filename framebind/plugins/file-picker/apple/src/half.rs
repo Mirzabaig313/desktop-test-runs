@@ -1,6 +1,3 @@
-//! The file picker plugin's platform half: a [`PlatformHalf`] on the plugin's own channel, over
-//! the shared engine and the system's picker.
-
 use std::fmt;
 use std::sync::Arc;
 
@@ -10,31 +7,25 @@ use framebind_plugin_file_picker::platform::FilePickerEngine;
 
 use crate::source::{Screen, ScreenSource};
 
-/// The file picker plugin's platform half on Apple systems, over the system's document picker (an
-/// iPhone and Mac Catalyst) or open panel (a native Mac); the twin of the Kotlin class
-/// `FilePickerPlugin`. An app registers it in its `app!` line with `AppConfig::platform_half`,
-/// beside the Rust half `framebind_plugin_file_picker`.
+/// The file picker plugin's platform half on Apple systems, over the system's document picker
+/// (iPhone and Mac Catalyst) or open panel (native Mac). An app registers it in its `app!` line
+/// with `AppConfig::platform_half`, beside the Rust half `framebind_plugin_file_picker`.
 ///
-/// Its channel is `framebind_plugin_file_picker::CHANNEL` itself, so its name, its flag and its
-/// limit cannot drift from the Rust half's. One pick runs at a time and holds a
-/// `framebind-plugin` thread until the user is done; another is answered `Busy`. Everything of
-/// UIKit's and AppKit's runs on the main thread. A cancel and the host's close take the picker
-/// off the screen. `Debug` shows whether a pick runs, never a file.
+/// One pick runs at a time, and another is answered `Busy`. A cancel and the host's close take the
+/// picker off the screen. `Debug` shows whether a pick runs, never a file.
 ///
-/// Off Apple systems the half has no picker, and every call is answered as with no half
-/// (`PluginError::Missing`).
+/// On other systems every call is answered as with no half (`PluginError::Missing`).
 pub struct FilePickerHalf {
-    /// `None` where this crate has no picker.
+    /// `None` on a system this crate does not support.
     engine: Option<FilePickerEngine<ScreenSource>>,
 }
 
 impl FilePickerHalf {
-    /// A half over the system's picker. It shows nothing until the first pick.
+    /// Creates the half. It shows nothing until the first pick.
     pub fn new() -> FilePickerHalf {
         FilePickerHalf::with_screen(system_screen())
     }
 
-    /// A half over `screen`; with `None` it answers every call `Missing`.
     pub(crate) fn with_screen(screen: Option<Arc<dyn Screen>>) -> FilePickerHalf {
         FilePickerHalf {
             engine: screen.map(|screen| FilePickerEngine::new(ScreenSource::new(screen))),
@@ -48,13 +39,11 @@ impl Default for FilePickerHalf {
     }
 }
 
-/// The system's picker.
 #[cfg(target_vendor = "apple")]
 fn system_screen() -> Option<Arc<dyn Screen>> {
     Some(Arc::new(crate::picker::SystemScreen))
 }
 
-/// None: this crate has a picker for Apple systems only.
 #[cfg(not(target_vendor = "apple"))]
 fn system_screen() -> Option<Arc<dyn Screen>> {
     None

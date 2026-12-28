@@ -1,5 +1,3 @@
-//! The bar of the taskbar's button (`ITaskbarList3`).
-
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::{ITaskbarList3, TBPF_INDETERMINATE, TBPF_NOPROGRESS, TaskbarList};
@@ -9,8 +7,7 @@ use super::apartment::Apartment;
 use crate::tray_rules::Bar;
 use crate::tray_surface::NoButton;
 
-/// Shows `bar` on the button of `window`. The object is made for this one call and released before
-/// its apartment is left.
+/// The object is made for this one call and released before its apartment is left.
 ///
 /// # Errors
 ///
@@ -34,7 +31,7 @@ fn draw(window: HWND, bar: Bar) -> Result<(), Error> {
         match bar {
             Bar::None => list.SetProgressState(window, TBPF_NOPROGRESS),
             Bar::Indeterminate => list.SetProgressState(window, TBPF_INDETERMINATE),
-            // Its page: the call takes the button out of the indeterminate state.
+            // The call takes the button out of the indeterminate state.
             Bar::At { value, max } => list.SetProgressValue(window, value, max),
         }
     }

@@ -44,6 +44,7 @@ use crate::ffi::{AccessibilityHookFn, WakeFn};
 use crate::fonts::Collected;
 use crate::image_decoder::AppleDecoder;
 use crate::ime::{self, Traits, WireEditorInfo, WireRect, WireRequest};
+use crate::keyboard::KeyboardPlace;
 use crate::keys::{FieldState, KeyAction, key_action, state_for_menu};
 #[cfg(any(test, feature = "lab"))]
 use crate::lab::{FLING_DP_PER_S, LabRun, Usage};
@@ -109,6 +110,10 @@ pub(crate) struct AppleHost {
     /// Whether the running swipe began as a trackpad scroll and not as a left-edge pan. Means
     /// nothing while no swipe runs.
     scroll_swipe: bool,
+    /// The safe area's sides as the shell sent them: left, top, right and bottom, in physical px.
+    safe_area: [i32; 4],
+    /// The height that the soft keyboard covers, in physical px.
+    keyboard_px: i32,
     /// The touches that are down, a bit per id.
     pressed: u32,
     /// Whether the shell's text input view holds the keyboard. While a field has the focus without
@@ -235,6 +240,8 @@ pub(crate) fn create_with(
         swipe: BackSwipe::default(),
         trackpad_back: false,
         scroll_swipe: false,
+        safe_area: [0; 4],
+        keyboard_px: 0,
         pressed: 0,
         text_view: false,
         traits: None,
@@ -652,7 +659,26 @@ impl AppleHost {
 
     /// The insets of the system bars in physical px. True when they changed, and a frame is wanted.
     pub(crate) fn insets(&mut self, left: i32, top: i32, right: i32, bottom: i32) -> bool {
-        let changed = self.core.insets(left, top, right, bottom);
+        self.safe_area = [left, top, right, bottom];
+        self.apply_insets()
+    }
+
+    /// Where the soft keyboard is. True when it covers another height than before, and a frame is
+    /// wanted.
+    pub(crate) fn keyboard(&mut self, place: KeyboardPlace) -> bool {
+        self.keyboard_px = place.covered_px();
+        self.apply_insets()
+    }
+
+    /// The keyboard counts as a bottom inset, so that the page shrinks above it. The app also gets
+    /// its height alone, to tell it from the bars.
+    fn apply_insets(&mut self) -> bool {
+        let [left, top, right, bottom] = self.safe_area;
+        let insets = self
+            .core
+            .insets(left, top, right, bottom.max(self.keyboard_px));
+        let keyboard = self.core.keyboard_inset(self.keyboard_px);
+        let changed = insets || keyboard;
         if changed {
             self.core.want_frame();
         }

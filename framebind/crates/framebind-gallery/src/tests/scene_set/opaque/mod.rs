@@ -1,7 +1,6 @@
-//! The scene set under stage 2 (the opaque path): the reference draws every frame from the
-//! packer's own output, with depth and in runs, byte for byte as stage 1's clamped routing
-//! does, so stage 2 adds no golden hash of its own; and the cost model finds the gain the design
-//! predicts on the target scenes.
+//! The scene set with opaque interiors drawn first, front to back, with a depth test or in runs.
+//! Every image has to equal the clamped one byte for byte, and the cost model has to find the
+//! expected gain.
 
 use std::sync::OnceLock;
 
@@ -22,38 +21,32 @@ use crate::scene_set::{Config, SceneId};
 mod dialog_shadow;
 mod edge_error;
 
-/// The bytes of one frame's slice of the backend's instance ring: 4 MiB shared by two frames in
-/// flight (`frame::RING_BYTES` and `FRAMES_IN_FLIGHT`). A split frame past it is packed unsplit.
-/// This is a copy of that limit, and a test in the backend (`the_ring_slice_equals_the_gallery_copy`
-/// in `frame/tests.rs`) holds the two equal.
+/// A frame's share of the instance ring. A frame that would need more is not split.
+/// `the_ring_slice_equals_the_gallery_copy` in `framebind-render` keeps this copy equal.
 const FRAME_RING_BYTES: u64 = 2 << 20;
 
-/// What one frame came to under stage 2.
+/// A frame drawn three ways.
 struct OpaqueFrame {
     /// Scene, frame, configuration and theme, for a failure message.
     key: String,
     scene: &'static str,
     config: Config,
     dark: bool,
-    /// Pixels where the depth image differs from stage 1's.
+    /// Pixels where the image with depth differs from the clamped one.
     depth_differing: u64,
-    /// Pixels where the runs image differs from stage 1's.
+    /// Pixels where the image in runs differs from the clamped one.
     runs_differing: u64,
-    /// The fragments the reference's depth test rejects under a later interior
-    /// (`OpaqueRendered::hidden_under_interiors`), which the model's `hidden` prices as area.
+    /// The fragments that the reference's depth test rejects. The model's `hidden` is the same as
+    /// an area.
     reference_hidden: u64,
-    /// The cost under stage 1.
+    /// The cost with whole quads.
     before: FrameCost,
-    /// The cost with depth.
     depth: FrameCost,
-    /// The cost in runs.
     runs: FrameCost,
-    /// On the frames of S3 and S9 that show the dialog: its card priced alone with its shadow,
-    /// by the model and the reference.
+    /// For the frames with a dialog: its card priced alone with its shadow.
     dialog_shadows: DialogShadows,
 }
 
-/// Every frame of `id` at `config` in one theme, drawn three ways.
 fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<OpaqueFrame> {
     let size = Size {
         w: config.width_px,
@@ -94,17 +87,16 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<OpaqueFrame> {
     frames
 }
 
-/// Every frame of the set, drawn once for every test. A scene that panics leaves one stored
-/// error, and every test fails with its message without drawing again.
+/// Every frame of the set, drawn once for all tests here.
 fn frames() -> &'static [OpaqueFrame] {
     static ALL: OnceLock<Result<Vec<OpaqueFrame>, String>> = OnceLock::new();
     drawn_once(&ALL, || every_frame(measure_scene))
 }
 
-/// The frames that differ from stage 1's image, named, by `differing` pixels.
+/// The frames with `differing` pixels.
 fn unequal(differing: impl Fn(&OpaqueFrame) -> u64) -> Vec<String> {
     let all = frames();
-    // Every frame is compared: a frame left out would leave nothing to fail.
+    // A frame left out would leave nothing to fail.
     let frame_count: usize = SceneId::ALL.iter().map(|id| id.frames().len()).sum();
     assert_eq!(all.len(), frame_count * Config::ALL.len() * THEMES.len());
     all.iter()
@@ -137,8 +129,8 @@ fn every_scene_is_equal_in_runs() {
 
 #[test]
 fn no_scene_packs_unsplit() {
-    // The most instance bytes of any frame of each scene, before and after the cut, and the
-    // frames whose cut frame does not fit the ring's slice for a frame: they pack unsplit.
+    // The most instance bytes per scene, whole and split, and the frames that are too large to
+    // split.
     let mut unsplit = Vec::new();
     for id in SceneId::ALL {
         let mine = || frames().iter().filter(move |f| f.scene == id.name());
@@ -166,18 +158,15 @@ fn no_scene_packs_unsplit() {
 #[test]
 fn depth_and_runs_cut_a_frame_alike() {
     for f in frames() {
-        // Both modes make the same interiors and strips; only depth takes area out as hidden.
+        // Both make the same interiors and strips, but only depth hides anything.
         assert_eq!(f.depth.opaque_flat, f.runs.opaque_flat, "{}", f.key);
         assert_eq!(f.depth.instance_bytes, f.runs.instance_bytes, "{}", f.key);
         assert_eq!(f.runs.hidden.instances, 0, "{}", f.key);
     }
 }
 
-/// How far the model's hidden area may differ from the reference's fragment count, as a share of
-/// the count. The two are equal on whole-pixel rectangles, and a rectangle with an edge between
-/// pixels is counted by the pixel centres it holds, as the reference counts it. A rotated line
-/// is the exception: its quad is priced by its continuous area and drawn on the pixels whose
-/// centres it covers, which differ by at most half a pixel for each pixel of its edge.
+/// The share by which the hidden area may differ from the fragment count. Only a rotated line
+/// differs: it is priced by its area and drawn by pixel centres.
 const HIDDEN_TOLERANCE: f64 = 0.002;
 
 #[test]
@@ -208,9 +197,7 @@ fn hidden_area_tracks_the_reference() {
     );
 }
 
-/// How far the model's share of a shadow under its card may differ from the reference's, in
-/// share (0.005 is half a percentage point). The two count the same pixels but for the shadow's
-/// and the card's edges between pixels; on the scene set they differ by 0.01 points at most.
+/// The two count the same pixels, except at edges between pixels.
 const SHADOW_SHARE_TOLERANCE: f64 = 0.005;
 
 #[test]
@@ -250,17 +237,14 @@ fn a_dialogs_shadow_is_priced_as_the_reference_draws_it() {
     );
 }
 
-/// The share of a frame's shaded area that is drawn flat: the interiors over every class.
+/// The share of the shaded area that is drawn flat, as interiors.
 fn flat_share(cost: &FrameCost) -> f64 {
     let shaded = cost.surface_px * cost.overdraw();
     cost.opaque_flat.area_px / shaded
 }
 
-/// The least share of the List's shaded area that is drawn flat. It was 0.85 while the rows were
-/// opaque fills that covered the page. The page with a search field, chips and avatar rows
-/// leaves most of the surface to the clear colour and shades 29% of it, so its rounded quads (the
-/// search field, the chips and an avatar per row) are a larger part of what is shaded: 56.1% to
-/// 59.5% over the six frames of both phones and both themes, and the bound is half.
+/// The List leaves most of the surface to the clear colour, so its rounded quads are a large part
+/// of what is shaded.
 const LIST_MIN_FLAT_SHARE: f64 = 0.5;
 
 #[test]
@@ -289,8 +273,8 @@ fn the_list_is_mostly_opaque_flat() {
 
 #[test]
 fn the_target_scenes_save_modelled_area() {
-    // S1, S2, S3 and S7 are the stage's targets: the area shaded falls with depth, by the area
-    // under later interiors, and does not rise in runs.
+    // With depth, S1, S2, S3 and S7 shade less by the area under later interiors. In runs they
+    // shade no more.
     for f in frames() {
         let (before, depth, runs) = (&f.before, &f.depth, &f.runs);
         let shaded = |c: &FrameCost| c.surface_px * c.overdraw();
@@ -337,18 +321,14 @@ fn the_target_scenes_save_modelled_area() {
     }
 }
 
-/// What stage 2 predicts a frame saves, in ns: each interior moves from blended plain to flat
-/// pixels, and the area under a later interior is not shaded, priced at the blended plain weight
-/// (`FrameCost` keeps no class for hidden area; a hidden shadow pixel weighs more than that and
-/// a hidden glyph pixel less). `cost` is the frame priced with depth or in runs; in runs nothing
-/// is hidden, so the flat term is all of it.
+/// The saving to expect in ns: interiors cost less as flat pixels, and what they hide is not
+/// shaded. Hidden pixels count as plain blended ones, since `FrameCost` does not keep their class.
 fn predicted_ns(cost: &FrameCost) -> f64 {
     let (plain, flat) = (POCO_WEIGHTS.blended_plain, POCO_WEIGHTS.opaque_flat);
     cost.opaque_flat.area_px * (plain - flat) + cost.hidden.area_px * plain
 }
 
-/// One scene's modelled cost at one configuration, in ns, summed over its frames, with each
-/// mode's prediction.
+/// A scene's costs in ns, summed over its frames, with the prediction for each way.
 struct SceneCosts {
     name: &'static str,
     before_ns: f64,
@@ -358,7 +338,6 @@ struct SceneCosts {
     runs_predicted_ns: f64,
 }
 
-/// Every scene's modelled costs at `config`, in the order of the set.
 fn scene_costs(config: Config) -> Vec<SceneCosts> {
     let sums = sum_per_scene(
         frames(),

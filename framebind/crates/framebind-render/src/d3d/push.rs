@@ -8,7 +8,8 @@ use bytemuck::{Pod, Zeroable};
 use crate::geometry::Size;
 use crate::pipelines::PUSH_CONSTANT_BYTES;
 
-/// The twin of Metal's `PushBlock`. This backend writes only the first two members.
+/// The twin of Metal's `PushBlock`. This backend writes the first two members, and pass B's grey
+/// glyphs `sequence_base`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct PushBlock {
@@ -25,7 +26,8 @@ const _: () = assert!(size_of::<PushBlock>() == PUSH_CONSTANT_BYTES as usize);
 const _: () = assert!(size_of::<PushBlock>().is_multiple_of(16));
 
 impl PushBlock {
-    /// This backend has no depth pass and no glass pass, so the other members are 0.
+    /// `sequence_base` is set by a glyph batch of pass B, and this backend has no glass pass, so
+    /// the other members are 0.
     pub(crate) fn new(viewport: Size, atlas_size: [f32; 2]) -> PushBlock {
         PushBlock {
             viewport: [viewport.w as f32, viewport.h as f32],

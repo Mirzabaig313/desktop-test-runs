@@ -1,21 +1,19 @@
-// Reader and comparison of two `ax-dump` outputs (benchmarks/apple-swiftui/tools/ax-dump.swift):
-// the gallery's accessibility tree on the Mac against the SwiftUI twin's, page by page.
+// Compares two `ax-dump` outputs (benchmarks/apple-swiftui/tools/ax-dump.swift): the gallery's
+// accessibility tree on the Mac against the SwiftUI twin's, page by page.
 //
 // Usage: bun scripts/ax-compare.ts <page> <gallery dump> <twin dump> [<page> <gallery dump> <twin dump> ...]
-//   Exit 0: no differences. Exit 1: differences printed. Exit 2: a bad argument or a dump that does not parse.
+// Exit codes: 0 no differences, 1 differences printed, 2 a bad argument or a dump that does not
+// parse.
 //
-// A dump is tab-separated text, one element per line, in depth-first order (`#` lines are comments):
+// A dump is tab-separated text, one element per line, depth first (`#` lines are comments):
 //   depth, role, subrole, actions (comma-separated), frame (x,y,w,h in points), title, value, flags
-//   An absent field is `-`. The value column is `-` (none), a character count (a text value),
-//   `#` (a value that is not text) or `*` (a secure field, whose value is never read). It never
-//   holds a value's text, and the reader refuses a line whose value column does.
-//   Flags are `modal` and `disabled`.
+// An absent field is `-`. The value column holds `-` (none), a character count (a text value), `#`
+// (not text) or `*` (a secure field), and never a value's text: the reader refuses such a line.
+// Flags are `modal` and `disabled`.
 //
-// What is compared: the elements of each app's window (the menu bar and the standard window's own
-// line are dropped), by role, subrole and title (an element with no title but a text value by its
-// length), the actions of the elements both apps have, the rows' custom actions, the dialogs and
-// their modality, and a masked field's secure flag. Frames are not compared: the two apps lay out
-// differently. Wording differences show as an element only one app has; the maintainer judges them.
+// Compared are the elements by role, subrole and title, their actions, the rows' custom actions,
+// the dialogs and their modality, and the secure flag of a masked field. Frames are not, since the
+// two apps lay out differently. A different wording shows as an element that only one app has.
 import { readFileSync } from "node:fs";
 
 export type ValueKind = { kind: "none" } | { kind: "text"; length: number } | { kind: "other" } | { kind: "hidden" };
@@ -89,7 +87,7 @@ export function parseDump(text: string): AxElement[] {
   return elements;
 }
 
-/** The elements inside the app's windows. The menu bar is the same in both apps and a standard window's own line carries the app's name. */
+/** The elements inside the app's windows, without the menu bar and the standard window's own line. */
 export function windowElements(all: AxElement[]): AxElement[] {
   const kept: AxElement[] = [];
   let windowDepth: number | null = null;
@@ -105,7 +103,10 @@ export function windowElements(all: AxElement[]): AxElement[] {
   return kept;
 }
 
-/** The name of a custom action ("Name:Delete Target:0x0 Selector:(null)" is "Delete"), or null for a system action. */
+/**
+ * The name of a custom action ("Name:Delete Target:0x0 Selector:(null)" is "Delete"), or null for
+ * a system action.
+ */
 export function customActionName(action: string): string | null {
   const match = /^Name:(.*?)(?:\s+Target:.*)?$/s.exec(action);
   return match ? match[1] : null;
@@ -116,7 +117,10 @@ const actionLabel = (action: string): string => {
   return custom === null ? action : `${custom} (custom)`;
 };
 
-/** Names an element by role, subrole and title; one with no title but a text value by that value's length; otherwise null. */
+/**
+ * Names an element by role, subrole and title, or by the length of its text value when it has no
+ * title. Null when it has neither.
+ */
 function keyOf(element: AxElement): string | null {
   const kind = element.subrole ? `${element.role}/${element.subrole}` : element.role;
   if (element.title !== null) return `${kind} "${element.title}"`;
@@ -228,7 +232,8 @@ export function comparePage(page: string, gallery: AxElement[], twin: AxElement[
     differences: 0,
   };
   const dialogsDiffer = dialogs.gallery.dialogs !== dialogs.twin.dialogs || dialogs.gallery.modal !== dialogs.twin.modal;
-  // Fields with a title are compared one by one; the twin's fields have none, so the count stands for them.
+  // Fields with a title are compared one by one. The twin's have none, so the count stands for
+  // them.
   const secureCountDiffers = secureDiffs.length === 0 && report.secureCounts.gallery !== report.secureCounts.twin;
   report.differences =
     roleCounts.length +

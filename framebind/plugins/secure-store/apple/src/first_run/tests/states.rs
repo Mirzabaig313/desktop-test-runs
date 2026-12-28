@@ -1,5 +1,3 @@
-//! The rule as a table: every step with every answer.
-
 use std::io::ErrorKind;
 
 use framebind_plugin_secure_store::platform::ErrorCode;
@@ -91,7 +89,6 @@ fn each_answer_of_the_keychain_has_its_next_step() {
     ];
     for (status, expected) in table {
         assert_eq!(next(Done::Erased(status)), expected, "{status:?}");
-        // The look for the note stops at the same ones.
         let sought = match status {
             Status::SUCCESS => Next::KeepItems,
             Status::ITEM_NOT_FOUND => Next::MakeFolder,
@@ -101,7 +98,6 @@ fn each_answer_of_the_keychain_has_its_next_step() {
     }
 }
 
-/// The two numbers behind the two kinds that the rule goes on after, and no other number.
 #[test]
 fn only_one_number_is_no_such_file() {
     use std::io::Error;

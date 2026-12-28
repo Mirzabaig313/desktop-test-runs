@@ -1,28 +1,16 @@
 #!/usr/bin/env bash
-# Checks the per-target dependency split. For each Android target, the whole
-# workspace's dependency graph, with feature edges, holds no `objc2`, `objc2-*` or `block2` crate
-# or feature: `framebind-render` declares those crates under `cfg(target_vendor = "apple")`, and
-# this check is what keeps a change from widening that to other targets. For each iOS target
-# (`aarch64-apple-ios`, `aarch64-apple-ios-macabi` for Mac Catalyst, and `aarch64-apple-ios-sim`
-# and `x86_64-apple-ios` for the iOS Simulator on Apple Silicon and on Intel, all with
-# `target_os = "ios"`) the graph holds no `ash` crate or feature: the Vulkan backend is declared
-# under `cfg(not(target_os = "ios"))`. For each desktop target (`x86_64-pc-windows-msvc`,
-# `aarch64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`) the graph
-# holds no `objc2`, `objc2-*` or `block2` crate or feature either; a Windows graph holds no
-# `wayland-*`, `x11rb` or `zbus` crate (the Linux host's), and a Linux graph no `windows` or
-# `windows-*` crate except `windows-sys` and `windows-link`, which cross-platform crates may list.
-# No Android or iOS graph holds a package of the desktop picture decoder (`png`, `zune-jpeg`,
-# `image-webp`, `gif`): those systems decode with their own. The decoder's own crate,
-# `framebind-image-decoder`, builds on every target, so these graphs are read without it. A desktop
-# app without `framebind-desktop`'s default feature `pictures` has none of the four either, and one with
-# it holds the decoder's crate.
+# Checks which crates each target's dependency graph holds, feature edges included:
+# - Android: no `objc2`, `objc2-*` or `block2`
+# - iOS, Mac Catalyst and the simulators: no `ash`
+# - Windows: none of the Apple crates, no `wayland-*`, `x11rb` or `zbus`
+# - Linux: none of the Apple crates, no `windows` or `windows-*` except `windows-sys` and
+#   `windows-link`, which cross-platform crates may list
+# - Android and iOS: no package of the desktop picture decoder (`png`, `zune-jpeg`, `image-webp`,
+#   `gif`); a desktop app has it only with `framebind-desktop`'s default feature `pictures`
 #
 # Usage: scripts/check-target-deps.sh
-#   exit 0  no such crate for any of the ten targets
-#   exit 1  a crate was found; each line names the target and the crate
-#   exit 2  `cargo tree` failed for a target; the line names it, and the command to run by hand
-# `--locked` keeps the check from writing Cargo.lock. The script prints fixed words, target names
-# and crate names only, never cargo's own output. CARGO names another cargo (the test's stub).
+# Exit codes: 0 clean, 1 a crate was found (one line each), 2 `cargo tree` failed for a target. It
+# prints target and crate names only, never cargo's own output. CARGO names another cargo.
 set -euo pipefail
 
 android_targets=(aarch64-linux-android x86_64-linux-android)
@@ -33,8 +21,8 @@ linux_targets=(x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu)
 framebind_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$framebind_dir"
 
-# The crate names in a `cargo tree` listing on stdin that are Apple-only, one per line. A line is
-# tree glyphs, then the crate name; a feature edge reads `<crate> feature "<name>"`.
+# The Apple crates in a `cargo tree` listing on stdin, one per line. A line is tree glyphs, then the
+# crate name; a feature edge reads `<crate> feature "<name>"`.
 apple_crates() {
   awk '
     { sub(/^[^[:alnum:]_]+/, "") }
@@ -42,8 +30,7 @@ apple_crates() {
   ' | sort -u
 }
 
-# The crate names in a `cargo tree` listing on stdin that are `ash`, one per line (same line
-# format as above; `ash` itself, not a crate whose name starts with it).
+# `ash` itself, not a crate whose name starts with it.
 ash_crates() {
   awk '
     { sub(/^[^[:alnum:]_]+/, "") }
@@ -51,8 +38,7 @@ ash_crates() {
   ' | sort -u
 }
 
-# The crate names in a `cargo tree` listing on stdin that belong to the Linux host (`wayland-*`,
-# `x11rb`, `zbus`), one per line (same line format as above).
+# The Linux host's crates.
 linux_host_crates() {
   awk '
     { sub(/^[^[:alnum:]_]+/, "") }
@@ -60,8 +46,7 @@ linux_host_crates() {
   ' | sort -u
 }
 
-# The crate names in a `cargo tree` listing on stdin that are `windows` or `windows-*`, except
-# `windows-sys` and `windows-link`, one per line (same line format as above).
+# `windows` and `windows-*`, except the two that cross-platform crates may list.
 windows_crates() {
   awk '
     { sub(/^[^[:alnum:]_]+/, "") }
@@ -70,8 +55,7 @@ windows_crates() {
   ' | sort -u
 }
 
-# The crate names in a `cargo tree` listing on stdin that are a package of the desktop picture
-# decoder, one per line (same line format as above).
+# The packages of the desktop picture decoder.
 picture_crates() {
   awk '
     { sub(/^[^[:alnum:]_]+/, "") }
@@ -81,15 +65,13 @@ picture_crates() {
 
 found=0
 failed=0
-# What `cargo tree` is asked beside the target; the phones' trees leave the decoder's crate out.
 tree_args=(-e all)
-# Reads the tree of target `$1` once, then for each pair of arguments after it lists the crates
-# the function named first finds in that tree, and says why each is refused with the text named
-# second. Sets `found` and `failed`.
+# check_target <target> [<finder> <why>]...: reads the target's tree once and reports each crate a
+# finder lists, with the reason. Sets `found` and `failed`.
 check_target() {
   local target="$1" status=0 listing finder why crates crate
   shift
-  # cargo's stderr is dropped on purpose: it can quote paths and environment text.
+  # cargo's stderr can quote paths and environment text.
   listing="$("${CARGO:-cargo}" tree --locked --target "$target" "${tree_args[@]}" 2>/dev/null)" || status=$?
   if [ "$status" -ne 0 ]; then
     echo "error: $target: cargo tree failed; run it by hand: cargo tree --locked --target $target ${tree_args[*]}" >&2
@@ -110,8 +92,7 @@ check_target() {
   done
 }
 
-# Reads the tree of a desktop app with its default features for target `$1`, which has to hold the
-# picture decoder. Sets `found` and `failed`.
+# Fails unless a desktop app with default features holds the picture decoder on target `$1`.
 require_decoder() {
   local target="$1" status=0 listing
   listing="$("${CARGO:-cargo}" tree --locked --target "$target" -e normal -p framebind-desktop 2>/dev/null)" || status=$?
@@ -145,7 +126,6 @@ for target in "${linux_targets[@]}"; do
   check_target "$target" apple_crates "$apple_why" \
     windows_crates 'Windows crates other than windows-sys and windows-link stay under cfg(target_os = "windows")'
 done
-# As it is by default it has one, on each desktop system.
 for target in "${windows_targets[@]}" "${linux_targets[@]}"; do
   require_decoder "$target"
 done

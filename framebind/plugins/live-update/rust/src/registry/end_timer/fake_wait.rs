@@ -7,9 +7,7 @@ use super::{EndTimer, TimerState};
 
 #[derive(Default)]
 pub(crate) struct FakeWait {
-    /// Every wait the thread began, in ms.
     waits: Vec<u32>,
-    /// The thread waits now.
     is_waiting: bool,
     is_over: bool,
 }
@@ -39,7 +37,6 @@ impl EndTimer {
         state
     }
 
-    /// Has the next real wait take `wait_ms`.
     pub(crate) fn shorten_wait(&self, wait_ms: u32) {
         self.lock().next_wait_ms = wait_ms;
     }
@@ -48,7 +45,6 @@ impl EndTimer {
         self.lock().fake = Some(FakeWait::default());
     }
 
-    /// Waits until `is_so`, with a hang guard.
     fn wait_until(&self, what: &str, is_so: impl Fn(&TimerState) -> bool) {
         let guard = Duration::from_secs(10);
         let (state, waited) = self
@@ -68,8 +64,7 @@ impl EndTimer {
         state.fake.as_ref().expect("checked above").waits.clone()
     }
 
-    /// The wait under way is over. Returns once the thread sent its wake, and waits again or
-    /// left.
+    /// Returns once the thread sent its wake, and waits again or left.
     pub(crate) fn end_wait(&self) {
         self.wait_until("the thread waits", |state| {
             state.fake.as_ref().is_some_and(|fake| fake.is_waiting)

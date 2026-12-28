@@ -24,7 +24,6 @@ pub(crate) struct FakeRegistry {
 }
 
 impl FakeRegistry {
-    /// Every value as `key`, `name` and `text`.
     pub(crate) fn all(&self) -> Vec<Entry> {
         let values = self.values.lock().expect("no test panics here");
         values.values().cloned().collect()
@@ -78,7 +77,6 @@ impl UserRegistry for FakeRegistry {
     }
 }
 
-/// What a value is found by.
 type Name = (String, Option<String>);
 
 fn name(key: &str, value: Option<&str>) -> Name {
@@ -114,7 +112,6 @@ fn entry(key: &str, name: Option<&str>, text: &str) -> Entry {
     (key.to_owned(), name.map(str::to_owned), text.to_owned())
 }
 
-/// What the two keys hold for an app with this name and command.
 fn both_keys(name: &str, command: &str) -> Vec<Entry> {
     vec![
         entry(APP_KEY, Some("CustomActivator"), CLASS_TEXT),

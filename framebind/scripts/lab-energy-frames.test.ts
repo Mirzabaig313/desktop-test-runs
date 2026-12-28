@@ -1,5 +1,3 @@
-// Tests of scripts/lab-energy-frames.ts and the probe 7 sections of the CPU report, on logs, dumps
-// and traces written here with known numbers. Run: bun test scripts/lab-energy-frames.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -84,8 +82,8 @@ describe("SurfaceFlinger's counts", () => {
 });
 
 const S = 1e9;
-// The gallery is pid 500 (main thread 500); thread 510 is created by 500 as "Thread-2" and renamed;
-// 520 is created by 510; 600 is created by an unrelated thread.
+// The gallery is pid 500. Thread 510 is created by 500 as "Thread-2" and renamed, 520 by 510, and
+// 600 by an unrelated thread.
 const events: SchedSpec[] = [
   { kind: "newtask", ts: 1.5 * S, cpu: 1, creatorTid: 500, tid: 510, comm: "Thread-2" },
   { kind: "rename", ts: 1.7 * S, cpu: 1, tid: 510, oldComm: "Thread-2", newComm: "fb-render" },
@@ -160,7 +158,8 @@ describe("the probe 7 report of a run on disk", () => {
 
   test("prints the gallery's frames a second, its time per frame and the compositor's count", () => {
     expect(report).toContain("Frames in the window");
-    // 24 frames in a 40 s window: 0.6 a second; 320 presented: 8 a second; the 5-frame tail: 8 a second.
+    // 24 frames in a 40 s window: 0.6 a second; 320 presented: 8 a second; the 5-frame tail: 8 a
+    // second.
     expect(report).toMatch(/1\s+S6\s+s6\s+0\.6\s+120\s+450\s+8\.0\s+1\s+8\.0\s+125\.00/);
     expect(report).toMatch(/S6\s+n=1\s+drawn 0\.6\/s\s+presented 8\.0\/s\s+ui 120 us\s+render 450 us/);
   });
@@ -169,14 +168,14 @@ describe("the probe 7 report of a run on disk", () => {
     expect(report).toContain("Threads of dev.framebind.gallery in arm 1 (S6)");
     expect(report).toContain('created -0.50 s by 500 "dev.framebind.gallery"');
     expect(report).toContain('new "Thread-2" at -0.50 s; rename "Thread-2" -> "fb-render" at -0.30 s');
-    // The thread made by thread 510 is a thread of the process too.
+    // A thread made by thread 510 belongs to the process too.
     expect(report).toContain('by 510 "fb-render"');
     expect(report).not.toMatch(/\b600\b.*created/);
   });
 
   test("uses Test Lab's logcat when an arm has no log of its own", () => {
     rmSync(`${prefix}framebind-log.txt`);
-    // The device's wall clock (UTC+2:00) at epoch 1764590005 s, which is inside the window.
+    // The device's wall clock (UTC+2:00) at a time inside the window.
     const local = new Date(1764590005000 + 120 * 60_000);
     const two = (n: number) => String(n).padStart(2, "0");
     const stamp = `${two(local.getUTCMonth() + 1)}-${two(local.getUTCDate())} ${two(local.getUTCHours())}:${two(local.getUTCMinutes())}:${two(local.getUTCSeconds())}.000`;

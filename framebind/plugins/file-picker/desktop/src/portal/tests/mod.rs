@@ -1,8 +1,7 @@
-//! The half over a portal the test serves on a private bus, over a bus that never answers, and
-//! over none.
+//! The half over a portal the test serves on a private bus, over a bus that never answers, and over
+//! none.
 //!
-//! The tests that need `dbus-daemon` (and `setpriv`, which ties it to the test) are ignored by
-//! default. Run all on Linux with
+//! The tests that need `dbus-daemon` and `setpriv` are ignored by default. Run them on Linux with
 //! `cargo test -p framebind-plugin-file-picker-desktop --lib -- --include-ignored`.
 
 use std::os::unix::net::UnixListener;
@@ -29,7 +28,6 @@ use crate::half::FilePickerHalf;
 
 mod fake;
 mod file;
-/// The private bus and what else the portal's tests share: `framebind-portal`'s own fixture.
 #[path = "../../../../../../crates/framebind-portal/tests/fixture/mod.rs"]
 mod fixture;
 
@@ -41,19 +39,16 @@ use fixture::{
 
 const BOUND: Duration = Duration::from_millis(MAX_DIALOG_CALL_MS as u64);
 
-/// A pick that offers any file.
 const ANY_FILE: [u8; 5] = [1, 0, 0, 0, 0];
 
 fn unreadable() -> Result<Vec<u8>, PluginError> {
     Err(ErrorCode::Unreadable.into())
 }
 
-/// The reply of a dialog the user closed.
 fn closed() -> Result<Vec<u8>, PluginError> {
     Ok(vec![1, 0])
 }
 
-/// A picked file's reply, read field by field.
 #[derive(Debug, PartialEq, Eq)]
 struct Reply {
     name: String,
@@ -61,7 +56,7 @@ struct Reply {
     bytes: Vec<u8>,
 }
 
-/// The file of a reply; `None` for a closed dialog.
+/// `None` for a closed dialog.
 fn file_of(reply: &[u8]) -> Option<Reply> {
     let mut r = Reader::new(reply);
     assert_eq!(r.u8().ok(), Some(1), "the wire's version");
@@ -86,7 +81,7 @@ fn driver(address: &Address) -> HalfDriver {
     driver_bounded(address, MAX_OPEN_CALL_MS)
 }
 
-/// A half whose `OpenFile` has `open_bound_ms` in place of its long bound.
+/// Replaces the long limit of `OpenFile`.
 fn driver_bounded(address: &Address, open_bound_ms: u32) -> HalfDriver {
     let globs = PathBuf::from("/nowhere");
     let mut source = PortalSource::on(Bus::At(address.clone()), &globs);
@@ -94,7 +89,6 @@ fn driver_bounded(address: &Address, open_bound_ms: u32) -> HalfDriver {
     HalfDriver::new(Arc::new(FilePickerHalf::with_source(Some(source))))
 }
 
-/// A bus with a portal on it, and the half.
 fn served(opening: Opening) -> (TestBus, FakePortal, HalfDriver) {
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus.address, opening);
@@ -278,7 +272,6 @@ fn no_file_chooser_is_missing() {
         "org.freedesktop.DBus.Error.UnknownObject",
         "org.freedesktop.DBus.Error.UnknownInterface",
         "org.freedesktop.DBus.Error.UnknownMethod",
-        // The bus cannot start one.
         "org.freedesktop.DBus.Error.Spawn.ChildExited",
         "org.freedesktop.systemd1.UnitMasked",
     ] {
@@ -304,7 +297,7 @@ fn a_silent_portal_is_unreadable_and_closed() {
     let ticket = pick(&driver);
     let call = portal.wait_open();
     assert_eq!(ticket.answer(), unreadable());
-    // The opening's own bound, not the one of the other steps.
+    // The opening's own limit, not that of the other steps.
     assert!((Duration::from_millis(300)..BOUND).contains(&begun.elapsed()));
     // Its dialog may still come, so it is closed.
     assert_eq!(portal.wait_close().path, call.path);
@@ -318,7 +311,7 @@ fn a_cancel_shortens_the_wait_to_open() {
     let call = portal.wait_open();
     let begun = Instant::now();
     driver.cancel(&ticket);
-    // Its guard is 10 s, and the bound of an opening alone 25 s.
+    // `wait_for_calls` gives up after 10 s, and the limit of an opening alone is 25 s.
     driver.wait_for_calls();
     assert!(begun.elapsed() >= BOUND);
     assert_eq!(portal.wait_close().path, call.path);
@@ -348,14 +341,14 @@ fn a_response_of_anothers_is_passed_over() {
     // Another program on the bus, at the request's own path.
     let peer = Peer::join(&bus);
     respond_as(&peer, &call.caller, &call.path, &planted);
-    // The portal itself, of other requests.
+    // The portal itself, from other requests.
     let sibling = format!("{}x", call.path);
     let below = format!("{}/1", call.path);
     for path in [sibling.as_str(), below.as_str(), PORTAL_PATH] {
         portal.respond_at(&call, path, 0, uris(&[&planted]));
     }
     portal.respond(&call, 0, uris(&[&picked]));
-    // A second answer of the portal's changes nothing.
+    // A second answer of the portal changes nothing.
     portal.respond(&call, 0, uris(&[&planted]));
     let reply = ticket.answer().expect("the file is read");
     assert_eq!(
@@ -428,7 +421,6 @@ fn a_cancel_closes_the_dialog() {
     assert_eq!((close.path, close.caller), (call.path, call.caller));
     driver.wait_for_calls();
     assert_eq!(portal.closes(), 0, "closed once");
-    // The next pick has a dialog of its own.
     let ticket = pick(&driver);
     portal.respond(&portal.wait_open(), 1, Vec::new());
     assert_eq!(ticket.answer(), closed());
@@ -445,7 +437,7 @@ fn a_cancel_while_opening_closes_after_the_handle() {
     driver.cancel(&ticket);
     driver.wait_for_hooks();
     // The portal can close a dialog only once it has it. A pick that did not wait for that is off
-    // the bus within these turns of the bus's.
+    // the bus within these turns.
     for _ in 0..50 {
         assert_eq!(peer.count_connections(), 3, "the pick still waits");
     }
@@ -581,11 +573,12 @@ fn picks_leave_nothing_open() {
         driver.wait_for_calls();
         assert_eq!(open_sockets(), sockets, "round {round}");
     }
-    // Fifteen picks: a connection whose end ran into its bound of 500 ms each time would take 7.5 s.
+    // Fifteen picks. If each connection's end waited out its limit of 500 ms, they would take 7.5
+    // s.
     assert!(begun.elapsed() < Duration::from_millis(2_500));
     portal.answer_openings(Opening::Held);
     assert_eq!(pick(&driver).answer(), unreadable(), "a pick that ran late");
-    // Off the list, so the next wait is for the next pick.
+    // Taken off the list, so that the next wait is for the next pick.
     portal.wait_open();
     portal.answer_openings(Opening::Handle);
     driver.wait_for_calls();

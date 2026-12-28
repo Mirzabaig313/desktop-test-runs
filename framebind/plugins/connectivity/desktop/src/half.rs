@@ -1,6 +1,3 @@
-//! The connectivity plugin's platform half: a [`PlatformHalf`] on the plugin's own channel, over
-//! the shared engine and this system's source.
-
 use std::fmt;
 
 use framebind_core::plugin::{Channel, HalfCall, HalfEvents, PlatformHalf, PluginError};
@@ -14,31 +11,27 @@ use crate::portal::PortalSource as Source;
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use no_source::NoSource as Source;
 
-/// The connectivity plugin's platform half on Windows and Linux, over the network connectivity
-/// hint and the desktop portal; the twin of the Kotlin class `ConnectivityPlugin`. An app
-/// registers it in its `app!` line with `AppConfig::platform_half`, beside the Rust half
-/// `framebind_plugin_connectivity`.
+/// The connectivity plugin's platform half on Windows and Linux, over the network connectivity hint
+/// and the desktop portal. An app registers it in its `app!` line with `AppConfig::platform_half`,
+/// beside the Rust half `framebind_plugin_connectivity`.
 ///
-/// Its channel is `framebind_plugin_connectivity::CHANNEL` itself, so its name, its flag and its
-/// limit cannot drift from the Rust half's. It runs one call at a time. While the app listens a
-/// call answers the last report; otherwise it reads once, on Linux for at most 2,000 ms. The
-/// crate docs say what each value means here, and when a call answers `PluginError::Missing`.
-/// `Debug` shows whether it watches, never the network's state.
+/// While the app listens a call answers the last report. Otherwise it reads once, on Linux for at
+/// most 2,000 ms. The crate docs say what each value means, and when a call answers
+/// `PluginError::Missing`. `Debug` shows whether it watches, never the network's state.
 ///
 /// On other systems every call is answered as with no half (`PluginError::Missing`).
 pub struct ConnectivityHalf {
-    /// `None` where this crate has no source.
+    /// `None` on a system this crate does not support.
     engine: Option<ConnectivityEngine<Source>>,
 }
 
 impl ConnectivityHalf {
-    /// A half over the system's own source. It asks the system nothing and starts nothing until
-    /// the first call or listener.
+    /// Creates the half. It asks the system nothing and starts nothing until the first call or
+    /// listener.
     pub fn new() -> ConnectivityHalf {
         ConnectivityHalf::with_source(system_source())
     }
 
-    /// A half over `source`; with `None` it answers every call `Missing`.
     pub(crate) fn with_source(source: Option<Source>) -> ConnectivityHalf {
         ConnectivityHalf {
             engine: source.map(ConnectivityEngine::new),
@@ -75,7 +68,7 @@ mod no_source {
     use framebind_plugin_connectivity::Connectivity;
     use framebind_plugin_connectivity::platform::{NetworkSource, OnChange};
 
-    /// The source of a system this crate has none for: no value of it exists.
+    /// Stands for the source on a system this crate does not support. It has no value.
     pub(crate) enum NoSource {}
 
     impl NetworkSource for NoSource {
@@ -98,7 +91,7 @@ impl PlatformHalf for ConnectivityHalf {
         CHANNEL
     }
 
-    /// One call at a time: at most one read runs beside the watch.
+    /// At most one read runs beside the watch.
     fn concurrency(&self) -> usize {
         1
     }

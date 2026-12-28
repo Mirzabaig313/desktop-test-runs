@@ -1,12 +1,10 @@
-//! The half over the real `NSURLSession` against a TLS server on this Mac's loopback.
-//! Ignored by default; run with
-//! `RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-apple --test loopback -- --ignored`
-//! (needs `bun` and `openssl`). Without the flag only the case that needs no test-only trust
-//! runs, which shows that a default build trusts no extra certificate.
+//! The half over the real `NSURLSession`, against a TLS server on this Mac's loopback. Ignored by
+//! default. It needs `bun` and `openssl`. Run it with `RUSTFLAGS="--cfg framebind_lab" cargo test
+//! -p framebind-plugin-https-apple --test loopback -- --ignored`. Without the flag only the case
+//! that needs no test-only trust runs.
 //!
-//! Each test starts its own server with a throwaway certificate in a temporary folder of its
-//! own, and runs each call as the host's pool does. No network beyond 127.0.0.1 is used. The
-//! server, its script and the cases are `plugins/https/loopback/`, which every half's tests share.
+//! The server, its script and the cases are in `plugins/https/loopback/`, which every half's tests
+//! share.
 #![cfg(target_vendor = "apple")]
 
 // Without the test-only trust only the untrusted case runs, which needs no reply.
@@ -36,13 +34,11 @@ use std::time::Duration;
 
 use framebind_plugin_https_apple::{DEFAULT_CONCURRENCY, HttpsHalf};
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(20);
 
-/// The wire's code of a failed secure connection.
 const TLS: i32 = 3;
 
-/// The wire's code of a bound that ran out.
 #[cfg(framebind_lab)]
 const TIMEOUT: i32 = 2;
 

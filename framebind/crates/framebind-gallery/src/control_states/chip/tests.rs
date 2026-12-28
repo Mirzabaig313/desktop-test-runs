@@ -1,11 +1,8 @@
-//! The chips' card chooses one of four and shows a disabled chip.
-
 use accesskit::Role;
 use framebind_test::{Finder, TestApp};
 
 use crate::control_states::tests::{self, card_app};
 
-/// The card alone, in a column as the Widgets page holds it.
 fn app() -> TestApp {
     card_app(super::chip_card, 9600)
 }

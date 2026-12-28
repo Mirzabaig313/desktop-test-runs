@@ -1,12 +1,8 @@
-//! The system's values: `sysctlbyname`, Foundation's process and bundle, and UserNotifications'
-//! authorization calls, declared by hand.
+//! The system's values, from `sysctlbyname`, Foundation, and UserNotifications' authorization
+//! calls, which are declared by hand.
 //!
-//! The headers named here are those of the macOS 27.0 SDK; `sys/sysctl.h`'s lines are the same in
-//! the iOS 27.0 SDK, and the two of UserNotifications are the same files there.
-//!
-//! UserNotifications calls each completion handler once, on a queue of its own
-//! (`UNUserNotificationCenter.h:53,60`). A handler owns the end of a channel and nothing of the
-//! half's, so it may come after the call that waited gave up.
+//! UserNotifications calls each completion handler once, on a queue of its own. A handler owns only
+//! the sending end of a channel, so it may run after the waiting call gave up.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -26,20 +22,18 @@ use crate::source::System;
 #[cfg(test)]
 mod tests;
 
-/// The longest text read from the kernel, in bytes with its final zero: four times what the
-/// reply keeps. A longer one reads as none.
+/// With the final zero. A longer text reads as none.
 const MAX_KERNEL_TEXT_BYTES: usize = 1_024;
 
-/// The longest a call waits for the notification settings, in milliseconds; the system answers
-/// from a service of its own. With none in that time the call answers `PluginError::Missing`.
+/// The longest a call waits for the notification settings, which come from another process. After
+/// it the call answers `PluginError::Missing`.
 const MAX_SETTINGS_WAIT_MS: u32 = 2_000;
 
-/// `UNAuthorizationOptionAlert` (`UserNotifications/UNUserNotificationCenter.h:25`).
+/// `UNAuthorizationOptionAlert`.
 const OPTION_ALERT: usize = 1 << 2;
 
-// In libSystem, which every program links.
 unsafe extern "C" {
-    /// `sys/sysctl.h:804-805`: 0 on success.
+    /// Returns 0 on success (`sys/sysctl.h`).
     fn sysctlbyname(
         name: *const c_char,
         old: *mut c_void,
@@ -49,19 +43,19 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-// Nothing is called by symbol; the line loads the class.
+// Nothing is called by symbol. The line loads the class.
 #[link(name = "UserNotifications", kind = "framework")]
 unsafe extern "C" {}
 
-/// The system the app runs on.
 pub(crate) struct AppleSystem;
 
 impl System for AppleSystem {
     fn kernel_text(&self, name: &CStr) -> Option<String> {
         let mut text = [0_u8; MAX_KERNEL_TEXT_BYTES];
         let mut len = text.len();
-        // SAFETY: a C string, a buffer with its length, which the call lowers to what it wrote,
-        // and no new value. A text that does not fit is an error.
+        // SAFETY: `name` is a C string, and `text` is a live buffer of `len` bytes. The call writes
+        // at most that many, sets `len` to what it wrote, and fails for a longer text. No new value
+        // is given.
         let result = unsafe {
             sysctlbyname(
                 name.as_ptr(),
@@ -103,13 +97,13 @@ impl System for AppleSystem {
             let Some(center) = notification_center() else {
                 return;
             };
-            // The answer is read from the settings; the error says no more than they do.
+            // The answer is read from the settings afterwards.
             let handler = RcBlock::new(move |_granted: Bool, _error: *mut AnyObject| {
                 tell(&answered_to, || Some(()));
             });
-            // SAFETY: `UNUserNotificationCenter.h:53`: an `NSUInteger` of options and a block that
-            // takes a `BOOL` and a nullable error. The center copies the block, which owns a
-            // channel's sender only, so any thread may run and drop it.
+            // SAFETY: the method takes an `NSUInteger` of options and a block that takes a `BOOL`
+            // and a nullable error (`UNUserNotificationCenter.h`). The center copies the block,
+            // which owns only a channel's sender, so any thread may run and drop it.
             unsafe {
                 msg_send![
                     &center,
@@ -118,7 +112,8 @@ impl System for AppleSystem {
                 ]
             }
         });
-        // An error: the handler is gone with no answer, or there was no center to ask.
+        // An error means that the handler went away without an answer, or there was no center to
+        // ask.
         let _ = answered.recv();
     }
 
@@ -131,54 +126,53 @@ impl System for AppleSystem {
             let handler = RcBlock::new(move |settings: *mut AnyObject| {
                 tell(&status_to, || status_of(settings));
             });
-            // SAFETY: `UNUserNotificationCenter.h:60`: a block that takes the settings, copied and
-            // owned as in `ask_for_notifications`.
+            // SAFETY: the method takes a block that takes the settings
+            // (`UNUserNotificationCenter.h`). The block is copied and owned as in
+            // `ask_for_notifications`.
             unsafe { msg_send![&center, getNotificationSettingsWithCompletionHandler: &*handler] }
         });
         wait_for(&status)
     }
 }
 
-/// The text of a string of Foundation's; `None` for one with no UTF-8 form (half of a surrogate
-/// pair), for which `objc2`'s own conversion reads a null pointer.
+/// `None` for a string with no UTF-8 form (half of a surrogate pair). `objc2`'s own conversion
+/// would read a null pointer there.
 fn text_of(string: &NSString) -> Option<String> {
     autoreleasepool(|_| {
-        // SAFETY: `UTF8String` takes nothing and returns a nullable C string
-        // (`Foundation/NSString.h:655`).
+        // SAFETY: `UTF8String` takes nothing and returns a nullable C string.
         let text: *const c_char = unsafe { msg_send![string, UTF8String] };
         if text.is_null() {
             return None;
         }
-        // SAFETY: not null, so a C string that ends in a zero and lives as long as the string or
-        // this closure's pool; it is copied before either ends.
+        // SAFETY: not null, so a C string that lives as long as the string or this pool. It is
+        // copied before either ends.
         let text = unsafe { CStr::from_ptr(text) };
         text.to_str().ok().map(str::to_owned)
     })
 }
 
-/// The app's notification center; `None` in a program with no bundle identifier, where asking for
-/// it raises an exception that ends the process.
+/// `None` in a program with no bundle identifier, where asking for the center raises an exception
+/// that ends the process.
 fn notification_center() -> Option<Retained<AnyObject>> {
     NSBundle::mainBundle().bundleIdentifier()?;
-    // SAFETY: the class method of `UNUserNotificationCenter.h:48`, which takes nothing.
+    // SAFETY: a class method that takes nothing and returns an object
+    // (`UNUserNotificationCenter.h`).
     unsafe { msg_send![class!(UNUserNotificationCenter), currentNotificationCenter] }
 }
 
-/// The status in the settings a handler was called with.
 fn status_of(settings: *mut AnyObject) -> Option<isize> {
     // SAFETY: the system hands over null or settings that live until the handler returns, and the
     // borrow ends in this function.
     let settings = unsafe { settings.as_ref() }?;
-    // SAFETY: the getter of an `NSInteger` enum (`UNNotificationSettings.h:12,60`).
+    // SAFETY: the getter of an `NSInteger` enum (`UNNotificationSettings.h`).
     Some(unsafe { msg_send![settings, authorizationStatus] })
 }
 
-/// Sends what `read` gives, catching a panic so it never unwinds into the platform's frames
-/// (guideline 53).
+/// Sends what `read` gives. A panic is caught, as it must not unwind into the platform's frames.
 fn tell<T>(to: &SyncSender<T>, read: impl FnOnce() -> Option<T>) {
     let told = catch_unwind(AssertUnwindSafe(|| {
         if let Some(value) = read() {
-            // The wait may have given up.
+            // The waiting call may have given up.
             let _ = to.try_send(value);
         }
     }));
@@ -187,8 +181,7 @@ fn tell<T>(to: &SyncSender<T>, read: impl FnOnce() -> Option<T>) {
     }
 }
 
-/// The value a handler sent, within the wait's bound; `None` at once when the handler is gone with
-/// none.
+/// The value a handler sent. `None` after the longest wait, or at once when the handler is gone.
 fn wait_for<T>(from: &Receiver<T>) -> Option<T> {
     from.recv_timeout(Duration::from_millis(MAX_SETTINGS_WAIT_MS.into()))
         .ok()

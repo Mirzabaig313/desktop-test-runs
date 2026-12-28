@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Tests check-doc-facts.sh on a small source tree and doc tables kept in
-# scripts/fixtures/doc-facts/ (tree/ holds Rust and Kotlin files that define the constants;
-# agree.md, differs.md, ... are the docs). Needs no device and no build. The unit and one-row
-# cases write a one-row doc into a temporary folder and run the script on the same tree.
-# CHECK_DOC_FACTS_SCRIPT points the test at another copy of the script (to break a line of it
-# and see its case fail).
+# Tests check-doc-facts.sh on the source tree and doc tables in scripts/fixtures/doc-facts/. The
+# one-row cases write their own doc into a temporary folder. No build. CHECK_DOC_FACTS_SCRIPT names
+# another copy of the script to test.
 # Usage: scripts/check-doc-facts-test.sh (exits non-zero when a case fails)
-# The docs write names in backticks; single quotes keep them literal.
+#
+# The docs write names in backticks, which single quotes keep literal.
 # shellcheck disable=SC2016
 set -euo pipefail
 
@@ -29,18 +27,18 @@ check() {
   fi
 }
 
-# Runs the script on doc $1 and the fixture tree: sets $out (both streams) and $status.
+# Runs the script on doc $1 and the fixture tree and sets $out (both streams) and $status.
 run_doc() {
   status=0
   out="$(bash "$script" --doc "$1" --root "$tree" 2>&1)" || status=$?
 }
 
-# A doc with the one row "| $1 | $2 | $3 | x |" under the section's heading.
+# A doc with the one row "| $1 | $2 | $3 | x |".
 one_row_doc() {
   printf '%s\n' '## 14. Limits and invariants' '' '| Name | Value | File | When exceeded |' '| --- | --- | --- | --- |' "| $1 | $2 | $3 | x |" >"$work/row.md"
 }
 
-# Passes when the one row agrees with the tree: exit 0 and no "row" line.
+# Passes when the one row agrees with the tree.
 row_passes() {
   one_row_doc "$2" "$3" "$4"
   run_doc "$work/row.md"
@@ -48,7 +46,7 @@ row_passes() {
   if [ "$status" -ne 0 ]; then echo "     $out"; fi
 }
 
-# Fails with exactly one problem line that contains $5.
+# Expects exactly one problem line, with $5 in it.
 row_fails() {
   one_row_doc "$2" "$3" "$4"
   run_doc "$work/row.md"
@@ -60,13 +58,11 @@ row_fails() {
 app_file='`framebind-core/src/app.rs`'
 twins_file='`framebind-core/src/twins.rs`'
 
-# --- A table and a tree that agree ------------------------------------------------------------
 run_doc "$fixtures/agree.md"
 check agree-status "$status" 0
 check agree-summary "$out" "check-doc-facts: 12 rows, 15 constants agree"
 
-# --- The count of public items: the default run compares it, --doc reads the limits table alone --
-# Runs the script with no --doc on a copy of the tree whose reference page is fixture $1.
+# Runs the script without --doc on a copy of the tree whose reference page is fixture $1.
 run_count() {
   rm -rf "$work/count" && cp -R "$tree" "$work/count" && mkdir -p "$work/count/docs/reference" "$work/count/docs/public-api"
   cp "$fixtures/agree.md" "$work/count/docs/architecture.md"
@@ -82,10 +78,12 @@ run_count items-differ.md
 check count-differs-status "$status" 1
 check count-differs-says "$(if [[ $out == *'row `Total`'*'is 1,002 in the doc and 1003 in docs/public-api/framebind-core.txt'* ]]; then echo yes; else echo "no: $out"; fi)" yes
 run_count ''
-check count-no-page-status "$status" 1
-check count-no-page-says "$(if [[ $out == *'row `Total`'*'no single row'* ]]; then echo yes; else echo "no: $out"; fi)" yes
+check count-no-page-status "$status" 0
+check count-no-page-summary "$out" "check-doc-facts: 12 rows, 15 constants agree"
+run_count agree.md
+check count-no-row-status "$status" 1
+check count-no-row-says "$(if [[ $out == *'row `Total`'*'no single row'* ]]; then echo yes; else echo "no: $out"; fi)" yes
 
-# --- A value that differs: the row and the file are named -------------------------------------
 run_doc "$fixtures/differs.md"
 check differs-status "$status" 1
 check differs-names-row "$(if [[ $out == *'row `MAX_LAYOUT_ROUNDS`'* ]]; then echo yes; else echo "no: $out"; fi)" yes
@@ -93,30 +91,25 @@ check differs-names-file "$(if [[ $out == *'crates/framebind-core/src/app.rs'* ]
 check differs-values "$(if [[ $out == *'is 4 in the doc'*'and 3 in'* ]]; then echo yes; else echo "no: $out"; fi)" yes
 check differs-one-problem "$(printf '%s\n' "$out" | grep -c 'check-doc-facts: row ')" 1
 
-# --- A constant missing from its file ---------------------------------------------------------
 run_doc "$fixtures/missing-const.md"
 check missing-const-status "$status" 1
 check missing-const-says "$(if [[ $out == *'`NO_SUCH_LIMIT` is not defined in'*'app.rs'* ]]; then echo yes; else echo "no: $out"; fi)" yes
 check missing-const-one-problem "$(printf '%s\n' "$out" | grep -c 'check-doc-facts: row ')" 1
 
-# --- A file that does not exist ---------------------------------------------------------------
 run_doc "$fixtures/missing-file.md"
 check missing-file-status "$status" 1
 check missing-file-says "$(if [[ $out == *'file `framebind-core/src/gone.rs` does not exist'* ]]; then echo yes; else echo "no: $out"; fi)" yes
 check missing-file-one-problem "$(printf '%s\n' "$out" | grep -c 'check-doc-facts: row ')" 1
 
-# --- Digit separators in the doc against Rust's ------------------------------------------------
 run_doc "$fixtures/separators.md"
 check separators-status "$status" 0
 check separators-summary "$out" "check-doc-facts: 3 rows, 3 constants agree"
 
-# --- Kotlin: `const val NAME =`, `val NAME: T =`, hex, shl, a reference ----------------------
 run_doc "$fixtures/kotlin.md"
 check kotlin-status "$status" 0
 check kotlin-summary "$out" "check-doc-facts: 8 rows, 8 constants agree"
 row_fails kotlin-differs '`MAX_PASTE_UNITS`' '256 Ki' '`Clipboard.kt`' 'MAX_PASTE_UNITS'
 
-# --- Units: every unit the real table uses, and a wrong unit fails ----------------------------
 run_doc "$fixtures/units.md"
 check units-status "$status" 0
 if [ "$status" -ne 0 ]; then echo "$out"; fi
@@ -154,7 +147,7 @@ row_passes unit-kotlin-typed-val '`IDLE_THREAD_KEEP_ALIVE_MS`' '30 s' '`PluginEx
 row_passes rust-comment-with-semicolon '`MAX_COMMENTED`' '16' "$app_file"
 row_passes kotlin-reference-other-file '`MAX_PASTE_BYTES`' '8 MiB' '`Clipboard.kt`'
 
-# --- Folders the build writes (target, build) are not searched --------------------------------
+# Folders the build writes are not searched.
 cp -R "$tree" "$work/pruned"
 mkdir -p "$work/pruned/crates/framebind-text/target/debug" "$work/pruned/android/host/build/gen"
 printf '%s\n' 'pub const DEFAULT_MAX_LEN_BYTES: usize = 5;' >"$work/pruned/crates/framebind-text/target/debug/edit.rs"
@@ -168,12 +161,11 @@ status=0
 out="$(bash "$script" --doc "$work/row.md" --root "$work/pruned" 2>&1)" || status=$?
 check pruned-folders-kotlin "$status" 0
 
-# --- The table is under the heading of section 14 only ----------------------------------------
+# Only the table under the heading of section 14 counts.
 printf '%s\n' '## 14. Limits and invariants' '' 'No table here.' '' '## 15. Next' '' '| Name | Value | File |' '| --- | --- | --- |' '| `MAX_DP` | 8,388,608 | `framebind-core/src/app.rs` |' >"$work/next.md"
 run_doc "$work/next.md"
 check next-section-table-ignored "$status:$(if [[ $out == *'no table with the cells Name, Value and File'* ]]; then echo yes; else echo no; fi)" 1:yes
 
-# --- Java: a path with ".../", `Type.NAME` names, Duration.ofMinutes, a trailing ";" -----------
 java='`android/build-logic/.../CargoRun.java`'
 row_passes java-minutes '`CargoRun.TIMEOUT`' '30 min per run' "$java"
 row_fails java-minutes-wrong '`CargoRun.TIMEOUT`' '30 s' "$java" 'CargoRun.TIMEOUT'
@@ -182,7 +174,7 @@ row_passes java-semicolon '`CargoRun.MAX_ERROR_LINE`' '300 UTF-16 units' '`Cargo
 row_fails java-composite '`CargoRun.LIMITS`' '300 s' "$java" 'new: not defined'
 row_fails java-elided-path-missing '`CargoRun.MAX_ERROR_LINE`' '300' '`android/build-logic/.../Gone.java`' 'does not exist'
 
-# --- Comments are not code: // lines, /* */ and KDoc lines never define a value ----------------
+# Comments never define a value.
 comments_file='`Comments.kt`'
 row_passes comment-line-above-kotlin-const '`MAX_COMMENTED_K`' '32' "$comments_file"
 row_fails comment-line-above-kotlin-const-old-value '`MAX_COMMENTED_K`' '16' "$comments_file" 'MAX_COMMENTED_K'
@@ -193,7 +185,6 @@ row_fails block-comment-above-kotlin-const-old-value '`MAX_BLOCK_K`' '1' "$comme
 row_fails name-only-in-a-comment '`MAX_ONLY_IN_COMMENT`' '5' "$comments_file" 'only in a comment'
 row_fails reference-only-in-a-comment '`MAX_USES_GHOST`' '6' "$comments_file" 'only in a comment'
 
-# --- A value on the next line is read ---------------------------------------------------------
 continued_file='`Continued.kt`'
 lines_file='`Lines.java`'
 row_passes java-value-up-to-semicolon '`MAX_L`' '1,048,576' "$lines_file"
@@ -210,7 +201,7 @@ row_passes rust-equals-on-the-next-line '`MAX_EQ_NEXT_LINE`' '12' "$twins_file"
 row_passes kotlin-next-const-is-not-joined '`MAX_PLAIN_ONE`' '5' "$continued_file"
 row_passes kotlin-next-const-is-read-on-its-own '`MAX_PLAIN_TWO`' '6' "$continued_file"
 
-# --- Twins: a name defined twice, a type that picks the file, several files -------------------
+# A name defined twice, a type that picks the file, several files.
 row_fails cfg-twins-differ-first '`MAX_TWIN`' '4' "$twins_file" 'defined 2 times'
 row_fails cfg-twins-differ-second '`MAX_TWIN`' '8' "$twins_file" 'defined 2 times'
 row_passes twins-with-one-value '`MAX_SAME_TWIN`' '3' "$twins_file"
@@ -219,7 +210,6 @@ row_fails type-names-no-file-of-the-row '`Other.MAX_TYPED`' '10' "$lines_file" '
 row_fails name-defined-in-two-files-of-the-row '`MAX_BOTH`' '3' '`Continued.kt`, `Lines.java`' 'more than one'
 row_passes type-picks-one-of-two-files '`Lines.MAX_BOTH`' '3' '`Continued.kt`, `Lines.java`'
 
-# --- Arithmetic after the doc's number is refused ---------------------------------------------
 row_fails doc-minus-after-power '`MAX_ELEMENTS`' '2^23 - 1' "$app_file" 'arithmetic'
 row_fails doc-plus-after-number '`MAX_HOST_FLINGS`' '8 + 1' "$app_file" 'arithmetic'
 row_fails doc-minus-sign-after-number '`MAX_ELEMENTS`' '8,388,608 − 1' "$app_file" 'arithmetic'
@@ -227,7 +217,6 @@ row_fails doc-plus-after-shift '`MAX_ELEMENTS`' '1 << 23 + 1' "$app_file" 'arith
 row_fails doc-star-after-unit '`MAX_HOST_FLINGS`' '8 s * 2' "$app_file" 'arithmetic'
 row_fails doc-slash-after-number '`MAX_HOST_FLINGS`' '8 / 2' "$app_file" 'arithmetic'
 
-# --- Floats: a cast to f32 or f64 divides as floats -------------------------------------------
 row_passes float-cast-division '`MAX_HALF`' '0.5' "$twins_file"
 row_fails float-cast-division-as-integers '`MAX_HALF`' '0' "$twins_file" 'MAX_HALF'
 row_passes cast-division-with-an-alias-type '`MAX_ALIASED`' '0.5' "$twins_file"
@@ -236,22 +225,21 @@ row_passes double-cast-division '`MAX_QUARTER`' '0.25' "$twins_file"
 
 row_passes number-then-a-hyphenated-word '`MAX_DEPTH`' '256 UTF-16 units' "$app_file"
 
-# --- Extra values after the names are refused when they start with a digit --------------------
 row_fails extra-number-after-the-names '`MAX_DEPTH`' '256, 99' "$app_file" 'extra value'
 
-# --- Numbers are exact: leading zeros, overflow, 2^53 + 1 -------------------------------------
+# Leading zeros, overflow, 2^53 + 1.
 row_passes leading-zero-is-decimal '`MAX_OCTAL_LOOKING`' '10' "$twins_file"
 row_fails leading-zero-is-not-octal '`MAX_OCTAL_LOOKING`' '8' "$twins_file" 'MAX_OCTAL_LOOKING'
 row_fails shift-overflows-i64 '`MAX_OVERFLOW`' '0' "$twins_file" 'overflow'
 row_passes integer-beyond-two-to-the-53 '`MAX_EXACT`' '9,007,199,254,740,993' "$twins_file"
 row_fails integer-beyond-two-to-the-53-off-by-one '`MAX_EXACT`' '9,007,199,254,740,992' "$twins_file" 'MAX_EXACT'
 
-# --- A longer or prefixed name defined first is not the name asked for ------------------------
+# A longer name that is defined first is not the name asked for.
 row_passes longer-rust-name-defined-first '`MAX_PREFIXED`' '7' "$twins_file"
 row_passes longer-kotlin-name-defined-first '`MAX_BYTES_FIRST`' '5' "$continued_file"
 row_passes prefixed-kotlin-name-defined-first '`MAX_LEFT`' '6' "$continued_file"
 
-# --- A comment mark inside a string or a character literal does not open a comment ------------
+# A comment mark inside a string or a character literal opens no comment.
 strings_file='`Strings.kt`'
 row_passes rust-after-a-string-with-a-block-mark '`MAX_AFTER_STRING`' '31' "$twins_file"
 row_passes rust-after-a-string-with-an-escaped-quote '`MAX_AFTER_ESCAPED_QUOTE`' '32' "$twins_file"
@@ -265,7 +253,6 @@ row_passes rust-lifetime-is-not-a-character-literal '`MAX_LIFETIME_COMMENT`' '4'
 row_passes rust-comment-after-a-string '`MAX_STRING_END_COMMENT`' '5' "$twins_file"
 row_passes kotlin-comment-after-a-quote-character '`MAX_QUOTE_COMMENT`' '4' "$strings_file"
 
-# --- A hex literal beyond 63 bits is out of range ---------------------------------------------
 row_fails hex-all-sixty-four-bits '`MAX_HEX_FULL`' '18,446,744,073,709,551,615' "$twins_file" 'out of range'
 row_fails hex-top-bit-set '`MAX_HEX_TOP_BIT`' '9,223,372,036,854,775,808' "$twins_file" 'out of range'
 row_fails hex-seventeen-digits '`MAX_HEX_SEVENTEEN`' '18,446,744,073,709,551,616' "$twins_file" 'out of range'
@@ -273,7 +260,7 @@ row_passes hex-largest-i64 '`MAX_HEX_I64`' '9,223,372,036,854,775,807' "$twins_f
 row_passes hex-with-leading-zeros '`MAX_HEX_PADDED`' '1' "$twins_file"
 row_passes hex-thirty-two-bits '`MAX_HEX_32`' '4,294,967,295' "$twins_file"
 
-# --- Rows the script cannot read are failures, never skips ------------------------------------
+# A row the script cannot read is a failure, never a skip.
 row_fails no-constant 'Velocity window' '100 ms' "$app_file" 'row Velocity window: no constant name'
 row_passes name-from-file-cell 'Font weight' '3' '`framebind-core/src/app.rs`: `MAX_LAYOUT_ROUNDS`'
 row_fails count-mismatch '`MIN_SCALE`..`MAX_SCALE`' '0.25' "$app_file" '2 names but 1 values'
@@ -295,7 +282,6 @@ status=0
 bash "$script" --bogus >/dev/null 2>&1 || status=$?
 check usage-exit "$status" 2
 
-# --- The functions, on their own --------------------------------------------------------------
 # shellcheck source=check-doc-facts.sh
 DOC_FACTS_SOURCE_ONLY=1 source "$script"
 ROOT="$tree"

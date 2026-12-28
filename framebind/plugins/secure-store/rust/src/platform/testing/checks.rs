@@ -1,5 +1,5 @@
-//! The checks themselves. Each makes its calls as a host does: on a thread of its own, with the
-//! call's flag set before the half's `cancel`.
+//! Each check makes its calls as a host does: on a thread of its own, with the call's flag set
+//! before the half's `cancel`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -16,13 +16,11 @@ use crate::platform::{CLEAR, DELETE, ErrorCode, GET, PUT, SECURITY, Strength};
 use crate::secret::Secret;
 use crate::wire::{Switches, request as write};
 
-/// What a call is answered with.
 type Answer = Result<Vec<u8>, PluginError>;
 
-/// The method and the payload of a call.
 type Call = (u32, Vec<u8>);
 
-/// A call that a check makes again at each step, with its name for a failure.
+/// With the name that a failure shows.
 type Named = (&'static str, fn() -> Call);
 
 const NAME: &str = "checked-name";
@@ -102,7 +100,6 @@ fn check_what_is_read<S: FakeSystem>(planted: Planted) {
     assert!(system.holds(NAME), "{planted:?}: an error deleted it");
 }
 
-/// `delete` and `clear` remove a secret in whatever state it is.
 fn check_what_is_deleted<S: FakeSystem>(planted: Planted) {
     let system = S::new();
     if !system.plant(NAME, OLD, planted) {
@@ -126,16 +123,15 @@ fn check_what_is_deleted<S: FakeSystem>(planted: Planted) {
 }
 
 fn check_nothing_is_none<S: FakeSystem>() {
-    // Kept until the answer: a system can end with its fake, as a program on a bus does.
+    // Kept until the answer: the fake's drop can end the system.
     let system = S::new();
     let half = Arc::new(system.half());
     let nothing = ask(&half, get(ANY, NAME));
     assert!(nothing == none(), "a get in an empty system is not none");
 }
 
-/// Holds the call at its first step, its second and so on, cancels it there, and looks that the
-/// half lets go at once, is `Busy` until the step went on, and holds the old secret or the new one
-/// then.
+/// Cancels the call at each of its steps in turn. The half has to let go at once, be `Busy` until
+/// the step went on, and then hold the old secret or the new one.
 fn check_a_cancel_at_each_step<S: FakeSystem>(what: &str, call: fn() -> Call) {
     for step in 0..MAX_STEPS {
         let system = S::new();
@@ -211,7 +207,6 @@ fn check_two_halves<S: FakeSystem>() {
     );
 }
 
-/// A call that a check holds.
 struct Made {
     cancelled: Arc<AtomicBool>,
     answer: Receiver<Answer>,
@@ -220,7 +215,7 @@ struct Made {
 impl Made {
     const ID: u64 = 1;
 
-    /// Hands the half the call on a thread of its own, which tells the bench when it returned.
+    /// The thread tells the bench when the half returned.
     fn on_a_thread(half: &Arc<impl PlatformHalf>, bench: &Bench, call: Call) -> Made {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (call, answer) = half_call(Made::ID, &cancelled, call);
@@ -253,7 +248,6 @@ fn half_call(
     (HalfCall::new(id, method, true, payload, reply), answer)
 }
 
-/// The half's answer to a call that nothing holds.
 fn ask(half: &Arc<impl PlatformHalf>, call: Call) -> Answer {
     let (call, answer) = half_call(2, &Arc::default(), call);
     half.call(call);
@@ -262,7 +256,7 @@ fn ask(half: &Arc<impl PlatformHalf>, call: Call) -> Answer {
         .expect("the half answers within the hang guard")
 }
 
-/// The same, made again while the half is `Busy`.
+/// Asks again while the half is `Busy`.
 fn ask_until_free(half: &Arc<impl PlatformHalf>, call: impl Fn() -> Call) -> Answer {
     let begun = Instant::now();
     loop {

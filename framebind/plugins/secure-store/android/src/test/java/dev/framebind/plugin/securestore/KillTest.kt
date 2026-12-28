@@ -7,17 +7,14 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The process dies at each step of a put, a delete and a clear: that step and none after it is
- * made, but for a write, which leaves half a file. What a new process then finds is whole. A power
- * cut is not played: that the steps wait for the disk, in this order, is what a test can see of it.
+ * The process dies at each step of a put, a delete and a clear; a new process must find a whole
+ * store. Power cuts are not simulated; only the order of the syncs is checked.
  */
 class KillTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    /** What a process left behind, and what the next one reads. */
     private class After(val token: Any, val leftovers: List<String>)
 
-    /** Kills [request] at [step] of a store with `token` and `other`; null past its last step. */
     private fun killAt(step: Int, request: Request, isFirst: Boolean = false): After? {
         val system = FakeSystem(temporary.newFolder())
         val before = system.plugin()
@@ -32,7 +29,7 @@ class KillTest {
         system.steps.reset()
         if (!isKilled) return null
 
-        // A new process has the files and the Keystore, and nothing else.
+        // A new process has only the files and the Keystore.
         val next = FakeSystem(system.parent).also { it.keys.key = system.keys.key }.plugin()
         val token = next.ask(get("token"))
         val other = next.ask(get("other"))
@@ -113,7 +110,6 @@ class KillTest {
         for (left in after) assertTrue("${left.token}", left.token in listOf(found(OLD), NOTHING))
     }
 
-    /** The folder's own name is kept before the first secret in it is. */
     @Test
     fun aNewFolderIsKeptBeforeItsFiles() {
         val steps = stepsOf(put("token", NEW), isFirst = true)

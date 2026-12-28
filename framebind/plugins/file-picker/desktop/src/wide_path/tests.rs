@@ -10,7 +10,6 @@ fn path(text: &str) -> WidePath {
     WidePath::from_shell(&units(text)).unwrap_or_else(|| panic!("a file's path: {text}"))
 }
 
-/// The whole path, checked to end in its one NUL.
 fn opened_by(path: &WidePath) -> String {
     let (nul, rest) = path.0.split_last().expect("a NUL");
     assert_eq!(*nul, 0);

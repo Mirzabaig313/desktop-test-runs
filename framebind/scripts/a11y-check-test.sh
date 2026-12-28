@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Tests a11y-check.sh with stub tools: a fake adb, JDK and SDK in a temporary folder, so no call can
-# reach a phone and nothing is compiled. The fake phone keeps its state (installed apps, the
-# renderer property, the accessibility settings) in files, and what `am instrument` prints is
-# written here by hand from the format of `am instrument -r`.
+# Tests a11y-check.sh with a fake adb, JDK and SDK in a temporary folder. The fake phone keeps its
+# state in files. No device, nothing is compiled.
 # Usage: scripts/a11y-check-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/a11y-check.sh"
 java_file="$here/a11y-check/AccessibilityCheck.java"
-# Not "work": the script sourced below has a variable of that name.
+# Not "work", which the sourced script uses.
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/a11y-check-test.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 phone="$scratch/phone"
@@ -43,7 +41,6 @@ lacks() {
   esac
 }
 
-# --- The parsers -----------------------------------------------------------------------------
 # shellcheck source=scripts/a11y-check.sh
 A11Y_CHECK_SOURCE_ONLY=1 source "$script"
 
@@ -79,8 +76,7 @@ mkdir -p "$scratch/versions/9.0.0" "$scratch/versions/36.0.0" "$scratch/versions
 eq "the newest build-tools" "$(newest "$scratch/versions" "")" "$scratch/versions/36.0.0"
 eq "the newest platform" "$(newest "$scratch/versions" "android-")" "$scratch/versions/android-36"
 
-# The SDK's folder comes from the file build-android.sh reads, android/local.properties of the
-# framework's folder, and it goes before ANDROID_HOME.
+# android/local.properties goes before ANDROID_HOME.
 mkdir -p "$scratch/fw/scripts" "$scratch/fw/android" "$scratch/sdk-of-file" "$scratch/sdk-of-env"
 printf 'sdk.dir = %s\r\n' "$scratch/sdk-of-file" >"$scratch/fw/android/local.properties"
 eq "sdk.dir of android/local.properties goes first" \
@@ -89,13 +85,10 @@ eq "sdk.dir of android/local.properties goes first" \
 eq "without sdk.dir, ANDROID_HOME" \
   "$(scripts_dir="$scratch/fw/scripts" ANDROID_HOME="$scratch/sdk-of-env" find_sdk)" "$scratch/sdk-of-env"
 
-# The names the script waits for are the names the check app reports, in the same order.
 eq "the script and the check app hold the same names" \
   "$(sed -n 's/^ *check("\([a-z-]*\)", .*/\1/p' "$java_file" | tr '\n' ' ')" "$CHECKS_FIELDS $CHECKS_LIST "
 
-# --- The whole script against a fake phone ---------------------------------------------------
-# A copy of the script in a folder with no android/local.properties, so the fake SDK is the one it
-# finds, whatever this checkout holds.
+# A copy of the script in a folder with no android/local.properties, which would hide the fake SDK.
 mkdir -p "$scratch/copy/scripts"
 cp -R "$script" "$here/measure.sh" "$here/a11y-check" "$scratch/copy/scripts/"
 script="$scratch/copy/scripts/a11y-check.sh"
@@ -118,7 +111,7 @@ stub "$scratch/sdk/build-tools/36.0.0/zipalign" ':'
 # shellcheck disable=SC2016
 stub "$scratch/sdk/build-tools/36.0.0/apksigner" 'printf "%s\n" "$*" >"$FAKE_PHONE/apksigner"
 while [ $# -gt 0 ]; do if [ "$1" = --out ]; then echo apk >"$2"; fi; shift; done'
-# The fake phone. Every call is logged; an unknown one fails and is recorded.
+# The fake phone logs every call and fails on an unknown one.
 # shellcheck disable=SC2016
 stub "$bin/adb" 'p="$FAKE_PHONE"
 printf "%s\n" "$*" >>"$p/log"
@@ -166,13 +159,14 @@ fresh_phone() {
     ended >>"$phone/part-${part%%:*}"
   done
 }
-# Runs the script on the fake phone; sets out and code. Settings go in front, as VAR=value words.
+# Runs the script on the fake phone and sets out and code. Arguments of the form VAR=value go in
+# front.
 run() {
   code=0
   out="$(env -u ANDROID_SERIAL -u A11Y_CHECK_SOURCE_ONLY PATH="$bin:$PATH" JAVA_HOME="$scratch/jdk" \
     ANDROID_HOME="$scratch/sdk" TMPDIR="$scratch/tmp" FAKE_PHONE="$phone" "$@" 2>&1)" || code=$?
 }
-# What every run must leave: the check app gone, the property empty, no folder of its own.
+# What every run must leave behind.
 left_clean() {
   eq "$1: the check app is gone" "$([ -e "$phone/app-dev.framebind.accessibilitycheck" ] && echo there || echo gone)" gone
   eq "$1: the renderer property is empty" "$(command cat "$phone/prop")" ""
@@ -226,7 +220,6 @@ run FAKE_GALLERY_DIES=1 "$script"
 eq "a gallery that ends exits 1" "$code" 1
 has "a gallery that ends: its line" "$out" "FAIL fields-process"
 
-# A call that hangs is stopped at its limit (the script's own adb function, with a limit of 1 s).
 fresh_phone
 hung=0
 SECONDS=0
@@ -253,7 +246,7 @@ run "$script"
 eq "a setting that was on is left alone" "$code $(command cat "$phone/accessibility_enabled")" "0 1"
 lacks "no setting is written" "$(command cat "$phone/log")" "settings put"
 
-# A refusal before the phone is touched: nothing is installed, stopped or set.
+# A refusal comes before anything on the phone changes.
 refused() {
   eq "$1: exits 1" "$code" 1
   has "$1: said" "$out" "$2"

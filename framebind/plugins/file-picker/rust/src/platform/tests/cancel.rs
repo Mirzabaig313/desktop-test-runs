@@ -1,5 +1,3 @@
-//! What a source is told of its pick's cancel.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

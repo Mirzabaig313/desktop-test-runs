@@ -1,8 +1,5 @@
-//! What a clear and a remove owe until they hold, and what they never reach.
-
 use super::*;
 
-/// A clear that failed, with `id` on screen from before it.
 fn after_a_failed_clear(id: u32) -> Desk {
     let desk = Desk::new();
     desk.shown(id);
@@ -82,7 +79,7 @@ fn a_removal_that_missed_a_post_is_made_twice() {
         (desk.system.on_screen(), desk.system.scheduled()),
         (vec![], vec![])
     );
-    // Nothing was posted since, so the next one proves enough.
+    // Nothing was posted since, so the next removal proves enough.
     desk.system.take_asked();
     assert_eq!(desk.clear().answer(), gone());
     desk.idle();
@@ -206,7 +203,6 @@ fn a_taken_show_has_the_clear_tried_at_once() {
     let desk = after_a_failed_clear(1);
     let removal = desk.system.hold_next_removal();
     desk.shown(3);
-    // The clock stands still.
     removal.wait_until_it_runs();
     removal.let_go();
     desk.engine.wait_for_pace_removal();

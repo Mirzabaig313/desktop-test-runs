@@ -1,6 +1,6 @@
-//! What each type of a request asks the picker for: one pure function, so every host tests it.
+//! What each type of a request asks the picker for.
 
-/// The uniform type that a type of the request's grammar stands for.
+/// The uniform type that a type of the request stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TypeKind<'a> {
     /// `*/*`: every file.
@@ -15,8 +15,8 @@ pub(crate) enum TypeKind<'a> {
     Unknown,
 }
 
-/// The kind of `mime_type`, which is in the grammar of `PickOptions::with_types`: `*` stands
-/// alone as a subtype, or in `*/*`, and every letter is lower-case.
+/// `mime_type` is in the grammar of `PickOptions::with_types`: a `*` stands alone as a subtype, or
+/// in `*/*`, and every letter is lower-case.
 pub(crate) fn kind_of(mime_type: &str) -> TypeKind<'_> {
     let Some(family) = mime_type.strip_suffix("/*") else {
         return TypeKind::Exact(mime_type);

@@ -11,12 +11,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * A PICK starts the system's document picker with the request's types, answers a closed picker
- * with the `closed` reply, refuses a bad request before any picker, and runs one pick at a time:
- * a second pick while one runs answers code 4, also after the first was cancelled while its
- * picker is still on screen.
- */
 class PickTest {
     @Test
     fun pickStartsOpenDocumentWithTheTypes() {
@@ -50,7 +44,6 @@ class PickTest {
         val pending = h.pick()
         h.picker().answer(Harness.RESULT_CANCELED, null)
         assertEquals(PluginAnswer.Reply(byteArrayOf(1, 0)), pending.answer())
-        // The slot is free again: the next pick starts a picker.
         h.pick(id = 2)
         h.picker()
     }
@@ -65,13 +58,12 @@ class PickTest {
         assertEquals(4, codeOf(h.pick(id = 2).answer()))
         assertFalse("no second picker", h.pickerStarted())
 
-        // Rust gave up on the first pick, but its picker is still on screen: still busy.
+        // Cancelled, but its picker is still on screen: still busy.
         PluginTesting.cancelForTest(first.call)
         h.plugin.onCancel(first.call.id)
         assertEquals(4, codeOf(h.pick(id = 3).answer()))
         assertFalse("no third picker", h.pickerStarted())
 
-        // The picker returns for the cancelled pick: the file is never opened, the slot frees.
         picker.answer(Harness.RESULT_OK, Intent())
         assertEquals(0, document.newReads.get())
         assertTrue(first.answers.isEmpty())
@@ -80,7 +72,6 @@ class PickTest {
         h.awaitReadEnd()
         assertArrayEquals("hi".toByteArray(), pickedOf(fourth.answer()).data)
 
-        // A pick after a reply is never busy: the slot is freed before the answer goes.
         h.pick(id = 5)
         h.picker()
     }
@@ -100,7 +91,6 @@ class PickTest {
             assertEquals("$types", 3, codeOf(h.pick(types).answer()))
             assertFalse(h.pickerStarted())
         }
-        // At the limits it starts.
         val h = Harness(FakeSource())
         h.pick(listOf("application/" + "a".repeat(FilePickerPlugin.MAX_TYPE_BYTES - 12)))
         h.picker()

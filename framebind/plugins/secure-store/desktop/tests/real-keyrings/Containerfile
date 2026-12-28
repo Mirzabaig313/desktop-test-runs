@@ -1,10 +1,5 @@
-# The real keyrings that the secure store's Linux half is tried with. For tests only: nothing of it is
-# in a crate or an app. Debian's stable release, as `scripts/desktop/Containerfile`.
-#
-# 337 packages beyond the base image, 185 MB to load, 712 MB on disk (the package list of Debian 13).
-# Without the screen for the steps by hand (xvfb, x11vnc, openbox): 276 packages, 146 MB, 592 MB.
-# `keepassxc-full`: Debian's `keepassxc-minimal` is built without the Secret Service. The numbers above
-# were counted with the minimal one, which is 0.6 MB smaller to load and 3 MB on disk.
+# The real keyrings that the secure store's Linux half is tested with.
+# `keepassxc-full`: Debian's `keepassxc-minimal` is built without the Secret Service.
 FROM docker.io/library/debian:trixie-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \

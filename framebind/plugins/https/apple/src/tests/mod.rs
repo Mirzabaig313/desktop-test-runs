@@ -1,6 +1,3 @@
-//! The engine with a fake session: every check before any connection, the request the session
-//! gets, the reply built from its events, every error code, cancel, close and the wipes.
-
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,29 +25,26 @@ mod logging;
 mod replies;
 mod requests;
 
-// Counts the blocks freed while they still hold the marker text, so a test sees that a request
-// or a reply is wiped before its block is freed. It passes every call to the system allocator.
+// Counts the blocks freed while they still hold the marker text, so a test sees that a request or a
+// reply was wiped first.
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The marker text of the wipe tests; a `'static` literal, so a test holds no heap copy of it.
+/// A literal, so a test holds no heap copy of it.
 pub(crate) const MARKER: &str = "framebind-https-apple-secret";
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(10);
 
-/// The allowed hosts of the vectors' default configuration.
 const VECTOR_HOSTS: [&str; 2] = ["api.example.com", "api.example.com:8443"];
 
-/// The answer a call got: the reply's bytes, wiped when the test drops them, or the error.
 type Answer = Result<Zeroizing<Vec<u8>>, PluginError>;
 
-/// Locks a test's mutex; a panic of another test thread does not hide this one's result.
+/// A panic of another test thread does not hide this one's result.
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The hex of the vector `name` of `plugins/https/wire-vectors.txt`, as bytes.
 fn vector(name: &str) -> Vec<u8> {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire-vectors.txt");
     let text = fs::read_to_string(&file).expect("the wire vectors are beside the crate");
@@ -61,7 +55,6 @@ fn vector(name: &str) -> Vec<u8> {
     from_hex(hex)
 }
 
-/// The names of every vector line that starts with `prefix`.
 fn vector_names(prefix: &str) -> Vec<String> {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire-vectors.txt");
     let text = fs::read_to_string(&file).expect("the wire vectors are beside the crate");
@@ -72,12 +65,10 @@ fn vector_names(prefix: &str) -> Vec<String> {
         .collect()
 }
 
-/// `hex` as bytes, from lowercase hex with two digits a byte.
 fn from_hex(hex: &str) -> Vec<u8> {
     hex_bytes(hex).unwrap_or_else(|e| panic!("{e}: {hex}"))
 }
 
-/// A half allowing `hosts` over `fake`, with the default concurrency.
 fn half_over(fake: &Arc<Fake>, hosts: &[&str]) -> Arc<HttpsHalf> {
     let hosts = AllowedHosts::new(hosts).expect("the test's hosts pass the grammar");
     Arc::new(HttpsHalf::with_parts(
@@ -87,15 +78,14 @@ fn half_over(fake: &Arc<Fake>, hosts: &[&str]) -> Arc<HttpsHalf> {
     ))
 }
 
-/// A half allowing the vectors' hosts over a new fake.
 fn vector_half() -> (Arc<Fake>, Arc<HttpsHalf>) {
     let fake = Fake::new();
     let half = half_over(&fake, &VECTOR_HOSTS);
     (fake, half)
 }
 
-/// One call to a half, made as the host's pool makes it: `call` on a thread of its own, which
-/// watches its frees for the marker.
+/// One call to a half, on a thread of its own as in the host's pool. The thread watches its frees
+/// for the marker.
 struct Running {
     id: u64,
     cancelled: Arc<AtomicBool>,
@@ -103,7 +93,6 @@ struct Running {
     returned: Receiver<u32>,
 }
 
-/// A call `id` of `method` with `payload` on the sensitive channel, whose answers go to `to`.
 fn half_call(
     id: u64,
     method: u32,
@@ -120,7 +109,6 @@ fn half_call(
 }
 
 impl Running {
-    /// Runs SEND call `id` with `payload` on `half`.
     fn send(half: &Arc<HttpsHalf>, id: u64, payload: Vec<u8>) -> Running {
         Running::start(half, id, SEND, payload)
     }
@@ -148,13 +136,12 @@ impl Running {
         half.cancel(self.id);
     }
 
-    /// Waits for `call` to return; the blocks it freed holding the marker.
+    /// Waits for `call` to return, and counts the blocks it freed holding the marker.
     fn returned(&self) -> u32 {
         self.returned.recv_timeout(LONG).expect("the call returned")
     }
 
-    /// Waits for `call` to return and gives its one answer: a call answers from its own thread,
-    /// before it returns.
+    /// Waits for `call` to return, and gives its one answer.
     fn answer(&self) -> Answer {
         let freed = self.returned();
         assert_eq!(freed, 0, "the call freed no block holding the marker");
@@ -163,7 +150,6 @@ impl Running {
         answer
     }
 
-    /// Waits for `call` to return, and checks that it answered nothing.
     fn answers_nothing(&self) {
         let freed = self.returned();
         assert_eq!(freed, 0, "the call freed no block holding the marker");
@@ -173,7 +159,6 @@ impl Running {
         );
     }
 
-    /// The error code of the call's answer.
     fn code(&self) -> i32 {
         match self.answer() {
             Err(PluginError::Plugin { code, .. }) => code,
@@ -182,8 +167,8 @@ impl Running {
     }
 }
 
-/// The fields of a SEND request in the order of the wire, written as they are, with no check:
-/// what any crate of an app can put on the channel.
+/// The fields of a SEND request, written with no check: what any crate of an app can put on the
+/// channel.
 #[derive(Debug, Clone)]
 struct Wire {
     version: u8,
@@ -199,13 +184,10 @@ struct Wire {
     body: Option<Vec<u8>>,
 }
 
-/// The method bytes of the wire.
 const GET: u8 = 0;
 const POST: u8 = 1;
 
 impl Wire {
-    /// A `method` request to `api.example.com` on port 443 for `path`, with the vectors'
-    /// default limits and nothing else.
     fn to(method: u8, path: &str) -> Wire {
         Wire {
             version: 1,
@@ -222,8 +204,7 @@ impl Wire {
         }
     }
 
-    /// A `POST` to `/upload` with the marker in its query, `Authorization: Bearer <marker>`, a
-    /// `Content-Type` and the marker as its body: a request whose copies the wipe tests look for.
+    /// A `POST` with the marker in its query, its `Authorization` value and its body.
     fn marked_post() -> Wire {
         let mut wire = Wire::to(POST, &format!("/upload?token={MARKER}"));
         wire.headers = vec![

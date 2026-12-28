@@ -1,5 +1,5 @@
-//! The steps of a request over a fake WinHTTP: the whole of the engine and the rules, with a
-//! server that answers from a script.
+//! The steps of a request, through the whole engine, over a fake WinHTTP with a server that answers
+//! from a script.
 
 use std::sync::{Arc, Mutex};
 
@@ -20,15 +20,13 @@ const TLS: i32 = 3;
 /// `ERROR_WINHTTP_OPERATION_CANCELLED`, of a request that is closed.
 const CANCELLED: u32 = 12_017;
 
-/// What a fake server and its WinHTTP do.
 #[derive(Clone)]
 struct Script {
     head: String,
     /// The pieces of the body, then its end.
     body: Vec<Vec<u8>>,
-    /// Answers for a step in place of its good end, by the step's name.
+    /// What a step does instead of its good end, by the step's name.
     faults: Vec<(&'static str, Fault)>,
-    /// What WinHTTP says about who answered.
     origin: Result<Origin, u32>,
     /// The first try finds a connection that an earlier request kept, and `faults` are that try's.
     has_kept: bool,
@@ -36,7 +34,6 @@ struct Script {
     has_look: bool,
 }
 
-/// An answer that came from the server over TLS.
 const FROM_THE_SERVER: Origin = Origin {
     is_a_proxys: false,
     has_certificate: true,
@@ -44,17 +41,12 @@ const FROM_THE_SERVER: Origin = Origin {
 
 #[derive(Clone, Copy)]
 enum Fault {
-    /// The call itself fails.
     Refused(u32),
-    /// The operation's report is this error.
     Failed(u32),
-    /// No report comes.
     Silent,
     /// WinHTTP sends the request again before the good end.
     SentAgain,
-    /// The report counts one byte less.
     Short,
-    /// The report has no count.
     Uncounted,
 }
 
@@ -81,7 +73,7 @@ impl Script {
     }
 }
 
-/// One request's calls, each written to the log.
+/// Writes each call to the log.
 struct FakeCalls {
     script: Script,
     progress: Arc<Progress>,
@@ -171,7 +163,6 @@ impl RequestCalls for FakeCalls {
     }
 }
 
-/// The half's client over the fake: what `winhttp` is over WinHTTP.
 struct FakeWinHttp {
     script: Script,
     log: Arc<Mutex<Vec<String>>>,
@@ -207,7 +198,6 @@ impl Transfer for FakeWinHttp {
     fn close(&self) {}
 }
 
-/// A driver of a half over `script`, and the log of its calls.
 fn driver(script: Script) -> (HalfDriver, Arc<Mutex<Vec<String>>>) {
     let log = Arc::new(Mutex::new(Vec::new()));
     let transfer = FakeWinHttp {
@@ -221,7 +211,6 @@ fn driver(script: Script) -> (HalfDriver, Arc<Mutex<Vec<String>>>) {
     )
 }
 
-/// The code of the answer to `wire` over `script`, and the calls made.
 fn failed(script: Script, wire: &Wire) -> (i32, Vec<String>) {
     let (driver, log) = driver(script);
     let code = code(&driver.call(SEND, wire.encode()));
@@ -229,7 +218,6 @@ fn failed(script: Script, wire: &Wire) -> (i32, Vec<String>) {
     (code, calls)
 }
 
-/// The body of a reply that keeps no header.
 fn body_of(reply: &[u8]) -> &[u8] {
     &reply[13..]
 }
@@ -505,13 +493,11 @@ fn no_other_request_goes_out_again() {
             once(kept().with("receive", dead), &Wire::new(method));
             once(kept().with("receive", dead), &with_body(method, 3));
         }
-        // Its own new connection failed.
         let get = Wire::new(GET);
         once(answering(OK, &[b"ab"]).with("receive", dead), &get);
-        // Part of an answer came.
         once(kept().with("read", dead), &get);
     }
-    // A time-out, a certificate that is not trusted, and an error the half does not know.
+    // A timeout, a certificate that is not trusted, and an error the half does not know.
     for error in [12_002, 12_175, 12_999] {
         once(
             kept().with("receive", Fault::Failed(error)),
@@ -544,7 +530,6 @@ fn the_look_lets_a_write_on_a_new_connection_through() {
     let sent = driver.call(SEND, with_body(POST, 3).encode());
     assert_eq!(body_of(&sent.answer().expect("a reply")), b"ab");
     assert_eq!(lock(&log)[..3], ["send 3", "write 3", "receive"]);
-    // A `GET` keeps its second try.
     let dead = script
         .on_a_kept_connection()
         .with("receive", Fault::Failed(DEAD[0]));

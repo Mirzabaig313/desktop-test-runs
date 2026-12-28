@@ -1,5 +1,5 @@
-//! The keeper's thread: a keeper that hangs or panics, a refused thread, and what a cancel, a close
-//! and a drop do while it works.
+//! The keeper's thread: a keeper that hangs or panics, a refused thread, and a cancel, a close and
+//! a drop while it works.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -29,7 +29,6 @@ fn the_keeper_works_on_its_own_thread() {
         assert!(rig.ask(get(ANY, NAME)).is_ok());
         let name = next(&name, "the keeper gets");
         assert_eq!(name.as_deref(), Some(WORK));
-        // Nothing runs at rest.
         rig.thread_ends(WORK);
     }
 }
@@ -113,7 +112,6 @@ fn a_close_ends_the_wait_of_a_call() {
     rig.engine.close();
     caller.join().expect("the caller returns");
     assert!(rig.ended.try_recv().is_err(), "the keeper still blocks");
-    // Nothing begins any more.
     for (id, call) in [(2, get(ANY, NAME)), (3, unlock(ANY))] {
         let (call, answer) = call_by_hand(id, call, &Arc::default());
         rig.engine.call(call);

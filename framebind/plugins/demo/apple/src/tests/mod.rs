@@ -1,6 +1,3 @@
-//! The half with a fake system, under the driver that runs a half as a host does; what each value
-//! means, and the crate's no-logging scan.
-
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::path::Path;
@@ -17,17 +14,15 @@ use framebind_test::plugin::half::HalfDriver;
 use crate::half::DemoHalf;
 use crate::source::{OLDER_MODEL, PRODUCT, System, state_of};
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(10);
 
-/// A system with these values.
 #[derive(Default)]
 struct FakeSystem {
     kernel: HashMap<&'static CStr, String>,
     version: [isize; 3],
     app_version: Option<String>,
     status: Option<isize>,
-    /// The status after the user was asked.
     status_after: Mutex<Option<isize>>,
     /// Told when the user is asked, and waited for as their answer.
     dialog: Option<(Sender<()>, Mutex<Receiver<()>>)>,
@@ -72,7 +67,6 @@ fn driver(system: FakeSystem) -> HalfDriver {
     HalfDriver::new(Arc::new(DemoHalf::with_system(Some(Box::new(system)))))
 }
 
-/// The three texts `system` answers.
 fn device_info(system: FakeSystem) -> [String; 3] {
     let reply = driver(system)
         .call(DEVICE_INFO, Vec::new())
@@ -192,7 +186,6 @@ fn the_channel_is_the_rust_halfs() {
     assert_eq!(channel.message_limit(), CHANNEL.message_limit());
 }
 
-/// Checks that every call to `half` is answered `Missing` and that it sends nothing.
 fn assert_unavailable(half: DemoHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     let log = driver.listen();
@@ -229,8 +222,7 @@ fn a_listener_gets_ticks() {
     assert!(format!("{half:?}").contains("ticking: false"), "{half:?}");
 }
 
-/// The system's log functions on Apple systems, each built from two pieces so this file does
-/// not hold them.
+/// Built from two pieces, so that the scan does not find them in this file.
 const SYSTEM_LOG: [&str; 2] = [concat!("NS", "Log"), concat!("os_", "log")];
 
 #[test]

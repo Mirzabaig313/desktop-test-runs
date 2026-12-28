@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app that `scripts/lab-secure-store.sh` runs on an emulator: the plugin's own code with no
-     activity, no permission, and a provider in a second process of the app. It is a test APK and
-     never shipped. -->
+<!-- The test APK of `scripts/lab-secure-store.sh`, never shipped. The provider gives it a second
+     process. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application android:allowBackup="false">

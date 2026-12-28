@@ -1,7 +1,3 @@
-//! The glass controls of the Glass home screen: the material choice and the Transparency slider
-//! write the app's own glass, the percentage follows, "Default" gives the level back, the
-//! display settings that stop glass disable them with a line that says why, and they rest.
-
 use accesskit::Role;
 use framebind_core::{GlassLevel, GlassMaterial, Scene, testing};
 
@@ -13,10 +9,10 @@ use super::{FRAME_NS, Phone, SCALE, W};
 use crate::Layout;
 use crate::home_glass_control::percent;
 
-/// A screen tall enough that the whole Glass home screen is in the accessibility tree.
+/// Tall enough that the whole home screen is in the accessibility tree.
 const TALL_H: u32 = 9000;
 
-/// A narrow window: 880 px at 2.75 px per dp, 320 dp.
+/// 320 dp at 2.75 px per dp.
 const NARROW_W: u32 = 880;
 
 fn glass_home() -> Phone {
@@ -39,7 +35,6 @@ fn the_slider_is_one_named_slider() {
     one(&tree(&mut p.app), Role::Slider, "Transparency");
 }
 
-/// The sample's two floating glass buttons: one more on the counter, and a glass snackbar.
 #[test]
 fn the_sample_has_two_floating_buttons() {
     let mut p = glass_home();
@@ -55,7 +50,7 @@ fn the_sample_has_two_floating_buttons() {
     assert!(shows, "the snackbar shows");
 }
 
-/// The box of the one node named `name`, in dp: x0, y0, x1, y1.
+/// In dp: x0, y0, x1, y1.
 fn bounds_of(p: &mut Phone, name: &str) -> [f64; 4] {
     let u = tree(&mut p.app);
     let (_, n) = u
@@ -67,9 +62,8 @@ fn bounds_of(p: &mut Phone, name: &str) -> [f64; 4] {
     [b.x0, b.y0, b.x1, b.y1]
 }
 
-/// The px box (x0, y0, x1, y1) of the smallest surface of `scene`, a glass or a filled quad (the
-/// default look draws the bar and floating materials as fills), that holds the dp box `node`: the
-/// surface a control is drawn on.
+/// The smallest glass or filled quad of `scene` that holds the dp box `node`, in px: the surface
+/// that a control is drawn on.
 fn surface_around(scene: &Scene, node: [f64; 4]) -> [f32; 4] {
     let [x0, y0, x1, y1] = node.map(|v| v as f32 * SCALE);
     let inst = testing::instances(scene);
@@ -87,21 +81,16 @@ fn area(b: &[f32; 4]) -> f32 {
     (b[2] - b[0]) * (b[3] - b[1])
 }
 
-/// Whether the px box `outer` holds `inner` whole.
 fn holds(outer: &[f32; 4], inner: &[f32; 4]) -> bool {
     outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
 }
 
-/// Whether two px boxes (x0, y0, x1, y1) share any area.
 fn meet(a: &[f32; 4], b: &[f32; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
-/// The floating buttons lie over the colours: the glass bar hugs its words, so its surface meets
-/// neither button's, in a phone's width (392 dp) and in a narrow window (320 dp). In the phone's
-/// width no glyph of the sample's two lines lies under a button either; in the narrow window the
-/// box of the second line's last digit reaches 1 px under the first button, so the text half holds
-/// at a phone's width only.
+/// In the narrow window the second line's text reaches 1 px under the first button, so there only
+/// the bar is checked.
 #[test]
 fn floating_buttons_leave_bar_and_text_clear() {
     for width in [W, NARROW_W] {
@@ -118,7 +107,7 @@ fn floating_buttons_leave_bar_and_text_clear() {
             if width != W {
                 continue;
             }
-            // The button's own icon is a glyph inside it; a line's glyph only meets it.
+            // The button's own icon lies inside it. A line's glyph only touches it.
             let under = glyphs.iter().find(|g| {
                 let [x, y, w, h] = g.bounds;
                 let glyph = [x, y, x + w, y + h];
@@ -227,35 +216,22 @@ fn glass_controls_rest_after_use() {
     assert_eq!(p.app.next_deadline_ns(), None, "no wake at rest");
 }
 
-/// The heap operations of one step of the Transparency slider and the frames it wants: the
-/// level's write, the glass bindings that read it, the repaint of each glass surface, and the new
-/// text of the percentage beside the slider. Pinned on 2026-12-22: 25 of them are the glass
-/// ([`GLASS_STEP_OPS`]) and the other 282 the percentage's text, its shaping and layout. 325 since
-/// the sample holds two floating glass buttons (2 more, in the glass part, now 27) and Home is in
-/// a snackbar host (16 more, 2026-12-22). The 16 are the host's column around Home: the relayout
-/// of the percentage's line passes through it four times, and each flex pass over a box with
-/// children copies its list of children and makes its list of items (`flow` in
-/// `framebind-layout`, 4 heap operations a pass). Measured on 2026-12-23: the host kept and its
-/// two boxes taken out reads 308; its on-top strip, the strip itself and its read of the bars'
-/// inset taken out one at a time read the same as with them. 324 since the sample's glass bar hugs
-/// its words: 1 fewer, in the glass part (2026-12-23; the bar stretched again reads 325).
+/// The heap operations of a slider step that changes the percentage: the glass bindings
+/// ([`GLASS_STEP_OPS`]), and the text's shaping and layout.
 const SLIDER_STEP_OPS: u64 = 324;
-/// What a step costs that leaves the percentage as it is: the level's write, the glass bindings
-/// and the repaint of the glass surfaces alone (2026-12-22). 25 before the sample held two
-/// floating glass buttons, whose glass bindings rerun too (2026-12-22). 26 since the sample's
-/// glass bar hugs its words (2026-12-23; the bar stretched again reads 27).
+/// The heap operations of a slider step that leaves the percentage as it is.
 const GLASS_STEP_OPS: u64 = 26;
 
 #[test]
 fn a_slider_step_costs_its_pinned_count() {
     let mut p = glass_home();
     let g = p.g;
-    // A first step, so the override's first write and its bindings' first runs are not counted.
+    // A first step, so that the bindings' first runs are not counted.
     p.app.update(|| g.set_transparency(0.40));
     p.settle();
     let ops = ops_until_rest(&mut p, |p| p.app.update(|| g.set_transparency(0.42)));
     assert_eq!(ops, SLIDER_STEP_OPS, "heap operations of one slider step");
-    // A step of one level (1/255) that keeps the shown percentage (42 %): the glass alone.
+    // One level (1/255), which keeps the 42 % on screen.
     let glass = ops_until_rest(&mut p, |p| p.app.update(|| g.set_transparency(0.424)));
     assert_eq!(
         glass, GLASS_STEP_OPS,

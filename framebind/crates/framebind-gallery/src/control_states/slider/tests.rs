@@ -1,6 +1,3 @@
-//! The slider card builds, names each slider once with its value, and its continuous slider
-//! writes its value line.
-
 use accesskit::Role;
 use framebind_core::{Key, KeyEvent, Modifiers};
 use framebind_test::{Finder, TestApp};
@@ -16,7 +13,7 @@ fn find(name: &str) -> Finder {
     Finder::label(name).and_role(Role::Slider)
 }
 
-/// Whether a text node reads `line`: a text's words are its node's value.
+/// A text's words are its node's value, not its label.
 fn shows_line(app: &mut TestApp, line: &str) -> bool {
     app.tree()
         .nodes

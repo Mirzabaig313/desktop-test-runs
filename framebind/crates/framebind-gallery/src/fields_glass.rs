@@ -1,20 +1,9 @@
-//! The Fields page, the Glass tree: four inset groups. "Account" holds form rows (a label at the
-//! start, its field after it) for the name, the email and the password with its eye, then
-//! Continue; "Note" the echo line and the note; "States" the code, the digits, the nickname with
-//! the button that disables it, and the read-only, disabled, error and search fields, in the Soft
-//! tree's order; "Keys" the box that takes the arrow keys. A tab root has the large title in the
-//! content, so it scrolls away with it; the page pushed from a row has the standard bar with
-//! Back.
-//!
-//! It is a view only: every field and button is a `fields.rs` part over the one [`FieldsState`]
-//! the page's root makes, so text typed in one tree shows in the other and the secret rules are
-//! the Soft tree's. Left out: the Soft tree's empty space above the note, which puts the note
-//! under the phone's keyboard for its scroll test (that test drives the Soft tree).
+//! The Fields page in the Glass layout: four inset groups of form rows, over the state and the
+//! field functions of `fields.rs`.
 
-use framebind_core::{Align, BuildCx, Dimension, ElementId, LayoutStyle, Semantics, View};
+use framebind_core::{Align, BuildCx, Dimension, ElementId, LayoutStyle, View};
 use framebind_widgets::{SPACE, TypeRole, column, list_section, row, text, top_bar};
 
-use crate::Gallery;
 use crate::fields::{
     FieldsState, code_field, continue_button, digits_field, disable_button, disabled_field,
     echo_text, email_field, error_field, keys_box, keys_hint, name_field, nickname_counter,
@@ -22,12 +11,11 @@ use crate::fields::{
 };
 use crate::home::room_below;
 use crate::layout::{fixed_bar_page, page_bar, scrolling_title_page};
+use crate::{Gallery, hide_from_readers};
 
-/// The width of a form row's label at font scale 1, in dp: room for "Read only" and "Nickname" in
-/// Body type. It grows with the font scale, so a label keeps one line.
+/// A label's width at font scale 1, in dp. "Read only" and "Nickname" fit on one line.
 const LABEL_DP: f32 = 96.0;
 
-/// The Glass Fields page over `s`: a tab's root, or pushed from a row when `pushed`.
 pub(crate) fn tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         #[cfg(test)]
@@ -47,7 +35,6 @@ pub(crate) fn tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
     }
 }
 
-/// Name, Email and Password as form rows, then Continue.
 fn account_group(g: Gallery, s: FieldsState) -> impl View {
     list_section(
         "Account",
@@ -60,7 +47,6 @@ fn account_group(g: Gallery, s: FieldsState) -> impl View {
     )
 }
 
-/// The echo line over the note.
 fn note_group(s: FieldsState) -> impl View {
     list_section(
         "Note",
@@ -68,7 +54,6 @@ fn note_group(s: FieldsState) -> impl View {
     )
 }
 
-/// The field states, in the Soft tree's order.
 fn states_group(s: FieldsState) -> impl View {
     list_section(
         "States",
@@ -86,7 +71,6 @@ fn states_group(s: FieldsState) -> impl View {
     )
 }
 
-/// The box that takes the arrow keys.
 fn keys_group(s: FieldsState) -> impl View {
     list_section(
         "Keys",
@@ -94,8 +78,7 @@ fn keys_group(s: FieldsState) -> impl View {
     )
 }
 
-/// A form row: `label` at the start, `field` taking the rest of the row. The field names itself
-/// to accessibility services, so the label is hidden from them and read once.
+/// `label` beside `field`. The field names itself, so the label is hidden from screen readers.
 fn form_row(label: &'static str, field: impl View + 'static) -> impl View {
     padded(
         row((row_label(label), column((field,)).grow(1.0)))
@@ -104,9 +87,7 @@ fn form_row(label: &'static str, field: impl View + 'static) -> impl View {
     )
 }
 
-/// A form row's label, in Body type, at the width that lines the fields up: [`LABEL_DP`] times
-/// the font scale, read in a layout binding, so a font scale change lays it out again and builds
-/// nothing.
+/// The label at [`LABEL_DP`] times the font scale, which the layout binding tracks.
 fn row_label(label: &'static str) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let words = text(label).style(TypeRole::Body).build(cx);
@@ -118,15 +99,11 @@ fn row_label(label: &'static str) -> impl View {
             shrink: 0.0,
             ..LayoutStyle::default()
         });
-        cx.bind_semantics(slot, || Semantics {
-            hidden: true,
-            ..Semantics::default()
-        });
+        hide_from_readers(cx, slot);
         slot
     }
 }
 
-/// `content` with a group row's padding, as the Glass home's rows that are not list rows.
 fn padded(content: impl View + 'static) -> impl View {
     column((content,)).padding_xy(SPACE.l, SPACE.s)
 }

@@ -1,20 +1,19 @@
-//! Cancel and close: both reach a running transfer through its progress check, return while it
-//! blocks, and let nothing start after them.
-
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use framebind_core::plugin::PlatformHalf;
 use framebind_plugin_https::platform::{ErrorCode, SEND};
 
-use super::{Fake, GET, IO, Wire, code_of, driver_over, feed, lock};
+use super::wipes::{cancellable_call, direct_call};
+use super::{Fake, GET, IO, VECTOR_HOSTS, Wire, code_of, driver_over, feed, half_over, lock};
 use crate::engine::Flow;
 
-/// A hang guard only.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(10);
 
-/// A fake that says when it runs, waits for `go`, then ends as a transfer whose progress check
+/// A fake that reports when it runs, waits for `go`, then ends as a transfer whose progress check
 /// says stop, or answers 200 when it does not.
 fn parked() -> (Arc<Fake>, Receiver<()>, Sender<()>) {
     let (running_to, running) = channel();
@@ -70,23 +69,20 @@ fn a_cancel_of_one_call_leaves_another_running() {
 #[test]
 fn a_close_returns_while_the_transfer_blocks_and_stops_it() {
     let (fake, running, go) = parked();
-    let half = super::half_over(&fake, &super::VECTOR_HOSTS);
-    let (call, answers) = super::wipes::direct_call(7, Wire::new(GET).encode());
+    let half = half_over(&fake, &VECTOR_HOSTS);
+    let (call, answers) = direct_call(7, Wire::new(GET).encode());
     let runner = Arc::clone(&half);
-    let thread = std::thread::spawn(move || {
-        use framebind_core::plugin::PlatformHalf as _;
-        runner.call(call);
-    });
+    let thread = std::thread::spawn(move || runner.call(call));
     running.recv_timeout(LONG).expect("the transfer runs");
-    framebind_core::plugin::PlatformHalf::close(half.as_ref());
+    half.close();
     assert!(fake.closed.load(Ordering::SeqCst), "the stack is let go");
     go.send(()).expect("the transfer waits");
     thread.join().expect("the call returned");
-    // A host drops this answer; no reply leaves the half.
+    // A host drops this answer. No reply leaves the half.
     assert_eq!(code_of(answers.try_recv().expect("one answer")), IO);
 
-    let (late, answers) = super::wipes::direct_call(8, Wire::new(GET).encode());
-    framebind_core::plugin::PlatformHalf::call(half.as_ref(), late);
+    let (late, answers) = direct_call(8, Wire::new(GET).encode());
+    half.call(late);
     assert_eq!(code_of(answers.try_recv().expect("one answer")), IO);
     assert_eq!(fake.started(), 1, "nothing starts after the close");
 }
@@ -94,10 +90,10 @@ fn a_close_returns_while_the_transfer_blocks_and_stops_it() {
 #[test]
 fn a_call_cancelled_before_it_starts_sends_nothing() {
     let fake = Fake::no_content();
-    let half = super::half_over(&fake, &super::VECTOR_HOSTS);
-    let (call, cancelled, answers) = super::wipes::cancellable_call(1, Wire::new(GET).encode());
+    let half = half_over(&fake, &VECTOR_HOSTS);
+    let (call, cancelled, answers) = cancellable_call(1, Wire::new(GET).encode());
     cancelled.store(true, Ordering::SeqCst);
-    framebind_core::plugin::PlatformHalf::call(half.as_ref(), call);
+    half.call(call);
     assert_eq!(fake.started(), 0);
     assert!(answers.try_recv().is_err(), "and answers nothing");
 }

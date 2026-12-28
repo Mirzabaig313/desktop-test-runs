@@ -1,9 +1,8 @@
-//! The Gestures page: a tap counter, a long-press target, and a card to drag anywhere that
-//! springs back to its place when let go.
+//! The Gestures page: a tap counter, a long-press target, and a card that springs back after a
+//! drag.
 //!
-//! Accessibility services and keyboards cannot hold or drag, so activating the long-press
-//! target does what a hold does, and activating the card moves it to the centre, as a drag
-//! there and a release do.
+//! A screen reader or a keyboard cannot hold or drag, so activating the target counts as a hold,
+//! and activating the card moves it to the centre.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,21 +17,18 @@ use framebind_widgets::{
     scroll_view, spacer, text,
 };
 
-use crate::{Gallery, card_header, top_bar};
+use crate::{Gallery, card_header, hide_from_readers, top_bar};
 
 /// How long "long-pressed" shows, in ms.
 const HELD_MS: u32 = 1_000;
 
-/// A release velocity (dp/s) for the spring: a coordinate that is not finite is 0, and a speed
-/// above `fling`'s `max_speed` (the host's fling speed, as a scroll view's release is capped
-/// at) is brought down to it, keeping the direction: a faster release would throw the card far
-/// off the screen. The limits are checked first, since an app can write any into
-/// [`Env::fling`](framebind_core::Env::fling).
+/// A release velocity in dp/s, held to the fling's `max_speed` in the same direction. A coordinate
+/// that is not finite is 0.
 pub(crate) fn release_velocity(vx: f32, vy: f32, fling: FlingConfig) -> (f32, f32) {
     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
     let (vx, vy) = (finite(vx), finite(vy));
     let max = f64::from(fling.checked().max_speed);
-    // In f64: f32::MAX squared is not finite, and the cap comes out exact.
+    // In f64, where the square of `f32::MAX` is finite.
     let speed = f64::from(vx).hypot(f64::from(vy));
     if speed > max {
         let k = max / speed;
@@ -42,8 +38,6 @@ pub(crate) fn release_velocity(vx: f32, vy: f32, fling: FlingConfig) -> (f32, f3
     }
 }
 
-/// Runs in the screen's own scope. The cards scroll under the top bar, so in landscape they
-/// keep their height instead of being squeezed over each other.
 pub(crate) fn screen(g: Gallery) -> impl View {
     column((
         top_bar(g, "Gestures"),
@@ -60,7 +54,7 @@ fn tap_card() -> impl View {
     card((
         card_header("Taps", "a tap fires on release"),
         row((
-            // Named, so its Title type does not make it a heading: it names no section.
+            // Named, since Title type would make the text a heading.
             text(move || format!("{} taps", taps.get()))
                 .style(TypeRole::Title)
                 .name("Taps")
@@ -77,7 +71,6 @@ fn tap_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// A target that shows "long-pressed" for a second after a 500 ms hold.
 fn long_press_card() -> impl View {
     card((
         card_header("Long press", "hold for half a second"),
@@ -86,7 +79,6 @@ fn long_press_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// What the long-press target shows.
 fn held_line(held: bool) -> &'static str {
     if held {
         "long-pressed"
@@ -120,8 +112,8 @@ fn long_press_target() -> impl View {
                 })
                 .radii([RADIUS.m; 4])
         });
-        // The timer belongs to this element's scope (an `after` set by a handler belongs to the
-        // scope the handler was registered in), so a popped page drops it unrun.
+        // `after` in a handler belongs to the scope that registered it, so popping the page cancels
+        // it.
         let hold = Rc::new(move || {
             held.set(true);
             if let Some(old) = timer.take() {
@@ -131,39 +123,29 @@ fn long_press_target() -> impl View {
         });
         let h = Rc::clone(&hold);
         cx.on_long_press(e, move || h());
-        // A service's click (or Enter on a keyboard) holds it at once.
         cx.on_activate(e, move || hold());
-        // A button named by what it shows, which is not read a second time; the change of name
-        // is announced, so a service user hears the hold take.
+        // The label is live, so a screen reader hears the hold take effect.
         cx.bind_semantics(e, move || Semantics {
             role: Role::Button,
             label: Some(held_line(held.get()).to_owned()),
             live: LiveRegion::Polite,
             ..Semantics::default()
         });
-        cx.bind_semantics(line, || Semantics {
-            hidden: true,
-            ..Semantics::default()
-        });
+        hide_from_readers(cx, line);
         e
     }
 }
 
-/// `view`, hidden from accessibility services: what its parent says already covers it.
+/// `view`, hidden from screen readers because its parent's name covers it.
 fn unread(view: impl View + 'static) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let e = view.build(cx);
-        cx.bind_semantics(e, || Semantics {
-            hidden: true,
-            ..Semantics::default()
-        });
+        hide_from_readers(cx, e);
         e
     }
 }
 
-/// The rest of the page: a card that follows the finger anywhere (it paints over the cards
-/// above it, within the page's scroll view) and springs back with [`SpringConfig::BOUNCY`] on
-/// release, from at most the host's fling speed ([`release_velocity`]).
+/// A card that follows the finger and springs back when released.
 fn drag_area() -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let area = cx.element();
@@ -191,7 +173,7 @@ fn drag_area() -> impl View {
             target.set(at);
             x.set_position(at.0);
             y.set_position(at.1);
-            // Held still under the finger, not drifting with an earlier bounce.
+            // No speed left over from an earlier bounce.
             x.set_velocity(0.0);
             y.set_velocity(0.0);
         };
@@ -201,9 +183,7 @@ fn drag_area() -> impl View {
     }
 }
 
-/// Neither a service nor a keyboard can drag: activating the card (a service's click, Enter
-/// or Space) puts it in the middle of its area, as a drag there would, and lets go of it at
-/// rest, so it springs back. Also names the card for accessibility services.
+/// Activating the card puts it in the middle of its area, from where it springs back.
 fn centre_on_activate(
     cx: &mut BuildCx,
     (area, c): (ElementId, ElementId),
@@ -223,7 +203,6 @@ fn centre_on_activate(
         follow((centre(a.w - k.w), centre(a.h - k.h)));
         target.set((0.0, 0.0));
     });
-    // One stop, named by what activating it does; its texts are not read as well.
     cx.bind_semantics(c, || Semantics {
         role: Role::Button,
         label: Some("Draggable card. Activate to move to centre".to_owned()),
@@ -231,8 +210,6 @@ fn centre_on_activate(
     });
 }
 
-/// A drag moves the card `c` with the finger (through `follow`); a release lets it spring back
-/// from its release speed.
 fn follow_drags(
     cx: &mut BuildCx,
     c: ElementId,
@@ -241,7 +218,7 @@ fn follow_drags(
     follow: impl Fn((f32, f32)) + 'static,
 ) {
     let fling = cx.env().fling;
-    // Where the card would be with the finger at its Down point.
+    // Where the card would be with the finger at the point it touched down.
     let base = Cell::new((0.0_f32, 0.0_f32));
     cx.on_pan(c, Axis::Both, move |e: PanEvent| {
         if !(e.dx.is_finite() && e.dy.is_finite()) {
@@ -249,7 +226,7 @@ fn follow_drags(
         }
         match e.phase {
             PanPhase::Start => {
-                // Grabbed where it is, even mid-bounce: no jump by the touch slop.
+                // Grabbed where it is, so it does not jump by the touch slop.
                 base.set((x.get_untracked() - e.dx, y.get_untracked() - e.dy));
                 let (bx, by) = base.get();
                 follow((bx + e.dx, by + e.dy));
@@ -264,7 +241,7 @@ fn follow_drags(
                 x.set_velocity(vx);
                 y.set_velocity(vy);
             }
-            // `Cancel`, and a phase added later: the card springs home.
+            // `Cancel`, or a phase added later.
             _ => target.set((0.0, 0.0)),
         }
     });

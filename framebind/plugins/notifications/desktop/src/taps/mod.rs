@@ -1,36 +1,28 @@
-//! The app's place on the session bus, where a tap on a notification arrives: which listen is
-//! current, whether the desktop can tell the app of a tap, and the one thread that serves it,
-//! `framebind-notice-taps`.
+//! The app's place on the session bus, where a tap on a notification arrives, and the one thread
+//! that serves it, `framebind-notice-taps`.
 //!
 //! **The way of a tap.** A notification has the action [`ACTION`] with its id and its place. The
 //! desktop calls it with `ActivateAction` of `org.freedesktop.Application`, on the app's id as a
-//! bus name and as a path. The bus starts the app first when nobody has that name and a service
-//! file names it, and holds the call back until the app takes the name. [`call`] reads the call,
-//! [`line`] gives its two numbers to the engine's [`TapSink`], and the token that came with it goes
-//! to `framebind-portal`, for the host's window.
+//! bus name and as a path. When nobody has that name and a service file names it, the bus starts
+//! the app and holds the call back until the app takes the name. [`call`] reads the call, and
+//! [`line`] gives its two numbers to the engine's [`TapSink`]. **Any program of the user can make
+//! such a call.**
 //!
-//! **Any program of the user can make such a call.** What it reaches is in [`call`]: two numbers in
-//! range, or nothing.
+//! **Who has the name.** The first copy of the app that takes it, until its thread ends. A second
+//! one waits in the bus's queue and says until then that it is told of no tap.
 //!
-//! **Who has the name.** The first copy of the app that takes it, until its thread ends. A second one
-//! waits in the bus's queue for it and says until then that it is told of no tap.
+//! **When the thread and its connection are there.** While the app listens, and in an app that the
+//! bus started, until the close. `dbus-daemon` kills a program that it started and that does not
+//! take its name in time, two minutes as a rule, and an app can start locked and listen only after
+//! the unlock. So such a half, known by [`STARTER`], takes the name as soon as the host set the
+//! app's id, and the engine's sink keeps the newest tap. `dbus-broker` sets no such variable and
+//! has no time limit. The thread also ends where the bus cannot start the app or refuses the name:
+//! then no notification has the action.
 //!
-//! **Who has the thread** and its connection: an app that listens, and one that the bus started for a
-//! tap. `dbus-daemon` kills a program that it started and that does not take its name in time, two
-//! minutes as a rule, and an app can start locked and listen after the unlock. So such a half takes
-//! the name as soon as the host set the app's id, and holds it until the close. The engine's sink
-//! keeps the newest tap for the app's first listen. The half knows it by [`STARTER`], which
-//! `dbus-daemon` gives such a program. `dbus-broker` gives it nothing and has no time limit: there
-//! the call waits at the bus until the app listens.
-//!
-//! Both sleep while no call comes. They end when the app stops listening, unless the bus started it,
-//! at the close, when this drops, and at once where the bus cannot start the app or refuses the name:
-//! then no notification has the action, so no tap comes. `start` and `stop` run on the thread that
-//! every half shares, so they change the state under its lock, wake the thread and wait for nothing.
-//! The thread decides to end under that same lock, and a listen that finds it there is served by it,
-//! so there is never a second one.
-//!
-//! No call of the bus's, of the sink's or of a waker's runs under the lock.
+//! `start` and `stop` run on the thread that every half shares, so they change the state under its
+//! lock, wake the thread and do not wait. The thread decides to end under that same lock, and a
+//! listen that finds it there is served by it, so there is never a second one. No call of the bus,
+//! the sink or a waker runs under the lock.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -53,40 +45,37 @@ pub(crate) mod tests;
 
 use line::Relay;
 
-/// The one action the app has, by the name that comes with a call.
+/// The name that comes with a call.
 const ACTION: &str = "framebind-notice";
 
-/// The thread that takes the calls.
 const TAPS_THREAD: &str = "framebind-notice-taps";
 
-/// The variable that `dbus-daemon` sets for a program that it starts, with the kind of the bus. What
-/// that program starts inherits it: an app of which that is so holds its name too, at the cost of
-/// one sleeping thread and one connection.
+/// The variable that `dbus-daemon` sets for a program that it starts, with the kind of the bus.
+/// What that program starts inherits it, and then holds the app's name too, at the cost of one
+/// sleeping thread and one connection.
 const STARTER: &str = "DBUS_STARTER_BUS_TYPE";
 
-/// The longest a half that the bus started waits for the app's id, in milliseconds: the host sets it
-/// right after the app made its halves. Past it the app has none, and so no name.
+/// The longest a half that the bus started waits for the app's id: the host sets it right after the
+/// app made its halves. Past it the app has none, and so no name.
 const MAX_APP_ID_WAIT_MS: u32 = 10_000;
 
 /// The longest the thread waits for the bus to take its connection, and then for its answers about
-/// the app's name, in milliseconds for each of the two. Past it the bus counts as lost.
+/// the app's name, each. Past it the bus counts as lost.
 const MAX_BUS_CALL_MS: u32 = 2_000;
 
-/// The longest a post waits to learn whether the app is told of taps, in milliseconds: with the
-/// post's own 2 seconds, less than the engine waits. Past it the post has no action. The look
-/// whether the bus can start an app that does not listen has the same time.
+/// The longest a post waits to learn whether the app is told of taps: with the post's own 2
+/// seconds, less than the engine waits. Past it the post has no action. The look whether the bus
+/// can start an app that does not listen has the same time.
 const MAX_STANDING_WAIT_MS: u32 = 1_000;
 
-/// The first wait before the thread looks for a bus that it lost, in milliseconds. Each later one is
-/// twice as long.
+/// The first wait before the thread looks for a bus that it lost. Each later one is twice as long.
 const FIRST_RETURN_WAIT_MS: u32 = 1_000;
 
-/// How often the thread looks for a lost bus in a row, with no connection between that had the app's
-/// name. After that it ends, and the next post starts it again. One that had the name begins the
-/// count again: the bus was there.
+/// How often the thread looks for a lost bus in a row. After that it ends, and the next post starts
+/// it again. A connection that had the app's name begins the count again: the bus was there.
 const MAX_RETURNS: u32 = 6;
 
-/// The app's taps. Dropped, it ends the thread.
+/// Its drop ends the thread.
 pub(crate) struct Taps {
     shared: Arc<Shared>,
 }
@@ -94,12 +83,12 @@ pub(crate) struct Taps {
 /// What the half's calls and the thread share.
 struct Shared {
     bus: Bus,
-    /// A test's own app id, in the place of the process's.
+    /// A test's own app id, in place of the process's.
     test_id: Option<&'static str>,
     sink: TapSink,
     /// [`FIRST_RETURN_WAIT_MS`], or a test's own.
     first_wait_ms: u32,
-    /// The bus started the app, so the name is held also while the app does not listen.
+    /// The name is then held also while the app does not listen.
     is_bus_started: bool,
     /// Runs on the thread once its connection ended, before it decides whether it ends too.
     #[cfg(test)]
@@ -122,7 +111,6 @@ struct State {
     standing: Standing,
     /// Whether a service file names the app, as the bus last answered.
     can_start: Option<bool>,
-    /// Wakes the thread where it waits.
     waker: Option<Waker>,
 }
 
@@ -136,7 +124,7 @@ enum Standing {
     Told,
     /// The bus cannot start the app, another program has its name, or the bus is lost for now.
     NotTold,
-    /// The thread ended, as the bus did or since the system started none. The next post starts it
+    /// The thread ended because the bus did, or the system started none. The next post starts it
     /// again.
     Gone,
 }
@@ -153,8 +141,8 @@ enum End {
 }
 
 impl Taps {
-    /// The taps of the app on the session bus, for `sink`. In a program that the bus started it takes
-    /// the app's name at once, on its thread; in any other it connects to nothing.
+    /// In a program that the bus started this takes the app's name at once, on its thread. In any
+    /// other it connects to nothing.
     pub(crate) fn new(sink: TapSink) -> Taps {
         let is_bus_started = std::env::var(STARTER).is_ok_and(|bus| bus == "session");
         Taps::on(
@@ -188,18 +176,17 @@ impl Taps {
         Taps { shared }
     }
 
-    /// The app listens. Waits for nothing.
+    /// Does not wait.
     pub(crate) fn start(&self) {
         self.shared.start();
     }
 
-    /// The app does not listen any more: the thread and its connection end, unless the bus started
-    /// the app. Waits for nothing.
+    /// The thread and its connection end, unless the bus started the app. Does not wait.
     pub(crate) fn stop(&self) {
         self.shared.change(|state| state.is_listening = false);
     }
 
-    /// The half closes: the thread and its connection end for good. Waits for nothing.
+    /// The thread and its connection end for good. Does not wait.
     pub(crate) fn close(&self) {
         self.shared.change(|state| {
             state.is_listening = false;
@@ -213,9 +200,9 @@ impl Taps {
         self.shared.can_tell()
     }
 
-    /// The action of the notification `id` that leads to `place`; `None` where a tap would not reach
-    /// the app. With an action a tap does nothing at all where the bus cannot start the app, and
-    /// starts a second copy of one that runs and does not have its name.
+    /// `None` where a tap would not reach the app: with an action such a tap does nothing at all
+    /// where the bus cannot start the app, and starts a second copy of one that runs and does not
+    /// have its name.
     pub(crate) fn action(&self, id: NotificationId, place: Place) -> Option<TapAction> {
         let target = (id.number(), place.number());
         self.shared
@@ -223,7 +210,6 @@ impl Taps {
             .then(|| TapAction::new(ACTION, target))
     }
 
-    /// Whether the bus was asked if it can start the app.
     #[cfg(test)]
     pub(crate) fn has_looked(&self) -> impl Fn() -> bool + use<> {
         let shared = Arc::clone(&self.shared);
@@ -238,7 +224,7 @@ impl Drop for Taps {
 }
 
 impl State {
-    /// Whether the app's name is held.
+    /// Whether the app's name is to be held.
     fn is_needed(&self, is_bus_started: bool) -> bool {
         !self.is_closed && (self.is_listening || is_bus_started)
     }
@@ -282,8 +268,8 @@ impl Shared {
         })
     }
 
-    /// Whether the app is told of a tap now. Just after its listen it waits for the bus, for at most
-    /// [`MAX_STANDING_WAIT_MS`].
+    /// Whether the app is told of a tap now. Just after its listen this waits for the bus, for at
+    /// most [`MAX_STANDING_WAIT_MS`].
     fn is_told(self: &Arc<Self>) -> bool {
         let state = self.lock();
         let is_gone = state.is_listening && state.standing == Standing::Gone;
@@ -307,7 +293,7 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The app's id. The host sets it after the app made its halves and before the app listens.
+    /// The host sets it after the app made its halves and before the app listens.
     fn app_id(&self) -> Option<&'static str> {
         self.test_id.or_else(framebind_portal::app_id)
     }
@@ -339,13 +325,13 @@ impl Shared {
         }
     }
 
-    /// The thread's body: one connection after another, until the name is not to be held or there is
-    /// no more to try.
+    /// One connection after another, until the name is not to be held or there is no more to try.
     fn run(&self) {
         let mut returns = 0;
         loop {
             let listens = self.lock().listens;
-            // A panic is a fault under this crate, in `zbus`, or the host's: the bus counts as lost.
+            // A panic is a fault under this crate, in `zbus`, or the host's: the bus counts as
+            // lost.
             let mut end = caught(|| self.serve()).unwrap_or(End::Lost);
             if std::mem::take(&mut self.lock().had_name) {
                 returns = 0;
@@ -410,7 +396,7 @@ impl Shared {
         caught(|| block_on(work)).unwrap_or(Err(End::Lost))
     }
 
-    /// Ready once the name is not to be held. What was known of it is over then.
+    /// Ready once the name is not to be held. What was known of it is void then.
     async fn stopped(&self) {
         poll_fn(|cx| {
             let own = cx.waker().clone();
@@ -440,8 +426,8 @@ impl Shared {
         self.lock().can_start = Some(can_start);
     }
 
-    /// Whether the thread ends with `standing`: it does unless the app began to listen again since
-    /// it had listened `listens` times, which asks for a new look.
+    /// Whether the thread ends with `standing`. It does not when the app began to listen again
+    /// since it had listened `listens` times, which asks for a new look.
     fn leave(&self, standing: Standing, listens: u64) -> bool {
         #[cfg(test)]
         self.pause_at_leave();
@@ -460,7 +446,7 @@ impl Shared {
         !is_asked_again
     }
 
-    /// Whether the thread ends after a stop: it does unless the app listens again by now.
+    /// Whether the thread ends after a stop. It does not when the app listens again by now.
     fn leave_stopped(&self) -> bool {
         #[cfg(test)]
         self.pause_at_leave();
@@ -480,7 +466,6 @@ impl Shared {
     }
 }
 
-/// Runs `body` and drops the payload of a panic in it (guideline 53).
 fn caught<T>(body: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(value) => Some(value),

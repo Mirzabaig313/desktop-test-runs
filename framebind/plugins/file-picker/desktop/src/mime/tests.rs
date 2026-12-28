@@ -64,7 +64,6 @@ fn case_counts_where_the_list_says() {
 #[test]
 fn a_name_two_types_claim_has_none() {
     assert_eq!(type_of("a.ogg"), None);
-    // The same type twice is one.
     assert_eq!(type_of("perf.data"), Some("application/x-perf-data"));
 }
 

@@ -1,6 +1,3 @@
-//! `HttpsError`: its sentences, and the mapping of what the channel or the platform half
-//! answers to it, row by row as the plugin's error table says.
-
 use std::error::Error;
 
 use framebind_core::plugin::PluginError;
@@ -10,7 +7,6 @@ use super::vectors::VECTORS;
 use crate::wire::ErrorCode;
 use crate::{HttpsError, MAX_BODY_BYTES, RequestError, wire};
 
-/// What a platform half's error `code` maps to; the message is the half's and never read.
 fn from_code(code: i32) -> HttpsError {
     HttpsError::from_plugin(PluginError::Plugin {
         code,
@@ -18,7 +14,6 @@ fn from_code(code: i32) -> HttpsError {
     })
 }
 
-/// Every variant, once.
 fn every_variant() -> [HttpsError; 13] {
     [
         HttpsError::Refused(RequestError::Url),

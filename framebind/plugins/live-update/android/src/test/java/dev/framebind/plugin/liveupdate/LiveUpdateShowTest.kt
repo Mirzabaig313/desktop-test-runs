@@ -11,7 +11,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The show call: its answer, its pacing, the ids it admits and what it posts. */
 class LiveUpdateShowTest {
     private fun rig(platformLevel: Int = 36, scheduleLimit: Int = 1_024) =
         Rig(platformLevel, scheduleLimit).attach()
@@ -19,7 +18,6 @@ class LiveUpdateShowTest {
     private fun Rig.show(id: Long, c: LiveContent = content()) =
         call(LiveWire.SHOW, showPayload(id, c))
 
-    /** Runs the scheduled replies and returns the bytes of the call [id]'s reply. */
     private fun Rig.paced(id: Long): List<Int> {
         host.runScheduled()
         return replyBytes(id).map { it.toInt() }
@@ -27,8 +25,6 @@ class LiveUpdateShowTest {
 
     private fun Rig.end(id: Long) =
         call(LiveWire.END, MessageWriter().u32(id).finish())
-
-    // The pacing.
 
     @Test
     fun aShowAnswersAfterTheInterval() {
@@ -79,9 +75,7 @@ class LiveUpdateShowTest {
         assertEquals(listOf(end.id, show.id), rig.answers.map { it.first })
     }
 
-    // The payload. The bridge zero-fills a background plugin's payload when the call is answered,
-    // so only a show, which is answered a second after it is read, depends on the plugin's own
-    // zero-fill; every other call is answered at once.
+    // Only a show is answered late, so only it depends on the plugin's own zero-fill.
 
     @Test
     fun theShowPayloadIsZeroBeforeTheAnswer() {
@@ -91,8 +85,6 @@ class LiveUpdateShowTest {
         assertTrue(call.payload.isNotEmpty())
         assertTrue(call.payload.all { it == 0.toByte() })
     }
-
-    // Hostile input.
 
     @Test
     fun aRuleBreakingShowPostsNothing() {
@@ -154,7 +146,6 @@ class LiveUpdateShowTest {
         val rig = rig()
         for (id in 1L..4L) rig.show(id)
         rig.host.runScheduled()
-        // Rust gave up on the end of live update 2, and its notification timed out.
         rig.notifications.dismiss(2)
         val next = rig.show(5)
         rig.host.runScheduled()
@@ -181,12 +172,11 @@ class LiveUpdateShowTest {
         rig.notifications.dismiss(2)
         rig.show(5)
         rig.host.runScheduled()
-        // 2 was dropped from the set; Android holds 1, 3, 4 and 5, so 2 has no slot again.
         val again = rig.show(2)
         assertEquals(listOf<PluginAnswer>(PluginAnswer.BadMessage), rig.answersOf(again.id))
     }
 
-    /** Once to admit it, and once when it is posted, which can be later. */
+    /** Once to admit and once at the post. */
     @Test
     fun aFifthShowReadsTheHeldOnesTwice() {
         val rig = rig()
@@ -200,7 +190,7 @@ class LiveUpdateShowTest {
     @Test
     fun anUnpostedIdIsNotDroppedByTheCheck() {
         val rig = rig()
-        // A failed post leaves the id here: Rust ends it later, so Android's list is not asked.
+        // A failed post keeps the id, so Android's list is not asked.
         rig.notifications.postFailure = SecurityException("not allowed")
         for (id in 1L..4L) rig.show(id)
         rig.notifications.postFailure = null
@@ -238,7 +228,6 @@ class LiveUpdateShowTest {
         rig.notifications.enabled = false
         rig.show(1)
         rig.end(1)
-        // The first copy is still posted, so its id stays until the end cancels it.
         assertEquals(listOf(1), rig.notifications.cancelled)
     }
 
@@ -311,8 +300,6 @@ class LiveUpdateShowTest {
         assertTrue(rig.notifications.posts.isEmpty())
     }
 
-    // Ids.
-
     @Test
     fun theLargestIdWrapsConsistently() {
         val rig = rig()
@@ -321,8 +308,6 @@ class LiveUpdateShowTest {
         rig.end(4_294_967_295L)
         assertEquals(listOf(-1), rig.notifications.cancelled)
     }
-
-    // What a show reads from the phone.
 
     @Test
     fun aShowReadsTheHeldNotificationsOnce() {
@@ -415,8 +400,6 @@ class LiveUpdateShowTest {
             assertEquals(listOf(0, LiveWire.PROMOTION_UNSUPPORTED), rig.paced(call.id))
         }
     }
-
-    // What a show posts.
 
     @Test
     fun theTimeoutFollowsTheContent() {

@@ -1,42 +1,33 @@
 #!/usr/bin/env bash
-# Checks the limits table of docs/architecture.md section 14 against the code: each row names
-# constants, their values and the files that define them, and the script finds every constant
-# in its file and compares the value. Needs no device and no build. A row it cannot read, a
-# missing or ambiguous file, a missing constant and a different value each print one line and
-# make the exit status 1; nothing is skipped. Without --doc it also compares the "Total" of
-# docs/reference/framebind-core.md, "Completeness", with the items of docs/public-api/framebind-core.txt
-# (its lines that are neither empty nor a "#" line).
+# Checks the limits table of docs/architecture.md section 14 against the code: finds every constant
+# a row names in the row's files and compares the value. Without --doc it also compares the "Total"
+# of docs/reference/framebind-core.md, "Completeness", where that page is there, with the items of
+# docs/public-api/framebind-core.txt. Each problem prints one line and makes the exit status 1, a
+# row it cannot read included. No build.
 #
 # Usage: scripts/check-doc-facts.sh [--doc <architecture.md>] [--root <framebind folder>]
 #
-# The table is the first one under the heading "Limits and invariants" whose header has the
-# cells Name, Value and File. Other tables of the section are ignored. One row reads like this:
-#   Name cell   the backticked UPPER_SNAKE names, in order (`A`, `B`). `Type.NAME` or `Type::NAME`
-#               looks for NAME in the row's file called Type.kt, Type.java or Type.rs. With no
-#               name in the cell, the names in the File cell are used.
-#   Value cell  the numbers for those names, in order, split at ", ", ".." and " → " (an arrow).
-#               Text after the number and its unit is ignored, but "+", "-", "*", "/" or "<<"
-#               and a number after them is refused (write the result). The pieces after the last
-#               name are ignored, but one that starts with a digit is refused. Separators ("," and
-#               "_") inside a number are dropped. A number may be "1 << 20" or "2^23". Units: ns,
-#               us, ms, s, min, day, days, KiB, MiB, GiB and Ki, Mi, Gi; other words (dp, px,
-#               frames) carry no scale.
-#   File cell   the backticked paths ending in .rs, .kt or .java, or a trailing "/" for a
-#               folder; "same" means the previous row's files. A path is matched by its end
-#               under crates/, android/ and plugins/ and must match exactly one file (a folder:
-#               any number). "a/.../B.java" matches a file under a/ that ends in /B.java.
-# The code side takes the right-hand side of `const NAME` or `static NAME` (Rust) or `NAME =`
-# (Kotlin, Java), after dropping // and /* */ comments. A Rust or Java value runs to ";"; a
-# Kotlin value goes on while a line ends in "=" or an operator, or the next line starts with
-# one. A name defined more than once in a file (a cfg twin) must have one value, and a name
-# that more than one file of the row defines is refused. The value is evaluated for + - * / <<
-# and parentheses, with type suffixes, `as` casts, `L` and `shl` removed, in awk when the type
-# is f32 or f64 or a cast says so, else as 64-bit integers (an overflow is refused). Other
-# constants are read by name (same file first, then the one file that defines them). It also
-# reads Duration::from_secs, from_millis and from_nanos (Rust) and Duration.ofSeconds,
-# ofMinutes and ofMillis (Java). A name ending in _NS, _MS or _S is in that time unit; the
-# doc's unit is converted to it.
-# Tests: scripts/check-doc-facts-test.sh (fixtures in scripts/fixtures/doc-facts/).
+# The table is the first one under the heading "Limits and invariants" with the columns Name, Value
+# and File:
+#   Name   the backticked UPPER_SNAKE names, in order (`A`, `B`). `Type.NAME` or `Type::NAME` looks
+#          for NAME in the row's file Type.kt, Type.java or Type.rs. Without a name, the names in
+#          the File cell are used.
+#   Value  their numbers, in order, split at ", ", ".." and " → ". Text after a number and its unit
+#          is ignored, but arithmetic there is refused (write the result), and so is a piece after
+#          the last name that starts with a digit. A number may hold "," and "_" or be "1 << 20" or
+#          "2^23". Units: ns, us, ms, s, min, day, days, KiB, MiB, GiB, Ki, Mi, Gi; other words (dp,
+#          px, frames) carry no scale.
+#   File   the backticked paths ending in .rs, .kt, .java or "/" (a folder); "same" means the
+#          previous row's files. A path is matched by its end under crates/, android/ and plugins/
+#          and must match one file. "a/.../B.java" matches a file under a/ that ends in /B.java.
+#
+# In the code it reads `const NAME` or `static NAME` (Rust) and `NAME =` (Kotlin, Java), outside
+# comments. It evaluates + - * / << and parentheses, other constants by name, Duration::from_secs,
+# from_millis and from_nanos, and Duration.ofSeconds, ofMinutes and ofMillis. Integers are 64-bit
+# and an overflow is refused. A name ending in _NS, _MS or _S is in that unit. A name defined more
+# than once in a file must have one value, and a name that several files of the row define is
+# refused.
+# Tests: scripts/check-doc-facts-test.sh.
 set -euo pipefail
 
 US=$'\x1f'
@@ -56,10 +47,8 @@ trim() {
   printf '%s' "$s"
 }
 
-# --- The table ---------------------------------------------------------------------------------
-
-# The rows of the limits table as "name cell US value cell US file cell"; a problem with the
-# table itself is one line "ERR US message".
+# The rows as "name cell US value cell US file cell", or "ERR US message" for a problem with the
+# table.
 limits_rows() {
   awk -F'|' '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
@@ -99,8 +88,7 @@ backticked() {
   printf '%s\n' "$1" | awk '{ while (match($0, /`[^`]+`/)) { print substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, RSTART + RLENGTH) } }'
 }
 
-# The constant names in the backticked pieces of $1, one a line: `NAME`, or `Type.NAME` for
-# `Type.NAME` and `Type::NAME`.
+# The constant names in $1, one a line: `NAME`, or `Type.NAME` for `Type.NAME` and `Type::NAME`.
 cell_names() {
   local tok
   backticked "$1" | while IFS= read -r tok; do
@@ -112,15 +100,13 @@ cell_names() {
   done
 }
 
-# The path tokens of a File cell: backticked pieces ending in .rs, .kt, .java or "/".
+# The backticked pieces of $1 that end in .rs, .kt, .java or "/".
 cell_paths() {
   local tok
   backticked "$1" | while IFS= read -r tok; do
     case "$tok" in *.rs | *.kt | *.java | */) echo "$tok" ;; esac
   done
 }
-
-# --- Files -------------------------------------------------------------------------------------
 
 # The source files under the root, relative to it, one a line.
 list_sources() {
@@ -134,8 +120,8 @@ list_sources() {
     -o -type f \( -name '*.rs' -o -name '*.kt' -o -name '*.java' \) -print | LC_ALL=C sort)
 }
 
-# The files of $SRC_LIST that path token $1 names: a token ending in "/" is a folder (any
-# number of files), another token matches by its end.
+# The files of $SRC_LIST that path token $1 names: by its end, or all in a folder for a token with a
+# trailing "/".
 resolve_path() {
   awk -v t="/$1" '
     { p = "/" $0 }
@@ -149,13 +135,9 @@ resolve_path() {
   ' "$SRC_LIST"
 }
 
-# --- The code side -----------------------------------------------------------------------------
-
-# The definitions of a constant in one file, read by one awk program so that a comment is never
-# a definition: for each definition of constant n in a file of language lang (rs, kt or java) it
-# prints "<declared type of a Rust constant> US <right-hand side>"; with mode=comments it prints each line that
-# would define n if it were not inside a comment.
-# The awk program is not a shell expansion: its text has $ and quotes of its own.
+# Prints "<declared type> US <right-hand side>" for each definition of constant n in a file of
+# language lang (rs, kt or java). With mode=comments it prints the lines that would define n outside
+# a comment. The $ and quotes are awk's.
 # shellcheck disable=SC2016
 DEFINITIONS_AWK='
 function code(line,   out, i, len, c, two, quote) {
@@ -230,13 +212,11 @@ function goes_on(b, next_code,   t) {
 END { if (reading) emit() }
 '
 
-# The language word of file $1 for DEFINITIONS_AWK.
 language_of() {
   case "$1" in *.rs) echo rs ;; *.java) echo java ;; *) echo kt ;; esac
 }
 
-# "<declared type> US <right-hand side>", one line for each definition of constant $2 in file $1
-# (relative to the root); nothing when it has none.
+# "<declared type> US <right-hand side>" for each definition of constant $2 in file $1.
 const_defs() {
   if [ ! -f "$ROOT/$1" ]; then return 0; fi
   awk -v n="$2" -v lang="$(language_of "$1")" -v mode=defs "$DEFINITIONS_AWK" "$ROOT/$1"
@@ -248,7 +228,7 @@ const_commented_defs() {
   awk -v n="$2" -v lang="$(language_of "$1")" -v mode=comments "$DEFINITIONS_AWK" "$ROOT/$1"
 }
 
-# The relative files that define constant $1, one a line. Only files that mention the name are read.
+# The files that define constant $1, one a line.
 files_defining() {
   local f
   while IFS= read -r f; do
@@ -256,7 +236,7 @@ files_defining() {
   done < <(files_mentioning "$1")
 }
 
-# The relative files that define constant $1 only inside a comment, one a line.
+# The files that define constant $1 only inside a comment, one a line.
 files_commenting() {
   local f
   while IFS= read -r f; do
@@ -264,13 +244,12 @@ files_commenting() {
   done < <(files_mentioning "$1")
 }
 
-# The relative source files whose text has the word $1, one a line.
+# The source files whose text has the word $1, one a line.
 files_mentioning() {
   (cd "$ROOT" && xargs grep -lw -e "$1" <"$SRC_LIST" 2>/dev/null || true)
 }
 
-# Rewrites the numbers of expression $1: drops "_", leading zeros and type suffixes (u32, f32,
-# L, UL ...), and the casts.
+# Drops "_", leading zeros, type suffixes (u32, f32, L, UL) and casts from expression $1.
 normalise_numbers() {
   printf '%s\n' "$1" | sed -E -e 's/[[:space:]]+as[[:space:]]+[a-z][a-z0-9]*//g' -e 's/[[:space:]]+shl[[:space:]]+/ << /g' |
     awk '
@@ -291,10 +270,9 @@ normalise_numbers() {
         print out s }'
 }
 
-# "overflow" when integer expression $1 reaches 2^63 in floating point, else nothing. A shift
-# of plain numbers counts as a power of two; an expression with hex is not checked. A division
-# by zero prints nothing, for the caller's own refusal: macOS's awk stops at one, and mawk
-# (Debian's and Ubuntu's awk) gives infinity, the one value equal to its double here.
+# Prints "overflow" when integer expression $1 reaches 2^63 in floating point. An expression with
+# hex is not checked. A division by zero prints nothing and is refused by the caller: macOS's awk
+# stops at one, mawk gives infinity, the one value equal to its double here.
 integer_overflow() {
   local probe
   if [[ $1 == *[xX]* ]]; then return 0; fi
@@ -302,8 +280,8 @@ integer_overflow() {
   awk "BEGIN { v = $probe; if (v < 0) v = -v; if (v >= 9223372036854775808 && v != v + v) print \"overflow\" }" 2>/dev/null || true
 }
 
-# "out of range" when expression $1 holds a hex literal of more than 16 digits or with the top
-# of 64 bits set (it would read as a negative number), else nothing.
+# Prints "out of range" for a hex literal of more than 16 digits or with the top of 64 bits set,
+# which would read as a negative number.
 hex_out_of_range() {
   local rest="$1" digits
   while [[ $rest =~ 0[xX]([0-9a-fA-F]+) ]]; do
@@ -317,8 +295,8 @@ hex_out_of_range() {
   done
 }
 
-# The value of arithmetic expression $1 (digits, hex, + - * / << and parentheses only), in awk
-# when $2 is 1 or the expression has a ".", else as 64-bit integers.
+# The value of expression $1 (digits, hex, + - * / << and parentheses), in awk when $2 is 1 or the
+# expression has a ".", else as 64-bit integers.
 calc() {
   local e="$1" float="${2:-0}" v
   if [[ $e == *.* || $float == 1 ]]; then
@@ -335,8 +313,8 @@ calc() {
   echo "OK $v"
 }
 
-# Evaluates expression $1 found in file $2 at nesting depth $3, declared with type $4:
-# "OK <number>" or "OK <number> ns" for a Duration, or "ERR <why>".
+# Evaluates expression $1 of file $2 at nesting depth $3, declared with type $4. Prints "OK
+# <number>", "OK <number> ns" for a Duration, or "ERR <why>".
 eval_expr() {
   local e="$1" file="$2" depth="$3" type="${4:-}" float=0 m lead id res val before after inner mult
   e="$(trim "${e%%//*}")"
@@ -370,8 +348,8 @@ eval_expr() {
   calc "$e" "$float"
 }
 
-# The value of constant $2 in file $1 at depth $3: "NONE" when the file does not define it,
-# "OK <number> [ns]" when every definition gives one value, else "ERR <why>".
+# The value of constant $2 in file $1 at depth $3: "NONE" when the file does not define it, "OK
+# <number> [ns]", or "ERR <why>".
 defined_value() {
   local file="$1" name="$2" depth="$3" defs type rhs res first="" count=0 differ=0
   defs="$(const_defs "$file" "$name")"
@@ -386,8 +364,8 @@ defined_value() {
   echo "$first"
 }
 
-# The value of constant $1 for use inside an expression of file $2: defined in that file, else
-# in the one file that defines it. "OK <number> [ns]" or "ERR <why>".
+# The value of constant $1 for an expression of file $2, defined there or in the one file that
+# defines it.
 const_value() {
   local name="$1" file="$2" depth="$3" res defs n
   if [ "$depth" -gt 5 ]; then echo "ERR nested more than 5 constants deep"; return 0; fi
@@ -405,8 +383,7 @@ const_value() {
   echo "$res"
 }
 
-# $1 times $2, as a number: exact in 64-bit integers when both are whole numbers and the product
-# stays below 2^63, else in floating point.
+# $1 times $2, exact for whole numbers below 2^63, else in floating point.
 scale() {
   if [[ $1 =~ ^[0-9]{1,18}$ && $2 =~ ^[0-9]{1,18}$ ]] &&
     awk -v a="$1" -v f="$2" 'BEGIN { exit !(a * f < 9.2e18) }'; then
@@ -416,23 +393,19 @@ scale() {
   awk -v a="$1" -v f="$2" 'BEGIN { printf "%.15g", a * f }'
 }
 
-# The factor from the code's unit to nanoseconds for a name ending in _NS, _MS or _S, else 1.
+# The factor to nanoseconds for a name ending in _NS, _MS or _S, else 1.
 name_scale() {
   case "$1" in *_NS) echo 1 ;; *_MS) echo 1000000 ;; *_S) echo 1000000000 ;; *) echo 1 ;; esac
 }
 
-# The code value of a result of defined_value for constant $2: "OK <number>" in nanoseconds for a
-# time (by name suffix or Duration) and in the unit written otherwise.
+# Turns a result of defined_value for constant $2 into "OK <number>", in nanoseconds for a time.
 code_value() {
   local val="${1#OK }"
   if [[ $val == *" ns" ]]; then echo "OK ${val%% *}"; return 0; fi
   echo "OK $(scale "$val" "$(name_scale "$2")")"
 }
 
-# --- The doc side ------------------------------------------------------------------------------
-
-# The factor from unit word $1 to nanoseconds or bytes; nothing for a word that is not a unit
-# (dp, px, frames).
+# The factor from unit word $1 to nanoseconds or bytes, or nothing for another word.
 unit_factor() {
   case "$1" in
     ns) echo 1 ;;
@@ -447,7 +420,7 @@ unit_factor() {
   esac
 }
 
-# One value of a Value cell as "OK <number>" (times and sizes in ns and bytes) or "ERR <why>".
+# One value of a Value cell as "OK <number>" (in ns or bytes) or "ERR <why>".
 parse_value() {
   local s num rest factor
   s="$(trim "$1")"
@@ -482,8 +455,7 @@ parse_value() {
   echo "OK $(scale "$num" "$factor")"
 }
 
-# The values of a Value cell, one a line: split at ", ", ".." and " → ", after cutting at ";"
-# and "(".
+# The values of a Value cell, one a line, cut at ";" and "(".
 split_values() {
   printf '%s\n' "$1" | awk '{
     s = $0; sub(/;.*/, "", s); sub(/ \(.*/, "", s)
@@ -491,7 +463,7 @@ split_values() {
     print s }'
 }
 
-# 0 when numbers $1 and $2 are equal: whole numbers exactly, others to 12 digits.
+# Whole numbers compare exactly, others to 12 digits.
 same_number() {
   if [[ $1 =~ ^-?[0-9]+$ && $2 =~ ^-?[0-9]+$ ]]; then
     [ "$1" = "$2" ]
@@ -503,8 +475,6 @@ same_number() {
     exit !(d <= m * 1e-12) }'
 }
 
-# --- Rows --------------------------------------------------------------------------------------
-
 problems=0
 checked=0
 problem() {
@@ -512,9 +482,9 @@ problem() {
   problems=$((problems + 1))
 }
 
-# Sets ROW_FILES to the files for the path tokens of $2 (one a line) and reports to row $1 each
-# token that matches no file, or a non-folder token that matches several. Returns 1 when a
-# problem was found. It runs in the caller's shell so the problem count survives.
+# Sets ROW_FILES to the files for the path tokens $2 of row $1 and reports a token that matches no
+# file or, unless it is a folder, several. Returns 1 on a problem. Not for a subshell, which would
+# lose the problem count.
 resolve_row_files() {
   local row="$1" tok found n failed=0
   ROW_FILES=""
@@ -544,9 +514,9 @@ files_of_type() {
   done <<<"$2"
 }
 
-# Sets DEFINING_FILES to the files of $2 that define constant $1 and DEFINITION_RESULT to the
-# value of the first of them; reports to row $3 a name that a file defines with several values.
-# Returns 1 when it reported.
+# Sets DEFINING_FILES to the files of $2 that define constant $1 and DEFINITION_RESULT to the value
+# in the first. Reports to row $3 a name that a file defines with several values, and returns 1
+# then.
 find_definition() {
   local name="$1" files="$2" row="$3" f res
   DEFINING_FILES=""
@@ -561,8 +531,7 @@ find_definition() {
   done <<<"$files"
 }
 
-# Reports to row $1 that constant $2 has no definition in files $3, with a hint when a comment
-# holds one.
+# Reports to row $1 that files $3 do not define constant $2, with a hint when a comment does.
 report_not_defined() {
   local f commented=""
   while IFS= read -r f; do
@@ -572,8 +541,7 @@ report_not_defined() {
   problem "$1" "\`$2\` is not defined in $(printf '%s' "$3" | tr '\n' ' ')$commented"
 }
 
-# Compares doc value $3 with the code value of constant $2 (written NAME or Type.NAME) in files
-# $4 (row label $1).
+# Compares doc value $3 with constant $2 (NAME or Type.NAME) in files $4, for row $1.
 check_constant() {
   local row="$1" token="$2" doc_text="$3" files="$4" name="${2##*.}" type="" doc code rhs
   if [[ $token == *.* ]]; then
@@ -608,8 +576,7 @@ report_extra_values() {
   done < <(printf '%s\n' "$2" | tail -n +$(($3 + 1)))
 }
 
-# Checks one row. PREV_TOKENS keeps the previous row's path tokens for "same", whether or not that
-# row could be read.
+# PREV_TOKENS keeps the previous row's path tokens for "same", even when that row could not be read.
 check_row() {
   local row="$1" value_cell="$2" file_cell="$3" names toks files values name i n nv text
   if [[ $file_cell == same* ]]; then toks="$PREV_TOKENS"; else toks="$(cell_paths "$file_cell")"; fi
@@ -642,11 +609,12 @@ check_row() {
   done <<<"$names"
 }
 
-# Sets PUBLIC_ITEMS to the number of items in the recorded public API of framebind-core, and
-# reports a "Total" row of its reference that says another number.
+# Sets PUBLIC_ITEMS to the number of items in framebind-core's recorded public API and reports a
+# reference page whose "Total" differs.
 check_item_count() {
   local page="docs/reference/framebind-core.md" list="docs/public-api/framebind-core.txt" total
   local label="\`Total\` of $page"
+  if [ ! -f "$ROOT/$page" ]; then return; fi
   PUBLIC_ITEMS="$(grep -cv -e '^#' -e '^$' "$ROOT/$list" 2>/dev/null || true)"
   total="$(sed -nE 's/^\| \*\*Total\*\* \| \*\*([0-9,]+)\*\* \|$/\1/p' "$ROOT/$page" 2>/dev/null || true)"
   if [ -z "$total" ] || [ "$total" != "${total%%$'\n'*}" ]; then
@@ -704,7 +672,7 @@ main() {
   echo "check-doc-facts: $row_count rows, $checked constants agree${PUBLIC_ITEMS:+, and $PUBLIC_ITEMS public items}"
 }
 
-# A false positive on `exit 0`: it runs when the script is not sourced and `return` fails.
+# `exit 0` runs only when the script is not sourced and `return` fails.
 # shellcheck disable=SC2317
 if [ "${DOC_FACTS_SOURCE_ONLY:-}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
 

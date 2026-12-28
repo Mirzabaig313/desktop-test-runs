@@ -1,46 +1,38 @@
-//! The frames of every scene: the steps that reach each one, whether it is drawn at rest or
-//! moving, and the timer a frame at rest keeps.
+//! The frames of every scene, and the steps that lead to each.
 
 use super::SceneId;
 use super::glass::material::Material;
 
-/// What happens before a frame is drawn. The scene's steps go through
-/// [`Controls::apply`](super::Controls::apply); the host's (`FontScale`, `BackHeld`,
-/// `NextDeadline`, `Frames`) are the caller's to make.
+/// What happens before a frame is drawn. [`Controls::apply`](super::Controls::apply) makes the
+/// scene's own steps. The caller makes the host's: `FontScale`, `BackHeld`, `NextDeadline` and
+/// `Frames`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Step {
     /// The scroll view moves to this offset, in dp.
     ScrollTo(f32),
     /// The scroll view moves down by this many physical px.
     ScrollByPx(f32),
-    /// The host sets this font scale.
     FontScale(f32),
-    /// The opaque sheet shows (S3).
     ShowSheet,
-    /// The dialog opens (S3).
     OpenDialog,
-    /// The glass sheet rises to this share of its height (S11).
+    /// The glass sheet rises to this share of its height.
     RaiseSheet(f32),
-    /// The bars are made of this material (S12).
     UseMaterial(Material),
-    /// The password field shows under the top bar (S13).
+    /// The password field shows under the top bar.
     ShowSecret,
-    /// The form's first field takes the focus (S5).
     Focus,
-    /// The navigator pushes the text page (S7).
+    /// The navigator pushes the text page.
     Push,
-    /// The host starts a predictive back from the left edge and holds it at this fraction.
+    /// A predictive back from the left edge is held at this fraction.
     BackHeld(f32),
-    /// Time moves to the app's next deadline, where one frame is drawn.
+    /// Time moves to the app's next deadline, and one frame is drawn there.
     NextDeadline,
     /// This many display frames are drawn, one vsync apart.
     Frames(u32),
 }
 
 impl Step {
-    /// Whether the host makes the step (the font scale, a held back, time) and not the scene:
-    /// app code cannot, so the lab page shows a frame without it. The tests use it to tell the
-    /// frames the page can make exactly from the others.
+    /// Whether only the host can make the step. The Lab page shows a frame without such steps.
     #[cfg(test)]
     pub(crate) const fn is_host(self) -> bool {
         match self {
@@ -58,46 +50,38 @@ impl Step {
     }
 }
 
-/// A timer a frame at rest keeps pending. Every other frame at rest has no deadline at all.
+/// A timer that stays pending while a frame is at rest. Any other frame at rest has no deadline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Timer {
-    /// The focused field's caret blink.
     Caret,
-    /// The spinner's next step.
     Spinner,
-    /// The navigator's timeout of a held predictive back.
+    /// The navigator gives up on a predictive back that gets no more events.
     BackTimeout,
 }
 
 impl Timer {
-    /// The timer's time, in ms: the caret's half blink and the back gesture's timeout from
-    /// when they are set, the spinner's step (its steps fall on a grid of this step on the
-    /// frame clock).
+    /// How long the timer waits, in ms.
     #[cfg(test)]
     pub(crate) fn wait_ms(self) -> u32 {
         match self {
-            // Half a blink: the text field's caret is on 500 ms, then off 500 ms.
+            // The caret is on for 500 ms, then off for 500 ms.
             Timer::Caret => 500,
-            // A step: the spinner's lead dot goes round its 8 dots once a second.
+            // The lead dot passes the spinner's 8 dots once a second.
             Timer::Spinner => 125,
-            // The navigator drops a predictive back with no event for 5 s.
             Timer::BackTimeout => 5_000,
         }
     }
 }
 
-/// A frame of a scene: the steps that reach it, and whether it is drawn at rest (frames until
-/// nothing moves, after which none is wanted) or moving (the last frame the steps drew).
+/// A frame of a scene, drawn either at rest or while something moves.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Frame {
-    /// What the frame shows; unique within its scene, and how tests look it up.
+    /// Unique within its scene. Tests look a frame up by it.
     pub(crate) name: &'static str,
-    /// The steps from the previous frame of the scene (or from the scene as built) to this
-    /// one, applied in order.
+    /// The steps from the scene's previous frame to this one.
     pub(crate) steps: &'static [Step],
-    /// Drawn once nothing moves (true), or as the last frame its steps drew (false).
+    /// Drawn once nothing moves, or else as the last frame that the steps drew.
     pub(crate) at_rest: bool,
-    /// The timer still pending at rest, if any.
     pub(crate) timer: Option<Timer>,
 }
 
@@ -124,11 +108,10 @@ const fn moving(name: &'static str, steps: &'static [Step]) -> Frame {
     }
 }
 
-/// The List meter's offset: a middle-of-list frame with both end rows clipped.
+/// The middle of the list, with the rows at both ends clipped.
 const LIST_SCROLL_DP: f32 = 1_000.0 * crate::list::ROW_HEIGHT + 36.25;
-/// A fractional offset into the card feed, past its first cards.
+/// A fractional offset past the first cards.
 const FEED_SCROLL_DP: f32 = 437.3;
-/// A fractional offset into the text page.
 const TEXT_SCROLL_DP: f32 = 611.7;
 
 const LIST_FRAMES: &[Frame] = &[
@@ -168,7 +151,6 @@ const FORM_FRAMES: &[Frame] = &[
     with_timer("caret off", ONE_DEADLINE, Timer::Caret),
 ];
 
-/// One step: to the app's next deadline.
 const ONE_DEADLINE: &[Step] = &[Step::NextDeadline];
 
 const fn spinner_step(name: &'static str) -> Frame {
@@ -204,12 +186,9 @@ const TRANSITION_FRAMES: &[Frame] = &[
 
 const DIALOG_SCALED_FRAMES: &[Frame] = &[at_rest("settled", &[Step::ShowSheet, Step::OpenDialog])];
 
-/// How many frames the island's "part way" frame steps from the dialog's open, at 16.7 ms each:
-/// on the island's default spring (stiffness 60) the shape's bottom edge is then about 40% of
-/// the way from the pill to the card (0.38), and the content, which waits for the shape to
-/// cover it, is still hidden. Eleven frames give 0.44. With nine or fewer the shape is under 35%
-/// of its travel and still fading in, so its fill is not the surface colour the test reads it
-/// by.
+/// On the island's default spring the shape is then about 40% of the way from the pill to the card,
+/// and the content is still hidden. With fewer frames the shape is still fading in, and a test
+/// reads it by its colour.
 const ISLAND_PART_WAY_FRAMES: u32 = 10;
 
 const ISLAND_FRAMES: &[Frame] = &[
@@ -227,7 +206,7 @@ const ISLAND_FRAMES: &[Frame] = &[
 const GLASS_BARS_FRAMES: &[Frame] = &[
     at_rest("scrolled", &[Step::ScrollTo(FEED_SCROLL_DP)]),
     at_rest("scrolled 1 px down", &[Step::ScrollByPx(1.0)]),
-    // The spinner is on the screen at the top only.
+    // Only at the top is the spinner on screen.
     with_timer("top", &[Step::ScrollTo(0.0)], Timer::Spinner),
     spinner_step("spinner only"),
 ];
@@ -254,7 +233,6 @@ const GLASS_FALLBACK_FRAMES: &[Frame] = &[
 
 const CALIBRATION_FRAMES: &[Frame] = &[at_rest("full surface", &[])];
 
-/// The frames of `id`, in the order they are reached.
 pub(super) fn of(id: SceneId) -> &'static [Frame] {
     match id {
         SceneId::List => LIST_FRAMES,

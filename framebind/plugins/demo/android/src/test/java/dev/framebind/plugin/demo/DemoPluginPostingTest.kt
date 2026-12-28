@@ -10,17 +10,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * [DemoPlugin]'s posted work (the slow reply, its cancel and the tick) on a manual queue in
- * place of the main looper: a posted block runs only when the test runs it, never on a clock.
- */
 class DemoPluginPostingTest {
     private val queue = ManualQueue()
     private val host = TestPluginHost()
     private val plugin = DemoPlugin(queue).apply { onAttach(host) }
     private val answers = ArrayList<Pair<Long, PluginAnswer>>()
 
-    /** Posted blocks with their delays, in the order posted; [remove] takes out its own. */
+    /** Posted blocks in order. A block runs only when the test runs it. */
     private class ManualQueue : DemoPlugin.Posting {
         val waiting = ArrayList<Pair<Long, Runnable>>()
 
@@ -34,7 +30,6 @@ class DemoPluginPostingTest {
 
         fun delays(): List<Long> = waiting.map { it.first }
 
-        /** Takes the oldest posted block out and runs it. */
         fun runOldest() = waiting.removeAt(0).second.run()
     }
 
@@ -70,7 +65,6 @@ class DemoPluginPostingTest {
         assertEquals(listOf(700L), queue.delays())
         queue.runOldest()
         assertEquals(listOf(2L to PluginAnswer.Reply(ByteArray(0))), answers)
-        // A cancel after the answer finds nothing to remove.
         plugin.onCancel(2)
         assertTrue(queue.waiting.isEmpty())
     }
@@ -108,11 +102,7 @@ class DemoPluginPostingTest {
         assertTrue(answers.isEmpty())
     }
 
-    /**
-     * Device info past [DemoPlugin.onDetach]: the plugin has no host and says so. The answer
-     * with the device's strings reads the host's activity, and [TestPluginHost] has none: it is
-     * checked on a device.
-     */
+    /** The answer with the device's strings needs an activity, which [TestPluginHost] lacks. */
     @Test
     fun deviceInfoAfterDetachIsError1Detached() {
         plugin.onDetach()

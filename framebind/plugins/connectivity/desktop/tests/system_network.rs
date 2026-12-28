@@ -1,8 +1,6 @@
-//! The half over this machine's real network: the connectivity hint on Windows, the desktop
-//! portal of the session on Linux. Ignored by default, since what it reads is the machine's own;
-//! run with
-//! `cargo test -p framebind-plugin-connectivity-desktop --test system_network -- --ignored --nocapture`,
-//! which shows the three values it read.
+//! The half over this machine's real network. Ignored by default. Run it on Windows or in a Linux
+//! desktop session with `cargo test -p framebind-plugin-connectivity-desktop --test system_network
+//! -- --ignored --nocapture`.
 #![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use std::sync::Arc;

@@ -1,11 +1,9 @@
-//! The answer to a finished task, from its end and the reason the half recorded, case by case
-//! with no session: the error table of the design, read from `NSURLError.h`.
-
 use framebind_plugin_https::platform::ErrorCode;
 
 use crate::engine::{Reason, TaskEnd, Verdict, verdict};
 
-/// Each `NSURLErrorDomain` code the table names, and its answer when no reason is recorded.
+/// Each code of `NSURLError.h` with an answer of its own, and its answer when no reason is
+/// recorded.
 const URL_ERRORS: [(i64, ErrorCode); 25] = [
     (-1003, ErrorCode::Connect),
     (-1004, ErrorCode::Connect),

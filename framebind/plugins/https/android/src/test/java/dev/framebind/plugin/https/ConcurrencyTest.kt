@@ -16,13 +16,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Several calls at once, run as the bridge runs them: on a pool of the plugin's `concurrency`
- * threads, a call past them waiting in arrival order ([CallPool]). A call stalled in `connect()`
- * holds no other call while a thread is free; a cancel, a watchdog or a wipe of one call leaves
- * every other call's connection, arrays and answer alone; `onDetach` disconnects every running
- * call. The hooks of the fake connection park a call where the platform's calls block.
- */
+/** Several calls at once on a pool like the bridge's. */
 class ConcurrencyTest {
     @Test
     fun bothFormsDefaultToTwoCallsAtOnce() {
@@ -56,7 +50,7 @@ class ConcurrencyTest {
     fun theFormerConstructorsKeepTheirJvmSignatures() {
         val plugin = HttpsPlugin::class.java
         val set = Set::class.java
-        // A Java caller of the forms that existed before the argument still compiles.
+        // Java callers of the one-argument forms still compile.
         assertEquals(2, plugin.getConstructor().newInstance().concurrency)
         assertEquals(2, plugin.getConstructor(set).newInstance(VECTOR_HOSTS).concurrency)
         assertEquals(3, plugin.getConstructor(Integer.TYPE).newInstance(3).concurrency)
@@ -85,11 +79,7 @@ class ConcurrencyTest {
         }
     }
 
-    /**
-     * Shows the behaviour of the host's pool model at the plugin's concurrency, not the plugin's
-     * own code: what stays true is that as many stalled lookups as the concurrency hold the next
-     * call.
-     */
+    /** As many stalled lookups as the concurrency hold the next call. */
     @Test
     fun concurrencyStallsHoldTheNextCall() {
         val stalling = Script(body = A_BODY)
@@ -314,7 +304,7 @@ class ConcurrencyTest {
             assertTrue("every call holds its reply buffer at once", passes(inRead))
             val sizes = synchronized(harness.allocated) { harness.allocated.map { it.size } }
             assertEquals(List(n) { LARGEST_REPLY_BYTES }, sizes)
-            // One at a time from here, so the test heap holds one copy of an answer at once.
+            // One at a time, so that the test heap holds one answer's copy.
             for (i in 0 until n) {
                 releases[i].countDown()
                 assertTrue(flights[i].awaitAnswer())
@@ -325,17 +315,11 @@ class ConcurrencyTest {
         }
     }
 
-    /**
-     * Runs calls as the bridge's pool for [harness]'s plugin does: `concurrency` threads, made
-     * as calls arrive, and a call past them waiting in arrival order. [close] opens every gate
-     * of [gates] first, so a failed test leaves no thread parked.
-     */
     private class CallPool(harness: Harness, private vararg val gates: CountDownLatch) :
         AutoCloseable {
         private val concurrency = harness.plugin.concurrency
 
         val executor = ThreadPoolExecutor(
-            // Bounded as the bridge's queue is; no test queues more than one call.
             concurrency, concurrency, 0L, TimeUnit.MILLISECONDS,
             LinkedBlockingQueue(MAX_QUEUED_CALLS),
         ) { r -> Thread(r, "plugin-bg").apply { isDaemon = true } }
@@ -353,44 +337,33 @@ class ConcurrencyTest {
         val A_BODY = "reply-a".toByteArray()
         val B_BODY = "reply-b".toByteArray()
 
-        /** The most calls [CallPool] holds waiting. */
         const val MAX_QUEUED_CALLS = 8
 
-        /** A parked hook's bound: three of the test's hang guards. */
+        /** Longer than any wait of the test. */
         const val PARK_GUARD_S = 3 * HANG_GUARD_S
 
-        /** The fixed message of a concurrency outside 1 to 8. */
         const val OUT_OF_BOUND = "the concurrency is not 1 to 8"
 
-        /** The most response headers a request keeps, each named here. */
         val KEPT_NAMES = List(HttpsPlugin.MAX_KEPT_HEADERS) { "X-Kept-$it" }
 
-        /**
-         * The largest reply the plugin builds: a body of [HttpsPlugin.MAX_BODY_BYTES] and
-         * [KEPT_NAMES] each with a value of [HttpsPlugin.MAX_KEPT_VALUE_BYTES], 8,245 bytes of
-         * framing; under the channel's [HttpsPlugin.MAX_MESSAGE_BYTES].
-         */
+        /** The largest body and the largest kept values, plus 8,245 bytes of framing. */
         const val LARGEST_REPLY_BYTES = 33_562_677
 
-        /** Test heap kept free: an answer's copy, the copy before it, and the rest of the run. */
+        /** Test heap kept free for answer copies and the rest of the run. */
         const val HEAP_RESERVE_BYTES = 160L shl 20
 
-        /** Test heap per reply buffer held at once: its array and room around it. */
         const val HEAP_PER_REPLY_BYTES = 40L shl 20
 
-        /** How many largest replies the test heap holds at once, at most the bound. */
         fun affordableReplies(): Int {
             val spare = Runtime.getRuntime().maxMemory() - HEAP_RESERVE_BYTES
             return (spare / HEAP_PER_REPLY_BYTES).toInt().coerceAtMost(HttpsPlugin.MAX_CONCURRENCY)
         }
 
-        /** Call [i]'s kept value of kept name [j]: 1,024 characters of its own. */
         fun keptValue(i: Int, j: Int): String =
             "${'a' + i}${'A' + j}".repeat(HttpsPlugin.MAX_KEPT_VALUE_BYTES / 2)
 
         fun fillOf(i: Int): Byte = (i + 1).toByte()
 
-        /** The script of call [i]'s largest reply, which parks in its first read. */
         fun largest(i: Int, inRead: CountDownLatch, release: CountDownLatch) = Script(
             headers = KEPT_NAMES.withIndex().associate { (j, name) -> name to keptValue(i, j) },
             contentLength = HttpsPlugin.MAX_BODY_BYTES.toLong(),
@@ -398,7 +371,6 @@ class ConcurrencyTest {
             onRead = { park(inRead, release) },
         )
 
-        /** Whether [answer] is call [i]'s largest reply, byte for byte; never throws. */
         fun isWholeLargest(answer: PluginAnswer, i: Int): Boolean {
             val bytes = (answer as? PluginAnswer.Reply)?.payload ?: return false
             val values = KEPT_NAMES.indices.map { j -> keptValue(i, j) }
@@ -406,7 +378,6 @@ class ConcurrencyTest {
             val bodyStart = head.size
             if (bodyStart != LARGEST_REPLY_BYTES - HttpsPlugin.MAX_BODY_BYTES) return false
             if (bytes.size != LARGEST_REPLY_BYTES) return false
-            // The head ends with the body's length, 0 here, written in place in the reply.
             val length = (0 until 4).sumOf { k ->
                 (bytes[bodyStart - 4 + k].toInt() and 0xff) shl (8 * k)
             }
@@ -416,13 +387,11 @@ class ConcurrencyTest {
             return (bodyStart until bytes.size).all { bytes[it] == fill }
         }
 
-        /** Each URL path's own script. */
         fun byPath(vararg scripts: Pair<String, Script>): (URL) -> Script {
             val byPath = mapOf(*scripts)
             return { url -> byPath.getValue(url.path) }
         }
 
-        /** A `POST` to [path] of `body-<name>` with the bearer `<name>`, keeping `ETag`. */
         fun posting(path: String, name: String) =
             TestRequest(
                 path = path,
@@ -430,13 +399,9 @@ class ConcurrencyTest {
                 kept = listOf("ETag"),
             ).posting("body-$name".toByteArray())
 
-        /** Whether [latch] opened within the hang guard. */
         fun passes(latch: CountDownLatch): Boolean = latch.await(HANG_GUARD_S, TimeUnit.SECONDS)
 
-        /**
-         * A hook that says it has arrived, then waits for [release]: longer than the test waits
-         * for anything, so a call that is not released never ends before the test's own wait.
-         */
+        /** Waits longer than the test does, so an unreleased call cannot end first. */
         fun park(arrived: CountDownLatch, release: CountDownLatch) {
             arrived.countDown()
             release.await(PARK_GUARD_S, TimeUnit.SECONDS)

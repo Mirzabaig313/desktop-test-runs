@@ -1,7 +1,3 @@
-//! `Https::send` from a worker thread, with `TestNative` as the platform half: what crosses the
-//! channel for a reply, a deadline, a cancel, a closed bridge, a refused request and a missing
-//! half, two calls in flight at once, and what `Debug` shows of each value on the way.
-
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -20,11 +16,9 @@ use crate::{
     CHANNEL, Https, HttpsConfig, HttpsError, Method, Request, RequestError, Response, wire,
 };
 
-/// The status of every reply `reply_with` writes.
 const STATUS: u16 = 200;
 
-/// Text that must never appear in any `Debug` output: in the URL's path and query, a header
-/// value, the request body, a kept response header's value and the response body.
+/// Text that must never appear in any `Debug` output.
 const SECRET_PATH: &str = "/v1/private-path";
 const SECRET_QUERY: &str = "q=hidden-query";
 const SECRET_HEADER: &str = "Bearer hidden-token";
@@ -32,23 +26,19 @@ const SECRET_BODY: &[u8] = b"hidden-request-body";
 const SECRET_KEPT: &str = "hidden-etag";
 const SECRET_REPLY: &[u8] = b"hidden-response-body";
 
-/// The marker text of the wipe test, in a request's URL, a header value and its body; a
-/// `'static` literal, so the test holds no heap copy of it.
+/// A literal, so the test holds no heap copy of it.
 const MARKER: &str = "framebind-https-request-secret";
 
-/// The configuration of every client here: `api.example.com` allowed, the default limits.
 fn api() -> HttpsConfig {
     allowing(&["api.example.com"])
 }
 
-/// A platform half that answers every call with `reply_with(&[Some(SECRET_KEPT)], SECRET_REPLY)`.
 fn answering(native: &TestNative) {
     native.answer(CHANNEL.name(), |_, _| {
         Ok(reply_with(&[Some(SECRET_KEPT)], SECRET_REPLY))
     });
 }
 
-/// A `POST` with a bearer header, a body and one kept header, each holding secret text.
 fn secret_request() -> Request {
     let url = format!("https://api.example.com{SECRET_PATH}?{SECRET_QUERY}");
     request_to(Method::Post, &url)
@@ -58,13 +48,11 @@ fn secret_request() -> Request {
         .body(Zeroizing::new(SECRET_BODY.to_vec()))
 }
 
-/// A `GET` the default configuration accepts.
 fn plain_request() -> Request {
     request_to(Method::Get, "https://api.example.com/v1/items")
 }
 
-/// Sends `request` with `token` on a worker thread (a blocking call on the UI thread trips a
-/// debug assertion); the result arrives on the receiver.
+/// On a worker thread, as a blocking call on the UI thread trips a debug assertion.
 fn send_on_worker(
     https: &Https,
     request: Request,
@@ -73,13 +61,11 @@ fn send_on_worker(
     let (https, token) = (https.clone(), token.clone());
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        // The test may have failed and dropped the receiver: nothing is left to tell.
         let _ = tx.send(https.send(request, &token));
     });
     rx
 }
 
-/// `send_on_worker`, then its result.
 fn send_and_wait(
     https: &Https,
     request: Request,
@@ -90,13 +76,13 @@ fn send_and_wait(
         .expect("the call ends within the hang guard")
 }
 
-/// `result` with the response reduced to its status, for comparisons.
+/// The response reduced to its status, for comparisons.
 fn status_of(result: Result<Response, HttpsError>) -> Result<u16, HttpsError> {
     result.map(|response| response.status())
 }
 
-/// The id and the payload of the one `Call` in `sent`, and the ids of its `Cancel`s; any other
-/// message, or a call on another channel or method, fails the test.
+/// The id and the payload of the one `Call` in `sent`, and the ids of its `Cancel`s. Any other
+/// message fails the test.
 fn call_and_cancels(sent: &[Outgoing]) -> (u64, &[u8], Vec<u64>) {
     let mut call = None;
     let mut cancels = Vec::new();
@@ -137,7 +123,6 @@ fn a_reply_comes_back_as_a_response() {
 #[test]
 fn the_deadline_ends_the_call_and_sends_cancel() {
     let (_app, native, https) = client_with(api(), |_| {});
-    // 1 ms is the smallest deadline a request may carry.
     let request = plain_request().deadline(Duration::from_millis(1));
     let result = status_of(send_and_wait(&https, request, &CancelToken::new()));
     assert_eq!(result, Err(HttpsError::Timeout));
@@ -168,7 +153,6 @@ fn the_configured_deadline_applies_without_one() {
     );
 }
 
-/// A `GET` of `path` on the allowed host.
 fn get(path: &str) -> Request {
     request_to(Method::Get, &format!("https://api.example.com{path}"))
 }
@@ -190,7 +174,6 @@ fn id_of(sent: &[Outgoing], request: &Request, https: &Https) -> (u64, Vec<u64>)
     (ids[0], cancels)
 }
 
-/// The body of the response `result` brings, within the hang guard.
 fn body_of(result: &Receiver<Result<Response, HttpsError>>) -> Vec<u8> {
     let response = result.recv_timeout(HANG_GUARD).expect("the call ends");
     response.expect("a reply").body().to_vec()
@@ -210,7 +193,7 @@ fn two_workers_each_get_their_own_reply() {
     let sent = native.take();
     let (first_id, cancels) = id_of(&sent, &get("/v1/first"), &https);
     let (second_id, _) = id_of(&sent, &get("/v1/second"), &https);
-    // Answered in the other order: a reply finds its call by id, not by order.
+    // Answered in the other order: a reply finds its call by id.
     let bridge = app.app().plugin_bridge();
     bridge.reply(second_id, Ok(reply_with(&[], b"second body")));
     bridge.reply(first_id, Ok(reply_with(&[], b"first body")));
@@ -227,7 +210,6 @@ fn one_calls_deadline_ends_only_that_call() {
     announced
         .recv_timeout(HANG_GUARD)
         .expect("the call is handed to the platform half");
-    // 1 ms is the smallest deadline a request may carry.
     let short = || get("/v1/short").deadline(Duration::from_millis(1));
     let result = status_of(send_and_wait(&https, short(), &token));
     assert_eq!(result, Err(HttpsError::Timeout));
@@ -248,7 +230,7 @@ fn cancelling_the_token_ends_a_waiting_call() {
     announced
         .recv_timeout(HANG_GUARD)
         .expect("the call is handed to the platform half");
-    // The test thread is the UI thread (it made the app): a cancel on sign-out runs there.
+    // The test thread is the UI thread, where a cancel on sign-out runs.
     token.cancel();
     let result = status_of(result.recv_timeout(HANG_GUARD).expect("the call ends"));
     assert_eq!(result, Err(HttpsError::Cancelled));
@@ -327,13 +309,12 @@ fn a_platform_error_maps_through_send() {
     let token = CancelToken::new();
     let result = status_of(send_and_wait(&https, plain_request(), &token));
     assert_eq!(result, Err(HttpsError::Tls));
-    // A reply for a request that keeps no header, but with one entry: it does not decode.
+    // The request keeps no header, so a reply with one entry does not decode.
     native.answer(CHANNEL.name(), |_, _| Ok(reply_with(&[Some("v")], b"")));
     let result = status_of(send_and_wait(&https, plain_request(), &token));
     assert_eq!(result, Err(HttpsError::Malformed));
 }
 
-/// Fails when `shown` holds any secret text of `secret_request` or of its reply.
 fn assert_no_secret(shown: &str) {
     let secrets = [
         SECRET_PATH,
@@ -371,7 +352,6 @@ fn debug_shows_no_header_or_body() {
     );
 }
 
-/// A `POST` with `MARKER` in its URL's path, a header value and its body.
 fn marked_request() -> Request {
     let url = format!("https://api.example.com/{MARKER}");
     request_to(Method::Post, &url)
@@ -397,7 +377,6 @@ fn the_request_is_wiped_before_the_wait() {
     thread::spawn(move || {
         let token = CancelToken::new();
         let sent = watch(MARKER, || status_of(https.send(request, &token)));
-        // The test may have failed and dropped the receiver: nothing is left to tell.
         let _ = tx.send(sent);
     });
     let (result, freed) = rx.recv_timeout(HANG_GUARD).expect("the call ends");

@@ -1,17 +1,9 @@
-//! The HTTPS card of the Plugins page: the HTTPS plugin (`framebind-plugin-https`, channel
-//! `framebind.https`) sending one `GET` to the measure server of the plugin's native comparison,
-//! and, in `lab`, the screen the lab property's `open=https` starts on, which holds this card and
-//! the measure's runs.
+//! The HTTPS card: one `GET` through the HTTPS plugin to the measure server
+//! ([`crate::MEASURE_HOST`]).
 //!
-//! The card sends to the gallery's measure server ([`crate::MEASURE_HOST`]) on every start.
-//! Only a measure build (one given the measure server's certificate) lets the plugin's platform
-//! half allow that host; in any other build the platform half refuses the request, and the card
-//! shows the refused line, which is the allowed-host rule at work.
-//!
-//! A request runs on a pool thread ([`framebind_core::spawn`]) with a cancel token of its own;
-//! its line reaches the card on the UI thread. A second tap cancels the call before it, and
-//! leaving the screen cancels the call in flight. Every line is fixed text, a status or a byte count: no host, path
-//! or body shows, and nothing is logged. The card asks for no frame at rest.
+//! Only a build made with that server's certificate allows the host. In any other build the plugin
+//! refuses the request, and the card says so. The card shows fixed texts, a status and a byte
+//! count, never a host, a path or a body.
 
 pub(crate) mod lab;
 
@@ -24,27 +16,22 @@ use zeroize::Zeroizing;
 use super::{Calls, WAITING};
 use crate::card_header;
 
-/// The card's line before the first tap.
 pub(crate) const NOT_SENT: &str = "not sent yet";
-/// The host the lab start gave is not one the plugin accepts.
+/// The plugin does not accept the host's name.
 pub(crate) const BAD_HOST: &str = "the measure server's host is not valid";
-/// No pool thread took the request.
 pub(crate) const NOT_STARTED: &str = "the request could not start";
-/// DNS failed, the host refused the connection, or no route led to it.
+/// DNS failed, the host refused the connection, or there is no route to it.
 pub(crate) const NO_CONNECTION: &str = "no connection";
-/// The connect bound or the deadline ran out.
+/// The time to connect or the whole deadline ran out.
 pub(crate) const TIMED_OUT: &str = "no answer in time";
 /// The TLS handshake failed, or the platform is set up to store responses.
 pub(crate) const NOT_SECURE: &str = "the secure connection failed";
-/// A check refused the request before it was sent: on a build without the measure server's
-/// certificate, the platform half allows no host.
+/// A check refused the request before it was sent.
 pub(crate) const REFUSED: &str = "the request was refused";
-/// The answer's body is over the cap.
 pub(crate) const TOO_LARGE: &str = "the answer is too large";
-/// Any other failure.
 pub(crate) const FAILED: &str = "the request failed";
 
-/// The measure server's two replies: 1 MiB and 32 MiB, the largest body the plugin takes.
+/// The measure server's two replies. 32 MiB is the largest body the plugin takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Size {
     Small,
@@ -54,7 +41,6 @@ pub(crate) enum Size {
 impl Size {
     pub(crate) const ALL: [Size; 2] = [Size::Small, Size::Large];
 
-    /// The path the measure server answers with this reply.
     fn path(self) -> &'static str {
         match self {
             Size::Small => "/1mib",
@@ -62,7 +48,7 @@ impl Size {
         }
     }
 
-    /// The size's word in a run line, which `compare.sh` reads.
+    /// The size in a run's line, which `compare.sh` reads.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Size::Small => "1mib",
@@ -70,7 +56,7 @@ impl Size {
         }
     }
 
-    /// The label of the button that runs this size, which `compare.sh` taps.
+    /// The label of the run's button, which `compare.sh` taps.
     pub(crate) fn button(self) -> &'static str {
         match self {
             Size::Small => "Run 1 MiB",
@@ -79,7 +65,6 @@ impl Size {
     }
 }
 
-/// How a request failed, as the lines name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Failure {
     Connect,
@@ -102,7 +87,6 @@ impl Failure {
         }
     }
 
-    /// The card's fixed line.
     fn line(self) -> &'static str {
         match self {
             Failure::Connect => NO_CONNECTION,
@@ -114,7 +98,6 @@ impl Failure {
         }
     }
 
-    /// The word of a failed run line.
     fn word(self) -> &'static str {
         match self {
             Failure::Connect => "connect",
@@ -127,8 +110,8 @@ impl Failure {
     }
 }
 
-/// UI thread, inside the runtime: the plugin's client for `host`, its one allowed host, with
-/// the default limits; `None` when the plugin refuses the host.
+/// The plugin's client with `host` as its one allowed host. `None` when the plugin refuses the
+/// name. UI thread only.
 pub(crate) fn client(host: &str) -> Option<Https> {
     Https::new(HttpsConfig {
         allowed_hosts: vec![host.to_owned()],
@@ -137,14 +120,11 @@ pub(crate) fn client(host: &str) -> Option<Https> {
     .ok()
 }
 
-/// A `GET` of the measure server's reply `size` on `host`.
 fn get(host: &str, size: Size) -> Request {
     let url = Zeroizing::new(format!("https://{host}{}", size.path()));
     Request::new(Method::Get, url)
 }
 
-/// The card: "Send request" sends one `GET` of the small reply to `host`, and the line shows
-/// the status and the body's length, or a fixed line. It sends nothing before the tap.
 pub(crate) fn https_card(host: &'static str) -> impl View {
     let line = signal(NOT_SENT.to_owned());
     let calls = Calls::scoped();
@@ -161,7 +141,7 @@ pub(crate) fn https_card(host: &'static str) -> impl View {
                     response.status(),
                     response.body().len()
                 )),
-                // A newer tap or the end of the screen cancelled it: nothing to show.
+                // A newer tap or the end of the page cancelled it.
                 Err(HttpsError::Cancelled) => None,
                 Err(error) => Some(Failure::of(error).line().to_owned()),
             }

@@ -1,5 +1,5 @@
-//! `include/framebind_live_activity.h`, which the app's Swift code implements, against the Rust side
-//! that calls it: its functions and its numbers. `shim`'s tests hold the layout.
+//! `include/framebind_live_activity.h`, which the app's Swift code implements, against the Rust
+//! side that calls it: its functions and its numbers. `shim`'s tests hold the layout.
 
 use crate::activity::{
     ACCESS_OFF, ACCESS_ON, ANSWER_DONE, ANSWER_OUT_OF_TIME, ANSWER_REMOVED, ANSWER_UNAVAILABLE,

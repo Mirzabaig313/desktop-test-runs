@@ -19,10 +19,8 @@ use crate::toast_rules::content::{GROUP, Toast, delivery_time, tag};
 use crate::toast_rules::identity::AppId;
 use crate::toast_surface::NoToast;
 
-/// A toast with no text.
 const FRAME: &str = r#"<toast><visual><binding template="ToastGeneric"/></visual></toast>"#;
 
-/// Where the texts go.
 const BINDING: &str = "/toast/visual/binding";
 
 pub(super) fn notifier(app: &AppId) -> Result<ToastNotifier, NoToast> {
@@ -31,7 +29,6 @@ pub(super) fn notifier(app: &AppId) -> Result<ToastNotifier, NoToast> {
     Ok(ToastNotificationManager::CreateToastNotifierWithId(&app)?)
 }
 
-/// Whether Windows says that it knows nothing of what a call names.
 pub(super) fn is_not_found(error: &windows::core::Error) -> bool {
     error.code() == ERROR_NOT_FOUND.to_hresult()
 }
@@ -72,7 +69,7 @@ fn append_text(document: &XmlDocument, binding: &IXmlNode, text: &str) -> Result
     Ok(())
 }
 
-/// The toast as Windows takes it: named by its id, not to be shown on another device of the user's.
+/// Named by its id, and not to be shown on another device of the user's.
 pub(super) fn notification(toast: &Toast<'_>) -> Result<ToastNotification, NoToast> {
     let notification = ToastNotification::CreateToastNotification(&document(toast)?)?;
     notification.SetTag(&HSTRING::from(tag(toast.id)))?;

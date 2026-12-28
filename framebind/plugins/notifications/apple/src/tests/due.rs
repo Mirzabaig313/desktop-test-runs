@@ -1,5 +1,5 @@
-//! A show of an id whose scheduled one comes due at that moment: the newer text is the one that
-//! stays, and a show with none near its time waits for nothing.
+//! A show of an id whose scheduled one comes due at that moment: the newer text stays, and a show
+//! with none near its time waits for nothing.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,7 +33,6 @@ fn looks(app: &App) -> usize {
         .read(|state| state.asked.iter().filter(is_look).count())
 }
 
-/// The post waits until the old one is there, and takes its place.
 #[test]
 fn one_that_lands_before_the_post_is_replaced() {
     let app = app_with_one_on_its_way(ON_ITS_WAY_MS);
@@ -62,7 +61,6 @@ fn one_that_lands_during_the_post_is_replaced() {
     assert_eq!(app.on_screen(), ["new"]);
 }
 
-/// The same, once the post is answered: the show looks until its own text is there.
 #[test]
 fn one_that_lands_after_the_post_is_replaced() {
     let app = app_with_one_on_its_way(1_100);
@@ -73,7 +71,6 @@ fn one_that_lands_after_the_post_is_replaced() {
     assert_eq!(app.center.read(|state| state.posted.len()), 3, "once more");
 }
 
-/// An earlier run scheduled it, and it says itself when it is due.
 #[test]
 fn one_of_an_earlier_run_is_replaced_too() {
     let center = Arc::new(FakeCenter::with(|state| {
@@ -100,7 +97,6 @@ fn one_of_an_earlier_run_is_replaced_too() {
     });
     let _show = app.call(super::SHOW, Content::new(5, "new").show());
     center.wait_until(|state| state.posted.len() == 3);
-    // The new one is quicker than the old one.
     center.read(|state| state.delivery_ms = 0);
     center.release();
     app.driver.wait_for_calls();
@@ -176,7 +172,6 @@ fn a_show_that_waits_has_one_bound() {
     );
 }
 
-/// The app schedules the id again as the older one comes due, and shows it within the second.
 #[test]
 fn one_that_a_schedule_replaced_does_not_stay() {
     let app = app_with_one_on_its_way(ON_ITS_WAY_MS);
@@ -189,7 +184,6 @@ fn one_that_a_schedule_replaced_does_not_stay() {
     assert!(app.scheduled().is_empty());
 }
 
-/// One that came in time was replaced by the show, which posts and sounds once.
 #[test]
 fn a_show_that_waited_posts_once() {
     let app = app_with_one_on_its_way(ON_ITS_WAY_MS);
@@ -201,7 +195,6 @@ fn a_show_that_waited_posts_once() {
     assert_eq!(app.center.read(|state| state.posted.len()), 2);
 }
 
-/// A second post, for one that came late, raises no second banner.
 #[test]
 fn the_second_post_is_quiet() {
     let app = app_with_one_on_its_way(1_100);
@@ -272,7 +265,6 @@ fn one_that_came_closer_in_the_phones_sleep_is_replaced() {
     assert_eq!(app.on_screen(), ["new"]);
 }
 
-/// The same for one that a schedule replaces as it comes due.
 #[test]
 fn one_that_a_schedule_replaced_after_a_sleep_does_not_stay() {
     let center = Arc::new(FakeCenter::with(|state| {

@@ -1,5 +1,3 @@
-//! What each method hands the surface and answers, and what a hidden live update holds.
-
 use super::*;
 use crate::platform::{END_ALL, OPEN_PROMOTION_SETTINGS, REQUEST_NOTIFICATIONS};
 use crate::{LockScreen, Progress};

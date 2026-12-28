@@ -23,51 +23,33 @@ import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
 
-/**
- * What a [FakeHttpsConnection] plays: the response, the failures and the hooks a test runs
- * inside `connect()`, the body write and the first read, where the platform's calls block.
- */
 internal class Script(
     var status: Int = 200,
     var headers: Map<String, String> = emptyMap(),
     var body: ByteArray = ByteArray(0),
-    /** The body as a stream, in place of [body]: a large body then costs no array of its own. */
     var source: (() -> InputStream)? = null,
-    /** The `Content-Length` the connection reports; -1 is none. */
     var contentLength: Long = -1,
-    /** False: `errorStream` is null, as for an error response with no body. */
     var hasErrorStream: Boolean = true,
-    /** The body travels gzip-compressed and the stream undoes it, as the platform does. */
     var gzip: Boolean = false,
-    /** The most bytes one read returns, so a test sees short reads. */
     var chunk: Int = Int.MAX_VALUE,
     var connectError: IOException? = null,
-    /** Thrown by a read once this many body bytes were read. */
     var readError: Pair<Int, IOException>? = null,
     var writeError: IOException? = null,
     var responseError: IOException? = null,
-    /** Thrown by the body stream's `close()`, after it records the close. */
     var closeError: IOException? = null,
-    /** True: `connect()` returns even after a `disconnect()` during it. */
     var connectsAfterDisconnect: Boolean = false,
     var onOpen: () -> Unit = {},
-    /** Runs inside `setRequestMethod`, while the plugin configures the connection. */
     var onConfigure: () -> Unit = {},
     var onConnect: () -> Unit = {},
     var onWrite: () -> Unit = {},
     var onRead: () -> Unit = {},
-    /** Runs once, when the body stream first reaches its end. */
     var onEnd: () -> Unit = {},
-    /** Runs inside `disconnect()`, after it is counted; a throw here leaves the count. */
     var onDisconnect: () -> Unit = {},
 )
 
 /**
- * An `HttpsURLConnection` that opens nothing: it records every setting the plugin makes and
- * plays [script]. Like the platform, it refuses a setting made after `connect()` (the base
- * class's checks), fails `connect()` when disconnected during it, and once disconnected fails a
- * write and a read. Like okhttp, a `disconnect()` before `connect()` does nothing: the engine it
- * would cancel does not exist yet, so `connect()` then runs in full.
+ * Opens nothing. Like the platform it refuses settings after `connect()`, and like okhttp a
+ * `disconnect()` before `connect()` does nothing.
  */
 internal class FakeHttpsConnection(url: URL, val script: Script) :
     HttpsURLConnection(url) {
@@ -77,7 +59,7 @@ internal class FakeHttpsConnection(url: URL, val script: Script) :
     var fixedLength: Long? = null
     var connects = 0
 
-    /** Counted atomically: a cancel, a watchdog or a detach disconnects from another thread. */
+    /** Disconnects come from other threads. */
     private val disconnectCount = AtomicInteger()
     val disconnects: Int get() = disconnectCount.get()
     var trustCalls = 0
@@ -111,7 +93,7 @@ internal class FakeHttpsConnection(url: URL, val script: Script) :
     override fun getLocalCertificates(): Array<Certificate>? = null
     override fun getServerCertificates(): Array<Certificate> = emptyArray()
 
-    // The JDK refuses PATCH, which the platform accepts: record the method as given.
+    // The JDK refuses PATCH, which Android accepts.
     override fun setRequestMethod(method: String) {
         check(!connected) { "set after connect" }
         methodSet = method
@@ -177,7 +159,6 @@ internal class FakeHttpsConnection(url: URL, val script: Script) :
         return if (script.status >= 400 && script.hasErrorStream) input else null
     }
 
-    /** The body stream: records each array it fills, its close, and fails once disconnected. */
     internal class RecordingInput(
         private val script: Script,
         private val owner: FakeHttpsConnection,
@@ -235,7 +216,6 @@ internal class FakeHttpsConnection(url: URL, val script: Script) :
         }
     }
 
-    /** The body sink: records the arrays it is given, the bytes and its close. */
     internal class RecordingOutput : OutputStream() {
         var owner: FakeHttpsConnection? = null
         val bytes = ByteArrayOutputStream()
@@ -271,15 +251,9 @@ internal class FakeHttpsConnection(url: URL, val script: Script) :
     }
 }
 
-/** A bound on each wait for another thread, only so a broken test cannot hang. */
+/** A hang guard only. */
 internal const val HANG_GUARD_S = 10L
 
-/**
- * One plugin with the real [HttpsConnector] over [FakeHttpsConnection]s, attached to a sensitive
- * [TestPluginHost]: records every connection it opens and every array the reply buffer
- * allocates, and runs calls as the bridge does. Each connection plays [scriptOf] its URL, which
- * is [script] unless a test that runs several calls gives each its own.
- */
 internal class Harness(
     val script: Script = Script(),
     hosts: Set<String> = VECTOR_HOSTS,
@@ -303,17 +277,14 @@ internal class Harness(
     )
     val plugin = HttpsPlugin(hosts, connector, concurrency).also { if (attach) it.onAttach(host) }
 
-    /** The call [run] is running, for a hook that cancels it. */
     var call: PluginCall? = null
         private set
 
-    /** The last payload given to [run], to check its wipe. */
     var payload: ByteArray = ByteArray(0)
         private set
 
     val connection: FakeHttpsConnection get() = opened.single()
 
-    /** Runs [request] as call [id]; its one answer, or null when none was sent. */
     fun run(request: TestRequest, id: Long = 1): PluginAnswer? {
         var answer: PluginAnswer? = null
         payload = request.encode()
@@ -323,22 +294,18 @@ internal class Harness(
         return answer
     }
 
-    /** What the bridge does when Rust cancels the running call: abandon, then `onCancel`. */
     fun cancel() {
         val running = call ?: error("no call")
         PluginTesting.cancelForTest(running)
         plugin.onCancel(running.id)
     }
 
-    /** Whether every array the reply buffer allocated is zero-filled now. */
     fun everyBufferIsZero(): Boolean =
         synchronized(allocated) { allocated.all { a -> a.all { it == 0.toByte() } } }
 
-    /** The one connection opened for the URL path [path]. */
     fun connectionTo(path: String): FakeHttpsConnection =
         synchronized(opened) { opened.single { it.url.path == path } }
 
-    /** Call [id] of [request], not started: for a test that runs several calls at once. */
     fun flight(
         request: TestRequest,
         id: Long,
@@ -347,10 +314,8 @@ internal class Harness(
 }
 
 /**
- * One call of a test that runs several at once. [run] runs it as the bridge does, on the thread
- * the test picks. Its first answer goes through [keep] into [answer] on the answering thread:
- * the answer itself by default, or what [keep] makes of it, so a test of large replies holds
- * none of their copies. [keep] must not throw: it runs inside the plugin's answer.
+ * [keep] turns the answer into what is stored, so large replies are not copied. It must not throw,
+ * as it runs inside the plugin's answer.
  */
 internal class InFlight(
     private val plugin: HttpsPlugin,
@@ -358,13 +323,11 @@ internal class InFlight(
     request: TestRequest,
     private val keep: (PluginAnswer) -> Any?,
 ) {
-    /** The call's payload, to check its wipe. */
     val payload: ByteArray = request.encode()
 
     private val answered = CountDownLatch(1)
     private val done = CountDownLatch(1)
 
-    /** What [keep] made of the call's answer; null while it has none. */
     @Volatile var answer: Any? = null
         private set
 
@@ -373,7 +336,6 @@ internal class InFlight(
         answered.countDown()
     }
 
-    /** Runs the call on this thread, as the bridge's pool thread does. */
     fun run() {
         try {
             PluginTesting.runOnCall(plugin, call)
@@ -382,20 +344,16 @@ internal class InFlight(
         }
     }
 
-    /** What the bridge does when Rust cancels the call: abandon, then `onCancel`. */
     fun cancel() {
         PluginTesting.cancelForTest(call)
         plugin.onCancel(call.id)
     }
 
-    /** Whether the call was answered within the hang guard. */
     fun awaitAnswer(): Boolean = answered.await(HANG_GUARD_S, TimeUnit.SECONDS)
 
-    /** Whether [run] returned within the hang guard. */
     fun awaitDone(): Boolean = done.await(HANG_GUARD_S, TimeUnit.SECONDS)
 }
 
-/** A stream of [size] bytes of [fill], held in no array: a large body for the fake to play. */
 internal class FilledInput(private val size: Int, private val fill: Byte) : InputStream() {
     private var given = 0
 
@@ -415,7 +373,6 @@ internal class FilledInput(private val size: Int, private val fill: Byte) : Inpu
     }
 }
 
-/** A reply as the wire lays it out, written with the host's codec: the test's reference. */
 internal fun expectedReply(status: Int, kept: List<String?>, body: ByteArray): ByteArray {
     val w = dev.framebind.host.plugin.MessageWriter().u8(1).u32(status.toLong())
     w.listLen(kept.size)
@@ -424,12 +381,10 @@ internal fun expectedReply(status: Int, kept: List<String?>, body: ByteArray): B
     return w.finish()
 }
 
-/** The answer of a reply of [status], [kept] values and [body], as [expectedReply] lays it out. */
 internal fun replyOf(
     status: Int,
     kept: List<String?> = emptyList(),
     body: ByteArray = ByteArray(0),
 ): PluginAnswer = PluginAnswer.Reply(expectedReply(status, kept, body))
 
-/** The answer of an error [code] with its fixed message. */
 internal fun errorOf(code: HttpsErrorCode) = PluginAnswer.Error(code.code, code.message)

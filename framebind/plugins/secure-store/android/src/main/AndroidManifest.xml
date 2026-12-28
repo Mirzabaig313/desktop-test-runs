@@ -1,4 +1,3 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The secure store plugin declares no permission and no component: an app needs none to use the
-     Android Keystore and the folders that are its own. -->
+<!-- No permission: the Keystore and the app's own folders need none. -->
 <manifest />

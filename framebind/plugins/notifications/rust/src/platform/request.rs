@@ -1,9 +1,5 @@
-//! The request reader: each request in the layout of `plugins/notifications/wire-vectors.txt`, read
-//! strictly, the twin of the writers in `wire`. The texts of a request are borrowed from its
-//! payload.
-//!
-//! Any crate of an app can write to the channel, so a request is hostile input. [`Refusal`] says
-//! what is wrong with one, for the tests; the app reads every one as `PluginError::BadMessage`.
+//! Reads the requests strictly, as hostile input: any crate of an app can write to the channel. The
+//! texts are borrowed from the payload.
 
 use framebind_core::plugin::{DecodeError, PluginError, Reader};
 
@@ -11,7 +7,7 @@ use crate::limits::MAX_SCHEDULE_AHEAD_MS;
 use crate::posted::{PostedChannel, PostedLockScreen, PostedNotification};
 use crate::{ContentError, Importance, NotificationId, Place, wire};
 
-/// Why a request is refused.
+/// Why a request is refused, for the tests. The app reads every one as `PluginError::BadMessage`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusal {
     BadMessage,
@@ -32,7 +28,6 @@ impl From<Refusal> for PluginError {
     }
 }
 
-/// A show, or a schedule with its delay.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Post<'a> {
     pub(crate) id: NotificationId,
@@ -40,7 +35,6 @@ pub(crate) struct Post<'a> {
     pub(crate) notification: PostedNotification<'a>,
 }
 
-/// A show or a schedule whose numbers and texts are not checked.
 #[derive(Debug, PartialEq)]
 pub(crate) struct UncheckedPost<'a> {
     pub(crate) number: u32,
@@ -63,7 +57,6 @@ pub(crate) fn read_remove(payload: &[u8]) -> Result<NotificationId, Refusal> {
     NotificationId::try_new(number).ok_or(Refusal::BadId)
 }
 
-/// Checks that a request with no fields has none.
 pub(crate) fn read_empty(payload: &[u8]) -> Result<(), Refusal> {
     Ok(Reader::new(payload).finish()?)
 }
@@ -76,7 +69,7 @@ pub(crate) fn decode_schedule(payload: &[u8]) -> Result<UncheckedPost<'_>, Decod
     decode_post(payload, |r| r.u32().map(Some))
 }
 
-/// The version comes first: the bytes behind another one have a layout that is not known.
+/// The version comes first: what follows another one has an unknown layout.
 fn decode_post<'a>(
     payload: &'a [u8],
     after_ms: impl FnOnce(&mut Reader<'a>) -> Result<Option<u32>, DecodeError>,

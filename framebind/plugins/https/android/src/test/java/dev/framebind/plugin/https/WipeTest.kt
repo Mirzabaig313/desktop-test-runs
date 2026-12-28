@@ -11,18 +11,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Every array that held a request or a reply is zero-filled once the call is done, on success,
- * on an error, on a cancel and on a refused executor: the payload, the body the connection was
- * given, and every array the reply buffer allocated. The reply array itself is zero-filled by
- * the host once Rust copied it (the channel is sensitive), and is checked here with the rest.
- * On a refused executor the request's own copies are the arrays the path holds.
- */
 class WipeTest {
     private val secret = TestRequest(headers = listOf("Authorization" to "Bearer SecretToken"))
         .posting("SecretBody".toByteArray())
 
-    /** Asserts that every array [harness] saw for its last call is zero-filled. */
     private fun assertWiped(case: String, harness: Harness) {
         assertTrue("$case: the payload", isZeroFilled(harness.payload))
         assertTrue("$case: the reply buffers", harness.everyBufferIsZero())
@@ -93,8 +85,7 @@ class WipeTest {
 
     @Test
     fun theRequestIsWipedOnARefusedExecutor() {
-        // The arrays this path holds are the request's copies of the body and header values,
-        // read from the payload; nothing is connected and no reply buffer is allocated.
+        // Nothing connects here, so the request's copies are the only arrays.
         val connector = HttpsConnector(open = { FakeHttpsConnection(it, Script()) })
         val recording = RecordingConnector(connector)
         val plugin = HttpsPlugin(VECTOR_HOSTS, recording)
@@ -108,7 +99,6 @@ class WipeTest {
         assertTrue("the copies are zero-filled", copies.all(::isZeroFilled))
     }
 
-    /** A connector that keeps the request's own arrays, then hands the call to [inner]. */
     private class RecordingConnector(private val inner: HttpsConnector) : Connector {
         val arrays = ArrayList<ByteArray>()
 

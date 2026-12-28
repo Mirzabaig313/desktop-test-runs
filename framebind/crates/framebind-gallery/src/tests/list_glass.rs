@@ -1,6 +1,4 @@
-//! The List page, the Glass tree: the rows in inset groups under time headers, one header a row
-//! tall, over the model the Soft tree reads too; the swipe, the long press and Back as on Soft;
-//! no search or chips; and rule 11 at rest, on a scroll and across a look or font change.
+//! The List page's Glass tree, over the model that it shares with the Soft tree.
 
 use accesskit::{Role, TreeUpdate};
 use framebind_core::testing;
@@ -17,22 +15,20 @@ use super::{H, MS, Phone, SCALE, node_box, phone};
 use crate::build_counts::{Tree, count};
 use crate::{Layout, Page, list, list_glass};
 
-/// The List row on the home screen.
+/// The page's index among the pages.
 const LIST: usize = 0;
 
-/// The gallery in the Glass layout with the default look's tokens, on the List page.
 fn glass_list() -> Phone {
     let mut p = phone_in(Layout::Glass, H);
-    // The Glass home's rows are shorter than `Phone::open` looks for, so the page is pushed as
-    // the List row's tap pushes it.
+    // `Phone::open` does not find the Glass home's shorter rows, so the page is pushed directly.
     let g = p.g;
     p.app.update(|| Page::List.open(g));
     p.settle();
     p
 }
 
-/// The headings and the rows the tree reads, in order: `"# Today"` for a header, `"Row 1"` for a
-/// row. A snackbar's "Row N deleted" is not a row.
+/// The headers and rows in order: `"# Today"` and `"Row 1"`. A snackbar's "Row N deleted" is not a
+/// row.
 fn entries_in(u: &TreeUpdate) -> Vec<String> {
     u.nodes
         .iter()
@@ -62,31 +58,29 @@ fn is_selected(p: &mut Phone, title: &str) -> Option<bool> {
     found[0].1.is_selected()
 }
 
-/// Clicks the one node of `role` named `label`, as a service does, and settles.
 fn click(p: &mut Phone, role: Role, label: &str) {
     let u = tree(&mut p.app);
     click_in(p, &u, role, label);
     p.settle();
 }
 
-/// The Glass list's own scroll offset.
 fn glass_offset() -> framebind_core::Signal<f32> {
     list_glass::probe().expect("the Glass List is built")
 }
 
-/// The row and header height at the default look's `Touch` and font scale `scale`.
+/// The height of a row and of a header at the font scale `scale`.
 fn height(scale: f32) -> f32 {
     list_row_height(&default_theme(false), scale, 2)
 }
 
-/// Scrolls the Glass list so entry `index` is at the top.
+/// Scrolls entry `index` to the top.
 fn scroll_to_entry(p: &mut Phone, index: usize) {
     let at = glass_offset();
     p.app.update(|| at.set(index as f32 * height(1.0)));
     p.settle();
 }
 
-/// Asserts that `want` follow each other in what the tree reads.
+/// Asserts that `want` follow each other in the tree.
 fn reads_in_a_row(p: &mut Phone, want: &[&str]) {
     let shown = entries(p);
     let start = shown
@@ -108,7 +102,7 @@ fn glass_list_groups_rows_under_time_headers() {
         "the list starts with a header"
     );
     reads_in_a_row(&mut p, &want);
-    // Entry 10 is Earlier today's header, 86 Yesterday's and 292 Older's.
+    // Entry 10 is the header "Earlier today", 86 "Yesterday" and 292 "Older".
     scroll_to_entry(&mut p, 8);
     reads_in_a_row(&mut p, &["Row 9", "# Earlier today", "Row 10"]);
     scroll_to_entry(&mut p, 84);
@@ -176,7 +170,7 @@ fn layout_switch_keeps_the_shared_state() {
         "deleted in Glass"
     );
     assert_eq!(count(Tree::List), 1, "one model for both trees");
-    // One scroll offset too: the Glass tree opens where the Soft tree stands.
+    // The scroll offset is shared too.
     let soft = list::probe().expect("the List page").offset;
     p.app.update(|| soft.set(50.0 * height(1.0)));
     p.settle();
@@ -224,7 +218,6 @@ fn glass_swipe_delete_shows_the_undo_snackbar() {
     );
 }
 
-/// The quads in the row named `title`'s box, with their fills.
 fn fills_in(p: &mut Phone, title: &str) -> Vec<[f32; 4]> {
     let b = row_box(p, title);
     let scene = p.settle();
@@ -247,7 +240,7 @@ fn a_selected_row_keeps_a_plain_avatar() {
     let mut p = glass_list();
     long_press_row(&mut p, "Row 2");
     assert_eq!(is_selected(&mut p, "Row 2"), Some(true));
-    // The end check says the row is selected: the avatar keeps its rest disc.
+    // The check at the end shows the selection, so the avatar stays as it is.
     let accent = to_linear_premul(default_theme(false).colors.primary_fill);
     assert!(
         !fills_in(&mut p, "Row 2").contains(&accent),
@@ -255,8 +248,7 @@ fn a_selected_row_keeps_a_plain_avatar() {
     );
 }
 
-/// The corner radii of the group piece behind the row named `title`: the card fill's quad that
-/// holds the row's middle.
+/// The corner radii of the card's quad behind the row `title`.
 fn group_radii(p: &mut Phone, title: &str) -> [f32; 4] {
     let b = row_box(p, title);
     let (cx, cy) = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0);
@@ -310,7 +302,6 @@ fn only_group_ends_take_the_group_radius() {
 fn headers_follow_font_scale_with_one_rebuild() {
     let mut p = glass_list();
     let at = glass_offset();
-    // Older's header (entry 292) at the top.
     let first = 292.0;
     p.app.update(|| at.set(first * height(1.0)));
     p.settle();
@@ -348,7 +339,7 @@ fn glass_list_at_rest_wants_no_frame() {
     long_press_row(&mut p, "Row 2");
     assert!(p.frame().is_none(), "with a row selected");
     swipe_delete(&mut p, "Row 4");
-    // The snackbar sleeps until its 10 s are up, then goes and rests.
+    // The snackbar goes after its 10 s.
     p.now += 11_000 * MS;
     p.frame();
     p.settle();
@@ -356,12 +347,9 @@ fn glass_list_at_rest_wants_no_frame() {
     assert_eq!(p.app.next_deadline_ns(), None, "no wake at rest");
 }
 
-/// A scroll step of a few dp that builds no row, in heap operations: the offset's change, which
-/// runs every binding that follows the scroll (a binding of the tree that allocates adds to it).
-/// 34 before effect reruns kept their lists' room (2026-12-17).
+/// The heap operations of a scroll step that builds no row.
 const SCROLL_EVENT_OPS: u64 = 2;
-/// The frame that draws that step. The Soft List's same frame costs 14 (2026-12-14): the
-/// scroll's own work in core and the virtual list, not the Glass tree's.
+/// The heap operations of the frame that draws that step.
 const SCROLL_FRAME_OPS: u64 = 15;
 
 #[test]
@@ -371,8 +359,7 @@ fn glass_list_scroll_frame_costs_its_pinned_count() {
     let base = 5_000.0 * height(1.0);
     p.app.update(|| at.set(base));
     p.settle();
-    // Moves of a few dp keep every row built (four are kept past each edge) and call no row or
-    // key function, so a frame of the scroll only places the rows again.
+    // Four rows past each edge stay built, so moves of a few dp only place the rows again.
     for step in 1..=3 {
         p.app.update(|| at.set(base + step as f32));
         p.settle();

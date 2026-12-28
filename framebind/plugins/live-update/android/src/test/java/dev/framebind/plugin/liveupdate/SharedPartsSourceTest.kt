@@ -6,11 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
-/**
- * Reads the Android code that builds the notification, which the JVM tests cannot run, and checks
- * that the icon, the launch intent and the lock screen's part come from `:host`'s
- * `NotificationParts`, whose own tests hold them to one lookup and an intent nobody can change.
- */
 class SharedPartsSourceTest {
     private val code = MainSources.stripComments(
         File("src/main/java/dev/framebind/plugin/liveupdate/AndroidNotifications.kt").readText(),

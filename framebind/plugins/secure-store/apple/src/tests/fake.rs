@@ -3,10 +3,10 @@
 //!
 //! The keychain reads the dictionaries as Apple's does, by the headers and the published source: it
 //! refuses a search limit in a delete or an update, takes an item that it cannot decode for absent
-//! and deletes it, and finds no item that is there while the device is locked. An app with no
-//! access hears the reason from every call on an iPhone; on a Mac a search says "not found". The
-//! folder has two states, what programs see and what is on the disk; a power cut leaves the second.
-//! A name is on the disk once the folder that holds it was synced.
+//! and deletes it, and finds no item while the device is locked. An app with no access hears the
+//! reason from every call on an iPhone; on a Mac a search says "not found". The folder has two
+//! states, what programs see and what is on the disk; a power cut leaves the second. A name is on
+//! the disk once the folder that holds it was synced.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -27,7 +27,6 @@ pub(crate) const BUNDLE_ID: &str = "dev.framebind.test.app";
 pub(crate) const SERVICE: &str = "dev.framebind.test.app.framebind.secure_store";
 pub(crate) const TODAYS_CLASS: &str = "when unlocked, this device only";
 
-/// One item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Item {
     pub(crate) service: String,
@@ -49,7 +48,6 @@ impl Item {
     }
 }
 
-/// The names in the app's folder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Files {
     pub(crate) folder: bool,
@@ -57,14 +55,12 @@ pub(crate) struct Files {
     pub(crate) marker: bool,
 }
 
-/// How a step goes other than well.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Fault {
     File(ErrorKind),
     Keychain(Status),
 }
 
-/// The process died here.
 struct Killed;
 
 #[derive(Default)]
@@ -75,11 +71,9 @@ pub(crate) struct State {
     on_disk: Files,
     /// The pending file or the marker is itself on the disk, whatever its name.
     is_file_synced: bool,
-    /// Each step, in order.
     pub(crate) steps: Vec<&'static str>,
     /// Each dictionary that the keychain was given, with what it was for.
     pub(crate) asked: Vec<(&'static str, BTreeMap<String, String>)>,
-    /// What a step answers in place of its work.
     pub(crate) faults: BTreeMap<&'static str, Fault>,
     pub(crate) is_locked: bool,
     pub(crate) is_unsigned: bool,
@@ -90,7 +84,6 @@ pub(crate) struct State {
     pub(crate) killed_at: Option<usize>,
 }
 
-/// The device, with what outlives a process.
 #[derive(Clone, Default)]
 pub(crate) struct Device {
     bench: Bench,
@@ -102,7 +95,6 @@ impl Device {
         Device::default()
     }
 
-    /// One whose app has run before.
     pub(crate) fn with_marker() -> Device {
         let device = Device::new();
         let files = Files {
@@ -126,7 +118,6 @@ impl Device {
         self
     }
 
-    /// Has `step` answer `fault` in place of its work.
     pub(crate) fn fails(&self, step: &'static str, fault: Fault) {
         self.state().faults.insert(step, fault);
     }
@@ -135,12 +126,10 @@ impl Device {
         self.state().faults.clear();
     }
 
-    /// The steps since the last take.
     pub(crate) fn steps(&self) -> Vec<&'static str> {
         std::mem::take(&mut self.state().steps)
     }
 
-    /// The items under the app's service, by name.
     pub(crate) fn kept(&self) -> BTreeMap<String, Vec<u8>> {
         let state = self.state();
         let of_the_app = state.items.iter().filter(|item| item.service == SERVICE);
@@ -149,14 +138,14 @@ impl Device {
             .collect()
     }
 
-    /// The app was deleted: its folder goes, and its items stay.
+    /// Its folder goes, and its items stay.
     pub(crate) fn uninstall(&self) {
         let mut state = self.state();
         state.files = Files::default();
         state.on_disk = Files::default();
     }
 
-    /// The power went: names that were not put on the disk are as they were there.
+    /// Names that were not put on the disk are as they were there.
     pub(crate) fn cut_the_power(&self) {
         let mut state = self.state();
         if !state.on_disk.folder {
@@ -165,7 +154,7 @@ impl Device {
         state.files = state.on_disk;
     }
 
-    /// Runs `work`, which may be killed on the way: `None` then.
+    /// `None` when the process was killed on the way.
     pub(crate) fn until_killed<T>(&self, step: usize, work: impl FnOnce() -> T) -> Option<T> {
         self.state().steps.clear();
         self.state().killed_at = Some(step);
@@ -178,7 +167,7 @@ impl Device {
         }
     }
 
-    /// A step of the system's begins. No lock is held while the bench holds it.
+    /// No lock is held while the bench holds the step.
     fn begin(&self, step: &'static str) -> Result<MutexGuard<'_, State>, Fault> {
         self.bench.step();
         let mut state = self.state();
@@ -230,10 +219,9 @@ impl Device {
     }
 }
 
-/// `errSecParam`, `SecBase.h:332`.
+/// `errSecParam`.
 pub(crate) const PARAM: Status = Status(-50);
 
-/// A dictionary with each pair in words, a secret by its length.
 pub(crate) fn in_words(pairs: &[(Key, Value<'_>)]) -> BTreeMap<String, String> {
     let words = pairs.iter().map(|(key, value)| {
         let value = match value {
@@ -259,7 +247,6 @@ fn secret_in(pairs: &[(Key, Value<'_>)]) -> Option<Vec<u8>> {
     })
 }
 
-/// A dictionary, as the keychain reads it.
 struct Asked {
     service: Option<String>,
     account: Option<String>,
@@ -269,7 +256,6 @@ struct Asked {
 }
 
 impl Asked {
-    /// Refuses what is no search in the data protection keychain, for this device alone.
     fn read(pairs: &[(Key, Value<'_>)]) -> Result<Asked, Status> {
         let words = in_words(pairs);
         let has = |key: &str, value: &str| words.get(key).is_some_and(|word| word == value);
@@ -296,8 +282,8 @@ impl Asked {
 }
 
 impl State {
-    /// How many items match. What cannot be decoded "was never here", and goes. While the
-    /// device is locked none that is there can be decoded.
+    /// What cannot be decoded counts as absent, and goes. While the device is locked nothing can be
+    /// decoded.
     fn matches(&mut self, asked: &Asked) -> Result<usize, Status> {
         self.items
             .retain(|item| !(item.is_damaged && asked.matches(item)));
@@ -462,7 +448,6 @@ impl Folder for Device {
     }
 }
 
-/// The app's bundle.
 pub(crate) fn app_bundle() -> BundleFacts {
     BundleFacts {
         identifier: Some(BUNDLE_ID.to_owned()),
@@ -471,7 +456,7 @@ pub(crate) fn app_bundle() -> BundleFacts {
     }
 }
 
-/// One process of the app: its halves share the progress of the first-run rule.
+/// The halves of one process share the progress of the first-run rule.
 pub(crate) struct Process {
     device: Device,
     machine: Machine,
@@ -538,8 +523,6 @@ impl Process {
     }
 }
 
-/// The shared checks' view of a process on a new device. `IS_A_MAC` and `IS_THE_SIMULATOR` say on
-/// which.
 pub(crate) struct System<const IS_A_MAC: bool, const IS_THE_SIMULATOR: bool> {
     device: Device,
     process: Process,

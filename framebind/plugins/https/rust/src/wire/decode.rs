@@ -1,5 +1,5 @@
-//! The reply decoder: a platform half's reply to a SEND, read strictly and refused whole when any
-//! field is outside the layout, with the body moved to the front of the reply's own buffer.
+//! Reads a platform half's reply to a SEND. The reply is hostile input: it is read strictly and
+//! refused whole when any field is outside the layout.
 
 use framebind_core::plugin::{DecodeError, Payload, Reader};
 use zeroize::{Zeroize, Zeroizing};
@@ -10,37 +10,30 @@ use crate::limits::MAX_KEPT_VALUE_BYTES;
 use crate::request::is_header_value;
 use crate::response::{KeptHeader, Response};
 
-/// The lowest status a reply may carry: HTTP's status codes are 100 to 599 (RFC 9110, section
-/// 15).
+/// HTTP's status codes are 100 to 599 (RFC 9110, section 15).
 pub(crate) const MIN_STATUS: u32 = 100;
 
-/// The highest status a reply may carry.
 pub(crate) const MAX_STATUS: u32 = 599;
 
-/// The smallest kept entry on the wire: its option tag alone.
 const MIN_ENTRY_BYTES: usize = 1;
 
-/// What a reply holds before its body: the status, one value for each kept name, and the body's
-/// length.
 struct Fields {
     status: u16,
     values: Vec<Option<Zeroizing<String>>>,
     body_len: usize,
 }
 
-/// Reads `reply` as the answer to a request that kept the names `kept`, in that order, with the
-/// body cap `max_body_bytes`.
+/// Reads `reply` as the answer to a request that kept the names `kept`, with the body cap
+/// `max_body_bytes`.
 ///
-/// The reply's buffer leaves the `Payload` in a `Zeroizing`, so it is wiped on every path:
-/// a refused reply before its block is freed, a decoded one when its `Response` drops. The body
-/// moves to the front of that same buffer and the bytes after it are zeroed, so no second copy
-/// of a body of up to `MAX_BODY_BYTES` is made.
+/// The reply's buffer is wiped on every path. The body moves to the front of that same buffer, so
+/// no second copy of it is made.
 ///
 /// # Errors
 ///
-/// `HttpsError::Malformed` when the version is not 1, the status is outside 100 to 599, the
-/// entry count is not `kept.len()`, an option tag is not 0 or 1, a value is not UTF-8, holds a
-/// byte other than printable ASCII and tab or is over `MAX_KEPT_VALUE_BYTES`, the body is over
+/// `HttpsError::Malformed` when the version is not 1, the status is outside 100 to 599, the entry
+/// count is not `kept.len()`, an option tag is not 0 or 1, a value is not UTF-8, holds a byte other
+/// than printable ASCII and tab or is over `MAX_KEPT_VALUE_BYTES`, the body is over
 /// `max_body_bytes`, the message ends early or a byte follows the body.
 pub(crate) fn decode_reply(
     reply: Payload,
@@ -50,8 +43,8 @@ pub(crate) fn decode_reply(
     decode_bytes(reply.into_vec(), kept, max_body_bytes)
 }
 
-/// `decode_reply` on the reply's bytes, already out of the `Payload` and wrapped to be wiped.
-/// The fuzz entry calls it too, because a `Payload` is made only inside `framebind-core`.
+/// `decode_reply` on the bare bytes. The fuzz entry calls it too, as only `framebind-core` can make
+/// a `Payload`.
 pub(crate) fn decode_bytes(
     mut bytes: Zeroizing<Vec<u8>>,
     kept: &[String],
@@ -63,19 +56,17 @@ pub(crate) fn decode_bytes(
     Ok(Response::new(fields.status, kept, bytes))
 }
 
-/// Any failure of the codec refuses the whole reply.
 fn malformed(_: DecodeError) -> HttpsError {
     HttpsError::Malformed
 }
 
-/// The fields of `bytes` up to the body, checked against `kept`, the number of kept names, and
-/// `max_body_bytes`; the reader must then be at the end of the message.
+/// The checked fields of `bytes`, which must end with the body. `kept` is the number of kept names.
 fn read_fields(bytes: &[u8], kept: usize, max_body_bytes: usize) -> Result<Fields, HttpsError> {
     let mut reader = Reader::new(bytes);
     if reader.u8().map_err(malformed)? != VERSION {
         return Err(HttpsError::Malformed);
     }
-    // Compared as the u32 it is on the wire: a cast first would read 65,736 as 200.
+    // Compared as the `u32` it is in the message: a cast first would read 65,736 as 200.
     let status = reader.u32().map_err(malformed)?;
     if !(MIN_STATUS..=MAX_STATUS).contains(&status) {
         return Err(HttpsError::Malformed);
@@ -102,9 +93,8 @@ fn read_fields(bytes: &[u8], kept: usize, max_body_bytes: usize) -> Result<Field
     })
 }
 
-/// One kept entry: none, or a value of printable ASCII and tab of at most
-/// `MAX_KEPT_VALUE_BYTES`, copied into a buffer that is wiped on drop. A CR, LF, NUL or other
-/// control byte is refused, so no value the app reads can end or split a header line.
+/// One kept entry. A control byte other than tab is refused, so no value the app reads can end or
+/// split a header line.
 fn read_value(reader: &mut Reader<'_>) -> Result<Option<Zeroizing<String>>, HttpsError> {
     if !reader.option().map_err(malformed)? {
         return Ok(None);
@@ -116,12 +106,10 @@ fn read_value(reader: &mut Reader<'_>) -> Result<Option<Zeroizing<String>>, Http
     Ok(Some(Zeroizing::new(value.to_owned())))
 }
 
-/// Moves the body, the last `body_len` bytes of `bytes`, to the front of the same buffer, zeroes
-/// every byte after it (the status, the kept values and the old body's tail) and cuts them off.
-/// The buffer keeps its address and capacity: it is the reply's own.
+/// Moves the last `body_len` bytes, the body, to the front of the same buffer. Every byte after
+/// them is zeroed: the status, the kept values and the old tail.
 fn move_body_to_front(bytes: &mut Vec<u8>, body_len: usize) {
-    // The reader ended at the end of the message right after the body, so the body is the
-    // message's last `body_len` bytes and this does not underflow.
+    // The message ends right after the body, so this does not underflow.
     let start = bytes.len() - body_len;
     bytes.copy_within(start.., 0);
     bytes[body_len..].zeroize();

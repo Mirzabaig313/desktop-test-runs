@@ -1,5 +1,3 @@
-//! What an app writes: the rules of a notification, its ids, and what `Debug` shows.
-
 use crate::{
     CHANNEL, ContentError, Field, Importance, LockScreen, MAX_CHANNELS, MAX_NOTIFICATIONS,
     Notification, NotificationChannel, NotificationError, NotificationId, Place, Tap,
@@ -12,7 +10,6 @@ use crate::platform::request::read_show;
 
 const SYNC: NotificationChannel = NotificationChannel::new("sync", "Sync", Importance::Silent);
 
-/// Shows `notification`, and checks that it is refused with `error` and nothing is sent.
 #[track_caller]
 fn assert_refused(notification: Notification, error: ContentError) {
     let mut phone = Phone::new();

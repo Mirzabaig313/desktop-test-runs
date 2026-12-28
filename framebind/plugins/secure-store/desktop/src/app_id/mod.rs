@@ -1,10 +1,7 @@
-//! The app's id, which keeps its secrets apart from those of the user's other apps.
-
 use std::error::Error;
 use std::fmt;
 
-/// The longest app id, in bytes: the bound of a window's id (`MAX_APP_ID_BYTES` in
-/// `framebind-host`).
+/// The bound of a window's id (`MAX_APP_ID_BYTES` in `framebind-host`).
 const MAX_APP_ID_BYTES: usize = 247;
 
 /// Why [`SecureStoreHalf::new`](crate::SecureStoreHalf::new) refused an app id.
@@ -26,13 +23,13 @@ impl fmt::Display for AppIdError {
 
 impl Error for AppIdError {}
 
-/// An id in lower case, so that two ids which differ in case only are one app on every desktop
-/// system: Windows takes no notice of the case of a folder's name.
+/// In lower case, so that two ids which differ only in case are one app on every system: Windows
+/// ignores the case of a folder's name.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct AppId(String);
 
 impl AppId {
-    /// Checks `id` by the rule for a window's id (`WindowIdentity::is_app_id` in `framebind-host`).
+    /// The rule for a window's id (`WindowIdentity::is_app_id` in `framebind-host`).
     pub(crate) fn new(id: &str) -> Result<AppId, AppIdError> {
         let is_part = |part: &str| {
             let bytes = part.as_bytes();

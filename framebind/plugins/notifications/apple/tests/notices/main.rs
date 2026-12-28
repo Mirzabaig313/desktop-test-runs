@@ -7,10 +7,9 @@
 //! ```
 //!
 //! Only a program with a bundle identifier has a notification center, so `run.sh` puts this one in
-//! a bundle. A plain `cargo test` runs it without one, and it posts nothing. The bundle started
-//! with no case is the one that a tap started: it notes the tap for the case `--tapped`.
+//! a bundle. Run by `cargo test` it has none and posts nothing. The bundle started with no case is
+//! the one that a tap started: it notes the tap for the case `--tapped`.
 
-/// The Live Updates check's app with no window, and its delegate of the app's own.
 #[cfg(target_os = "macos")]
 #[path = "../../../../live-update/apple/tests/notices/app.rs"]
 mod app;
@@ -33,7 +32,7 @@ fn main() {
     if case == "--delegate" {
         app::set_own_delegate();
     }
-    // On the main thread and before the launch ends, as a host makes it: so the tap that started
+    // On the main thread and before the launch ends, as a host makes it, so the tap that started
     // the app is heard.
     let notes = steps::Notes::new();
     let is_in_front = case != "--behind";

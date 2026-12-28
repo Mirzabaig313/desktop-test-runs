@@ -1,7 +1,6 @@
-// Tests of scripts/publish-central.ts and scripts/publish-bundle.ts against stand-ins: made-up staging
-// folders, a local server that plays Central's Portal, a stub `security` and a stub `gpg`. Where a real
-// gpg is installed, a throwaway key in a temporary home signs too. The clock is the test's. Run:
-//   bun test scripts/publish-central.test.ts
+// Tests of publish-central.ts and publish-bundle.ts with made-up staging folders, a local server
+// that plays Central's Portal, and stubs for `security` and `gpg`. Where a real gpg is installed, a
+// throwaway key signs too.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -14,7 +13,7 @@ import { errorLines, main, releaseVersion, unsafeSetting, type World } from "./p
 const KEY = "A".repeat(24) + "0123456789ABCDEF";
 const OTHER_KEY = "B".repeat(40);
 const ID = "28570f16-da32-4c14-bd2e-c1acc0782365";
-/** The two halves of the made-up token; no output may hold them, in any form. */
+/** The two halves of the made-up token. No output may hold them, in any form. */
 const USER = "markerUser";
 const PASSWORD = "marker-pass-9c41e7";
 const ENCODED = Buffer.from(`${USER}:${PASSWORD}`).toString("base64");
@@ -38,7 +37,7 @@ const portal = {
   broken: [] as (number | "redirect" | "echo")[],
 };
 
-/** The answers of each stand-in key server, in turn; the last one stays. */
+/** The answers of each stand-in key server, in turn. The last one stays. */
 let keyServers: Record<string, string[]> = {};
 
 const server = Bun.serve({
@@ -82,7 +81,7 @@ function program(name: string, body: string): string {
   return file;
 }
 
-// The stand-in signature is the key's name and the file's SHA-256; the stub answers as gpg 2 does.
+// The stand-in signature is the key's name and the file's SHA-256. The stub answers as gpg 2 does.
 const STUB_GPG = program(
   "gpg",
   `sig=$6 file=$7
@@ -119,7 +118,10 @@ function pom(artifact: string, more: { group?: string; version?: string; without
 type Sign = (file: string) => void;
 const stubSign: Sign = (file) => writeFileSync(`${file}.asc`, `${KEY} ${hash("sha256", readFileSync(file))}\n`);
 
-/** Writes one file as Gradle does: with four checksums, its signature, and the signature's checksums. */
+/**
+ * Writes a file as Gradle does: with four checksums, its signature, and the signature's
+ * checksums.
+ */
 function put(folder: string, name: string, content: string, sign: Sign = stubSign): void {
   mkdirSync(folder, { recursive: true });
   const file = join(folder, name);
@@ -128,7 +130,7 @@ function put(folder: string, name: string, content: string, sign: Sign = stubSig
   for (const one of [file, `${file}.asc`]) for (const kind of ["md5", "sha1", "sha256", "sha512"]) writeFileSync(`${one}.${kind}`, hash(kind, readFileSync(one)));
 }
 
-/** A staging repository with one artifact, as `release-publication.gradle.kts` fills it. Returns its folder. */
+/** A staging repository with one artifact, as `release-publication.gradle.kts` fills it. */
 function stage(artifact: string, options: { group?: string; version?: string; pom?: string; sign?: Sign } = {}): string {
   const { group = "dev.framebind", version = "0.1.0", sign } = options;
   const repository = join(staging, artifact);
@@ -488,7 +490,6 @@ describe("the token", () => {
   });
 
   test("the program itself, with the token piped in, prints none of it and sends to https only", () => {
-    // Each environment stops it before any request.
     for (const setting of [{ NODE_TLS_REJECT_UNAUTHORIZED: "0" }, { BUN_CONFIG_VERBOSE_FETCH: "curl" }]) {
       const ran = Bun.spawnSync([process.execPath, join(import.meta.dir, "publish-central.ts"), "status", ID], {
         stdin: Buffer.from(`${USER}:${PASSWORD}\n`),

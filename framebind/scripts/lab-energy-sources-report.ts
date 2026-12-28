@@ -1,6 +1,7 @@
-// Prints what probe 10 (the source probe) found, per arm: for each of the three Perfetto sources of
-// the Live Updates measure, a count of the matching events or "missing".
-// Usage: bun scripts/lab-energy-sources-report.ts <folder with arm-NN-meta.txt and arm-NN-task.perfetto-trace>
+// Prints, for each arm of the source probe, how many matching events each of the three Perfetto
+// sources had, or "missing".
+// Usage: bun scripts/lab-energy-sources-report.ts <folder with arm-NN-meta.txt and
+// arm-NN-task.perfetto-trace>
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describeSource, readSources, type SourceName } from "./lab-energy-sources.ts";
@@ -11,7 +12,6 @@ const SOURCE_LABELS: Record<SourceName, string> = {
   aidl: "aidl enqueueNotificationWithTag",
 };
 
-/** `key=value` lines of an arm's meta file. */
 function readMeta(path: string): Map<string, string> {
   const meta = new Map<string, string>();
   for (const line of readFileSync(path, "utf8").split("\n")) {
@@ -21,7 +21,7 @@ function readMeta(path: string): Map<string, string> {
   return meta;
 }
 
-/** The pid the probe recorded for the app (`arm-NN-app-pid.txt`); none when the file is missing or empty. */
+/** The pid in `arm-NN-app-pid.txt`, if any. */
 function readAppPids(folder: string, prefix: string): number[] {
   const path = join(folder, `${prefix}-app-pid.txt`);
   if (!existsSync(path)) return [];
@@ -40,7 +40,7 @@ function formatArm(folder: string, prefix: string): string[] {
   try {
     readings = readSources(new Uint8Array(readFileSync(tracePath)), packageName || undefined, readAppPids(folder, prefix));
   } catch (error) {
-    // The reader refuses a trace that ends inside a field or a varint (a cut-off copy): say so for this arm and go on.
+    // A trace that was cut off is a line for this arm, not the end of the report.
     const message = error instanceof Error ? error.message : String(error);
     return [...lines, message.startsWith("trace ends inside") ? "  trace cut off" : `  trace unreadable (${message})`];
   }
@@ -50,7 +50,7 @@ function formatArm(folder: string, prefix: string): string[] {
   return lines;
 }
 
-/** The report of one probe 10 folder: one block per `arm-NN-meta.txt`. */
+/** One block per `arm-NN-meta.txt`. */
 export function formatSourceReport(folder: string): string {
   const prefixes = readdirSync(folder)
     .flatMap((name) => /^(arm-\d+)-meta\.txt$/.exec(name)?.[1] ?? [])

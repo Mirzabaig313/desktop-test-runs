@@ -1,4 +1,4 @@
-//! The keeper over a keyring that the test serves on a private `dbus-daemon`. All but those with no
+//! The keeper over a keyring that the test serves on a private `dbus-daemon`. Tests that need the
 //! bus are ignored by default; run them on Linux with
 //! `cargo test -p framebind-plugin-secure-store-desktop -- --include-ignored`.
 
@@ -51,12 +51,10 @@ fn link(bus: &TestBus) -> Arc<Link> {
     Arc::new(Link::new(bus.bus()))
 }
 
-/// A keeper of [`APP`] on a link of its own.
 fn keeper(bus: &TestBus) -> ServiceKeeper {
     ServiceKeeper::over(app(APP), &link(bus), PATIENT)
 }
 
-/// A private bus with `ring` on it, and a keeper.
 fn served(ring: Ring) -> (TestBus, FakeKeyring, ServiceKeeper) {
     served_within(ring, PATIENT)
 }
@@ -72,7 +70,6 @@ fn secret(bytes: &[u8]) -> Secret {
     Secret::new(bytes.to_vec().into())
 }
 
-/// The bytes that the keeper finds under `name`.
 fn get(keeper: &ServiceKeeper, name: &str) -> Result<Option<Vec<u8>>, ErrorCode> {
     let found = keeper.get(name, ANY)?;
     Ok(found.map(|found| found.secret().expose().to_vec()))
@@ -86,7 +83,7 @@ fn found(bytes: &[u8]) -> Result<Option<Vec<u8>>, ErrorCode> {
     Ok(Some(bytes.to_vec()))
 }
 
-/// A host's threads over a half with `keeper`, which takes no turns with another test's.
+/// It takes no turns with another test's.
 fn driver(keeper: ServiceKeeper) -> HalfDriver {
     let on_close = keeper.on_close();
     let engine = Bench::new().engine(keeper);
@@ -100,7 +97,6 @@ fn unlock(driver: &HalfDriver) -> CallTicket {
     driver.call(UNLOCK, vec![1, 0])
 }
 
-/// What an `unlock` was answered: the code, if it failed.
 fn unlock_answer(ticket: &CallTicket) -> Result<(), i32> {
     match ticket.answer() {
         Ok(reply) => {
@@ -112,7 +108,6 @@ fn unlock_answer(ticket: &CallTicket) -> Result<(), i32> {
     }
 }
 
-/// The code on the wire.
 fn code(code: ErrorCode) -> i32 {
     match PluginError::from(code) {
         PluginError::Plugin { code, .. } => code,

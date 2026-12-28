@@ -2,47 +2,39 @@
 //!
 //! The system keeps an app's keychain items when the app is deleted, and deletes the app's folder.
 //! So a new install would find the secrets of the old one, perhaps another person's. This rule
-//! erases them. **It is the one place that deletes what the app did not ask to delete, and what it
-//! deletes is gone for good.** It is compiled for the iPhone, its simulator and the tests only.
+//! erases them. **It is the one place that deletes what the app did not ask to delete, and that
+//! cannot be undone.** It is compiled for the iPhone, its simulator and the tests only.
 //!
-//! A new install is told by one file that is certainly missing, the marker, which stands in the
-//! app's folder from the first call on:
+//! A new install is one whose marker, a file in the app's folder, is certainly missing:
 //!
-//! 1. Open the marker. It is there: this install has run before, and nothing is erased. The system
-//!    says "no such file": go on. **Any other answer erases nothing** and is the call's error.
-//! 2. Look in the keychain for the note of "Where the disk cannot sync" below. It is there: nothing
-//!    is erased. Only "not found" goes on.
-//! 3. Make the folder, one level of it, then the pending file; either may be there. A folder that
-//!    can be written is what shows that "no such file" was said of the app's own folder: a wrong
-//!    path or a folder that is closed fails here, before anything is erased.
-//! 4. Delete every item of the app. "None found" is a success. After any other answer the call ends
-//!    in an error, and the next one begins at 1.
-//! 5. Rename the pending file to the marker, then sync the marker, its folder, and the folder's own
-//!    name in its parent.
+//! 1. Open the marker. If it is there, erase nothing. Only "no such file" goes on: **any other
+//!    answer erases nothing** and is the call's error.
+//! 2. Look in the keychain for the note (below). If it is there, erase nothing. Only "not found"
+//!    goes on.
+//! 3. Make the folder, one level of it, and the pending file. This shows that "no such file" was
+//!    said of the app's own folder: a wrong path or a closed folder fails here, before anything is
+//!    erased.
+//! 4. Delete every item of the app. After any answer but success or "none found" the call ends in
+//!    an error, and the next one begins at 1.
+//! 5. Rename the pending file to the marker, then sync the marker, its folder and the folder's
+//!    parent.
 //!
-//! No put comes before the marker is there and synced ([`FirstRun::prepare_a_put`]). So whenever
-//! the process is killed or the power goes, either the marker is there at the next start, or no
-//! secret of this install is. Each put looks again: an app that emptied its folder gets a new
-//! marker and loses nothing, as long as a put comes before its next start.
+//! No put runs before the marker is there and synced ([`FirstRun::prepare_a_put`]). So wherever the
+//! process is killed or the power goes, the next start finds the marker or there is no secret of
+//! this install to lose.
 //!
-//! **Where the disk cannot sync.** Every iPhone's file system can. One that answers that it cannot
-//! (a simulator's on a network home, say) could lose the marker in a power cut. To refuse every put
-//! there would make the store useless, and to go on would let the next start erase a stored secret.
-//! So a note goes into the keychain before the first put, beside the items and under a service of
-//! its own, and nothing is erased where it is found. The price is that a new install there finds
-//! the secrets of the old one.
+//! **A disk that cannot sync** could lose the marker in a power cut, and the next start would then
+//! erase a stored secret. No iPhone has one, but a simulator can. There a note goes into the
+//! keychain before the first put, and nothing is erased where it is found. A new install there
+//! finds the secrets of the old one.
 //!
-//! **Not for an iPhone app on a Mac.** A user of a Mac has one keychain, and the app's native Mac
-//! build has the same access group and the same service. The iPhone app's folder is another one, so
-//! its first run would erase the Mac app's secrets. [`FirstRun::unless_on_a_mac`] gives no rule
-//! there.
+//! **Not for an iPhone app on a Mac.** The app's Mac build shares the keychain, the access group
+//! and the service with it, but not the folder, so the rule would erase the Mac app's secrets.
+//! [`FirstRun::unless_on_a_mac`] gives no rule there.
 //!
-//! What each answer leads to is [`next`], a function of plain values. [`FirstRun`] does the steps.
-//!
-//! One lock covers the rule, from the first look to the last step, and it is one for the process:
-//! an app can have two halves at once, and an `unlock` of one runs beside a call of the other. It
-//! is held while the system works, since what it guards is that no other call does. The lock of the
-//! keychain's calls is taken under it, and it is never taken under that one.
+//! One lock of the process covers the rule from the first look to the last step, since an `unlock`
+//! of one half can run beside a call of another. The lock of the keychain's calls is taken under
+//! it, never the other way round.
 
 #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), all(test, unix)))]
 pub(crate) mod folder;
@@ -60,25 +52,20 @@ use framebind_plugin_secure_store::platform::ErrorCode;
 
 use crate::items::{Items, Status};
 
-/// What the file system answered a step.
 pub(crate) type FileAnswer = Result<(), ErrorKind>;
 
 /// The app's folder that holds the marker. Each call is one step of the system's.
 pub(crate) trait Folder: Send + Sync + 'static {
     /// Opens the marker and closes it.
     fn open_marker(&self) -> FileAnswer;
-    /// Makes the folder in its parent, which has to be there.
+    /// The parent has to be there.
     fn make_folder(&self) -> FileAnswer;
-    /// Makes the pending file, or takes the one that is there.
+    /// Takes a pending file that is there.
     fn make_pending(&self) -> FileAnswer;
-    /// Gives the pending file the marker's name.
     fn rename_pending_to_marker(&self) -> FileAnswer;
-    /// Puts the marker on the disk. Like the two after it, it is `Unsupported` where the file
-    /// system cannot.
+    /// The three syncs are `Unsupported` where the file system cannot sync.
     fn sync_marker(&self) -> FileAnswer;
-    /// Puts the folder's names on the disk.
     fn sync_folder(&self) -> FileAnswer;
-    /// Puts the folder's own name on the disk.
     fn sync_parent(&self) -> FileAnswer;
 }
 
@@ -93,24 +80,21 @@ enum Done {
     Renamed(FileAnswer),
 }
 
-/// What comes after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Next {
-    /// This install has run before. Its items are its own.
+    /// This install has run before.
     KeepItems,
     SeekNote,
     MakeFolder,
     MakePending,
     Erase,
     Rename,
-    /// The install starts empty, and its marker is there.
     StartedEmpty,
-    /// Nothing more is done, and the call ends in this error.
     Stop(ErrorCode),
 }
 
-/// The rule. Only a marker and a note that are certainly missing lead to [`Next::Erase`], and only
-/// by way of a pending file.
+/// Only a marker and a note that are certainly missing lead to [`Next::Erase`], and only by way of
+/// a pending file.
 fn next(done: Done) -> Next {
     match done {
         Done::MarkerOpened(Ok(())) => Next::KeepItems,
@@ -129,10 +113,8 @@ fn next(done: Done) -> Next {
     }
 }
 
-/// How far this process is with the rule.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Progress {
-    /// It has not finished: a call begins at the first step.
     #[default]
     Unfinished,
     /// The items are this install's. The marker may not be on the disk.
@@ -141,18 +123,16 @@ pub(crate) enum Progress {
     Safe,
 }
 
-/// The process's progress, which every half of the app shares.
+/// Shared by every half of the app.
 #[cfg(all(target_os = "ios", not(target_abi = "macabi")))]
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress::Unfinished);
 
-/// The rule over one folder.
 pub(crate) struct FirstRun {
     folder: Arc<dyn Folder>,
     progress: &'static Mutex<Progress>,
 }
 
 impl FirstRun {
-    /// Over the app's own folder.
     #[cfg(all(target_os = "ios", not(target_abi = "macabi")))]
     pub(crate) fn of_the_app() -> Option<FirstRun> {
         let folder = folder::MarkerFolder::new(folder::application_support);
@@ -168,7 +148,8 @@ impl FirstRun {
         (!is_on_a_mac).then_some(FirstRun { folder, progress })
     }
 
-    /// Finishes the rule, unless this process has. After an error the next call begins again.
+    /// Runs the rule, unless this process has finished it. After an error the next call begins
+    /// again.
     pub(crate) fn finish(&self, items: &Items<'_>) -> Result<(), ErrorCode> {
         let mut progress = self.lock();
         if *progress != Progress::Unfinished {
@@ -195,8 +176,8 @@ impl FirstRun {
         }
     }
 
-    /// Sees to it that the next start does not erase what a put is about to store. It erases
-    /// nothing: the rule is finished, so what is there is this install's.
+    /// Makes sure that the next start does not erase what a put is about to store. It erases
+    /// nothing.
     pub(crate) fn prepare_a_put(&self, items: &Items<'_>) -> Result<(), ErrorCode> {
         let mut progress = self.lock();
         if *progress == Progress::Unfinished {
@@ -213,7 +194,7 @@ impl FirstRun {
         self.make_safe(&mut progress, items)
     }
 
-    /// Makes the marker again, after the app emptied its folder.
+    /// After the app emptied its folder.
     fn make_marker(&self) -> FileAnswer {
         match self.folder.make_folder() {
             Ok(()) | Err(ErrorKind::AlreadyExists) => {}
@@ -223,7 +204,7 @@ impl FirstRun {
         self.folder.rename_pending_to_marker()
     }
 
-    /// Puts the marker on the disk, or the note in the keychain where the disk cannot.
+    /// Puts the marker on the disk, or the note in the keychain where the disk cannot sync.
     fn make_safe(&self, progress: &mut Progress, items: &Items<'_>) -> Result<(), ErrorCode> {
         if *progress == Progress::Safe {
             return Ok(());

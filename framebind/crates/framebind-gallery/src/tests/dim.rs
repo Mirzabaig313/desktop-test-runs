@@ -1,31 +1,26 @@
-//! The heap operations of S7's push on the Pixel 6 at 60 Hz, and that no frame is asked for once
-//! the push has settled: the baseline the navigator's dim keeps whichever way it is drawn.
+//! The heap operations of S7's push at 60 Hz with either kind of dim, and rest once it has settled.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_test::{TestApp, TestAppConfig, heap};
 
-// The phone harness's frame step is one frame at 60 Hz, the Pixel 6's refresh.
 use super::FRAME_NS;
 use crate::scene_set::{Controls, SceneId, Step, view};
 
 const PIXEL_6_SCALE: f32 = 2.625;
 
-/// The heap operations of a steady frame of a push, as measured: every frame after the first,
-/// which builds the pushed screen and is not pinned. 46 before effect reruns kept their lists'
-/// room (2026-12-17).
+/// The heap operations of a steady frame of a push. The first frame builds the pushed screen and is
+/// not steady.
 const PUSH_FRAME_OPS: u64 = 4;
-/// The steady frames (counted from the first frame after the one that builds the pushed screen,
-/// which is 0) that make operations more, with how many more, when the dim is darkened. They are
-/// the same in every push after the first.
+/// The steady frames that make more operations, with how many more. Frame 0 is the first after the
+/// one that builds the pushed screen.
 const PUSH_EXTRA_OPS_DARKENED: [(usize, u64); 2] = [(1, 2), (4, 1)];
-/// The same for the blended dim: one operation fewer on frame 1.
+/// The same for the blended dim.
 const PUSH_EXTRA_OPS_BLENDED: [(usize, u64); 2] = [(1, 1), (4, 1)];
-/// The frames of a push at 60 Hz on the Pixel 6.
+/// The frames of a push at 60 Hz.
 const PUSH_FRAMES: usize = 24;
 
-/// S7 on the Pixel 6, with the controls its "Open" button pushes by.
 struct Transition {
     app: TestApp,
     controls: Controls,
@@ -37,7 +32,6 @@ impl Transition {
         Transition::drawing(false)
     }
 
-    /// S7 with the navigator's dim darkened (`blended` false) or blended as a black layer.
     fn drawing(blended: bool) -> Transition {
         let slot = Rc::new(Cell::new(None));
         let in_root = Rc::clone(&slot);
@@ -66,8 +60,8 @@ impl Transition {
         }
     }
 
-    /// Runs `change` and draws 60 Hz frames until none is drawn; the heap operations of each
-    /// drawn frame, and of the one after them, which draws nothing.
+    /// Runs `change` and draws until nothing is wanted. Returns the heap operations of each drawn
+    /// frame, and of the empty frame after them.
     fn play(&mut self, change: impl FnOnce(Controls)) -> (Vec<u64>, u64) {
         let controls = self.controls;
         self.app.update(|| change(controls));
@@ -105,7 +99,6 @@ fn a_push_frame_makes_the_pinned_heap_operations() {
     s.pop();
     let (frames, _) = s.push();
     assert_eq!(frames.len(), PUSH_FRAMES, "{frames:?}");
-    // The first frame puts the pushed screen's elements on screen; the others are steady.
     let steady = &frames[1..];
     assert_eq!(
         steady,
@@ -114,7 +107,7 @@ fn a_push_frame_makes_the_pinned_heap_operations() {
     );
 }
 
-/// The pinned operations of `count` steady frames: the baseline and each frame's extras.
+/// The heap operations of `count` steady frames.
 fn expected_ops(count: usize, extras: &[(usize, u64)]) -> Vec<u64> {
     (0..count)
         .map(|i| {
@@ -131,15 +124,12 @@ fn expected_ops(count: usize, extras: &[(usize, u64)]) -> Vec<u64> {
 fn no_frame_is_asked_after_a_push_settles() {
     let mut s = Transition::new();
     let (_, after) = s.push();
-    // The frame after the last drawn one draws nothing, and makes no heap operation.
     assert_eq!(after, 0);
     let (app, now) = (s.app.app_mut(), s.now_ns + FRAME_NS);
     assert_eq!(app.next_deadline_ns(), None, "no timer is pending at rest");
     assert!(app.frame(now).is_none(), "no frame is wanted at rest");
 }
 
-/// The blended dim makes the darkened one's heap operations, but for one fewer on frame 1: the
-/// black layer is one more visual on an element the navigator already builds.
 #[test]
 fn a_blended_push_frame_makes_the_pinned_heap_operations() {
     let mut s = Transition::drawing(true);

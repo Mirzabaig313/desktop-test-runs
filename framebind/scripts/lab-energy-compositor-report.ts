@@ -1,10 +1,7 @@
-// The probe 8 section of scripts/lab-energy-cpu-report.ts: what the compositor does per frame that an
-// app presents. Per arm: the frames SurfaceFlinger presented for the app's own layer in the window
-// (its timestats), the CPU time of `surfaceflinger` (and of its RenderEngine thread) and of the app
-// in the window (the /proc snapshots), their ratios per presented frame, and the composition type of
-// the app's layers in the HWC layer table of the `dumpsys SurfaceFlinger` kept after the window.
-// Then per app and screen (the medians over its arms), the gallery against each twin, and the GPU
-// energy per presented frame (probe 9's measure of the transition's per-frame cost).
+// The compositor section of lab-energy-cpu-report.ts: per frame that SurfaceFlinger presented for
+// the app's own layer, the CPU time of surfaceflinger, of its RenderEngine thread and of the app,
+// the composition type of the app's layers, and the GPU energy. Then the medians per app and
+// screen, and the gallery against each twin.
 import { existsSync, readFileSync } from "node:fs";
 import {
   appLayerStats,
@@ -34,7 +31,7 @@ export type CompositorRow = {
   appMs: number | null;
   sfMsPerFrame: number | null;
   appMsPerFrame: number | null;
-  /** The composition type of the app's layers in the dump, e.g. `window:DEVICE` or `SurfaceView:DEVICE window:CLIENT`. */
+  /** For example `window:DEVICE` or `SurfaceView:DEVICE window:CLIENT`. */
   composition: string;
 };
 
@@ -50,7 +47,7 @@ function compositionOf(arm: Arm, pkg: string): string {
 
 const sumMs = (deltas: Array<{ ms: number }> | undefined) => (deltas === undefined ? null : deltas.reduce((a, d) => a + d.ms, 0));
 
-/** The compositor's numbers for one arm; what the arm did not record is null. */
+/** What the arm did not record is null. */
 export function compositorRow(cpu: ArmCpu): CompositorRow {
   const arm = cpu.arm;
   const pkg = arm.meta["package"] ?? "";
@@ -78,7 +75,7 @@ export function compositorRow(cpu: ArmCpu): CompositorRow {
 }
 
 const cell = (text: string, width = 10) => text.padStart(width);
-// The app column is wide enough for probe 9's longest label, `GtransitionNoOpaque`.
+// Fits the longest label, `GtransitionNoOpaque`.
 const APP_COLUMN_WIDTH = 21;
 const perSecond = (row: CompositorRow) => (row.presented === null || row.windowS <= 0 ? null : row.presented / row.windowS);
 
@@ -94,7 +91,7 @@ function summaryLine(group: Summary): string {
     + `  composition ${comps}`;
 }
 
-/** First against second, a metric of the two groups' medians: both values, the difference and the ratio. */
+/** First against second: both values, the difference and the ratio. */
 function pairLine(name: string, first: number | null, second: number | null, digits: number): string {
   if (first === null || second === null) return `    ${name.padEnd(22)} no data`;
   const ratio = second === 0 ? "-" : `x${(first / second).toFixed(2)}`;
@@ -103,22 +100,22 @@ function pairLine(name: string, first: number | null, second: number | null, dig
 }
 
 const SCREENS = ["feed", "transition"];
-// A label names its screen: `Gfeed`, `Ctransition`, and probe 9's `GtransitionBlend`.
+// A label names its screen: `Gfeed`, `GtransitionBlend`.
 const onScreen = (label: string) => SCREENS.some((screen) => label.includes(screen));
 const sameScreen = (first: string, second: string) =>
   SCREENS.some((screen) => first.includes(screen) && second.includes(screen));
 
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
 
-/** The GPU rail power of the floor arms, the empty activity in front: null when the run has none. */
+/** The median GPU power of the arms with an empty activity in front, or null without one. */
 function floorGpuMw(arms: Arm[]): number | null {
   const floor = arms.map((arm) => (arm.kind === "floor" ? arm.power["GPU"] : null)).filter((v): v is number => typeof v === "number");
   return floor.length === 0 ? null : median(floor);
 }
 
 /**
- * The GPU floor to subtract from the rails, and how to say where it came from: the value given with
- * `--gpu-floor`, else the median GPU power of the run's floor arms, else none (0 is subtracted).
+ * The GPU power to subtract from the rails and where it came from: `--gpu-floor`, else the run's
+ * floor arms, else 0.
  */
 export function gpuFloor(arms: Arm[], gpuFloorMw: number | null): { mw: number; source: string } {
   const fromArms = floorGpuMw(arms);
@@ -127,7 +124,7 @@ export function gpuFloor(arms: Arm[], gpuFloorMw: number | null): { mw: number; 
   return { mw: 0, source: "no floor: nothing subtracted" };
 }
 
-/** `(GPU mW - floor) x window seconds / presented frames`, in mJ; null when any of them is missing. */
+/** `(GPU mW - floor) x window seconds / presented frames`, in mJ. */
 function gpuMjPerFrame(row: CompositorRow, floorMw: number): number | null {
   const gpu = row.arm.power["GPU"];
   if (typeof gpu !== "number" || row.presented === null || row.presented === 0 || !(row.windowS > 0)) return null;
@@ -135,9 +132,8 @@ function gpuMjPerFrame(row: CompositorRow, floorMw: number): number | null {
 }
 
 /**
- * The GPU energy per presented frame of each app and screen, with the floor subtracted: the value
- * given with `--gpu-floor`, else the median GPU power of the run's floor arms, else none. Then each
- * pair of `COMPARISONS` on one screen, first against second.
+ * The GPU energy per presented frame of each app and screen, then each pair of `COMPARISONS` on
+ * one screen.
  */
 function gpuEnergyLines(arms: Arm[], rows: CompositorRow[], gpuFloorMw: number | null): string[] {
   const { mw: floor, source } = gpuFloor(arms, gpuFloorMw);
@@ -158,10 +154,7 @@ function gpuEnergyLines(arms: Arm[], rows: CompositorRow[], gpuFloorMw: number |
   return lines;
 }
 
-/**
- * Per arm, per app and screen, the gallery against each twin on each screen, and the GPU energy per
- * presented frame. Empty without timestats. [gpuFloorMw] is the floor to subtract from the GPU rails.
- */
+/** The whole section, empty without timestats. [gpuFloorMw] is the value of `--gpu-floor`. */
 export function compositorLines(arms: Arm[], cpuArms: ArmCpu[], gpuFloorMw: number | null = null): string[] {
   const rows = cpuArms
     .filter((cpu) => cpu.arm.meta["package"] !== undefined && read(`${cpu.arm.prefix}sf-timestats.txt`) !== null)

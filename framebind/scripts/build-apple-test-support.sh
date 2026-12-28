@@ -1,45 +1,19 @@
 # shellcheck shell=bash disable=SC2034
-# The set-up that build-apple-test.sh, build-apple-plugins-test.sh and build-apple-paths-test.sh share:
-# each sources this file, which makes a tree and stub tools of its own for the run. Not a test by
-# itself. (SC2034: the names it sets are read by those three.)
-# Tests build-apple.sh's argument handling and its decisions on stub tools and recorded output,
-# with no Xcode, Cargo or window. The script and the header it reads are copied into a temporary
-# tree laid out as the repository is. One stub, linked under the names cargo, xcrun, nm, strings, otool,
-# codesign, plutil, zip and ditto, logs each call (tool, DEVELOPER_DIR, CARGO_INCREMENTAL,
-# IPHONEOS_DEPLOYMENT_TARGET, arguments) in order, and MACOSX_DEPLOYMENT_TARGET and SDKROOT in logs
-# of their own. The stub xcrun answers `--sdk`, plays actool
-# (it writes Assets.car and a partial plist) and lipo, and otherwise plays swiftc: it writes the
-# executable, which is the same stub and plays the app. plutil, zip and ditto run the real tools
-# after the log unless a case makes them fail, so the .ipa, the zip and the plists are read for
-# real. The stubs read their answers from the variables set in reset_stubs. nm-pass.txt lists the
-# names of the real header: a function added to the header fails the passing cases until the
-# fixture is recorded again. To record it: build the macabi archive, run `nm -gU` on it, and copy
-# the `T _framebind_host_*` lines of the framebind_apple object, with its header line. The
-# failing copy nm-missing-resize.txt also holds a mangled `T` line and a `U` line that contain
-# the missing name, as the real table does.
-# The stub answers `nm -u`, `strings` and `otool -v -V -s` on the executable from fixtures of their
-# own (nm-undefined-*.txt, strings-*.txt, otool-calls-*.txt: lines of a real release .ipa's output,
-# and of a debug one for otool-calls-debug*.txt, with longer names that only contain a listed one,
-# and the names the failing cases add), and the gallery's real PrivacyInfo.xcprivacy is in the tree.
-# `nm -u` on an archive (a .a file) answers from nm-archive-undefined-*.txt instead, lines of a real
-# release archive's output, and exits 1 as the real nm does on Rust's bitcode objects.
-# The stub also logs, for every call, the variables a forge build sets or removes (RUSTC_WRAPPER,
-# FRAMEBIND_FORGE_PLUGIN, CARGO_PROFILE_RELEASE_LTO, CARGO_TARGET_DIR, FORGE_LTO,
-# __FORGE_LLVM_CODEGEN, FORGE_HOME), and in a log of its own the rustflags sources and
-# RUSTC_WORKSPACE_WRAPPER (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, the call's own
-# CARGO_TARGET_<TRIPLE>_RUSTFLAGS), by name, never the whole environment. The tree's
-# scripts/forge/pin.txt starts at codegen=llvm, so the cases above the forge section build as they
-# did before forge; stub forge-pin.sh and forge-units.sh log their calls among the tools'.
-# The stub codesign also writes its arguments one a line to codesign-args, and prints them, as the
-# real tool prints the identity it was given; the stub log is the test's own record and holds the
-# identity, the script's logs and output must not.
-# The Live Updates plugin's build functions, its extension's Info.plist and the Cargo.toml of the gallery
-# and of each Apple half are the real files; the Swift files beside them are empty. The stub xcrun also
-# plays otool for those functions, from the otool-live-*.txt fixtures, written by hand in the form of
-# `otool -l` and `otool -Iv`: what the app loads, and where the extension starts. The extension's
-# swiftc calls have a log of their own, extension-args.<n>, so swiftc-args stays the app's.
-# The cases set CARGO_TARGET_DIR and the forge variables themselves; ones the caller exported must
-# not reach the others.
+# Set-up shared by build-apple-test.sh, build-apple-plugins-test.sh and build-apple-paths-test.sh,
+# which source this file: a temporary tree laid out as the repository is, and stub tools.
+#
+# One stub plays cargo, xcrun, nm, strings, otool, codesign, plutil, zip, ditto and the app. It logs
+# each call and answers from the variables set in reset_stubs. plutil, zip and ditto then run the
+# real tool, so packages and plists are read for real. The variables that a forge build sets or
+# removes are logged by name, never the whole environment.
+#
+# The fixtures in scripts/fixtures/build-apple/ are trimmed output of real builds, with names added
+# for the failing cases; the otool-live-*.txt files are written by hand. nm-pass.txt lists the
+# functions of the real header, so a new one fails the passing cases until the fixture has it: build
+# the Catalyst archive and copy the `T _framebind_host_*` lines of `nm -gU`, with the object's
+# header line.
+#
+# Variables the caller exported must not reach the cases.
 unset CARGO_TARGET_DIR RUSTC_WRAPPER FRAMEBIND_FORGE_PLUGIN CARGO_PROFILE_RELEASE_LTO
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTC_WORKSPACE_WRAPPER
 for name in $(compgen -e); do
@@ -49,10 +23,9 @@ done
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixtures="$here/fixtures/build-apple"
 work="$(mktemp -d "${TMPDIR:-/tmp}/build-apple-test.XXXXXX")"
-# The folder as the script's `cd ... && pwd` prints it (TMPDIR may end in a slash).
+# As the script's `cd ... && pwd` prints it (TMPDIR may end in a slash).
 work="$(cd "$work" && pwd)"
-# The case-sensitive disk image of the assets cases is detached too, if a stop came while it was
-# attached; with nothing attached the detach fails quietly.
+# Detaches the disk image of the assets cases too. With nothing attached the detach fails quietly.
 case_mount="$work/case-sensitive"
 trap 'hdiutil detach -quiet "$case_mount" 2>/dev/null || true; rm -rf "$work"' EXIT
 trap 'exit 130' INT
@@ -66,8 +39,7 @@ mkdir -p "$fb/scripts" "$ffi" "$shell/Common" "$shell/iOS" "$shell/macOS" \
   "$work/bin" "$work/sdk" "$work/iphone-sdk" "$work/sim-sdk"
 cp "$here/build-apple.sh" "$fb/scripts/build-apple.sh"
 cp "$here/../apple/FramebindHost/Sources/FramebindHostFFI/include/framebind_host.h" "$ffi/"
-# The real manifest, so the passing cases lint and read the file the gallery ships. Until it
-# exists the routes that need it fail.
+# The real manifest, so the passing cases read the file the gallery ships.
 real_manifest="$here/../apple/Gallery/PrivacyInfo.xcprivacy"
 if [ -f "$real_manifest" ]; then cp "$real_manifest" "$fb/apple/Gallery/"; fi
 for file in "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
@@ -77,16 +49,15 @@ for file in "$shell/Common/HostLog.swift" "$shell/Common/HostSession.swift" \
   "$fb/apple/Gallery/macOS/AppDelegate.swift"; do
   : >"$file"
 done
-# The shared plist as Catalyst has it: device family [2, 6]. The ipa route starts from it.
+# As Catalyst has it, device family [2, 6]. The ipa route starts from it.
 mkdir -p "$fb/apple/Gallery/Assets.xcassets"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<plist version="1.0"><dict><key>CFBundleName</key><string>Gallery</string><key>CFBundleDisplayName</key><string>Gallery</string><key>CFBundleIdentifier</key><string>dev.framebind.gallery</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundleVersion</key><string>7</string><key>UIDeviceFamily</key><array><integer>2</integer><integer>6</integer></array></dict></plist>' \
   >"$fb/apple/Gallery/Info.plist"
-# The Mac gallery's own plist; the mac route copies it as it is.
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.framebind.gallery.mac</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>LSMinimumSystemVersion</key><string>14.0</string></dict></plist>' \
   >"$fb/apple/Gallery/Info-mac.plist"
-# The gallery's Apple halves: their manifests name the frameworks the app links.
+# The gallery's Apple halves, whose manifests name the frameworks the app links.
 mkdir -p "$fb/crates/framebind-gallery-apple"
 cp "$here/../crates/framebind-gallery-apple/Cargo.toml" "$fb/crates/framebind-gallery-apple/"
 while read -r half; do
@@ -105,20 +76,20 @@ for file in "$twin/Sources/TwinApp.swift" "$twin/Sources/HomePage.swift" \
   "$twin/Sources/ListPage.swift"; do
   : >"$file"
 done
-# The twin's plist as Catalyst has it: device family [2, 6]. The twin-ipa and twin-sim routes start
-# from it.
+# As Catalyst has it, device family [2, 6]. The twin-ipa and twin-sim routes start from it.
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<plist version="1.0"><dict><key>CFBundleName</key><string>Framebind SwiftUI Twin</string><key>UIDeviceFamily</key><array><integer>2</integer><integer>6</integer></array></dict></plist>' \
   >"$twin/Info.plist"
 printf '%s\n' '<plist version="1.0"><dict><key>twinmac</key><true/></dict></plist>' >"$twin/Info-mac.plist"
 
-# One stub for every tool. The executable the stub swiftc writes is a copy of it, named
-# FramebindGallery, and reaches the last case.
+# The executable the stub swiftc writes is a copy of the stub, named FramebindGallery, and reaches
+# the last case.
 stub="$work/bin/stub"
 command cat >"$stub" <<'STUB'
 #!/usr/bin/env bash
 name="$(basename "$0")"
-# Writes the text LEAK between two NUL bytes at the end of the file $1, when its name ends in LEAK_IN.
+# Writes the text LEAK between two NUL bytes at the end of the file $1, when its name ends in
+# LEAK_IN.
 leak_into() {
   if [ -n "${LEAK-}" ] && [ -n "${LEAK_IN-}" ] && [[ "$1" == *"$LEAK_IN" ]]; then printf '\0%s\0' "$LEAK" >>"$1"; fi
 }
@@ -155,7 +126,7 @@ case "$name" in
       esac
       shift
     done
-    # Cargo's target folder: CARGO_TARGET_DIR, a relative one against the folder cargo runs in.
+    # Cargo's target folder. A relative one is below the folder cargo runs in.
     folder="${CARGO_TARGET_DIR:-target}"
     case "$folder" in /*) ;; *) folder="$PWD/$folder" ;; esac
     mkdir -p "$folder/$target/$profile"
@@ -190,8 +161,7 @@ case "$name" in
         exit 1
       fi
       # empty: a catalog with no image for the platform (exit 0, no Assets.car, an empty partial
-      # plist, as the real actool answered the Mac call on an iOS-only icon set); nokeys: the
-      # catalog but no icon keys.
+      # plist). nokeys: the catalog but no icon keys.
       if [ "$ACTOOL_PARTIAL" != empty ]; then : >"$compile/Assets.car"; fi
       if [ "$ACTOOL_PARTIAL" != empty ]; then leak_into "$compile/Assets.car"; fi
       if [ "$ACTOOL_PARTIAL" = bad ]; then
@@ -199,8 +169,7 @@ case "$name" in
       elif [ "$ACTOOL_PARTIAL" = empty ] || [ "$ACTOOL_PARTIAL" = nokeys ]; then
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict/></plist>' >"$partial"
       elif [[ "$actool_call" == *"--platform iphone"* ]]; then
-        # For an iPhone and the simulator the real actool writes the name inside CFBundleIcons
-        # only, not at the top level as for macOS.
+        # For an iPhone and the simulator the real actool writes the name only inside CFBundleIcons.
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
           '<plist version="1.0"><dict><key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>AppIcon</string></dict></dict></dict></plist>' >"$partial"
       else
@@ -276,7 +245,7 @@ case "$name" in
       command cat "$NM_EXTENSION"
       exit 0
     fi
-    # The undefined symbols of a linked executable, the x86_64 slice's its own when set.
+    # The undefined symbols of an archive or an executable. The x86_64 slice can have its own.
     if [[ " $* " == *" -u "*.a" " ]]; then
       fixture="$NM_ARCHIVE_UNDEFINED"
       if [[ "$*" == *x86_64-apple-ios* ]]; then fixture="${NM_ARCHIVE_UNDEFINED_X86_64:-$NM_ARCHIVE_UNDEFINED}"; fi
@@ -294,7 +263,7 @@ case "$name" in
       command cat "$fixture"
       exit 0
     fi
-    # The x86_64 simulator archive can get a table of its own.
+    # The x86_64 simulator archive can have a table of its own.
     fixture="$NM_FIXTURE"
     if [[ "$*" == *x86_64-apple-ios* ]]; then fixture="${NM_FIXTURE_X86_64:-$NM_FIXTURE}"; fi
     command cat "$fixture"
@@ -325,7 +294,7 @@ case "$name" in
       exit "$CALLS_EXIT"
     fi
     # The widget extension's platform is its route's and its minimum 16.1, unless a case gives it an
-    # answer of its own: for one slice, or for both.
+    # answer of its own, for one slice or for both.
     if [[ "$*" == *.appex/* ]]; then
       slice_var="OTOOL_EXTENSION_$2"
       fixture="${!slice_var:-${OTOOL_EXTENSION-}}"
@@ -368,9 +337,8 @@ case "$name" in
     exec /usr/bin/zip "$@"
     ;;
   codesign)
-    # One argument a line, so an identity with spaces reads as one argument. The real tool names
-    # the identity it was given in what it prints (`<identity>: no identity found`), so the stub
-    # prints its arguments on every call, and its identity line on a failure.
+    # One argument a line, so an identity with spaces reads as one. The real tool names the identity
+    # in what it prints, so the stub prints its arguments too.
     printf '%s\n' "$@" >"$STUB_LOG/codesign-args"
     echo "codesign $*"
     codesign_exit="${CODESIGN_EXIT-0}"
@@ -380,8 +348,8 @@ case "$name" in
       echo "${3-}: no identity found" >&2
       exit "$codesign_exit"
     fi
-    # A real build leaves extended attributes (macOS adds com.apple.provenance); ditto turns them
-    # into ._ files in a zip unless it is told not to.
+    # macOS adds extended attributes to a real build. ditto turns them into ._ files in a zip unless
+    # it is told not to.
     plist="${*: -1}/Info.plist"
     if [ -f "$plist" ]; then xattr -w test.attribute 1 "$plist"; fi
     ;;
@@ -397,9 +365,8 @@ for tool in cargo xcrun nm strings otool codesign plutil zip ditto openssl; do l
 export STUB_FIXTURES="$fixtures" STUB_LOG="$work/log" STUB_APP="$stub" FAKE_SDK="$work/sdk" FAKE_IPHONE_SDK="$work/iphone-sdk" FAKE_SIM_SDK="$work/sim-sdk"
 mkdir -p "$STUB_LOG"
 
-# The forge stubs log their calls in the tools' log, so the order shows. forge-pin.sh exits with
-# FORGE_PIN_EXIT; forge-units.sh prints the real script's line on a pass and exits with
-# FORGE_UNITS_EXIT. A failing stub prints the marker no script output may carry.
+# The forge stubs log among the tools' calls, so the order shows. They exit with FORGE_PIN_EXIT and
+# FORGE_UNITS_EXIT, and a failing one prints the marker no script output may carry.
 mkdir -p "$fb/scripts/forge"
 write_pin() { printf 'plugin=backend/librustc_codegen_forge.dylib\ncodegen=%s\n' "$1" >"$fb/scripts/forge/pin.txt"; }
 write_pin llvm
@@ -430,7 +397,8 @@ fail() {
 
 reset_stubs() {
   export CARGO_EXIT=0 SWIFTC_EXIT=0 CODESIGN_EXIT=0 PLUTIL_EXIT=0 ZIP_EXIT=0 DITTO_EXIT=0 ACTOOL_EXIT=0 ACTOOL_PARTIAL=good LIPO_EXIT=0 APP_EXIT=0 APP_HANG=0
-  # The real nm prints the whole table, reports Rust's bitcode objects on standard error and exits 1.
+  # The real nm prints the whole table, reports Rust's bitcode objects on standard error and exits
+  # 1.
   export NM_EXIT=1 NM_STDERR="TOOL-OUTPUT-MARKER Not an int attribute"
   export NM_FIXTURE="$fixtures/nm-pass.txt" OTOOL_FIXTURE="$fixtures/otool-pass.txt"
   export NM_UNDEFINED="$fixtures/nm-undefined-pass.txt" NM_UNDEFINED_EXIT=0 STRINGS_EXIT=0 CALLS_EXIT=0
@@ -438,7 +406,7 @@ reset_stubs() {
   export STRINGS_FIXTURE="$fixtures/strings-pass.txt" CALLS_FIXTURE="$fixtures/otool-calls-pass.txt"
   export OTOOL_LOAD="$fixtures/otool-live-load-pass.txt" OTOOL_ENTRY="$fixtures/otool-live-entry.txt"
   export OTOOL_STUBS="$fixtures/otool-live-stubs-pass.txt" EXTENSION_SWIFTC_EXIT=0 CODESIGN_EXTENSION_EXIT=0 OPENSSL_EXIT=0
-  # The extension calls no required-reason API, so neither table holds a listed name.
+  # The extension calls no required-reason API.
   export NM_EXTENSION="$fixtures/nm-live-extension-pass.txt" STRINGS_EXTENSION="$fixtures/nm-live-extension-pass.txt"
   unset LEAK LEAK_IN OTOOL_LOAD_arm64 OTOOL_LOAD_x86_64 OTOOL_EXTENSION OTOOL_EXTENSION_arm64 OTOOL_EXTENSION_x86_64
   export APP_FIXTURE="$fixtures/check-pass.txt"
@@ -447,7 +415,7 @@ reset_stubs() {
   unset DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TARGET OTOOL_FIXTURE_arm64 OTOOL_FIXTURE_x86_64 NM_UNDEFINED_X86_64 NM_ARCHIVE_UNDEFINED_X86_64
 }
 
-# Runs the script from the repository's root with the arguments; sets out, err and status.
+# Runs the script with the arguments and sets out, err and status.
 run() {
   rm -rf "$STUB_LOG"
   if [ -z "${KEEP_TARGET-}" ]; then rm -rf "$fb/target"; fi
@@ -460,8 +428,8 @@ run() {
     >"$work/out" 2>"$work/err" || status=$?
   out="$(command cat "$work/out")"
   err="$(command cat "$work/err")"
-  # Without the argument that names the builder's folders, which build-apple-paths-test.sh reads in
-  # all_calls: the other cases compare the rest of cargo's arguments.
+  # Drops the argument that names the builder's folders, which only build-apple-paths-test.sh reads,
+  # in all_calls.
   all_calls="$(command cat "$STUB_LOG/calls")"
   calls="$(printf '%s\n' "$all_calls" | sed -E 's/ --config (build|target\.[a-z0-9_-]+)\.rustflags=\[[^]]*--remap-path-prefix[^]]*\]//')"
   forge_vars="$(command cat "$STUB_LOG/forge-vars" 2>/dev/null || true)"
@@ -470,8 +438,7 @@ run() {
   macos_targets="$(command cat "$STUB_LOG/macos-targets" 2>/dev/null || true)"
 }
 
-# Runs the script with target/apple a file, so the route cannot make its folder; sets out, err and
-# status, and removes the file. Unlike run, it starts no stub log: no tool is reached.
+# Runs the script with target/apple a file, so the route cannot make its folder. No tool is reached.
 run_with_apple_a_file() {
   rm -rf "$fb/target"
   mkdir -p "$fb/target"
@@ -504,7 +471,7 @@ expect_no_tool() {
   if [ -n "$calls" ]; then fail "$1: a tool ran ($calls)"; fi
 }
 
-# The value of key $2 of the plist $1 as JSON, or `raw` text when $4 is raw; "missing" when absent.
+# The value of key $2 of plist $1 as JSON, or as text when $3 is raw. "missing" when absent.
 plist_value() { plutil -extract "$2" "${3:-json}" -o - "$1" 2>/dev/null || echo missing; }
 
 expect_plist_key() {
@@ -515,28 +482,22 @@ expect_plist_key() {
 
 tools_of() { printf '%s\n' "$calls" | awk -F'|' 'NF { print $1 }' | tr '\n' ' '; }
 
-# Where swiftc finds the shell's files: from the repository's root, since it writes a path it is given into some
-# code of a debug build.
+# Relative to the repository's root, as swiftc gets them.
 shell_files="${shell#"$fb"/}"
 xcode="/Applications/Xcode-beta.app/Contents/Developer"
 
-# The iPhone route's and the simulator route's output, SDK and `otool -l` answer.
 ios_out="$fb/target/apple/ios"
 ios_app="$ios_out/Payload/Framebind Gallery.app"
 isdk="$work/iphone-sdk"
 ipa_file="$ios_out/Framebind Gallery.ipa"
-# otool-platform-2.txt equals the LC_BUILD_VERSION command of a real iPhone build (platform 2,
-# minimum 16.0, from `otool -l`, trimmed); otool-ios-minos-15.txt is that file with the minimum
-# edited to 15.0. The Catalyst cases read it as a wrong platform.
+# The LC_BUILD_VERSION command of a real iPhone build. otool-ios-minos-15.txt has the minimum
+# edited.
 ios_otool="$fixtures/otool-platform-2.txt"
 sim_out="$fb/target/apple/sim"
 sim_app="$sim_out/Framebind Gallery.app"
 sim_zip="$sim_out/Framebind Gallery.zip"
 ssdk="$work/sim-sdk"
-# otool-sim-pass.txt is the LC_BUILD_VERSION command of a real simulator build (platform 7, minimum
-# 16.0, from `otool -arch <slice> -l`, trimmed); otool-sim-minos-15.txt is that file with the
-# minimum edited to 15.0. otool-platform-2.txt (an iPhone build) and otool-pass.txt (Catalyst) are
-# wrong platforms for it.
+# The same command of a real simulator build. otool-sim-minos-15.txt has the minimum edited.
 sim_otool="$fixtures/otool-sim-pass.txt"
 
 use_route() {
@@ -548,7 +509,7 @@ use_route() {
     *) export OTOOL_FIXTURE="$fixtures/otool-pass.txt" ;;
   esac
 }
-# A fixture ($1) with the line $2 added, in a file of its own whose path it prints.
+# Prints the path of a copy of fixture $1 with the line $2 added.
 with_line() {
   { command cat "$1"; printf '%s\n' "$2"; } >"$work/with-line.txt"
   echo "$work/with-line.txt"

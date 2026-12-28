@@ -5,11 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Reads every source file of the module's `src/main` and checks that none logs: the plugin carries
- * the texts of notifications, and Kotlin never logs. None takes the text of an exception either.
- * The build file declares `src/main` as an input of the test task.
- */
 class NoLoggingSourceTest {
     @Test
     fun noLoggingInTheModule() {

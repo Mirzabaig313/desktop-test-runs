@@ -1,10 +1,8 @@
-//! The end of a wait, told from another thread.
-
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 
-/// Fired once, from any thread, it ends the wait of the one thread that polls
-/// [`fired`](Stop::fired). It stays fired.
+/// Fired from any thread, it ends the wait of the one thread that polls [`fired`](Stop::fired). It
+/// stays fired.
 #[derive(Default)]
 pub(super) struct Stop {
     state: Mutex<StopState>,
@@ -13,12 +11,10 @@ pub(super) struct Stop {
 #[derive(Default)]
 struct StopState {
     is_fired: bool,
-    /// Wakes the thread where it waits.
     waker: Option<Waker>,
 }
 
 impl Stop {
-    /// Ends the wait. It waits for nothing.
     pub(super) fn fire(&self) {
         let mut state = self.lock();
         state.is_fired = true;
@@ -29,7 +25,6 @@ impl Stop {
         }
     }
 
-    /// Ready once it was fired.
     pub(super) async fn fired(&self) {
         std::future::poll_fn(|cx| {
             let mut state = self.lock();

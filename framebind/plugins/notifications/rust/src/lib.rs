@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-//! The notifications plugin: an app posts, replaces, removes and schedules local notifications,
-//! and learns which one the user tapped. This is the app's half of the plugin; a platform half
-//! answers on the same channel, one written in Rust over [`platform`]. With none registered every
-//! call answers [`NotificationError::Unavailable`].
+//! Local notifications for an app: post, replace, remove and schedule them, and learn which one the
+//! user tapped.
 //!
+//! This is the app's half of the plugin; a platform half answers on the same channel. With none
+//! registered every call answers [`NotificationError::Unavailable`].
 //! ```no_run
 //! use framebind_plugin_notifications::{
 //!     Notification, NotificationError, NotificationId, Place, clear, on_tap, show,
@@ -38,19 +38,18 @@
 //!
 //! # Text leaves the app
 //!
-//! A notification is handed to the system. It can be read on a locked screen, by apps with
-//! notification access, in the system's notification history, on a watch and on another computer
-//! that shows this one's notifications. Nothing in this crate changes that, so it makes the safe
-//! notification the shortest one to write:
+//! A notification can be read on a locked screen, by apps with notification access, in the system's
+//! notification history, on a watch and on another computer that shows this one's notifications. So
+//! the safe notification is the shortest one to write:
 //!
 //! - [`Notification::fixed`] is for the app's own words. It takes a `&'static str`, so a `String`
 //!   and a borrow of one do not compile.
-//! - Text from the user needs [`Notification::with_user_text`]. A search for that name finds every
+//! - Text from the user needs [`Notification::with_user_text`]. Search for that name to find every
 //!   place where an app sends user text on purpose.
 //! - A [`Place`] is a number: use one for a screen, never one for a record.
 //! - [`LockScreen::Hidden`] is the default.
-//! - [`clear`] takes everything away, for lock and sign-out, and at the start of an app that starts
-//!   locked: a new run removes nothing by itself.
+//! - [`clear`] takes everything away. Call it at lock and at sign-out, and at the start of an app
+//!   that starts locked: a new run removes nothing by itself.
 //!
 //! What this does not stop: a text of the user's that is kept in a `static` (`OnceLock`,
 //! `LazyLock`) or leaked is a `&'static str` too, and compiles in `fixed`, in
@@ -64,8 +63,8 @@
 //!
 //! - **[`LockScreen::Hidden`]**, the default: on Android nothing of it shows on a secure lock
 //!   screen; with several of them Android can show a summary of its own there, the app's name and
-//!   icon and no text. On the other systems the notification has its title and nothing more, on
-//!   the unlocked screen too.
+//!   icon and no text. On the other systems the notification has its title and nothing more, on the
+//!   unlocked screen too.
 //! - **[`LockScreen::ShownUnlessUserHidesContent`]**: on Android everything, unless the user hides
 //!   sensitive content; then `public_title`, when given. On the other systems the title and the
 //!   text, and `public_title` is not used.
@@ -73,33 +72,28 @@
 //!
 //! # A tap
 //!
-//! A tap tells the app two numbers, the notification's id and its place ([`Tap`]), and nothing
-//! else. On Linux and Windows any program of the same user can make a false one. So a tap is a
-//! wish to go somewhere, never a proof that the user did something: it opens no lock and confirms
-//! nothing.
+//! A tap tells the app two numbers, the notification's id and its place ([`Tap`]). On Linux and
+//! Windows any program of the same user can make a false one. So a tap is a wish to go somewhere,
+//! never a proof that the user did something: it opens no lock and confirms nothing.
 //!
 //! # Order and pace
 //!
 //! Every function here runs on the UI thread, inside the runtime. One show is on its way at a time,
-//! and the platform half answers it [`MIN_SHOW_INTERVAL_MS`] after it posted, so an app stays under
-//! the number of posts a system takes in a second. The shows after it wait, at most
-//! [`MAX_WAITING_SHOWS`]. A newer show of a waiting id takes its place, and the older one answers
-//! [`NotificationError::Dropped`]. A schedule does not wait, but for a waiting show of its own id.
-//! A waiting text is wiped when it is sent, replaced or dropped.
+//! and is answered [`MIN_SHOW_INTERVAL_MS`] after its post, which keeps an app under the number of
+//! posts a system takes in a second. At most [`MAX_WAITING_SHOWS`] wait after it. A newer show of a
+//! waiting id takes its place, and the older one answers [`NotificationError::Dropped`]. A schedule
+//! waits only for a waiting show of its own id and for a `clear`. A waiting text is wiped when it
+//! is sent, replaced or dropped.
 //!
 //! A `show`, `schedule`, `remove` or `clear` goes on when the screen that made it is gone. Its
 //! callback runs once, never from inside the call, and not at all once the screen is gone. A
-//! callback given outside every scope runs in the plugin's own, and what it makes lives as long as
-//! the app.
+//! callback given outside every scope lives as long as the app, and so does what it makes.
 //!
-//! A [`clear`] is a barrier. A show or a schedule made after it goes out once the platform half has
-//! taken the `clear`, never before, and waits until then. When a full queue refuses the `clear`,
-//! its callback gets [`NotificationError::Busy`], and the plugin sends it again after a second,
-//! then after waits that double up to a minute, until it is taken. A thread waits for that
-//! (`framebind-notice-clear`, one per app at most, only while such a `clear` is owed), so it needs
-//! no frame, no call of the app and no foreground.
-//!
-//! The wire format is in `plugins/notifications/wire-vectors.txt`, which this crate's tests read.
+//! A [`clear`] is a barrier: a show or a schedule made after it goes out only once the platform
+//! half has taken it. When a full queue refuses the `clear`, its callback gets
+//! [`NotificationError::Busy`], and the plugin sends it again, after a second and then after waits
+//! that double up to a minute, until it is taken. That needs no frame, no call of the app and no
+//! foreground.
 
 mod abilities;
 mod answer;
@@ -131,8 +125,7 @@ pub use notification::{Importance, Notification, NotificationChannel};
 use framebind_core::plugin::Channel;
 pub use framebind_core::plugin::{LockScreen, PermissionState};
 
-/// The plugin's channel: `framebind.notifications`, sensitive, with [`MAX_MESSAGE_BYTES`] as its
-/// message limit. A platform half declares the same name, `sensitive` flag and message limit.
+/// The plugin's channel. Every platform half declares the same name, sensitivity and limit.
 pub const CHANNEL: Channel =
     Channel::secret("framebind.notifications").max_message(MAX_MESSAGE_BYTES);
 

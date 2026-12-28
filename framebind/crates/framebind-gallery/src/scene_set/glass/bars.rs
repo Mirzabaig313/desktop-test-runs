@@ -1,5 +1,4 @@
-//! S10, glass bars: S6's card feed, with its spinner, under a top bar, a floating tab bar and a
-//! floating button. The feed runs under the bars to the window's edges.
+//! S10: S6's feed under a top bar, a floating tab bar and a floating button of glass.
 
 use framebind_core::{
     Align, Dimension, Justify, LayoutStyle, Offsets, Position, Signal, View, signal,
@@ -10,18 +9,17 @@ use super::super::{Controls, feed};
 use super::material::{Material, Tier};
 use super::{Pane, capsule, label, whole_window};
 
-/// The top bar's height below the status bar, in dp.
+/// Below the status bar, in dp.
 pub(super) const TOP_BAR_DP: f32 = 44.0;
-/// The tab bar's height and its room to the window's sides and bottom, in dp (design 8.7).
+/// The tab bar's height and its distance from the window's edges, in dp.
 const TAB_BAR_DP: f32 = 62.0;
 const TAB_BAR_SIDE_DP: f32 = 21.0;
 const TAB_BAR_BOTTOM_DP: f32 = 26.0;
-/// The floating button: a circle, so far above the tab bar that the tab bar's blur does not
-/// reach its shadow, and the three surfaces share one backdrop target.
+/// The button is high enough above the tab bar that the tab bar's blur misses its shadow, so the
+/// three surfaces share one backdrop target.
 const BUTTON_DP: f32 = 44.0;
 const BUTTON_BOTTOM_DP: f32 = 204.0;
 
-/// The feed scrolled by `c.offset`, under the three surfaces, each of `c.material`.
 pub(crate) fn page(c: Controls) -> impl View {
     whole_window((
         feed::page(c.offset, true),
@@ -31,7 +29,7 @@ pub(crate) fn page(c: Controls) -> impl View {
     ))
 }
 
-/// A full-width bar behind the status bar, its title under it.
+/// A full-width bar that reaches behind the status bar.
 pub(super) fn top_bar(solid: bool, material: Signal<Material>) -> impl View {
     let layout = LayoutStyle {
         position: Position::Absolute,
@@ -54,7 +52,6 @@ pub(super) fn top_bar(solid: bool, material: Signal<Material>) -> impl View {
     .holding(text("Fixture feed").style(TypeRole::Headline))
 }
 
-/// A capsule that floats over the feed's end.
 pub(super) fn tab_bar(solid: bool, material: Signal<Material>) -> impl View {
     let (layout, radii) = capsule(
         TAB_BAR_DP,
@@ -72,7 +69,6 @@ pub(super) fn tab_bar(solid: bool, material: Signal<Material>) -> impl View {
     .holding(row((label("Home"), label("Cards"), label("Search"))).gap(48.0))
 }
 
-/// A round button beside the feed's cards.
 pub(super) fn button(solid: bool, material: Signal<Material>) -> impl View {
     let (layout, radii) = capsule(
         BUTTON_DP,
@@ -93,7 +89,7 @@ pub(super) fn button(solid: bool, material: Signal<Material>) -> impl View {
     .holding(text("+").style(TypeRole::Headline))
 }
 
-/// A bar of the regular glass.
+/// A bar of regular glass.
 pub(super) fn regular(layout: LayoutStyle, radii: [f32; 4], solid: bool) -> Pane {
     Pane {
         layout,

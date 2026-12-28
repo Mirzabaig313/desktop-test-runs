@@ -17,12 +17,6 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The read of a picked document: on the plugin's own `framebind-file-picker` thread, the size
- * the provider reports checked against the cap before any read, the stream read capped whatever
- * size was reported, a cancel that closes the descriptor, the name cut at a character boundary
- * within its cap, and the type lower-cased or replaced by `application/octet-stream`.
- */
 class ReadTest {
     private val cap = FilePickerPlugin.MAX_PICKED_FILE_BYTES
 
@@ -93,14 +87,13 @@ class ReadTest {
         assertTrue("a cancelled call gets no answer", pending.answers.isEmpty())
         assertTrue(h.allocated.all(::isZeroFilled))
 
-        // The slot is free once the read ended.
         h.pick(id = 2)
         h.picker()
     }
 
     @Test
     fun aPickWhileACancelledReadBlocksIsBusy() {
-        // A provider whose read ignores the close: the cancelled read keeps the thread.
+        // A provider whose read ignores the close.
         val release = CountDownLatch(1)
         val started = CountDownLatch(1)
         val stuck = object : InputStream() {
@@ -156,7 +149,6 @@ class ReadTest {
         val plugin = FilePickerPlugin({ source }, ::newReader, ::ByteArray, cap)
         plugin.onAttach(TestPluginHost())
         plugin.onDetach()
-        // A later activity lists the same plugin object: its read thread is a new one.
         val host = TestPluginHost()
         plugin.onAttach(host)
         val answers = LinkedBlockingQueue<PluginAnswer>()
@@ -188,15 +180,12 @@ class ReadTest {
     fun aLongNameIsCutAtACharacter() {
         val max = FilePickerPlugin.MAX_FILE_NAME_BYTES
         val cases = listOf(
-            // Two bytes over the boundary: the whole character goes.
             "a".repeat(max - 1) + "é" to "a".repeat(max - 1),
-            // A four-byte character (a surrogate pair) that ends past the cap.
             "a".repeat(max - 3) + "😀" to "a".repeat(max - 3),
-            // One that ends exactly at the cap is kept.
             "a".repeat(max - 4) + "😀" to "a".repeat(max - 4) + "😀",
             "b".repeat(max) to "b".repeat(max),
             "c".repeat(max + 500) to "c".repeat(max),
-            // A lone surrogate is not UTF-8: it is written as U+FFFD.
+            // A lone surrogate is written as U+FFFD.
             "x\uD800y" to "x\uFFFDy",
             "" to "",
         )
@@ -207,7 +196,6 @@ class ReadTest {
             assertEquals(sent, name)
             assertTrue(name.toByteArray(Charsets.UTF_8).size <= max)
         }
-        // No name from the provider is an empty name.
         val read = FakeRead("1".toByteArray(), name = null)
         assertEquals("", pickedOf(Harness(FakeSource(FakeDocument(read = read)))
             .pickAndRead()).name)

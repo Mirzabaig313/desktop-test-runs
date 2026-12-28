@@ -1,5 +1,5 @@
-// Pass B's shadow (stage 2): `shadow_clamped.wgsl` with the depth of the instance's paint-order
-// number, composed by build.rs as `quad_depth.wgsl` describes.
+// `shadow_clamped.wgsl` with the depth of the instance's paint-order number, composed as
+// `quad_depth.wgsl` describes.
 
 @vertex
 fn vs_main(

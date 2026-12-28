@@ -1,7 +1,3 @@
-//! Cancel and close: a cancelled call's task is cancelled and the call answers nothing, a cancel
-//! before or during the start sends nothing or cancels the task at once, close ends every task,
-//! and a call blocks its thread until its task ends, so the pool's threads bound the tasks.
-
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -84,7 +80,7 @@ fn a_cancel_during_the_start_cancels_the_task() {
 #[test]
 fn a_cancel_before_the_handle_is_kept_cancels_later() {
     // The response and a chunk come before the start returned, as the platform's delegate may
-    // deliver them: the cancel finds no handle, and the pool thread cancels once it keeps it.
+    // deliver them. The cancel finds no handle, and the pool thread cancels once it has it.
     let (fake, half) = vector_half();
     let (parked_to, parked) = mpsc::channel();
     let (go, go_from) = mpsc::channel();
@@ -145,8 +141,8 @@ fn close_cancels_every_task_and_wipes() {
 
 #[test]
 fn two_calls_run_and_a_third_waits() {
-    // A stand-in for the host's pool: `DEFAULT_CONCURRENCY` threads take calls from one FIFO
-    // queue, each running one call at a time, and note while they are inside `call`.
+    // Stands in for the host's pool: `DEFAULT_CONCURRENCY` threads take calls from one queue and
+    // note while they are inside `call`.
     let (fake, half) = vector_half();
     let inside: Arc<Mutex<HashSet<ThreadId>>> = Arc::default();
     let (queue_to, queue) = mpsc::channel::<HalfCall>();
@@ -155,7 +151,7 @@ fn two_calls_run_and_a_third_waits() {
         let (half, queue, inside) = (Arc::clone(&half), Arc::clone(&queue), Arc::clone(&inside));
         thread::spawn(move || {
             loop {
-                // The queue's lock is let go before the call runs.
+                // The queue's lock is released before the call runs.
                 let next = lock(&queue).recv();
                 let Ok(call) = next else { break };
                 lock(&inside).insert(thread::current().id());
@@ -164,8 +160,8 @@ fn two_calls_run_and_a_third_waits() {
             }
         });
     }
-    // Each answer notes whether the thread that sent it is inside its `call`: a call that
-    // returned before its task ended would answer from another thread, or after it returned.
+    // Each answer notes whether the thread that sent it is inside its `call`. A call that returned
+    // before its task ended would answer from another thread, or after it returned.
     let (answer_to, answers) = mpsc::channel();
     let answer_to = Mutex::new(answer_to);
     let noted = Arc::clone(&inside);

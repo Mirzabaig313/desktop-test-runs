@@ -1,5 +1,3 @@
-//! What a remove and a clear reach, and that no further call of the app is needed for it.
-
 use std::time::Instant;
 
 use framebind_plugin_notifications::platform::{NoticeSurface, Removal, SurfaceError};
@@ -27,8 +25,6 @@ fn a_clear_reaches_an_earlier_runs_names() {
     assert_eq!(take_removed(&portal), every_name());
 }
 
-/// The portal's answer says nothing of the screen, so the engine is told that it was asked and no
-/// more.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_removal_is_never_a_proof() {

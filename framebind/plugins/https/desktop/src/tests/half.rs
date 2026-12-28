@@ -1,6 +1,3 @@
-//! The half's own contract: its constructor, its channel, a stack that cannot be used, and its
-//! `Debug`.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -65,7 +62,6 @@ fn without_a_library_every_call_is_missing() {
 
 #[test]
 fn the_variable_set_at_the_load_refuses_for_good() {
-    // Unset again by the time of the call.
     let driver = HalfDriver::new(half_on(Stack::KeyLog, &VECTOR_HOSTS, || false));
     for _ in 0..2 {
         let call = driver.call(SEND, Wire::new(GET).encode());

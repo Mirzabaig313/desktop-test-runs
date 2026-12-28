@@ -1,5 +1,3 @@
-//! The calls that are not a live update, and the declaration of the channel.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -14,7 +12,6 @@ use crate::{
     open_promotion_settings, request_notifications, set_channel_name,
 };
 
-/// What a callback was given, shared with the test.
 fn seen<T: 'static>() -> Rc<RefCell<Vec<T>>> {
     Rc::default()
 }

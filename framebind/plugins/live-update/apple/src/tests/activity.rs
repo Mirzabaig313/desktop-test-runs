@@ -1,6 +1,3 @@
-//! The Live Activity: when a live update is one, what the Swift code gets of it, and what its
-//! answers become.
-
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -28,7 +25,6 @@ fn fakes(access: i32) -> (Arc<FakeCenter>, Arc<FakeActivities>) {
     (Arc::new(FakeCenter::new()), Arc::new(activities))
 }
 
-/// What the Swift code gets of a full live update with this lock screen mode.
 fn shown_with(lock_screen: &[u8]) -> ShownActivity {
     let (center, activities) = fakes(ACCESS_ON);
     let reply = show_reply(&driver(&center, Some(&activities)), full(1, lock_screen));
@@ -37,7 +33,6 @@ fn shown_with(lock_screen: &[u8]) -> ShownActivity {
     activities.read(|state| state.shown.remove(0))
 }
 
-/// A hidden live update's activity.
 fn title_and_progress() -> ShownActivity {
     ShownActivity {
         slot: 0,
@@ -158,7 +153,7 @@ fn without_activities_a_notification_shows() {
     }
 }
 
-/// The app has no entitlement for one, say: ActivityKit tells it at the start alone.
+/// The app has no entitlement for one, say: ActivityKit tells it only at the start.
 #[test]
 fn a_refused_activity_becomes_a_notification() {
     let (center, activities) = fakes(ACCESS_ON);
@@ -206,7 +201,7 @@ fn a_refused_one_needs_the_permission_to_post() {
     assert_eq!(reply, [1, 3], "the app is told that notifications are off");
 }
 
-/// The notification that took the place of a refused activity lands after its show gave up.
+/// The notification that replaced a refused activity lands after its show gave up.
 #[test]
 fn a_refused_ones_late_notification_is_ended() {
     let (center, activities) = fakes(ACCESS_ON);
@@ -368,7 +363,7 @@ fn an_end_all_behind_a_show_ends_it() {
     assert_eq!(activities.read(|state| state.ended.clone()), [None, None]);
 }
 
-/// The engine gives a hidden live update's title and progress only; the activity does not rely on
+/// The engine gives only a hidden live update's title and progress; the activity does not rely on
 /// it.
 #[test]
 fn a_hidden_activity_drops_the_rest() {
@@ -397,7 +392,6 @@ fn a_silent_activitykit_holds_no_notification() {
     let surface = surface(&center, Some(&activities), LONG);
     std::thread::scope(|scope| {
         let end = scope.spawn(|| surface.end_all());
-        // Both were asked while ActivityKit says nothing.
         activities.wait_until(|state| state.ended.len() == 1);
         center.wait_until(|state| state.removed.len() == 1);
         let done = activities.read(|state| state.held.remove(0));
@@ -430,7 +424,6 @@ fn an_end_that_gives_up_is_forgotten() {
     assert_eq!(forgotten.load(Ordering::SeqCst), 1);
 }
 
-/// The engine makes a removal again by itself, for as long as an activity is on screen.
 #[test]
 fn an_activity_still_on_screen_fails_the_end_all() {
     let (center, activities) = fakes(ACCESS_ON);

@@ -1,43 +1,36 @@
-// Pictures: a slot texture drawn across a rounded rectangle, cropped to its source rectangle,
-// faded and darkened by the instance. Output is premultiplied linear.
-// The position variant: `local` and the texel position are computed in the fragment stage from
-// `@builtin(position)` and the picture's flat rectangle, as quad_position.wgsl computes `local`.
-// It is the variant build.rs also translates to MSL, which Metal draws with in form U; the tests alone
-// compile form S's. build.rs composes it (compose.rs, `picture_source`): common.wgsl, rounded_rect.wgsl, in form U
-// picture_decode.wgsl, picture_shade.wgsl, then this file.
+// `picture.wgsl`, but `local` and the texel position are computed in the fragment stage from
+// `@builtin(position)`. Metal and Direct3D draw with this one.
 // The CPU replica in `src/testing/reference/shaders.rs` copies vs_main (`picture_vs_main`) and
-// fs_main (`picture_fs_main`, `position_local`, `position_texel`); the snapshot test in
-// `src/shaders/pictures/tests.rs` fails when these change.
+// fs_main (`picture_fs_main`, `position_local`, `position_texel`). A snapshot test in
+// `src/shaders/pictures/tests.rs` fails when they change.
 
-// Per-instance attributes; same order and sizes as `PictureInstance`. The paint-order number at
-// byte 68 and the generation at byte 76 are no attribute.
+// As in `picture.wgsl`.
 struct PictureInput {
     @location(0) bounds: vec4<f32>,
-    // The source rectangle in the slot texture's texels (x, y, w, h).
+    // Source rectangle in texels (x, y, w, h).
     @location(1) uv: vec4<f32>,
     @location(2) radii: vec4<f32>,
     @location(3) clip: vec4<f32>,
     @location(4) opacity: f32,
-    // `PictureInstance::color_factor`, at byte 72: `1 - darken`, 1 when nothing is darkened.
+    // `PictureInstance::color_factor`, at byte 72: `1 - darken`.
     @location(5) color_factor: f32,
 }
 
 struct PictureVarying {
     @builtin(position) position: vec4<f32>,
-    // The picture's rectangle in framebuffer pixels (x, y, w, h).
+    // x, y, w, h in framebuffer pixels.
     @location(0) @interpolate(flat) bounds: vec4<f32>,
-    // The rectangle's centre; the fragment stage subtracts it from its position.
+    // The rectangle's centre.
     @location(1) @interpolate(flat) centre: vec2<f32>,
     @location(2) @interpolate(flat) half_size: vec2<f32>,
     @location(3) @interpolate(flat) radii: vec4<f32>,
     @location(4) @interpolate(flat) uv: vec4<f32>,
-    // The slot texture's width and height in texels: the push constant, which the main pass
-    // pushes to the vertex stage alone.
+    // Slot texture size in texels, passed on from the vertex stage.
     @location(5) @interpolate(flat) size: vec2<f32>,
     @location(6) @interpolate(flat) clip: vec4<f32>,
     @location(7) @interpolate(flat) opacity: f32,
     @location(8) @interpolate(flat) color_factor: f32,
-    // 1 when the picture is drawn scaled: the fragment stage samples it linearly.
+    // 1 when drawn scaled.
     @location(9) @interpolate(flat) scaled: u32,
 }
 
@@ -51,13 +44,12 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, picture: PictureInput) -> P
     out.centre = picture.bounds.xy + out.half_size;
     out.radii = picture.radii;
     out.uv = picture.uv;
-    // `atlas_size` is the slot texture's width and height for this pipeline.
+    // `atlas_size` is the slot texture's size for this pipeline.
     out.size = pc.atlas_size;
     out.clip = picture.clip;
     out.opacity = picture.opacity;
     out.color_factor = picture.color_factor;
-    // Drawn scaled when the rectangle's size differs from the source rectangle's, as a glyph is:
-    // a picture drawn 1:1 keeps the nearest-texel sampler.
+    // Scaled as in `picture.wgsl`.
     out.scaled = select(0u, 1u, any(picture.bounds.zw != picture.uv.zw));
     return out;
 }

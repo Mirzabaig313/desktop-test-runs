@@ -1,11 +1,11 @@
-//! The registry of a real machine. Ignored by default: run on Windows with
+//! These read the registry of a real machine and are ignored by default. Run them on Windows with
 //! `cargo test -p framebind-plugin-demo-desktop --lib -- --include-ignored`.
 
 use super::{LocalMachine, MAX_REGISTRY_TEXT_UNITS, read_text};
 use crate::source::System;
 use crate::windows_values::{MODEL, Registry, RegistryText, WindowsSystem};
 
-/// The build's number as text, which every Windows has.
+/// Every Windows has this text.
 const BUILD: RegistryText = RegistryText {
     key: r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
     name: "CurrentBuildNumber",

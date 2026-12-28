@@ -3,10 +3,11 @@
 
 use std::time::Instant;
 
-use windows::Win32::Graphics::Direct3D11::ID3D11Query;
+use windows::Win32::Graphics::Direct3D11::{ID3D11DepthStencilView, ID3D11Query};
 
 use super::atlas::Atlases;
 use super::backend::D3dDevice;
+use super::depth::Depth;
 use super::device::Gpu;
 use super::flow::{D3dLoop, D3dOps};
 use super::frame::{EncodeFrame, begin_pass, encode_draws};
@@ -16,18 +17,27 @@ use super::pictures::Pictures;
 use super::pipelines::Pipelines;
 use super::report::Timing;
 use super::ring::InstanceRing;
-use super::{WAIT_TIMED_OUT, device_error};
+use super::shaders::ShaderGroup;
+use super::{D3dStages, WAIT_TIMED_OUT, device_error, stages_of};
 use crate::backend::{
     FrameStats, RenderError, SlotSet, TextureUpload, WARN_RING_OVERFLOW, Warning,
 };
 use crate::color::Rgba;
 use crate::cost::ClipRouting;
-use crate::draw_plan::GlassForm;
+use crate::draw_plan::{FrameLayout, GlassForm, PackingAsk, choose_packing};
 use crate::geometry::Size;
+use crate::lines::LineRoutes;
+use crate::pack::opaque::{
+    FrameOrdering, Run, WARN_DEPTH_SEQUENCE_FULL, WARN_OPAQUE_SPLIT_SKIPPED, frame_ordering,
+};
+use crate::pack::{Packed, kept_line_count};
+use crate::renderer_config::RendererConfig;
 use crate::report::FrameReport;
-use crate::scene::{Batch, Scene};
+use crate::scene::{Batch, Kind, Scene, kind_index};
 use crate::testing::reference::Image;
-use crate::warnings::WarningLog;
+use crate::warnings::{
+    WARN_CLAMPED_UNAVAILABLE, WARN_DEPTH_UNAVAILABLE, WARN_OPAQUE_UNAVAILABLE, WarningLog,
+};
 
 /// Everything a renderer draws with but its loop.
 pub(crate) struct Parts<O: Output> {
@@ -42,6 +52,15 @@ pub(crate) struct Parts<O: Output> {
     /// The event query of [`Renderer::wait_idle`].
     idle: ID3D11Query,
     pub(crate) output: O,
+    /// The stages whose pipelines were made.
+    stages: D3dStages,
+    depth: Depth,
+    /// The runs of the last split frame.
+    runs: Vec<Run>,
+    /// The routes of the last frame's lines, for the clamped set.
+    routes: LineRoutes,
+    /// How the last frame was laid out.
+    pub(crate) layout: FrameLayout,
 }
 
 pub(crate) struct Renderer<O: Output> {
@@ -51,11 +70,15 @@ pub(crate) struct Renderer<O: Output> {
 
 impl<O: Output> Renderer<O> {
     /// Makes the output last, so that a build with no bytecode fails before it takes the window.
+    /// A stage whose pipelines the device refuses stays off, with a warning, as on Vulkan.
     pub(crate) fn new(
         gpu: Gpu,
+        config: &RendererConfig,
         make_output: impl FnOnce(&Gpu) -> Result<O, RenderError>,
     ) -> Result<Renderer<O>, RenderError> {
-        let pipelines = Pipelines::new(&gpu)?;
+        let mut pipelines = Pipelines::new(&gpu)?;
+        let mut warnings = WarningLog::default();
+        let stages = start_stages(&gpu, &mut pipelines, stages_of(config), &mut warnings);
         let ring = InstanceRing::new(&gpu)?;
         let timing = Timing::new(&gpu)?;
         let idle = event_query(&gpu)?;
@@ -69,10 +92,15 @@ impl<O: Output> Renderer<O> {
                 atlases: Atlases::default(),
                 pictures: Pictures::new(),
                 batches: Vec::new(),
-                warnings: WarningLog::default(),
+                warnings,
                 timing,
                 idle,
                 output,
+                stages,
+                depth: Depth::default(),
+                runs: Vec::new(),
+                routes: LineRoutes::new(),
+                layout: FrameLayout::Plain,
             },
         })
     }
@@ -154,17 +182,63 @@ impl<O: Output> Renderer<O> {
 
     /// `None` when the app asked for no report. `kept` is the last scene handed over. The GPU time
     /// is that of a frame three or more before the latest. The host sets `ui_ns`.
+    /// Unlike Vulkan's, the cost has the opaque path as the last frame was laid out.
     pub(crate) fn frame_report(&self, kept: Option<&Scene>) -> Option<FrameReport> {
-        let timing = &self.parts.timing;
-        FrameReport::of_kept_frame(
+        let parts = &self.parts;
+        let timing = &parts.timing;
+        let size = parts.output.size();
+        let report = FrameReport::of_kept_frame(
             timing.is_on(),
             timing.render_ns(),
             timing.gpu_ns(),
-            kept,
             None,
-            self.parts.output.size(),
+            None,
+            size,
             (ClipRouting::FragmentTest, GlassForm::Fallback),
-        )
+        )?;
+        let Some(scene) = kept else {
+            return Some(report);
+        };
+        let routing = if parts.stages.clamped {
+            ClipRouting::Clamped {
+                kept_lines: kept_line_count(parts.ring.layout(), scene),
+            }
+        } else {
+            ClipRouting::FragmentTest
+        };
+        let ordering = match parts.layout {
+            FrameLayout::Plain => None,
+            FrameLayout::Runs => Some(FrameOrdering::Runs),
+            FrameLayout::Depth => Some(FrameOrdering::Depth),
+        };
+        Some(FrameReport {
+            cost: scene.cost_drawn(size, (routing, GlassForm::Fallback), ordering),
+            ..report
+        })
+    }
+}
+
+/// Makes the pipelines of the stages `wanted` asks for. A group the device refuses stays off with
+/// a warning, and so does the opaque path without the clamped set it draws its strips with.
+fn start_stages(
+    gpu: &Gpu,
+    pipelines: &mut Pipelines,
+    wanted: D3dStages,
+    warnings: &mut WarningLog,
+) -> D3dStages {
+    let mut add = |group, warning| {
+        let made = pipelines.add_group(gpu, group).is_ok();
+        if !made {
+            warnings.note(warning);
+        }
+        made
+    };
+    let clamped = wanted.clamped && add(ShaderGroup::Clamped, WARN_CLAMPED_UNAVAILABLE);
+    let opaque = wanted.opaque && clamped && add(ShaderGroup::Opaque, WARN_OPAQUE_UNAVAILABLE);
+    D3dStages {
+        clamped,
+        opaque,
+        depth: opaque && wanted.depth,
     }
 }
 
@@ -172,13 +246,14 @@ impl<O: Output> Renderer<O> {
 pub(crate) fn open_offscreen(
     surface: Size,
     device: D3dDevice,
+    config: &RendererConfig,
 ) -> Result<Renderer<Offscreen>, RenderError> {
     let gpu = Gpu::open(device)?;
     let usable = |side: u32| (1..=gpu.max_side()).contains(&side);
     if !usable(surface.w) || !usable(surface.h) {
         return Err(device_error(windows::Win32::Foundation::E_INVALIDARG.0));
     }
-    let mut renderer = Renderer::new(gpu, |gpu| Offscreen::new(gpu, surface))?;
+    let mut renderer = Renderer::new(gpu, config, |gpu| Offscreen::new(gpu, surface))?;
     renderer.flow.set_size(surface);
     Ok(renderer)
 }
@@ -196,6 +271,7 @@ impl<O: Output> Drop for Renderer<O> {
         let gpu = &self.parts.gpu;
         self.parts.atlases.clear_and_release(gpu);
         self.parts.pictures.clear_and_release(gpu);
+        self.parts.depth.clear_and_release(gpu);
         if let Some(target) = self.parts.output.target() {
             clear_view(gpu, target);
         }
@@ -235,21 +311,21 @@ impl<O: Output> D3dOps for FrameOps<'_, O> {
         let start = Instant::now();
         self.apply_uploads(uploads)?;
         let parts = &mut *self.parts;
-        let packed = parts.ring.pack(&parts.gpu, half, self.scene)?;
-        if packed.dropped {
-            parts.warnings.note(WARN_RING_OVERFLOW);
-        }
-        self.scene.batches_into(&mut parts.batches);
         let target = parts
             .output
             .target()
             .cloned()
             .ok_or(RenderError::Unsupported("d3d target"))?;
+        let depth = self.depth_view();
+        let packed = self.pack(half, depth.is_some())?;
+        let parts = &mut *self.parts;
+        self.scene.batches_into(&mut parts.batches);
         parts.timing.begin_frame(&parts.gpu);
+        let depth = depth.filter(|_| parts.layout == FrameLayout::Depth);
         begin_pass(
-            &parts.gpu,
-            &parts.pipelines,
+            (&parts.gpu, &parts.pipelines),
             &target,
+            depth.as_ref(),
             parts.output.size(),
             self.clear,
         );
@@ -258,6 +334,8 @@ impl<O: Output> D3dOps for FrameOps<'_, O> {
             pipelines: &parts.pipelines,
             ring: parts.ring.buffer(),
             arrays: packed.arrays,
+            layout: (parts.layout, &parts.runs),
+            set: (parts.stages.set(), &parts.routes),
             batches: &parts.batches,
             viewport: parts.output.size(),
             atlases: parts.atlases.views(),
@@ -291,6 +369,53 @@ impl<O: Output> D3dOps for FrameOps<'_, O> {
 }
 
 impl<O: Output> FrameOps<'_, O> {
+    /// The cleared depth buffer when the frame may be drawn with depth. A buffer the device
+    /// refuses draws the frame in runs, with a warning.
+    fn depth_view(&mut self) -> Option<ID3D11DepthStencilView> {
+        let parts = &mut *self.parts;
+        if !parts.stages.depth {
+            return None;
+        }
+        let size = parts.output.size();
+        match parts.depth.cleared_view(&parts.gpu, size) {
+            Ok(view) => Some(view.clone()),
+            Err(_) => {
+                parts.warnings.note(WARN_DEPTH_UNAVAILABLE);
+                None
+            }
+        }
+    }
+
+    /// Packs the scene into `half`, split when the opaque path is on and with depth when
+    /// `depth` is, and routes the lines the ring kept for the clamped set.
+    fn pack(&mut self, half: usize, depth: bool) -> Result<Packed, RenderError> {
+        let parts = &mut *self.parts;
+        let (scene, surface) = (self.scene, parts.output.size());
+        let ask = PackingAsk {
+            sequence_numbers: parts.stages.opaque,
+            split: parts.stages.opaque,
+            depth,
+        };
+        let warnings = &mut parts.warnings;
+        let packing = choose_packing(ask, || numbers_fit(scene, warnings));
+        let packed =
+            parts
+                .ring
+                .pack(&parts.gpu, half, (scene, surface), packing, &mut parts.runs)?;
+        parts.layout = FrameLayout::of(&packed);
+        if packed.dropped {
+            parts.warnings.note(WARN_RING_OVERFLOW);
+        }
+        if packed.split_skipped {
+            parts.warnings.note(WARN_OPAQUE_SPLIT_SKIPPED);
+        }
+        if parts.stages.clamped {
+            let kept = packed.arrays[kind_index(Kind::Line)].1;
+            parts.routes.fill(scene, surface, kept);
+        }
+        Ok(packed)
+    }
+
     fn apply_uploads(&mut self, uploads: &[TextureUpload]) -> Result<(), RenderError> {
         let parts = &mut *self.parts;
         let plans = parts.atlases.plans(uploads, parts.gpu.max_side());
@@ -302,5 +427,16 @@ impl<O: Output> FrameOps<'_, O> {
             .pictures
             .apply(&parts.gpu, uploads, &mut parts.warnings);
         Ok(())
+    }
+}
+
+/// Whether `scene`'s paint-order numbers fit the depth values. Counts a warning when not.
+fn numbers_fit(scene: &Scene, warnings: &mut WarningLog) -> bool {
+    match frame_ordering(scene) {
+        FrameOrdering::Depth => true,
+        FrameOrdering::Runs => {
+            warnings.note(WARN_DEPTH_SEQUENCE_FULL);
+            false
+        }
     }
 }

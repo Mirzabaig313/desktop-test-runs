@@ -6,24 +6,22 @@ import javax.crypto.AEADBadTagException
 import javax.crypto.IllegalBlockSizeException
 import javax.crypto.SecretKey
 
-/** Seals a secret for its file and opens it again, bound to its name. */
 internal class SecretCipher(private val newCipher: () -> KeyCipher) {
-    /** Encrypts [secret], which the caller owns, for the file of [name]. */
     fun seal(key: SecretKey, name: String, secret: ByteArray): Blob = answering(::sealAnswer) {
         val cipher = newCipher()
         cipher.beginSeal(key)
-        // Kept before the end of the message, where a cipher may begin anew.
+        // Copied before `finish`, after which a cipher may start over.
         val iv = cipher.iv?.copyOf()
         cipher.addAssociatedData(BlobCodec.associatedData(name))
         val sealed = cipher.finish(secret)
-        // A file of another shape could never be read again.
+        // A file of another shape could never be read back.
         if (iv?.size != BlobCodec.IV_BYTES || sealed?.size != secret.size + BlobCodec.TAG_BYTES) {
             throw StoreException(StoreErrorCode.UNAVAILABLE)
         }
         Blob(iv, sealed)
     }
 
-    /** The secret of [name] in [blob]; the caller zero-fills it. */
+    /** The caller zero-fills the result. */
     fun open(key: SecretKey, name: String, blob: Blob): ByteArray = answering(::openAnswer) {
         val cipher = newCipher()
         cipher.beginOpen(key, blob.iv)
@@ -39,8 +37,8 @@ internal class SecretCipher(private val newCipher: () -> KeyCipher) {
 
     companion object {
         /**
-         * What a failed read becomes. [StoreErrorCode.KEY_LOST] and [StoreErrorCode.CORRUPT] tell
-         * an app to give the secret up, so only the exceptions that say so for certain are they.
+         * [StoreErrorCode.KEY_LOST] and [StoreErrorCode.CORRUPT] tell an app to give the secret up,
+         * so only exceptions that prove it map to them.
          */
         fun openAnswer(failure: Throwable): StoreErrorCode = when (val cause = said(failure)) {
             is KeyPermanentlyInvalidatedException -> StoreErrorCode.KEY_LOST
@@ -49,8 +47,8 @@ internal class SecretCipher(private val newCipher: () -> KeyCipher) {
         }
 
         /**
-         * What a failed put becomes. A key that went since it was looked up is
-         * [StoreErrorCode.UNAVAILABLE]: the old secret is untouched, and the next put makes a key.
+         * A key that disappeared is [StoreErrorCode.UNAVAILABLE]: the old secret is untouched and
+         * the next put makes a key.
          */
         fun sealAnswer(failure: Throwable): StoreErrorCode = commonAnswer(said(failure))
 
@@ -62,8 +60,8 @@ internal class SecretCipher(private val newCipher: () -> KeyCipher) {
             }
 
         /**
-         * The exception that says what happened. `updateAAD` throws nothing of the Keystore's: it
-         * keeps the failure, and `doFinal` throws it inside an [IllegalBlockSizeException].
+         * `updateAAD` keeps its failure and `doFinal` throws it inside an
+         * [IllegalBlockSizeException].
          */
         private fun said(failure: Throwable): Throwable {
             val inner = if (failure is IllegalBlockSizeException) failure.cause else null

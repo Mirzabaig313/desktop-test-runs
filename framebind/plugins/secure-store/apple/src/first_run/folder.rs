@@ -1,5 +1,5 @@
-//! The marker's folder on the disk. It asks for no time and no size of a file: `stat` is on Apple's
-//! list of calls that an app has to give a reason for.
+//! The marker's folder on the disk. It asks for no time and no size of a file: `stat` is one of the
+//! calls that Apple has an app give a reason for.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
@@ -7,20 +7,18 @@ use std::path::PathBuf;
 
 use super::{FileAnswer, Folder};
 
-/// It is there from the first call of an install on.
+/// There from the first call of an install on.
 const MARKER: &str = "secure-store-installed";
-/// It is there while a new install erases what an old one left.
+/// There while a new install erases what an old one left.
 const PENDING: &str = "secure-store-pending";
 
-/// What both hold, so that no backup leaves an empty file out. Nothing reads it.
+/// Not empty, so that no backup leaves the file out. Nothing reads it.
 const CONTENT: &[u8] = b"secure store\n";
 
-/// `ENOTTY`: a file system that does not know `F_FULLFSYNC` can say this
-/// (`usr/include/sys/errno.h`).
+/// What a file system that does not know `F_FULLFSYNC` can answer.
 const ENOTTY: i32 = 25;
 
-/// The folder at the path that a function gives. No path is an error of every step, and never "no
-/// such file".
+/// No path is an error of every step, and never "no such file".
 pub(crate) struct MarkerFolder<P> {
     path: P,
 }
@@ -30,7 +28,6 @@ impl<P: Fn() -> Option<PathBuf>> MarkerFolder<P> {
         MarkerFolder { path }
     }
 
-    /// Runs `step` with the folder's path.
     fn with_path(&self, step: impl FnOnce(PathBuf) -> io::Result<()>) -> FileAnswer {
         // A relative path is one of another folder.
         let path = (self.path)().filter(|path| path.is_absolute());
@@ -81,8 +78,8 @@ impl<P: Fn() -> Option<PathBuf> + Send + Sync + 'static> Folder for MarkerFolder
     }
 }
 
-/// Puts the file or the folder on the disk (`F_FULLFSYNC` on Apple systems). A file system that
-/// cannot is `Unsupported`, however it says so.
+/// `F_FULLFSYNC` on Apple systems. A file system that cannot sync is `Unsupported`, however it says
+/// so.
 fn sync(file: &File) -> io::Result<()> {
     file.sync_all().map_err(|error| {
         let cannot = matches!(
@@ -97,7 +94,7 @@ fn sync(file: &File) -> io::Result<()> {
     })
 }
 
-/// The app's Application Support folder, which goes with the app and is in the phone's backup.
+/// The folder goes with the app when that is deleted, and is in the phone's backup.
 #[cfg(all(target_os = "ios", not(target_abi = "macabi")))]
 pub(crate) fn application_support() -> Option<PathBuf> {
     use objc2::rc::autoreleasepool;

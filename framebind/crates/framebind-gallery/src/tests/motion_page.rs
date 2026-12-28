@@ -1,7 +1,3 @@
-//! The Motion page's cards for the motion helpers: show and hide, the cross-fade and the animated
-//! size. Each moves what it says it moves, with no jump, and the page asks for no frame after;
-//! and the labels the device scripts tap on the gallery's pages are still there.
-
 use accesskit::{Node, Role};
 use framebind_core::{Density, View};
 use framebind_test::{Finder, TestApp, TestAppConfig};
@@ -9,20 +5,18 @@ use framebind_test::{Finder, TestApp, TestAppConfig};
 use super::{BAR_TOP_PX, SAFE, SCALE};
 use crate::{Gallery, drawing, gallery, motion, probe, widgets};
 
-/// The gallery's phone, which shows the top of a page.
 const PHONE_PX: u32 = super::H;
-/// A screen tall enough that a whole page is in the accessibility tree.
+/// Tall enough that a whole page is in the accessibility tree.
 const TALL_PX: u32 = 40_000;
 
-/// The line under the panel that "Show" shows, and the one under the text that "Grow" grows.
 const BELOW_PANEL: &str = "The line below the panel";
 const BELOW_TEXT: &str = "The line below the text";
 
-/// The most of a whole motion that one frame may cover: the default spring covers about an
-/// eighth at its fastest, and a jump covers more.
+/// The most of a whole motion that one frame may cover. The default spring covers about an eighth
+/// at its fastest, and a jump covers more.
 const MAX_STEP: f64 = 0.2;
 
-/// The gallery with the page `screen` pushed and settled, on a screen `height_px` tall.
+/// The gallery with `screen` pushed and settled, on a screen `height_px` tall.
 pub(super) fn page<V: View + 'static>(
     height_px: u32,
     screen: impl Fn(Gallery) -> V + 'static,
@@ -30,7 +24,7 @@ pub(super) fn page<V: View + 'static>(
     page_at(Density::Touch, height_px, screen)
 }
 
-/// [`page`] at `density`, which chooses the form the gallery is in before the page is pushed.
+/// [`page`] at `density`, which is set before the page is pushed.
 fn page_at<V: View + 'static>(
     density: Density,
     height_px: u32,
@@ -49,7 +43,7 @@ fn page_at<V: View + 'static>(
     app
 }
 
-/// Every text on screen that reads `line`: a text's words are its node's value.
+/// The texts that read `line`, which is their node's value.
 pub(super) fn lines(app: &mut TestApp, line: &str) -> Vec<Node> {
     app.tree()
         .nodes
@@ -59,20 +53,18 @@ pub(super) fn lines(app: &mut TestApp, line: &str) -> Vec<Node> {
         .collect()
 }
 
-/// The button named `name`.
 pub(super) fn button(name: &str) -> Finder {
     Finder::label(name).and_role(Role::Button)
 }
 
-/// The top edge of the one text that reads `line`, in dp.
 fn top_of(app: &mut TestApp, line: &str) -> f64 {
     let found = lines(app, line);
     assert_eq!(found.len(), 1, "one {line:?}");
     found[0].bounds().expect("a text with bounds").y0
 }
 
-/// Clicks `name` and draws until nothing moves: the top of `line` before the click and after each
-/// frame.
+/// Clicks `name` and draws until nothing moves. Returns the top of `line` before the click and
+/// after each frame.
 fn tops_after(app: &mut TestApp, name: &str, line: &str) -> Vec<f64> {
     let mut tops = vec![top_of(app, line)];
     app.accessibility_click(&button(name));
@@ -83,7 +75,7 @@ fn tops_after(app: &mut TestApp, name: &str, line: &str) -> Vec<f64> {
     tops
 }
 
-/// Checks that `tops` goes one way from its first to its last value, with no jump; how far, in dp.
+/// Checks that `tops` goes one way without a jump, and returns how far, in dp.
 fn glide(tops: &[f64]) -> f64 {
     let distance = tops[tops.len() - 1] - tops[0];
     assert!(distance.abs() > 10.0, "it moves: {tops:?}");
@@ -191,9 +183,8 @@ fn reduce_motion_takes_each_change_at_once() {
     app.assert_at_rest();
 }
 
-/// In the Compact density, the desktop's, each new card still does what its button says.
 #[test]
-fn the_new_cards_work_at_compact_density() {
+fn the_helper_cards_work_at_compact_density() {
     let mut app = page_at(Density::Compact, TALL_PX, motion::screen);
     assert!(glide(&tops_after(&mut app, "Show", BELOW_PANEL)) > 0.0);
     assert!(glide(&tops_after(&mut app, "Grow", BELOW_TEXT)) > 0.0);
@@ -222,10 +213,10 @@ fn motion_page_at_rest_wants_no_frame() {
     }
 }
 
-/// The labels `scripts/compare.sh` finds on a page as it opens are each on screen once, above the
-/// tab bar, without a scroll.
+/// `scripts/compare.sh` finds these labels on a page as it opens, so each must be on screen without
+/// a scroll.
 #[test]
-fn the_existing_labels_stay() {
+fn the_labels_the_scripts_look_for_are_on_screen() {
     let check = |mut app: TestApp, labels: &[&str]| {
         for label in labels {
             let found = app.node(&button(label)).bounds_dp;

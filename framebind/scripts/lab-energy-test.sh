@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Tests lab-energy.sh without Gradle, gcloud or a device: the argument handling, the printed
-# command and the run path (a stub gradlew and a stub gcloud log their arguments), and the
-# probe's step scripts (android/lab-energy/src/androidTest/assets/) against stub phone commands,
-# which checks that they write their files and print only `word=number` lines, the only lines
-# the probe logs.
+# Tests lab-energy.sh with stubs for gradlew and gcloud, and the probe's step scripts
+# (android/lab-energy/src/androidTest/assets/) against stub phone commands. The probe's Kotlin files
+# are read as text. No Gradle, gcloud or device.
 # Usage: scripts/lab-energy-test.sh (exits non-zero when a case fails)
-# The stubs are written with printf from single-quoted text on purpose: their variables expand
-# when a stub runs, not here.
+#
+# The stubs are single-quoted: their variables expand when a stub runs.
 # shellcheck disable=SC2016
 set -euo pipefail
 
@@ -89,7 +87,6 @@ check "--probe 2 --run passes its arguments to gcloud" "$(tail -n 1 "$work/log/g
 check "--probe needs a value" "$(run_script --no-build --probe | cut -d'|' -f1)" "2"
 check "--probe 13 is refused" "$(run_script --no-build --probe 13 | cut -d'|' -f1)" "2"
 
-# Probe 3: the twins' APKs join the gallery's, the timeout is 30 minutes.
 expected_probe3="gcloud firebase test android run --type instrumentation"
 expected_probe3+=" --app $android/lab-energy/build/outputs/apk/debug/lab-energy-debug.apk"
 expected_probe3+=" --test $android/lab-energy/build/outputs/apk/androidTest/debug/lab-energy-debug-androidTest.apk"
@@ -107,8 +104,7 @@ check "--probe 4 --run passes its arguments to gcloud" "$(tail -n 1 "$work/log/g
   "${expected_probe4#gcloud }"
 check "probe 4 refuses a missing twin APK" \
   "$(run_script --no-build --probe 4 --flutter "$work/none.apk" | cut -d'|' -f1)" "1"
-# Probe 7 needs the gallery only: no twin APKs in the command, no refusal for their absence, and a
-# 20-minute timeout.
+# No twin APKs in the command, and no refusal for their absence.
 expected_probe7="gcloud firebase test android run --type instrumentation"
 expected_probe7+=" --app $android/lab-energy/build/outputs/apk/debug/lab-energy-debug.apk"
 expected_probe7+=" --test $android/lab-energy/build/outputs/apk/androidTest/debug/lab-energy-debug-androidTest.apk"
@@ -122,7 +118,6 @@ check "probe 7 needs no twin APK" \
 PATH="$work/bin:$PATH" run_script --no-build --probe 7 --run >/dev/null
 check "--probe 7 --run passes its arguments to gcloud" "$(tail -n 1 "$work/log/gcloud")" \
   "${expected_probe7#gcloud }"
-# Probe 8 needs the twins' APKs, like probes 3 to 6, and a 25-minute timeout.
 expected_probe8="${expected_probe3/probe=3/probe=8}"
 expected_probe8="${expected_probe8/probe3-2026/probe8-2026}"
 expected_probe8="${expected_probe8/--timeout 30m/--timeout 25m}"
@@ -132,8 +127,7 @@ check "probe 8 refuses a missing twin APK" \
 PATH="$work/bin:$PATH" run_script --no-build --probe 8 --run >/dev/null
 check "--probe 8 --run passes its arguments to gcloud" "$(tail -n 1 "$work/log/gcloud")" \
   "${expected_probe8#gcloud }"
-# Probe 9 runs the gallery and the Compose twin only: the Compose APK joins the gallery's, the
-# Flutter APK is neither needed nor installed, and the timeout is 25 minutes like probe 8's.
+# The Compose APK joins the gallery's. The Flutter APK is neither needed nor installed.
 expected_probe9="gcloud firebase test android run --type instrumentation"
 expected_probe9+=" --app $android/lab-energy/build/outputs/apk/debug/lab-energy-debug.apk"
 expected_probe9+=" --test $android/lab-energy/build/outputs/apk/androidTest/debug/lab-energy-debug-androidTest.apk"
@@ -152,9 +146,7 @@ check "--probe 9 --run passes its arguments to gcloud" "$(tail -n 1 "$work/log/g
 expected_keep9="${expected_probe9/probe=9/probe=9,animations=keep}"
 check "--animations keep works for probe 9" \
   "$(run_script --no-build --probe 9 --animations keep)" "0|$expected_keep9"
-# Probe 10 (the source probe) runs the gallery and the Compose twin only, like probe 9: the Compose
-# APK joins the gallery's, the Flutter APK is neither needed nor installed, the timeout is 10
-# minutes, and it takes no --animations (it does not touch the scales).
+# Like probe 9, but without --animations.
 expected_probe10="${expected_probe9/probe=9/probe=10}"
 expected_probe10="${expected_probe10/probe9-2026/probe10-2026}"
 expected_probe10="${expected_probe10/--timeout 25m/--timeout 10m}"
@@ -168,10 +160,7 @@ check "--probe 10 --run passes its arguments to gcloud" "$(tail -n 1 "$work/log/
   "${expected_probe10#gcloud }"
 check "--animations keep is refused for probe 10" \
   "$(run_script --no-build --probe 10 --animations keep | cut -d'|' -f1)" "2"
-# Probe 11 (the transition per cycle) runs the gallery and the Compose twin only, like probe 9, with
-# the same 25-minute timeout, and Test Lab's screen recording off: the recorder is a virtual display
-# that SurfaceFlinger composes with the GPU. Only probes 11 and 12 get `--no-record-video` (the exact
-# commands of probes 8, 9 and 10 above hold none), right after the timeout.
+# Only probes 11 and 12 get --no-record-video, right after the timeout.
 expected_probe11="${expected_probe9/probe=9/probe=11}"
 expected_probe11="${expected_probe11/probe9-2026/probe11-2026}"
 expected_probe11="${expected_probe11/--timeout 25m/--timeout 25m --no-record-video}"
@@ -191,10 +180,7 @@ check "no other probe records Test Lab's screen" \
   "0 0 0 0 0 0 0 0 0 0 "
 check "probes 11 and 12 record no video of the screen: both add the flag" \
   "$(for n in 11 12; do run_script --no-build --probe $n | grep -c -e '--no-record-video'; done | tr '\n' ' ')" "1 1 "
-# Probe 12 (the Live Updates measure) runs the same two apps as probe 10: the Compose APK joins the
-# gallery's, no Flutter APK, no --animations (it does not touch the scales). Its test needs about
-# 9 minutes (two arms of 20 rounds of about 10 s, a rehearsal each and one compile), so the
-# timeout is 15 minutes and the Kotlin time guard 12 (checked below), and the recorder is off.
+# The test needs about 9 minutes, so the timeout is 15 minutes and the Kotlin time guard 12.
 expected_probe12="${expected_probe9/probe=9/probe=12}"
 expected_probe12="${expected_probe12/probe9-2026/probe12-2026}"
 expected_probe12="${expected_probe12/--timeout 25m/--timeout 15m --no-record-video}"
@@ -208,12 +194,9 @@ check "--probe 12 --run passes its arguments to gcloud" "$(tail -n 1 "$work/log/
   "${expected_probe12#gcloud }"
 check "--animations keep is refused for probe 12" \
   "$(run_script --no-build --probe 12 --animations keep | cut -d'|' -f1)" "2"
-# Probe 5 has a 35-minute timeout (22 arms of 40 s and a 120 s warm-up, checked with the printed
-# command of probes 5 and 6 below); probes 3, 4 and 6 keep 30.
 check "probes 3, 4 and 6 keep 30 minutes" \
   "$(for n in 3 4 6; do run_script --no-build --probe $n | grep -c -e '--timeout 30m'; done | tr '\n' ' ')" "1 1 1 "
-# --animations: the default adds nothing (the probe sets the scales to 1); keep adds
-# animations=keep to the same --environment-variables value, for probes 3 to 9 only.
+# The default adds nothing. `keep` adds to the same --environment-variables value.
 check "--animations set is the default" "$(run_script --no-build --probe 8 --animations set)" \
   "0|$expected_probe8"
 expected_keep="${expected_probe8/probe=8/probe=8,animations=keep}"
@@ -241,7 +224,6 @@ for n in 5 6; do
   check "--probe $n --run passes its arguments to gcloud" "$(tail -n 1 "$work/log/gcloud")" \
     "${expected#gcloud }"
 done
-# The twins' APKs can be anywhere: the command names the ones it was given.
 night="$work/night"
 mkdir -p "$night"
 : >"$night/compose-release.apk"
@@ -267,7 +249,6 @@ check "probe 1 needs no twin APK" \
 check "a device spec is passed on" \
   "$(run_script --no-build --device model=oriole,version=33 | grep -c -- '--device model=oriole,version=33')" "1"
 
-# Refusals.
 check "unknown argument" "$(run_script --bogus | cut -d'|' -f1)" "2"
 check "--device needs a value" "$(run_script --no-build --device | cut -d'|' -f1)" "2"
 check "--gallery needs a value" "$(run_script --no-build --gallery | cut -d'|' -f1)" "2"
@@ -281,7 +262,7 @@ check "missing probe APK" "$(run_script --no-build | cut -d'|' -f1)" "1"
 check "--run without gcloud" \
   "$(PATH="$work/empty:/usr/bin:/bin" run_script --no-build --run | cut -d'|' -f1)" "1"
 
-# The probe's step scripts against stub phone commands. The stubs keep the lab property in a file.
+# The probe's step scripts. The stubs keep the lab property in a file.
 for name in dumpsys wm am input; do
   printf '%s\n' '#!/bin/sh' 'echo "$0 $*" >>"$STUB_LOG/phone"' >"$work/bin/$name"
   chmod +x "$work/bin/$name"
@@ -320,8 +301,8 @@ printf '%s\n' '#!/bin/sh' \
 printf '%s\n' '#!/bin/sh' \
   'if [ -e "$STUB_LOG/prop-$1" ]; then cat "$STUB_LOG/prop-$1"; elif [ "$1" = "debug.framebind.renderer" ]; then cat "$STUB_LOG/property" 2>/dev/null; else echo "value-$1"; fi' \
   >"$work/bin/getprop"
-# A sleep of 10 ms whatever it is asked for: the scripts' waits stay short, and a process that was
-# sent a signal has time to die before a loop looks again.
+# 10 ms whatever is asked for: the waits stay short, and a process that got a signal has time to die
+# before a loop looks again.
 printf '%s\n' '#!/bin/sh' 'exec /bin/sleep 0.01' >"$work/bin/sleep"
 chmod +x "$work/bin/dumpsys" "$work/bin/wm" "$work/bin/am" "$work/bin/setprop" \
   "$work/bin/getprop" "$work/bin/sleep"
@@ -360,8 +341,8 @@ check "the property ends empty" "$(wc -c <"$work/log/property" | tr -d ' ')" "1"
 check "ten flings sent" "$(grep -c 'input.* swipe' "$work/log/phone")" "10"
 check "device facts keep the model" "$(grep -c '^ro.product.model=value-ro.product.model$' "$probe_dir/05-device-facts.txt")" "1"
 
-# Probe 2's shell scripts, run as the app runs them: the caller's variables, the prelude, then
-# the scripts. A stub perfetto records the config it gets and writes a trace to the -o file.
+# Probe 2's scripts as the app runs them: the caller's variables, the prelude, then the scripts. The
+# stub perfetto records its config and writes a trace to the -o file.
 printf '%s\n' '#!/bin/sh' \
   'out=""; cfg=""' \
   'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -c) cfg="$2"; shift;; esac; shift; done' \
@@ -419,7 +400,7 @@ check "plain trace copied" "$(printf '%s\n' "$out" | grep -c 'plain_trace_bytes=
 check "plain route cleans up" \
   "$(find "$trace_dir" "$config_dir" -type f | wc -l | tr -d ' ')" "0"
 
-# A failing perfetto leaves no trace: the line the app looks for to take the second route.
+# A failing perfetto leaves no trace, and the app looks for this line to take the second route.
 printf '%s\n' '#!/bin/sh' 'exit 1' >"$work/bin/perfetto"
 out="$(run_probe2 "" probe2-0-config.sh probe2-1-perfetto-rails.sh)"
 check "no trace prints trace_copied_bytes=0" "$(printf '%s\n' "$out" | grep -c -x 'trace_copied_bytes=0')" "1"
@@ -447,12 +428,10 @@ out="$(run_probe2 "PIDS_FILE='p.txt'" probe2-pids.sh)"
 check "pids step prints only word=number lines" "$(printf '%s\n' "$out" | pairs_only)" "0"
 check "pids counted" "$(printf '%s\n' "$out" | grep -c 'gallery_pids=1$')" "1"
 
-# Probe 3's two window scripts, as the app runs them around a window. The perfetto stub takes the
-# config on stdin (`-c -`) or from a file, notes which, prints a line like perfetto's pid and
-# writes a trace; STUB_PERFETTO_FAILS makes it exit 1 with no trace; STUB_PERFETTO_REJECT_INPUT makes it
-# refuse a config that holds the input source's section (as a perfetto that does not know the field);
-# each start that gets that far adds a line to $STUB_LOG/perfetto-starts. The pidof stub finds a
-# perfetto process only while STUB_PERFETTO_RUNNING is set.
+# Probe 3's scripts around a window. The perfetto stub takes the config on stdin (`-c -`) or from a
+# file and notes which. STUB_PERFETTO_FAILS makes it exit 1, STUB_PERFETTO_REJECT_INPUT refuse a
+# config with the input source, and each start that gets that far adds a line to
+# $STUB_LOG/perfetto-starts. pidof finds perfetto only while STUB_PERFETTO_RUNNING is set.
 printf '%s\n' '#!/bin/sh' \
   'out=""; cfg=""' \
   'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -c) cfg="$2"; shift;; esac; shift; done' \
@@ -504,7 +483,7 @@ check "trace ended before the copy" "$(printf '%s\n' "$out" | grep -c 'trace_sti
 check "trace copied" "$(printf '%s\n' "$out" | grep -c '^trace_copied_bytes=[1-9]')" "1"
 check "trace and config removed" "$(find "$trace_dir" "$config_dir" -type f | wc -l | tr -d ' ')" "0"
 
-# A trace still running at the wait limit is reported; one that never started is not waited for.
+# A trace that never started is not waited for.
 out="$(STUB_PERFETTO_RUNNING=1 run_probe2 "$window_vars" probe2-0-config.sh probe3-after-window.sh)"
 check "a running trace is waited for up to the limit" \
   "$(printf '%s\n' "$out" | grep -c '^trace_wait_s=3 trace_still_running=1$')" "1"
@@ -513,12 +492,11 @@ out="$(STUB_PERFETTO_RUNNING=1 run_probe2 "${window_vars/TRACE_STARTED=\'1\'/TRA
 check "a trace that did not start is not waited for" \
   "$(printf '%s\n' "$out" | grep -c '^trace_wait_s=0 ')" "1"
 
-# A failing perfetto start is recorded.
 out="$(STUB_PERFETTO_FAILS=1 run_probe2 "$window_vars" probe2-0-config.sh probe3-before-window.sh)"
 check "a failed start prints its exit code" "$(printf '%s\n' "$out" | grep -c '^perfetto_start_exit=1 ')" "1"
 check "a failed start prints only word=number lines" "$(printf '%s\n' "$out" | pairs_only)" "0"
 
-# The uid from dumpsys package when the caller has none: userId= on older builds, appId= on 16.
+# dumpsys package says userId= on older builds, appId= on Android 16.
 no_uid_vars="${window_vars/APP_UID=\'10234\'/APP_UID=\'\'}"
 out="$(run_probe2 "$no_uid_vars" probe2-0-config.sh probe3-before-window.sh)"
 check "uid falls back to a userId= line" "$(tr -d '\n' <"$probe2_dir/arm-01-uid.txt")" "10234"
@@ -528,7 +506,7 @@ out="$(STUB_APPID=1 run_probe2 "$no_uid_vars" probe2-0-config.sh probe3-before-w
 check "uid falls back to an appId= line" "$(tr -d '\n' <"$probe2_dir/arm-01-uid.txt")" "10234"
 check "an appId= line is found" "$(printf '%s\n' "$out" | grep -c '^uid_found=1$')" "1"
 
-# A refused batterystats is logged and the window script goes on.
+# A refused batterystats is logged and the script goes on.
 out="$(STUB_BSTATS_REFUSE=1 run_probe2 "$window_vars" probe2-0-config.sh probe3-before-window.sh)"
 check "refused reset is counted" "$(printf '%s\n' "$out" | grep -c '^bstats_reset_refused=1$')" "1"
 check "refused reset still starts the trace" "$(printf '%s\n' "$out" | grep -c '^perfetto_start_exit=0 ')" "1"
@@ -536,8 +514,8 @@ out="$(STUB_BSTATS_REFUSE=1 run_probe2 "$window_vars" probe2-0-config.sh probe3-
 check "refused checkin is counted" "$(printf '%s\n' "$out" | grep -c '^bstats_checkin_refused=1$')" "1"
 check "refused checkin keeps no uid lines" "$(printf '%s\n' "$out" | grep -c '^bstats_uid_lines=0$')" "1"
 
-# Probe 4's scripts around a window: the CPU snapshots, the scheduling trace, and their order.
-# A fake /proc and cpufreq folder holds what the snapshot reads.
+# Probe 4: the CPU snapshots, the scheduling trace, and their order, with a fake /proc and cpufreq
+# folder.
 fake_proc="$work/fakeproc"
 fake_cpufreq="$work/fakecpufreq"
 mkdir -p "$fake_proc/1234/task/1234" "$fake_proc/1234/task/1240" "$fake_proc/600/task/600" \
@@ -601,7 +579,7 @@ check "the sched trace is removed from the trace folder" \
   "$(find "$trace_dir" -type f | wc -l | tr -d ' ')" "0"
 check "the after snapshot is written" "$(test -s "$probe2_dir/arm-01-cpu-after.txt" && echo yes || echo no)" "yes"
 
-# Probes 5 and 6: the same snapshots and the rails trace, and no scheduling trace.
+# Probes 5 and 6: no scheduling trace.
 rm -f "$STUB_LOG"/perfetto-stdin* "$probe2_dir/arm-01-cpu-before.txt" "$probe2_dir/arm-01-cpu-after.txt"
 out="$(run_probe4 "$probe4_vars" probe2-0-config.sh probe4-0-snapshot.sh probe3-before-window.sh \
   probe5-snap-before.sh)"
@@ -618,8 +596,7 @@ check "probe 5 copies no sched trace" "$(printf '%s\n' "$out" | grep -c '^sched_
 check "probe 5 keeps the rails trace and the snapshots" \
   "$(test -s "$probe2_dir/arm-01-rails.perfetto-trace" && test -s "$probe2_dir/arm-01-cpu-after.txt" && echo yes || echo no)" "yes"
 
-# Probe 7: the thread-history trace (started before the gallery, stopped after the window), the
-# compositor's readings, the gallery's frame lines and the frame-stats property.
+# Probe 7: the thread-history trace, the compositor's readings and the gallery's frame lines.
 printf '%s\n' '#!/bin/sh' \
   'echo "1764590001.000  4242  4250 I Framebind: frames=8 ui_avg_us=120 ui_p99_us=300 render_avg_us=450 render_p99_us=900 atlas=4"' \
   'echo "1764590002.000  4242  4250 I Framebind: frames=7 ui_avg_us=110 ui_p99_us=280 render_avg_us=430 render_p99_us=800 atlas=4"' \
@@ -641,13 +618,13 @@ done
 check "the trace pid is kept" "$(tr -d '\n' <"$probe2_dir/arm-01-task-pid.txt")" "4242"
 check "the pid is found" "$(printf '%s\n' "$out" | grep -c '^task_pid_found=1$')" "1"
 
-# The stop script ends a real process with SIGINT; the stub sleep of the stubbed PATH is not used.
-# (started from a subshell, so that it is reparented and reaped when it dies, as the daemon is)
+# A real process, ended with a real sleep between the signals. It starts in a subshell, so that it
+# is reparented and reaped as the daemon is.
 sleeper="$(/bin/sleep 30 >/dev/null 2>&1 & echo $!)"
 printf '%s' "$sleeper" >"$probe2_dir/arm-01-task-pid.txt"
 out="$(run_probe4 "$task_vars" probe2-0-config.sh probe7-task-stop.sh)"
 check "task stop prints only word=number lines" "$(printf '%s\n' "$out" | pairs_only)" "0"
-# The sleeper is a background job of this script and so ignores SIGINT: SIGTERM ends it.
+# A background job of a script ignores SIGINT, so SIGTERM ends it.
 check "SIGINT is sent first, then SIGTERM" \
   "$(printf '%s\n' "$out" | grep -c -E '^task_kill_exit=0$|^task_term_sent=1 task_still_running=0$')" "2"
 check "the process is gone" "$(kill -0 "$sleeper" 2>/dev/null && echo alive || echo gone)" "gone"
@@ -678,7 +655,7 @@ check "a refused SurfaceFlinger is recorded and the script goes on" \
   "$(printf '%s\n' "$out" | grep -c -E '^sf_timestats_exit=1 |sf_layer_found=0 ')" "2"
 check "a refused SurfaceFlinger prints only word=number lines" "$(printf '%s\n' "$out" | pairs_only)" "0"
 
-# A Flutter-style app has a SurfaceView buffer layer: it comes first, ahead of the window layers.
+# A Flutter app has a SurfaceView buffer layer, which comes before the window layers.
 out="$(STUB_SF_SURFACEVIEW=1 run_probe4 "$task_vars" probe2-0-config.sh probe7-sf-after.sh)"
 check "a SurfaceView layer is preferred" "$(printf '%s\n' "$out" | grep -c '^sf_layer_is_surfaceview=1$')" "1"
 check "the SurfaceView layer is the first candidate of three" \
@@ -690,7 +667,7 @@ out="$(run_probe4 "$task_vars" probe2-0-config.sh probe7-sf-after.sh)"
 check "without a SurfaceView the window layer is used" \
   "$(printf '%s\n' "$out" | grep -c '^sf_layer_is_surfaceview=0$')" "1"
 
-# Probe 8: the whole SurfaceFlinger dump, kept in a file; the line holds counts only.
+# The whole SurfaceFlinger dump goes to a file. The printed line holds counts only.
 out="$(run_probe4 "$task_vars" probe2-0-config.sh probe8-sf-dump.sh)"
 check "the sf dump prints only word=number lines" "$(printf '%s\n' "$out" | pairs_only)" "0"
 check "the sf dump is kept whole" "$(grep -c 'DEVICE' "$probe2_dir/arm-01-sf-dump.txt")" "1"
@@ -712,10 +689,8 @@ out="$(run_probe4 "FS_VALUE=''
 FS_FILE='00-frame-stats-set.txt'" probe2-0-config.sh probe7-frame-stats.sh)"
 check "frame stats are turned off" "$(printf '%s\n' "$out" | grep -c '^frame_stats_is_1=0$')" "1"
 
-# The arm plans (ArmPlan.kt): every script a plan names exists, and probe 8's plan is the one asked
-# for: 40 s windows, the SurfaceFlinger dump after the window, the gallery's frame stats on, no
-# Probe 10: the source probe's trace (started after the page is open, ended and copied by probe 7's
-# stop and copy scripts, which its start script shares file names with) and its positive control.
+# Probe 10's trace starts after the page is open. Probe 7's scripts stop and copy it, so the two
+# share file names.
 rm -f "$STUB_LOG"/perfetto-stdin* "$probe2_dir"/arm-01-task* "$probe2_dir"/arm-01-app-pid.txt
 source_vars="PREFIX='arm-01'
 PKG='dev.framebind.gallery'
@@ -736,12 +711,13 @@ for field in 'name: "android.input.inputevent"' 'mode: TRACE_MODE_USE_RULES' 'tr
   check "source config has $field" "$(grep -c -F "$field" "$source_config_text")" "1"
 done
 check "the source config has one buffer for each source" "$(grep -c '^buffers {$' "$source_config_text")" "3"
-# The input source's rule has no matcher: with no rule, the source's default mode traces nothing.
+# Without a rule the source's default mode traces nothing.
 check "the input rule matches every event" \
   "$(sed -n '/^      rules {$/,/^      }$/p' "$source_config_text" | grep -c -E 'match_')" "0"
 check "a started source trace says it had the input section, after one attempt" \
   "$(printf '%s\n' "$out" | grep -c -E '^source_start_attempts=1$|^source_input_section=1$')" "2"
-# One rejected line must not lose all three sources: the start is retried without the input section.
+# A perfetto that refuses the input source must not lose the others: the start is retried without
+# it.
 rm -f "$STUB_LOG"/perfetto-stdin* "$STUB_LOG/perfetto-starts"
 out="$(STUB_PERFETTO_REJECT_INPUT=1 run_probe4 "$source_vars" probe2-0-config.sh probe10-0-source-config.sh probe10-source-start.sh)"
 check "a refused input section is retried without it, and the log says so" \
@@ -773,7 +749,7 @@ STAGE='cleanup'" probe2-0-config.sh probe10-notifications.sh)"
 check "one line counts the records of both packages after the cleanup" \
   "$(printf '%s\n' "$out" | grep -c '^notification_records_cleanup=1$') $(grep -c 'other.app' "$probe2_dir/99-notifications-cleanup.txt")" "1 0"
 
-# thread-history trace started at the arm's start.
+# The arm plans in ArmPlan.kt.
 plan_kt="$here/../android/lab-energy/src/androidTest/java/dev/framebind/lab/energy/ArmPlan.kt"
 missing=0
 for name in $(grep -o '"probe[A-Za-z0-9_-]*\.sh"' "$plan_kt" | tr -d '"' | sort -u); do
@@ -791,9 +767,6 @@ check "probe 8 runs each app and screen twice, the second pass backwards" \
 check "probe 8's screens are the feed and the transition of three apps" \
   "$(grep -c 'listOf("feed", "transition").flatMap' "$plan_kt")" "1"
 
-# Probe 5 also runs the sheets with the island dialog in the gallery (open=s9) and the Compose twin
-# (extra open=sheets-island), once per pass, as the sheets workload; the window is 40 s so that its
-# 22 arms fit in the 27 minutes.
 five="$(sed -n '/val FIVE = ArmPlan(/,/^        )$/p' "$plan_kt")"
 arm_probe_kt="$here/../android/lab-energy/src/androidTest/java/dev/framebind/lab/energy/ArmProbe.kt"
 check "probe 5 has 40 s windows" "$(printf '%s\n' "$five" | grep -c 'armMs = 40_000L')" "1"
@@ -808,11 +781,8 @@ check "there is no Flutter island arm" \
 check "the report compares Gisland with Cisland" \
   "$(grep -c '\["Gisland", "Cisland"\]' "$here/lab-energy-report.ts")" "1"
 
-# Probe 9: what the gallery's transition costs per frame, and what its dim and its opaque path add.
-# The transition workload of probes 5 and 8 in the gallery with the renderer's own defaults, with
-# the old blended dim (dim=blend) and with opaque=0, and in the Compose twin; three passes, the second
-# backwards, of 40 s windows; the scripts of probe 8, so that the frames each app presents and the
-# rails give the energy per presented frame.
+# Probe 9: probe 8's scripts on the transition, in the gallery with its defaults, with dim=blend and
+# with opaque=0, and in the Compose twin, in three passes.
 nine="$(sed -n '/val NINE = ArmPlan(/,/^        )$/p' "$plan_kt")"
 check "probe 9 has 40 s windows" "$(printf '%s\n' "$nine" | grep -c 'armMs = 40_000L')" "1"
 check "probe 9 runs its four arms in three passes, the second backwards" \
@@ -833,9 +803,8 @@ check "probe 9's Gtransition and Ctransition come from the heavy-screen table" \
 check "depth and opaque are renderer lab keys, dim is a lab key and open=s7 is a lab screen" \
   "$(grep -c -e 'b"depth" => set_once' -e 'b"opaque" => set_once' -e 'b"dim" => set_once' "$here/../crates/framebind-host/src/lab_property/mod.rs") $(grep -c -e 'b"s7"' "$here/../crates/framebind-host/src/lab_property/mod.rs")" "3 1"
 
-# Probe 11: the transition per push-and-pop cycle. The probe 9 workload and scripts with Gtransition and
-# Ctransition taking turns, six each: G, C, G, C, G, C in the first pass and C, G, C, G, C, G in the
-# second, so neither app always runs first.
+# Probe 11: the gallery and the Compose twin take turns, and the second pass starts with the other
+# one, so neither always runs first.
 eleven="$(sed -n '/val ELEVEN = ArmPlan(/,/^        )$/p' "$plan_kt")"
 check "probe 11 has 40 s windows" "$(printf '%s\n' "$eleven" | grep -c 'armMs = 40_000L')" "1"
 check "probe 11 runs Gtransition and Ctransition in turn, the second pass starting with Ctransition" \
@@ -849,9 +818,8 @@ instrumentation_kt="$here/../android/lab-energy/src/androidTest/java/dev/framebi
 check "the runner maps probe=11 to the plan" \
   "$(grep -c -E 'PROBE_ELEVEN = "11"|PROBE_ELEVEN ->' "$instrumentation_kt") $(grep -c -F 'ArmPlan.ELEVEN, keep)' "$instrumentation_kt")" "2 1"
 
-# The gallery turns its frame report on itself unless the lab property holds `report=0`, and the
-# twins pay nothing for it, so every gallery arm (and so the warm-up, which reads the same table)
-# starts its property with `report=0`, as `compare.sh` does. The property has 91 bytes at most.
+# The gallery reports its frames unless the property holds `report=0`, and the twins pay nothing for
+# that, so every gallery arm sets it. A property has 91 bytes at most.
 gallery_arms="$(grep -c 'app(GALLERY, "' "$arm_probe_kt" || true)"
 report_off_arms="$(grep -c 'app(GALLERY, "report=0\(,[a-z0-9=,$]*\)\?"' "$arm_probe_kt" || true)"
 check "the table has gallery arms" "$([ "$gallery_arms" -ge 11 ] && echo yes || echo no)" "yes"
@@ -867,10 +835,9 @@ check "the arms that ask for more than the report keep their keys" \
   "$(grep -c -e '"report=0,open=s2,opaque=0"' -e '"report=0,open=s6,depth=0,partial=1"' -e '"report=0,opaque=0"' \
     "$arm_probe_kt")" "3"
 
-# The warm-up arm: the first arm of every arm probe reads high for every app (the 2026-12-03
-# feed rerun), so probes 3, 4, 6, 7, 8, 9 and 11 start with an unmeasured arm of 120 s that runs the first
-# measured arm's workload (probe 4's first arm is the floor, an empty activity, so its warm-up is
-# the gallery's List flings). Probe 5 has none: 22 arms of 40 s leave no room under its guard.
+# The first arm of a run reads high for every app, so an unmeasured one runs before it, with the
+# first measured arm's workload. Probe 4's first arm is an empty activity, so its warm-up is the
+# gallery's List.
 plan_block() { sed -n "/val $1 = ArmPlan(/,/^        )\$/p" "$plan_kt"; }
 check "the warm-up is 120 s" "$(grep -c 'const val WARM_UP_MS = 120_000L' "$plan_kt")" "1"
 for entry in THREE:G FOUR:G FIVE:Gfeed SIX:rest SEVEN:S6 EIGHT:Gfeed NINE:Gtransition ELEVEN:Gtransition; do
@@ -879,8 +846,7 @@ for entry in THREE:G FOUR:G FIVE:Gfeed SIX:rest SEVEN:S6 EIGHT:Gfeed NINE:Gtrans
   check "the $name plan starts with a warm-up of the $label arm" \
     "$(plan_block "$name" | grep -c -F "warmUp = WarmUp(\"$label\", WARM_UP_MS)")" "1"
 done
-# Probe 5: 22 arms of 40 s and the warm-up come to about 1,815 s, so its timeout is 35 minutes and
-# its guard 32 minutes (the other probes keep 27 and their own timeouts).
+# 22 arms of 40 s and the warm-up come to about 1,815 s, so probe 5 has its own guard.
 check "probe 5's guard is 32 minutes, the others' the default 27" \
   "$(plan_block FIVE | grep -c -F 'maxTestMs = 32 * 60_000L') $(grep -c 'maxTestMs = ' "$plan_kt") $(grep -c -F 'const val DEFAULT_MAX_TEST_MS = 27 * 60_000L' "$plan_kt")" "1 1 1"
 check "the arm guard reads the plan's own limit" \
@@ -897,11 +863,9 @@ check "the warm-up stops the apps and sets the arm's property" \
 check "the window length is a parameter, the warm-up's own" \
   "$(grep -c -F 'runWindow(app.kind, prepared.points, warmUp.ms)' "$arm_probe_kt")" "1"
 
-# The compile step: the Test Lab probes install the APKs and never compiled them, so the JVM apps
-# (the Compose twin above all) ran interpreted or JIT-compiled in their first arm (the 2026-12-04
-# fair rerun). `compare.sh run` compiles every app with `cmd package compile -m speed -f` before
-# its window; every arm probe does the same, in the pin step, which runs before the warm-up and
-# the first arm. A plain `executeShellCommand` reaches `cmd` where a script in `sh` does not.
+# Test Lab installs the APKs without compiling them, so an app on the JVM would run interpreted in
+# its first arm. Every arm probe compiles all apps before the warm-up. `cmd` answers a plain
+# executeShellCommand, not a script in `sh`.
 pin_fun="$(sed -n '/private fun pinBrightness/,/^    }$/p' "$arm_probe_kt")"
 compile_fun="$(sed -n '/private fun compileApps/,/^    }$/p' "$arm_probe_kt")"
 check "compare.sh compiles with -m speed -f" \
@@ -923,13 +887,11 @@ check "a failed compile is recorded and does not stop the run" \
   "$(printf '%s\n' "$compile_fun" | grep -c -E 'throw|error\(|require\(|check\(')" "0"
 check "the compile log words are numbers only" \
   "$(printf '%s\n' "$compile_fun" | grep -c -E 'compile_apps=[$]|compile_failed=[$]')" "1"
-# Every arm probe (3 to 9 and 11) builds its cases with ArmProbe, so each one compiles.
 check "all eight arm plans run through the one ArmProbe" \
   "$(grep -c -E 'ArmProbe\(this, shell, assets, automation, ArmPlan\.[A-Z]+, keep\)' \
     "$(dirname "$arm_probe_kt")/EnergyProbeInstrumentation.kt") $(grep -c -E 'val [A-Z]+ = ArmPlan\(' "$plan_kt")" "8 8"
 
-# The animation scales are set from Kotlin (a `settings` call from `sh` is a `cmd` call, which the
-# shell route of Test Lab refuses, as `am`): no script to run against stubs, so the sources are read.
+# The scales are set from Kotlin, since Test Lab's shell refuses `settings` from `sh`.
 kt_dir="$here/../android/lab-energy/src/androidTest/java/dev/framebind/lab/energy"
 scales_kt="$kt_dir/AnimationScales.kt"
 arm_kt="$kt_dir/ArmProbe.kt"
@@ -950,9 +912,9 @@ check "the logged scale words are numbers only" \
 check "the runner reads animations=keep and gives it to every arm probe" \
   "$(grep -c -E 'ANIMATIONS_ARGUMENT|ArmPlan\.[A-Z]+, keep\)' "$kt_dir/EnergyProbeInstrumentation.kt")" "10"
 
-# Probe 10 is written in Kotlin (ProbeTen.kt) around the scripts tested above: the sources are read.
+# Probe 10's Kotlin part (ProbeTen.kt) runs the scripts tested above.
 ten_kt="$kt_dir/ProbeTen.kt"
-# The permission, page and button steps of probes 10 and 12 are LiveUpdatePage.kt's, built by both.
+# Probes 10 and 12 share LiveUpdatePage.kt.
 page_kt="$kt_dir/LiveUpdatePage.kt"
 missing=0
 for name in $(grep -o '"probe[A-Za-z0-9_-]*\.sh"' "$ten_kt" | tr -d '"' | sort -u); do
@@ -966,10 +928,8 @@ check "the permission is granted with pm grant, plain form first, and checked by
   "$(grep -c -F 'shell.runPlain("pm grant $packageName $PERMISSION")' "$page_kt") $(grep -c -F 'packageManager.checkPermission(PERMISSION, packageName)' "$page_kt")" "1 1"
 check "probe 10 builds the page steps from LiveUpdatePage and holds no copy of them" \
   "$(grep -c -F 'LiveUpdatePage(instrumentation, shell, automation, OUTPUT_DIR)' "$ten_kt") $(grep -c -E 'fun (grant|revoke|hasPermission|isClear|dragPage|bringIntoView|lookForButtons|openPluginsPage|systemBarPx)\(|class (LiveApp|Buttons)\b' "$ten_kt" || true)" "1 0"
-# The checks below read the Kotlin as text, so each one reads the block its behaviour has to sit in
-# (the lines between a start pattern and an end pattern), not the whole file: moving the line out of
-# its guard fails the check. The limit: a block is found by its indentation, and a check cannot tell
-# a line from a comment or a string of the same text.
+# Each check reads the block its line has to sit in, not the whole file, so a line moved out of its
+# guard fails. A block is found by its indentation, and a comment with the same text would pass.
 block() { sed -n "/$2/,/$3/p" "$1"; }
 had_block="$(block "$ten_kt" '^        if (!had) {$' '^        }$')"
 check "the grant, and the record of it, sit inside the guard that the app lacks the permission" \
@@ -1006,7 +966,7 @@ check "the page is moved with a drag that holds before it lifts, never a fling" 
 check "Start and Advance are accepted anywhere on screen when both are clear of the system bars" \
   "$(grep -c -E 'START_BAND_(TOP|BOTTOM)' "$page_kt") $(grep -c -F 'isClear(' "$page_kt" | awk '{ print ($1 >= 3) ? "yes" : "no" }') $(grep -c -E 'status_bar_height|navigation_bar_height' "$page_kt")" "0 yes 2"
 
-# Probe 12: one trace per round (config and start scripts), then the Kotlin around them.
+# Probe 12: one trace per round.
 rm -f "$STUB_LOG"/perfetto-stdin* "$STUB_LOG/perfetto-starts" "$probe2_dir"/arm-01-r03* "$trace_dir"/fb-task-arm-01-r03*
 round_vars="PREFIX='arm-01-r03'
 PKG='dev.framebind.gallery'
@@ -1084,7 +1044,7 @@ check "the permission is granted only where the app lacks it, and the cleanup re
 check "the gallery arm opens through Plugins with report=0, the twin through its open extra" \
   "$(grep -c -F 'LiveUpdateApp("G", GALLERY, "report=0", null, viaPlugins = true)' "$twelve_kt") $(grep -c -F 'LiveUpdateApp("C", COMPOSE, "", "live-update", viaPlugins = false)' "$twelve_kt")" "1 1"
 
-# A process that is not running has no section; the other processes are still read.
+# A process that is not running has no section, and the others are still read.
 out="$(STUB_NO_SYSTEM_SERVER=1 run_probe4 "$probe4_vars" probe2-0-config.sh probe4-0-snapshot.sh \
   probe4-snap-after.sh)"
 check "a missing process is not an error" "$(printf '%s\n' "$out" | grep -c 'cpu_after_processes=2')" "1"

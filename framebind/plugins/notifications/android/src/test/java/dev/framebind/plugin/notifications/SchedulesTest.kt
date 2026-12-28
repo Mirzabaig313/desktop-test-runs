@@ -14,7 +14,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Scheduled notifications: the alarm, the receiver's part, and an alarm beside a removal. */
 class SchedulesTest {
     private fun rig() = Rig().attach()
 
@@ -46,7 +45,7 @@ class SchedulesTest {
         val first = rig.phone.alarm(3)
         rig.schedule(3, notice("Second"))
         assertNotEquals(first.mark, rig.phone.alarm(3).mark)
-        // The first had fired already, and the system still has it in hand.
+        // It had fired already and the system still has it.
         rig.fire(first)
         assertTrue(rig.phone.ids().isEmpty())
         rig.fire(rig.phone.due(3))
@@ -139,7 +138,6 @@ class SchedulesTest {
         rig.schedule(1, notice("Hidden one"))
         rig.schedule(2, notice("Two", lockScreen = LockScreen.UnlessUserHides("Public")))
         rig.schedule(3, notice("Three", lockScreen = LockScreen.Shown, place = 8))
-        // The app was closed: another process gets the alarms, with no plugin in it.
         val later = Rig(rig.phone)
         for (id in 1..3) later.fire(rig.phone.due(id))
         assertEquals(Visibility.Secret, rig.phone.plan(1).visibility)
@@ -195,7 +193,6 @@ class SchedulesTest {
         for (other in listOf(ScheduleMarks.NO_MARK, mark - 1, mark + 1, -1, Long.MAX_VALUE)) {
             rig.notices.alarmFired(other, RequestWriter.show(1, notice())) {}
         }
-        // The right mark of another id.
         rig.notices.alarmFired(mark, RequestWriter.show(2, notice())) {}
         assertTrue(rig.phone.ids().isEmpty())
     }
@@ -219,7 +216,6 @@ class SchedulesTest {
         rig.clear()
         rig.fire(inHand)
         assertTrue(rig.phone.ids().isEmpty())
-        // The process that cleared has ended, and the system starts another one for the alarm.
         Rig(rig.phone).fire(inHand)
         assertTrue(rig.phone.ids().isEmpty())
     }
@@ -240,10 +236,6 @@ class SchedulesTest {
         assertTrue(rig.phone.ids().isEmpty())
     }
 
-    /**
-     * The receiver hangs in its post on one thread while [work] runs on another. The receiver goes
-     * on once [work] waits for it, or has ended.
-     */
     private fun besideAnAlarmsPost(turnWaitMs: Long, work: Rig.() -> Unit): Rig {
         val rig = Rig(turnWaitMs = turnWaitMs).attach()
         rig.schedule(1, notice("Later"))
@@ -273,7 +265,7 @@ class SchedulesTest {
 
     @Test
     fun anAlarmThatOutlastsAClearLeavesNothing() {
-        // The clear does not wait here: it fails, and the receiver removes what it posted.
+        // The clear fails instead of waiting, and the receiver removes what it posted.
         var failed: PluginCall? = null
         val rig = besideAnAlarmsPost(turnWaitMs = 0) { failed = clear() }
         rig.assertFailed(failed!!, "IllegalStateException")
@@ -325,7 +317,6 @@ class SchedulesTest {
         rig.schedule(1, notice("Later"))
         val alarm = rig.phone.due(1)
         val hang = Hang()
-        // A retry that found nothing to do here, for one.
         val other = thread(name = "other") { rig.removals.inTurn(1) { hang.pass() } }
         hang.await()
         val receiver = thread(name = "receiver") { rig.fire(alarm) }
@@ -374,7 +365,7 @@ class SchedulesTest {
         assertFalse("the system has its own", PluginTesting.isZeroFilled(systems))
     }
 
-    /** A clear notes what it owes and then reads the marks; an alarm posts between the two. */
+    /** An alarm posts between a clear's note and its reading of the marks. */
     @Test
     fun anAlarmThatPostsAsAClearBeginsIsTaken() {
         val rig = rig()
@@ -385,7 +376,7 @@ class SchedulesTest {
         assertTrue(rig.phone.ids().isEmpty())
     }
 
-    /** The client drops an update past 5 a second, and one after a clear is none. */
+    /** The client drops updates past 5 a second. */
     @Test
     fun manyAlarmsAtOnceAllShowAfterAClear() {
         val rig = rig()

@@ -1,5 +1,3 @@
-//! The keeper over a stand-in for Windows' encryption and real files, on every system.
-
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,7 +25,6 @@ fn secret(bytes: &[u8]) -> Secret {
     Secret::new(bytes.to_vec().into())
 }
 
-/// The bytes that the keeper finds under `name`.
 fn get(keeper: &BlobKeeper, name: &str) -> Result<Option<Vec<u8>>, ErrorCode> {
     let found = keeper.get(name, ANY)?;
     Ok(found.map(|found| found.secret().expose().to_vec()))
@@ -41,7 +38,6 @@ fn found(bytes: &[u8]) -> Result<Option<Vec<u8>>, ErrorCode> {
     Ok(Some(bytes.to_vec()))
 }
 
-/// The file of `name` in a store of [`APP`] in `base`.
 fn file(base: &TemporaryFolder, name: &str) -> PathBuf {
     let folder = base.join(APP).join("secure-store");
     folder.join(format!("s-{name}.blob"))
@@ -261,7 +257,6 @@ fn a_put_and_a_get_wipe_what_they_copy() {
     assert_eq!((is_there, unwiped), (true, 0));
 }
 
-/// The half's version is 1 and the switches are 0: the store of an app that takes any strength.
 #[test]
 fn unlock_over_the_wire_is_answered() {
     let windows = FakeWindows::new();

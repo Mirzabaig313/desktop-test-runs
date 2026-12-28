@@ -1,6 +1,3 @@
-//! The decisions of a Live Updates half, over the platform's live statuses as a [`LiveSurface`]:
-//! what each call does, and when it is answered.
-
 use std::fmt;
 use std::sync::Arc;
 
@@ -15,31 +12,31 @@ use super::{
 };
 use crate::CHANNEL;
 
-/// A Live Updates half over a [`LiveSurface`]: a [`PlatformHalf`] on the plugin's channel that a
-/// platform's half hands its calls and hooks to. Kotlin twin `LiveUpdatePlugin`.
+/// The [`PlatformHalf`] over a [`LiveSurface`], to which a platform's half hands its calls and
+/// hooks.
 ///
 /// - A request that does not decode, or whose content breaks a rule of
 ///   [`LiveContent`](crate::LiveContent), is `PluginError::BadMessage` and reaches no surface.
 /// - The first call has the surface remove what an earlier run of the app left.
-/// - A [`SHOW`] posts at once and is answered `MIN_UPDATE_INTERVAL_MS` after its post, from the
-///   thread `framebind-live-pace`, so no `framebind-plugin` thread waits for the interval. A show
-///   the surface fails is answered at once.
+/// - A [`SHOW`] posts at once and is answered `MIN_UPDATE_INTERVAL_MS` after its post. A show the
+///   surface fails is answered at once.
 /// - A live update takes one of `MAX_LIVE_UPDATES` slots at its first show, and gives it back when
-///   it ends, when the user or the system removed it, and when its first show posted nothing. A show
-///   of one more is a bad message, as in the Kotlin half.
+///   it ends, when the user or the system removed it, and when its first show posted nothing. A
+///   show of one more is a bad message.
 /// - An [`END`] or an [`END_ALL`] removes what it ended before it is answered, and answers the
 ///   shows of it that still wait for their interval. A removal that fails is the call's error, and
-///   is made again by the engine, with no other call needed.
+///   the engine repeats it by itself.
 /// - A live update with no show for its `stale_after_ms` is removed, where the system does not do
-///   so ([`LiveSurface::removes_stale_posts`]), and its next show is answered as removed, as the
-///   Kotlin half answers one whose notification timed out.
+///   so ([`LiveSurface::removes_stale_posts`]), and its next show is answered as removed.
 /// - [`SET_CHANNEL_NAME`] is checked and does nothing: only Android has a channel to name.
 ///
 /// `cancel` does nothing: a show that was posted stays until its end, and one cancelled before its
-/// post posts nothing. `close` drops the held answers, has `framebind-live-pace` remove what is on
-/// screen, and waits for that at most [`MAX_CLOSE_REMOVAL_MS`](super::MAX_CLOSE_REMOVAL_MS). That
-/// removal is the last try: what fails then is left to the first call of the next run. An
-/// engine dropped without a close starts the same removal and waits for nothing.
+/// post posts nothing.
+///
+/// `close` drops the held answers, removes what is on screen, and waits for that at most
+/// [`MAX_CLOSE_REMOVAL_MS`](super::MAX_CLOSE_REMOVAL_MS). It tries once: what fails then is left to
+/// the first call of the next run. An engine dropped without a close starts the same removal and
+/// does not wait.
 ///
 /// `Debug` shows counts only.
 pub struct LiveUpdateEngine<S: LiveSurface> {
@@ -47,7 +44,7 @@ pub struct LiveUpdateEngine<S: LiveSurface> {
 }
 
 impl<S: LiveSurface> LiveUpdateEngine<S> {
-    /// An engine over `surface`, which runs nothing and starts no thread until the first call.
+    /// Runs nothing and starts no thread until the first call.
     pub fn new(surface: S) -> LiveUpdateEngine<S> {
         LiveUpdateEngine {
             shared: Arc::new(Shared::new(surface)),
@@ -73,7 +70,6 @@ impl<S: LiveSurface> LiveUpdateEngine<S> {
         Ok(empty_reply())
     }
 
-    /// Keeps the reply for the surface's answer.
     fn request_notifications(&self, call: HalfCall) {
         let is_ready = read_empty(call.payload()).and_then(|()| self.shared.settle_before_call());
         if let Err(error) = is_ready {
@@ -106,7 +102,7 @@ impl<S: LiveSurface> PlatformHalf for LiveUpdateEngine<S> {
         CHANNEL
     }
 
-    /// 1, which has the calls run in arrival order: an end sent after a show never runs before it.
+    /// One, so an end sent after a show never runs before it.
     fn concurrency(&self) -> usize {
         1
     }

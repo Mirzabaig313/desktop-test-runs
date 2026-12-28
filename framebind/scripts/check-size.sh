@@ -1,27 +1,22 @@
 #!/usr/bin/env bash
-# Enforces the file-length limit (AGENTS.md, "Size and clarity"): a file holds at most 3,500
-# lines, source and test alike. 3,000 is the size to aim for; the check counts the files over it.
-# A source file aims at 1,500 lines: the check lists the ones over it with their length and does
-# not refuse them (rule 18: such a file is judged in review against one subject per file). A test
-# module is always a file of its own: the check refuses one written inline in a Rust file.
+# Checks the length of the code files: at most 3,500 lines each. It also counts the files over 3,000
+# lines, lists the source files over 1,500, and refuses a test module written inline in a Rust file.
 #
 # Usage:
-#   scripts/check-size.sh             check; exit 1 on a file over its limit or an inline test module
+#   scripts/check-size.sh             check; exit 1 when it refuses a file
 #   scripts/check-size.sh --baseline  rewrite scripts/size-baseline.txt from the tree as it is
-#   scripts/check-size.sh --root DIR  (before either) run on the tree in DIR; for the test
+#   scripts/check-size.sh --root DIR  (before either) run on the tree in DIR
 #
-# Files that were already longer when the limit was set are listed in scripts/size-baseline.txt
-# as "<lines> <path>". A listed file may shrink but never grow; when it shrinks, lower its entry
-# (the check says so), and remove the entry once the file is within the limit. The list may only
-# shrink: never add a file to it to get a new file past the check.
+# scripts/size-baseline.txt lists files that may be longer, as "<lines> <path>". A listed file may
+# shrink but never grow. Lower its entry when it shrinks and remove it once the file is within the
+# limit. Never add a file.
 set -euo pipefail
 
 LIMIT=3500
 AIM=3000
 SOURCE_AIM=1500
 
-# Inline test modules that still exist (rule 18), each "<path>:<module name>". The list may only
-# shrink: move the module into a file of its own, then remove the entry. Never add one.
+# Inline test modules that may stay, as "<path>:<module name>". Never add one.
 KNOWN_INLINE_TEST_MODULES=(
   "crates/framebind-text/src/lib.rs:test_support" # `pub(crate) mod test_support`
 )
@@ -38,8 +33,8 @@ fi
 cd "$framebind_dir"
 baseline_file="scripts/size-baseline.txt"
 
-# Every hand-written code file: Rust, Kotlin, shell and TypeScript. Build output, the vendored
-# adapter, generated code and recorded fixtures are not ours to split.
+# Rust, Kotlin, shell and TypeScript, without build output, vendored code, generated code and
+# fixtures.
 list_files() {
   find crates plugins examples android benchmarks scripts \
     -type f \( -name '*.rs' -o -name '*.kt' -o -name '*.kts' -o -name '*.java' -o -name '*.sh' -o -name '*.ts' \) \
@@ -52,7 +47,6 @@ line_count() {
   wc -l <"$1" | tr -d ' '
 }
 
-# Whether file $1 is a test file (aim 3,000) and not a source file (aim 1,500).
 is_test_file() {
   case "$1" in
     */tests/* | */test/* | */androidTest/* | */tests.rs | *_test.rs | *_tests.rs | */test_support.rs | \
@@ -61,11 +55,9 @@ is_test_file() {
   esac
 }
 
-# The inline test modules in Rust file $1, one "<line> <name>" per line: a `mod name {` that
-# follows `#[cfg(test)]` or a `#[cfg(all(test, ...))]` (other attributes, comments and blank
-# lines may sit between, and the attribute may share the line), or a module named `tests` or
-# `test` with a body. `#[cfg(test)] mod tests;`, `#[cfg(test)]` on any other item and
-# `cfg(not(test))` or `cfg(any(test, ...))` are not inline test modules.
+# The inline test modules in Rust file $1, one "<line> <name>" per line: a `mod name {` under
+# `#[cfg(test)]` or `#[cfg(all(test, ...))]`, or a module named `tests` or `test` with a body. Other
+# attributes, comments and blank lines may sit between. `#[cfg(test)] mod tests;` is none.
 inline_test_module_lines() {
   awk '
     function modname(s) {
@@ -74,7 +66,7 @@ inline_test_module_lines() {
       sub(/mod[ \t]+/, "", s)
       return s
     }
-    # The attribute on this line is complete: it ends with a bracket (a comment may follow).
+    # Whether the attribute ends on this line. A comment may follow.
     function ends_attribute(s) { return s ~ /\][ \t]*(\/\/.*)?$/ }
     BEGIN {
       visibility = "(pub([(][^)]*[)])?[ \t]+)?"
@@ -112,18 +104,16 @@ inline_test_module_lines() {
   ' "$1"
 }
 
-# Whether "<path>:<module name>" $1 is listed in KNOWN_INLINE_TEST_MODULES.
 is_known_inline() {
   local entry
-  # The `+` form: an empty array is an unbound variable under `set -u` on bash 3.2.
+  # The `+` form: bash 3.2 treats an empty array as unbound under `set -u`.
   for entry in ${KNOWN_INLINE_TEST_MODULES[@]+"${KNOWN_INLINE_TEST_MODULES[@]}"}; do
     if [ "$entry" = "$1" ]; then return 0; fi
   done
   return 1
 }
 
-# Refuses every inline test module in the Rust files except the listed ones (a listed module is
-# one path and one name). Exit 1 when a module is refused or a listed module is gone.
+# Fails on an inline test module that is not listed, and on a listed one that is gone.
 check_inline_test_modules() {
   local file line name entry failed=0 hits
   while IFS= read -r file; do
@@ -131,14 +121,14 @@ check_inline_test_modules() {
     while read -r line name; do
       [ -n "$line" ] || continue
       if is_known_inline "$file:$name"; then continue; fi
-      echo "error: $file:$line: an inline test module \`$name\`; a test module is a file of its own (AGENTS.md rule 18)." >&2
+      echo "error: $file:$line: an inline test module \`$name\`; a test module is a file of its own." >&2
       failed=1
     done <<<"$hits"
   done < <(list_files | grep '\.rs$')
   for entry in ${KNOWN_INLINE_TEST_MODULES[@]+"${KNOWN_INLINE_TEST_MODULES[@]}"}; do
     file="${entry%%:*}"
     name="${entry#*:}"
-    # A missing file makes awk fail, and its message is not wanted: the entry is reported.
+    # awk fails on a missing file. The entry is reported below, so its message is dropped.
     if ! inline_test_module_lines "$file" 2>/dev/null | awk -v n="$name" '$2 == n { found = 1 } END { exit !found }'; then
       echo "error: $file has no inline test module \`$name\` now; remove it from KNOWN_INLINE_TEST_MODULES." >&2
       failed=1
@@ -147,7 +137,7 @@ check_inline_test_modules() {
   return "$failed"
 }
 
-# Prints the source files over SOURCE_AIM lines, longest first, with the count before them.
+# Prints the source files over SOURCE_AIM lines, longest first.
 report_source_files_over_aim() {
   local file lines list=""
   while IFS= read -r file; do

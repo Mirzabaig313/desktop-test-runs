@@ -40,7 +40,6 @@ fn word<T>(answer: Result<T, ErrorCode>, say: impl FnOnce(T) -> String) -> Strin
     }
 }
 
-/// `ok`, or the name of the code.
 fn unlock_by_hand(link: &Arc<Link>) -> String {
     let codes = [
         ErrorCode::Refused,
@@ -71,7 +70,7 @@ fn unlock_by_hand(link: &Arc<Link>) -> String {
 }
 
 /// Runs `steps`, each `<call> <name> <bytes> <answer>` with what the call takes, and checks every
-/// answer. Several answers that are right are split by `|`, and `any` takes every one.
+/// answer. Several right answers are split by `|`, and `any` takes every one.
 fn run(steps: &str, link: &Arc<Link>) {
     let keeper = ServiceKeeper::over(app(APP), link, Bounds::OF_THE_SYSTEM);
     let ok = |()| "ok".to_owned();

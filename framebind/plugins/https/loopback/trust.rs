@@ -1,10 +1,9 @@
-//! Windows only: a test server's certificate among the trusted roots for the time of the test,
-//! put there and taken away with the system's own `certutil`.
+//! Puts a test server's certificate among Windows' trusted roots for the time of the test, with the
+//! system's own `certutil`.
 //!
 //! By default it goes into the current user's store, and Windows can ask the person at the screen
-//! to confirm each add and each removal. On a machine with nobody at it, `FRAMEBIND_LOOPBACK_ROOTS`
-//! set to `machine` puts it into the machine's store in place of the user's, which needs an
-//! administrator: for a throwaway machine only.
+//! to confirm each add and each removal. With `FRAMEBIND_LOOPBACK_ROOTS` set to `machine` it goes
+//! into the machine's store, which needs an administrator. Use that on a throwaway machine only.
 //!
 //! The certificate names one host under `localhost`, signs nothing (`CA:FALSE`) and ends after a
 //! day. Its key is deleted as soon as the server has read it.
@@ -19,21 +18,20 @@ use super::server::ROOT_NAME;
 /// Chooses the store.
 const ROOTS: &str = "FRAMEBIND_LOOPBACK_ROOTS";
 
-/// How long `certutil` can take, a person's answer included; it is stopped after.
+/// Includes a person's answer. `certutil` is stopped after it.
 const MAX_WAIT: Duration = Duration::from_secs(60);
 
-/// The most certificates of earlier runs that are taken away.
+/// The most certificates of earlier runs that are removed.
 const MAX_LEFTOVERS: usize = 100;
 
-/// One certificate among the trusted roots, taken away when this drops, on a failed test too.
+/// One certificate among the trusted roots, removed when this drops, also after a failed test.
 pub struct Trusted {
     /// The certificate's SHA-1 hash, which names it in the store.
     thumbprint: String,
 }
 
 impl Trusted {
-    /// Takes away every certificate that an earlier run left, then puts the DER certificate `file`
-    /// among the trusted roots.
+    /// Removes every certificate that an earlier run left, then adds the DER certificate `file`.
     #[cfg_attr(
         not(framebind_lab),
         expect(dead_code, reason = "without the flag no case trusts a certificate")
@@ -57,7 +55,7 @@ impl Trusted {
         let thumbprint = text.trim().rsplit('=').next().unwrap_or("");
         let thumbprint = thumbprint.replace(':', "");
         assert_eq!(thumbprint.len(), 40, "a SHA-1 hash: {text}");
-        // Made before the add, so an add that fails half way is taken back too.
+        // Made before the add, so that an add that fails half way is undone too.
         let trusted = Trusted { thumbprint };
         let file = file.to_str().expect("UTF-8");
         if let Err(why) = certutil(&["-f", "-addstore", "Root", file]) {
@@ -73,13 +71,13 @@ impl Drop for Trusted {
             return;
         };
         let warning = still_trusted(&why);
-        // Beside the test's own failure too, whose output is then the one place that says so.
+        // Also printed beside the test's own failure.
         eprintln!("{warning}");
         assert!(thread::panicking(), "{warning}");
     }
 }
 
-/// What the person who runs the tests has to know and do.
+/// Tells the person who runs the tests what to do.
 fn still_trusted(why: &str) -> String {
     let user = if is_machine() { "" } else { " -user" };
     format!(
@@ -92,7 +90,6 @@ fn is_machine() -> bool {
     std::env::var_os(ROOTS).is_some_and(|roots| roots == "machine")
 }
 
-/// Runs `certutil` on the chosen store, for [`MAX_WAIT`] at most.
 fn certutil(args: &[&str]) -> Result<(), String> {
     let mut command = Command::new("certutil");
     if !is_machine() {

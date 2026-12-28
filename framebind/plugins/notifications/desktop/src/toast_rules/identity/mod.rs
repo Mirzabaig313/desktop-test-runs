@@ -14,31 +14,27 @@
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// The longest app id Windows takes, in characters ("Application User Model IDs", Microsoft's
-/// page).
+/// Microsoft's limit ("Application User Model IDs").
 pub(crate) const MAX_APP_ID_CHARS: usize = 128;
 
-/// The longest name of an app that is written, in characters.
 const MAX_NAME_CHARS: usize = 256;
 
 const DISPLAY_NAME: &str = "DisplayName";
 const CUSTOM_ACTIVATOR: &str = "CustomActivator";
 
-/// The user's registry, or what stands for it in a test. A key is named from `HKEY_CURRENT_USER`
-/// on, a value by its name, and a key's default value by `None`.
+/// The user's registry, or a test's stand-in. A key is named from `HKEY_CURRENT_USER` on, a value
+/// by its name, and a key's default value by `None`.
 pub(crate) trait UserRegistry {
-    /// The text of a value; `None` when there is none, when it is no text and when it cannot be
-    /// read.
+    /// `None` when there is no such value, when it is no text and when it cannot be read.
     fn read(&self, key: &str, value: Option<&str>) -> Option<String>;
 
-    /// Writes a text, and makes the key where there is none.
+    /// Makes the key where there is none.
     fn write(&self, key: &str, value: Option<&str>, text: &str) -> Result<(), NoRegistry>;
 
-    /// Removes a key with all that is below it. One that is not there is no error.
+    /// Removes a key with everything below it. One that is not there is no error.
     fn remove_key(&self, key: &str) -> Result<(), NoRegistry>;
 }
 
-/// The registry did not do as asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NoRegistry;
 
@@ -73,7 +69,6 @@ impl ClassId {
         (number != 0).then_some(ClassId(number))
     }
 
-    /// For Windows, which takes a number.
     #[cfg(target_os = "windows")]
     pub(crate) fn number(self) -> u128 {
         self.0
@@ -117,22 +112,20 @@ impl fmt::Display for ClassId {
 
 /// The program that runs. It has no `Debug`: the path can hold the user's name.
 pub(crate) struct Program {
-    /// The title of the app's window, where it has one.
     pub(crate) title: Option<String>,
-    /// The path of its file.
     pub(crate) path: String,
 }
 
 impl Program {
-    /// The command that starts it: the path in quotes, without which one with a space could start
-    /// another program. `None` for a path that quotes do not hold.
+    /// The command that starts the program: the path in quotes, without which one with a space
+    /// could start another program. `None` for a path that quotes do not hold.
     fn command(&self) -> Option<String> {
         let is_plain = |character: char| character != '"' && !character.is_control();
         let is_whole = !self.path.is_empty() && self.path.chars().all(is_plain);
         is_whole.then(|| format!("\"{}\"", self.path))
     }
 
-    /// The file's name without its ending.
+    /// Without its ending.
     fn file_name(&self) -> Option<&str> {
         let file = self.path.rsplit(['\\', '/']).next()?;
         let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
@@ -147,14 +140,14 @@ fn is_name(text: &str) -> bool {
 }
 
 /// Held while the two keys are read and written, so that two threads of the app make one class.
-/// Nothing but the registry's calls runs under it, and no removal of a toast waits for it.
+/// Only the registry's calls run under it, and no removal of a toast waits for it.
 fn one_at_a_time() -> MutexGuard<'static, ()> {
     static KEYS: Mutex<()> = Mutex::new(());
     KEYS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Makes the app known to Windows: writes what of the two keys is not there or says something else,
-/// as after the program moved. `new_class` makes a random class id, for an app that has none.
+/// Makes the app known to Windows: writes what is missing or different in the two keys. `new_class`
+/// makes a random class id, for an app that has none.
 ///
 /// Two processes of an app that has no class, both here at the same moment, can each make one. The
 /// app's key then names the later one, and the key of the other stays.
@@ -198,7 +191,7 @@ pub(crate) fn register(
 ///
 /// # Errors
 ///
-/// The registry refused. A key can be there still.
+/// The registry refused. A key can still be there.
 pub(crate) fn forget(registry: &impl UserRegistry, app: &AppId) -> Result<(), NoRegistry> {
     let _one = one_at_a_time();
     if let Some(class) = own_class(registry, app) {
@@ -208,7 +201,7 @@ pub(crate) fn forget(registry: &impl UserRegistry, app: &AppId) -> Result<(), No
 }
 
 /// The class that the app's key names, when it has the app's mark. The registry finds a key in any
-/// case, so an app id that is written in another one is the same app's.
+/// case, so the comparison ignores the case too.
 pub(crate) fn own_class(registry: &impl UserRegistry, app: &AppId) -> Option<ClassId> {
     let class = ClassId::read(&registry.read(&app.key(), Some(CUSTOM_ACTIVATOR))?)?;
     let mark = registry.read(&class.key(), None)?;

@@ -1,6 +1,3 @@
-//! The connection: how long there is one, and how a removal gets through when it is lost and when
-//! the portal restarts.
-
 use std::sync::Arc;
 use std::time::Instant;
 

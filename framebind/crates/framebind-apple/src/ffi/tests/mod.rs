@@ -45,6 +45,7 @@ mod fonts;
 mod host_actions;
 mod input;
 mod insets;
+mod keyboard;
 mod keys;
 mod lab;
 mod menu;
@@ -80,7 +81,7 @@ enum AppMode {
     Spinner,
     /// Keeps `Env::fling`.
     Fling(Option<FlingCurve>),
-    /// Keeps `Env::safe_area`.
+    /// Keeps `Env::safe_area` and `Env::keyboard_inset`.
     SafeArea,
     /// Records its back events.
     BackRecorder,
@@ -131,6 +132,7 @@ thread_local! {
     static SHORTCUTS: Cell<u32> = const { Cell::new(0) };
     static ENV_DISPLAY: Cell<Option<DisplaySignals>> = const { Cell::new(None) };
     static ENV_SAFE_AREA: Cell<Option<Signal<Edges>>> = const { Cell::new(None) };
+    static ENV_KEYBOARD: Cell<Option<Signal<f32>>> = const { Cell::new(None) };
     static BACK_EVENTS: RefCell<Vec<BackEvent>> = const { RefCell::new(Vec::new()) };
     static SCROLLER_EVENTS: RefCell<Vec<AxisScroll>> = const { RefCell::new(Vec::new()) };
     /// In dp, 0 at its start.
@@ -204,6 +206,7 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
         AppMode::SafeArea => AppConfig::new(|| {
             |cx: &mut BuildCx| {
                 ENV_SAFE_AREA.set(Some(cx.env().safe_area));
+                ENV_KEYBOARD.set(Some(cx.env().keyboard_inset));
                 cx.element()
             }
         })
@@ -462,6 +465,7 @@ fn a_zero_handle_is_refused() {
     assert!(!framebind_host_frame(0, 1_000));
     assert!(!framebind_host_config(0, 2.0, 1.0, 0, true));
     assert!(!framebind_host_insets(0, 0, 64, 0, 0));
+    assert!(!framebind_host_keyboard(0, 800.0, 800.0, 500.0, 800.0));
     assert!(!framebind_host_back(0, 3, 0.0, 2));
     assert!(!framebind_host_can_go_back(0));
     assert!(!framebind_host_back_swipe(0, 0, 0.0, 0.0));
@@ -498,6 +502,7 @@ fn a_destroyed_handle_is_refused() {
     assert!(!framebind_host_frame(host, 1_000));
     assert!(!framebind_host_config(host, 2.0, 1.0, 0, true));
     assert!(!framebind_host_insets(host, 0, 64, 0, 0));
+    assert!(!framebind_host_keyboard(host, 800.0, 800.0, 500.0, 800.0));
     assert!(!framebind_host_back(host, 3, 0.0, 2));
     assert!(!framebind_host_can_go_back(host));
     assert!(!framebind_host_back_swipe(host, 0, 0.0, 0.0));

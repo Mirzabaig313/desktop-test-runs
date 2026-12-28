@@ -1,17 +1,11 @@
-//! Checks the reply decoder against the reply and refused lines of
-//! `plugins/https/wire-vectors.txt`, and that a reply's bytes are moved into the `Response` or
-//! wiped, never copied or freed unwiped.
-
 use framebind_test::free_spy::watch;
 
 use super::vectors::{from_hex, lines};
 use super::{delivered, reply_with};
 use crate::{HttpsError, MAX_BODY_BYTES, Response, wire};
 
-/// The prefix of a reply line's name.
 pub(super) const REPLY_PREFIX: &str = "reply-";
 
-/// The prefix of a refused reply line's name.
 const REFUSED_PREFIX: &str = "refused-";
 
 /// The end of the name of a line whose hex stops after the body's length.
@@ -20,7 +14,7 @@ const FILLED_SUFFIX: &str = "-filled";
 /// The byte a filled line's body is made of.
 const FILL: u8 = b'a';
 
-/// The marker text of the wipe tests; a `'static` literal, so the test holds no heap copy of it.
+/// A literal, so the test holds no heap copy of it.
 const MARKER: &str = "framebind-https-reply-secret";
 
 /// The request a reply answers: its kept names, in order, and its body cap.
@@ -29,31 +23,27 @@ pub(super) struct Asked {
     pub(super) max_body_bytes: usize,
 }
 
-/// A request with no kept name, under the default configuration.
 const NO_KEPT: Asked = Asked {
     kept: &[],
     max_body_bytes: MAX_BODY_BYTES,
 };
 
-/// A request that keeps `Retry-After` and `ETag`, under the default configuration.
 const RETRY_AND_ETAG: Asked = Asked {
     kept: &["Retry-After", "ETag"],
     max_body_bytes: MAX_BODY_BYTES,
 };
 
-/// A request that keeps `ETag`, under the default configuration.
 const ETAG: Asked = Asked {
     kept: &["ETag"],
     max_body_bytes: MAX_BODY_BYTES,
 };
 
-/// A request with no kept name, under the file's `limits` configuration.
 const LIMITS: Asked = Asked {
     kept: &[],
     max_body_bytes: 1_024,
 };
 
-/// The request each reply or refused line's comment states.
+/// The request each line's comment states.
 pub(super) fn asked_by(name: &str) -> Option<&'static Asked> {
     Some(match name {
         "reply-ok-json" | "reply-status-100" | "reply-status-599" => &NO_KEPT,
@@ -83,7 +73,6 @@ pub(super) struct Expected {
     pub(super) body: Vec<u8>,
 }
 
-/// The reply each reply line's comment states.
 pub(super) fn expected_by(name: &str) -> Option<Expected> {
     let empty = |status| Expected {
         status,
@@ -121,8 +110,8 @@ pub(super) fn expected_by(name: &str) -> Option<Expected> {
     })
 }
 
-/// The message of a line: its hex, and for a filled line as many `FILL` bytes as the body's
-/// length, the hex's last four bytes, says.
+/// The message of a line: its hex, and for a filled line as many `FILL` bytes as the hex's last
+/// four bytes say.
 fn message(name: &str, hex: &str) -> Vec<u8> {
     let mut bytes = from_hex(hex);
     if name.ends_with(FILLED_SUFFIX) {
@@ -135,31 +124,26 @@ fn message(name: &str, hex: &str) -> Vec<u8> {
     bytes
 }
 
-/// The message of the line called `name`.
 pub(super) fn vector(name: &str) -> Vec<u8> {
     let found: Vec<_> = lines().into_iter().filter(|(n, _)| *n == name).collect();
     assert_eq!(found.len(), 1, "one line is called {name}");
     message(name, found[0].1)
 }
 
-/// The kept names of `asked`, as the request holds them.
 fn kept_names(asked: &Asked) -> Vec<String> {
     asked.kept.iter().map(|name| (*name).to_owned()).collect()
 }
 
-/// `reply` delivered on the channel and decoded as the reply to `asked`.
 fn decode(reply: Vec<u8>, asked: &Asked) -> Result<Response, HttpsError> {
     let payload = delivered(reply);
     wire::decode_reply(payload, &kept_names(asked), asked.max_body_bytes)
 }
 
-/// Decodes the line called `name` as the reply to the request its comment states.
 fn decode_vector(name: &str) -> Result<Response, HttpsError> {
     let asked = asked_by(name).unwrap_or_else(|| panic!("no request for {name}"));
     decode(vector(name), asked)
 }
 
-/// Asserts that each line of `names` is refused as `Malformed`.
 fn assert_refused(names: &[&str]) {
     for name in names {
         assert!(name.starts_with(REFUSED_PREFIX), "{name}");
@@ -362,8 +346,8 @@ fn the_body_moves_without_a_copy() {
 #[test]
 fn a_refused_reply_is_wiped() {
     let over_cap = "a".repeat(1_025);
-    // Refused at the start (the version); and after the marker value was copied out: at a
-    // second value over its cap, at the body over the request's cap, at a trailing byte.
+    // Refused at the version, before the marker was copied out, and after it was: at a second value
+    // over its cap, at the body over the request's cap, at a trailing byte.
     let mut early = reply_with(&[Some(MARKER)], MARKER.as_bytes());
     early[0] = 2;
     let value_over_cap = reply_with(&[Some(MARKER), Some(&over_cap)], MARKER.as_bytes());
@@ -397,7 +381,7 @@ fn a_dropped_response_is_wiped() {
 
 #[test]
 fn the_moved_body_leaves_no_header_behind() {
-    // The kept value sits before the body; the move must not leave it in the buffer's tail.
+    // The kept value sits before the body. The move must not leave it in the buffer's tail.
     let response = decode(reply_with(&[Some(MARKER)], b"ok"), &ETAG).expect("a valid reply");
     let mut body = response.into_body();
     let unwiped: Vec<u8> = std::mem::take(&mut *body);

@@ -1,6 +1,3 @@
-//! Which store may keep or read what: a weaker store and a secret kept in a weaker way are refused,
-//! each by its own error, and `delete`, `clear` and `security` never are.
-
 use super::fake::Entry;
 use super::{
     ANY, APP_ONLY, BOTH, Call, FakeKeeper, HARDWARE, NAME, clear, delete, done, found, get, none,
@@ -10,7 +7,6 @@ use crate::platform::{ErrorCode, GET, PUT, SECURITY, Strength, UNLOCK};
 use crate::security::{KeyHolder, Readers};
 use crate::wire::{Switches, request};
 
-/// The keeper with this store's switches replaced by `switches`.
 fn with_switches((method, mut payload): Call, switches: u8) -> Call {
     payload[1] = switches;
     (method, payload)
@@ -36,8 +32,7 @@ fn a_weaker_store_is_refused_before_a_put() {
 
 #[test]
 fn a_secret_kept_in_a_weaker_way_is_refused() {
-    // The store passes and the secret does not. The keeper hands it out: the engine's own check is
-    // what refuses it.
+    // The keeper hands the weaker secret out, so the engine's own check is what refuses it.
     let rig = rig(FakeKeeper::with_chip().holding(NAME, Entry::basic(b"old")));
     assert_eq!(rig.ask(get(HARDWARE, NAME)), refused(ErrorCode::TooWeak));
     assert_eq!(rig.entry(NAME), Some(Entry::basic(b"old")), "it is kept");
@@ -113,7 +108,6 @@ fn a_key_not_made_yet_is_not_no_hardware() {
 
 #[test]
 fn unknown_does_not_pass_as_hardware() {
-    // Neither for the store, nor for one secret in a store that has hardware.
     let store = rig(FakeKeeper::weak());
     assert_eq!(store.ask(security(HARDWARE)), Ok(vec![1, 2, 7]));
     let answer = store.ask(put(HARDWARE, NAME, b"secret"));
@@ -158,7 +152,7 @@ fn only_the_simulators_build_lets_app_only_pass() {
 
 #[test]
 fn security_takes_the_readers_from_readers() {
-    // The keeper's `security` names a key alone, so no slip there says "this app".
+    // The keeper's `security` names only a key, so it cannot claim "this app" by mistake.
     for (keeper, readers) in [(FakeKeeper::good(), 1), (FakeKeeper::with_chip(), 2)] {
         let answer = rig(keeper).ask(security(ANY)).expect("an answer");
         assert_eq!(answer[1], readers);
@@ -210,7 +204,6 @@ fn security_and_unlock_carry_the_switches() {
     let given = super::fake::lock(&rig.store).strengths.clone();
     let twice: Vec<Strength> = strengths.iter().flat_map(|s| [*s, *s]).collect();
     assert_eq!(given, twice);
-    // One byte, the same four in every method that has it.
     for (number, strength) in [(0, ANY), (1, APP_ONLY), (2, HARDWARE), (3, BOTH)] {
         assert_eq!(Switches::of(strength), Switches(number));
         assert_eq!(Switches(number).known(), strength);

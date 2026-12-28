@@ -3,29 +3,26 @@ use crate::{ContentError, Field, LiveContent, LockScreen};
 
 use super::titled_as;
 
-/// Every class of character the plugin refuses, one or more of each: C0 controls (NUL, bell, tab,
-/// line feed, carriage return, escape), DEL, C1 controls, the line and paragraph separators,
-/// the direction marks, and the bidirectional embedding, override and isolate characters.
+/// One or more of each class: C0 controls, DEL, C1 controls, the line and paragraph separators, the
+/// direction marks, and the bidirectional embedding, override and isolate characters.
 const FORBIDDEN: &[char] = &[
     '\u{0}', '\u{7}', '\t', '\n', '\r', '\u{1b}', '\u{1f}', '\u{7f}', '\u{80}', '\u{85}', '\u{9f}',
     '\u{2028}', '\u{2029}', '\u{200E}', '\u{200F}', '\u{061C}', '\u{202A}', '\u{202B}', '\u{202C}',
     '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
 ];
 
-/// Characters that hide a text or pad it with nothing: zero-width space, word joiner, byte order
-/// mark, soft hyphen and the Hangul fillers. A zero-width joiner (U+200D) and a zero-width
-/// non-joiner (U+200C) are not here: emoji and several scripts need them.
+/// Characters that hide a text or pad it with nothing. The joiners (U+200D, U+200C) are not here:
+/// emoji and several scripts need them.
 const INVISIBLE: &[char] = &[
     '\u{200B}', '\u{2060}', '\u{FEFF}', '\u{00AD}', '\u{3164}', '\u{115F}', '\u{1160}', '\u{FFA0}',
 ];
 
-/// Characters just outside each refused range, and the two joiners: all of them are accepted.
+/// Characters just outside each refused range, and the two joiners.
 const ACCEPTED_NEIGHBOURS: &[char] = &[
     '\u{2027}', '\u{202F}', '\u{2065}', '\u{206A}', '\u{061B}', '\u{061D}', '\u{200D}', '\u{200C}',
     '\u{00A0}', '\u{2000}', '\u{200A}', '\u{2010}', '\u{E000}',
 ];
 
-/// What each text field answers to `text`, as `(field, result)`.
 fn answers(text: &str) -> Vec<(Field, Result<(), ContentError>)> {
     let leaked: &'static str = text.to_owned().leak();
     let in_title = LiveContent {
@@ -55,8 +52,6 @@ fn answers(text: &str) -> Vec<(Field, Result<(), ContentError>)> {
     ]
 }
 
-/// Checks that every character of `chars` is refused in every text field, alone and at the start,
-/// middle and end of a text.
 fn assert_refused_everywhere(chars: &[char]) {
     for &c in chars {
         for text in [

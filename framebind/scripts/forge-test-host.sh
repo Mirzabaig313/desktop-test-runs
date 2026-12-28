@@ -1,26 +1,17 @@
 #!/usr/bin/env bash
-# The forge confidence run on the host (plan docs/plans/2026-12-14-forge-codegen.md, task 5):
-# the workspace tests, the release-mode heap and secret tests and the Metal scene-set bound,
-# compiled by forge in place of LLVM. It runs the steps in order and stops at the first failure;
-# it decides nothing else. After each step it prints the exit code and every `forge: warning:`
-# or `forge: error:` line the step printed.
+# Runs tests of the workspace on this machine with code compiled by forge: the workspace tests, the
+# release-mode heap and secret tests and, on a Mac, the Metal scene-set bound. It stops at the first
+# failure and prints each step's exit code and forge's warnings and errors.
 #
-#   scripts/forge-test-host.sh
+# Usage: scripts/forge-test-host.sh
 #
-# Run from any folder; it works in the repository's root. The build goes to target/forge-host, never to
-# target/'s LLVM folders. On Linux it goes to target/container/forge-host, since target/
-# in the container is the Mac's, and the Metal step is left out: its test exists on Apple targets. forge runs only by its absolute path in $FORGE_HOME (else ~/.forge):
-# a command named forge on PATH is another program on this Mac.
+# Needs the pinned forge in $FORGE_HOME, else ~/.forge (forge-pin.sh install). It is called by its
+# absolute path, since forge on PATH can be another program. The build goes to target/forge-host, on
+# Linux to target/container/forge-host.
 #
-# Every step runs with forge's heap2stack pass off: FORGE_OPT_DISABLE gets heap2stack added to
-# the caller's value (forge-pin.sh, forge_opt_disable), as the wrapper of the shipped libraries
-# does. target/forge-host keeps the flags marker the wrapper keeps (framebind-forge-flags), with
-# the pin's plugin_sha256 beside the flags. The pin step (forge-pin.sh check, which proves the
-# plugin in $FORGE_HOME has that hash) runs before the marker is read or written. A folder whose
-# marker holds other flags, another plugin hash or none (a run made before the hash was
-# recorded), or that holds files and no marker (a run made before the flag), stops the script
-# before any test step: delete target/forge-host and run again. The guard step runs first after
-# the pin step: its test fails when a build moves a boxed secret off the heap.
+# forge's heap2stack pass is off, as in the shipped libraries (see forge-pin.sh). The target folder
+# has a flags marker like the wrapper's. When the marker does not fit, delete the folder and run
+# again.
 set -euo pipefail
 
 framebind_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,9 +25,8 @@ host_fail() {
 
 # shellcheck source=forge-pin.sh
 . "$framebind_dir/scripts/forge-pin.sh"
-# The forge command sets its own internal switches for the rustc it starts; it gets none from
-# the caller's shell (forge_unset_internal), and no FORGE_* setting but the forge home and the
-# passes to skip, both read by this script (forge_unset_knobs).
+# The forge command sets its own switches for the rustc it starts and gets none from the caller's
+# shell.
 forge_unset_internal || host_fail "$(forge_unset_refusal __FORGE_)"
 forge_unset_knobs FORGE_HOME FORGE_OPT_DISABLE || host_fail "$(forge_unset_refusal FORGE_)"
 
@@ -54,8 +44,7 @@ plugin_hash="$(forge_pinned_plugin_hash)" ||
 log="$(mktemp "${TMPDIR:-/tmp}/forge-test-host.XXXXXX")"
 trap 'rm -f "$log"' EXIT
 
-# Runs one step: prints its name and command, runs it, then its exit code and forge's lines.
-# Exits with the step's code when it fails.
+# Runs one step, prints its exit code and forge's lines, and exits with that code on a failure.
 step() {
   local name="$1"
   shift
@@ -96,8 +85,7 @@ step heap-guard forge_test --release -p framebind-test --test boxed_secret_freed
 step workspace forge_test --workspace
 step render-heap forge_test --release -p framebind-render a_steady_frame_allocates_nothing
 step zero-on-free forge_test --release -p framebind-host zero_on_free
-# The whole package: free_spy (its lib tests), secret_order.rs, boxed_secret_freed.rs and every
-# *_heap.rs pin.
+# Includes every *_heap.rs test and the tests that a boxed secret is wiped before it is freed.
 step framebind-test forge_test --release -p framebind-test
 step secret-collapse forge_test --release -p framebind-widgets --test secret_collapse
 case "$forge_machine" in

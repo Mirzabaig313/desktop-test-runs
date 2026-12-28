@@ -42,20 +42,18 @@ pub enum Outcome {
 pub struct ShowReply {
     /// What became of the post.
     pub outcome: Outcome,
-    /// What the platform says about promotion; see [`Promotion`].
+    /// What the platform says about promotion.
     pub promotion: Promotion,
 }
 
-/// A show of live update `id`, as the platform half reads it. The writer is sensitive and
-/// unfinished, so it wipes itself when it drops or grows; the caller finishes it only as the
-/// payload of a call, whose sensitive channel wipes the bytes once delivered.
+/// The writer is sensitive and unfinished, so it wipes itself when it drops or grows. Finish it
+/// only as the payload of a call, whose sensitive channel wipes the bytes once delivered.
 ///
 /// `content` has passed `LiveContent::validate`.
 pub(crate) fn show(id: u32, content: &LiveContent) -> Writer {
     show_borrowed(id, &content.borrowed())
 }
 
-/// [`show`], of content whose texts are borrowed.
 pub(crate) fn show_borrowed(id: u32, content: &PostedContent<'_>) -> Writer {
     let mut w = Writer::sensitive();
     w.u32(id).str(content.title);
@@ -106,7 +104,7 @@ fn progress(w: &mut Writer, progress: &Progress) {
     }
 }
 
-/// A list's length: at most `MAX_SEGMENTS`, checked before the content is encoded.
+/// At most `MAX_SEGMENTS`, checked before the content is encoded.
 fn list_len(len: usize) -> u32 {
     u32::try_from(len).expect("a journey's lists are short, checked by validate")
 }
@@ -131,21 +129,19 @@ fn lock_screen(w: &mut Writer, lock_screen: PostedLockScreen<'_>) {
     }
 }
 
-/// An end of live update `id`.
 pub(crate) fn end(id: u32) -> Vec<u8> {
     let mut w = Writer::new();
     w.u32(id);
     w.finish()
 }
 
-/// The channel name to show the user, as the platform half reads it.
 pub(crate) fn channel_name(name: &str) -> Writer {
     let mut w = Writer::sensitive();
     w.str(name);
     w
 }
 
-/// The reply of `access` and `request_notifications`. An unknown promotion value is refused.
+/// Of `access` and `request_notifications`.
 pub(crate) fn access_reply(bytes: &[u8]) -> Result<Access, PluginError> {
     let mut r = Reader::new(bytes);
     let notifications = r.bool().map_err(bad)?;
@@ -164,7 +160,6 @@ pub(crate) fn access_reply(bytes: &[u8]) -> Result<Access, PluginError> {
     })
 }
 
-/// The reply of `open_promotion_settings`.
 pub(crate) fn opened_reply(bytes: &[u8]) -> Result<bool, PluginError> {
     let mut r = Reader::new(bytes);
     let opened = r.bool().map_err(bad)?;
@@ -172,7 +167,6 @@ pub(crate) fn opened_reply(bytes: &[u8]) -> Result<bool, PluginError> {
     Ok(opened)
 }
 
-/// The reply of a show. An unknown outcome or promotion value is refused.
 pub(crate) fn show_reply(bytes: &[u8]) -> Result<ShowReply, PluginError> {
     let mut r = Reader::new(bytes);
     let outcome = match r.u8().map_err(bad)? {
@@ -193,7 +187,6 @@ pub(crate) fn show_reply(bytes: &[u8]) -> Result<ShowReply, PluginError> {
     Ok(ShowReply { outcome, promotion })
 }
 
-/// Every decode failure is a bad message; the error names no byte.
 fn bad(_: DecodeError) -> PluginError {
     PluginError::BadMessage
 }

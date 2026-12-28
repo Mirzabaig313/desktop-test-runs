@@ -1,247 +1,95 @@
 #!/usr/bin/env bash
-# Measures the Framebind gallery and its native twin the same way, on one phone, with the same
-# scripted input, through the same system counters, and summarises the runs with a verdict per
-# measure (spec docs/specs/2026-11-16-native-twin-benchmarks.md, sections 5 to 7).
+# Measures the gallery and its native twins the same way, on one phone, with the same scripted input
+# and through the same system counters, and summarises the runs with a verdict per measure.
 #
 # Usage:
 #   scripts/compare.sh build [--variant release|debug]
-#       Build the twin (benchmarks/android-views). The gallery is built by scripts/build-android.sh.
+#       Build the platform-views twin (benchmarks/android-views). scripts/build-android.sh builds
+#       the gallery.
 #   scripts/compare.sh run <scenario> [--runs N] [--apps gallery,twin] [--variant release|debug]
-#                          [--no-compile] [--layer gallery=<name>] [--layer twin=<name>]
-#                          [--raw <file>]
-#       Scenarios: launch, settled, rest, background, page:<list|gestures|motion|text|fields|
-#       plugins|drawing|widgets|widgets-stepped|list-gpu|feed|sheets|sheets-island|transition|
-#       https|images|mixed|refresh|grid|sections|glass|glass-gpu>, return:list, battery, size, all (every one but
-#       battery, return:list, page:list-gpu, page:feed, page:sheets, page:sheets-island,
-#       page:transition, page:https, page:images, page:mixed, page:refresh, page:grid,
-#       page:sections, page:glass and page:glass-gpu).
-#       An arm of an A/B stage, as battery-ab.sh's arms: the gallery in --apps may carry one
-#       renderer switch, `gallery:<key>=<value>` (for example `--apps gallery:picture_atlas=1,compose`),
-#       added to the gallery's renderer value in every scenario of the run; the key is lower-case
-#       letters, digits and `_`, never `open` or `report`, and the whole value stays within the
-#       property's 91 bytes. A gallery that logs `warning=RendererProp` (a pair it ignored) after
-#       its start stops the arm before any row. The app column still reads `gallery`; each gallery
-#       run gains a `renderer_stage` row, and the run's raw file name ends in the switch
-#       (<date>-<scenario>-<key>-<value>.tsv), so the rows of two arms never share a file.
-#       Raw rows are appended to benchmarks/results/android/raw/<date>-<scenario>.tsv, or to
-#       the --raw file. Font scale and display size are recorded with every row. The battery
-#       scenario reads batterystats before and after its window and records the difference; it
-#       never resets the phone's battery statistics. Where the phone has power sensors
-#       (IPowerStats), their raw dumps are saved beside the raw file
-#       (<raw without .tsv>-powerstats-<app>-run<N>-before.txt and -after.txt).
+#                          [--no-compile] [--layer <app>=<name>] [--raw <file>]
+#       Append raw rows to benchmarks/results/android/raw/<date>-<scenario>.tsv or to --raw.
+#       --apps takes the gallery and one of twin (the default), compose and flutter. The gallery may
+#       carry one renderer switch, `gallery:<key>=<value>`, to compare a renderer setting. Its rows
+#       go to <date>-<scenario>-<key>-<value>.tsv, and a switch the gallery ignored stops the run.
+#       compose and flutter get raw files of their own.
 #   scripts/compare.sh summarise <raw.tsv>
-#       Medians, spreads and verdicts as Markdown tables, one per scenario, variant and commit.
+#       Medians, spreads and verdicts as Markdown tables, one per scenario, variant and run.
 #   scripts/compare.sh layers [--apps gallery,twin|compose|flutter]
-#       Print the SurfaceFlinger layers found for each app and the one the script would read.
+#       Print the SurfaceFlinger layers of each app and the one the script would read.
 #
-# The frame report (maintainer's decision, 2026-11-30). The gallery app turns its frame report on
-# itself, and its GPU timestamps (and occlusion queries on depth frames) cost the gallery time the
-# twins do not pay. So every run that includes the gallery sets debug.framebind.renderer=report=0
-# before the gallery's launch, in every scenario, and clears the property after the scenario; only
-# page:list-gpu and page:glass-gpu set report=1. The property must be empty when such a run starts (the script
-# refuses otherwise) and is cleared on every exit. Gallery rows recorded before 2026-11-30 ran with
-# the report on: the gallery paid for it and the twins did not, so those rows are conservative
-# for the gallery.
+# Scenarios (`all` is the ones marked *):
+#   launch*, settled*, rest*, background*, size*
+#   battery            a minute of List flings and one at rest, from batterystats
+#   return:list        the first frame after a return from Home
+#   page:<name>*       list, gestures, motion, text, fields, plugins, drawing, widgets,
+#                      widgets-stepped: a scripted window on a page of the gallery
+#   page:list-gpu      the List flings, for GPU time per frame alone
+#   page:feed, page:sheets, page:sheets-island, page:transition
+#                      heavy screens over a card feed; not in the platform-views twin, the island
+#                      dialog in Compose only
+#   page:mixed, page:refresh, page:grid, page:sections
+#                      the screens of the Lists page; Compose only
+#   page:images        flings over photos; Compose only
+#   page:glass, page:glass-gpu
+#                      rows under a glass bar; Compose only
+#   page:https         10 requests of 1 MiB and of 32 MiB; Compose only. Both apps must be measuring
+#                      builds (build-android.sh --lab-https-ca), with scripts/lab-https-server.ts
+#                      running and `adb reverse tcp:8443 tcp:8443` set.
 #
-# GPU time per frame (page:list-gpu, 2026-11-30; this phone has no GPU power counters). The same
-# List flings as page:list, recording only gpu_p50_ms, gpu_p90_ms and gpu_p99_ms with the window's
-# frames and the gallery's sample count as information. The twin and the Compose twin are HWUI:
-# their values are the "<N>th gpu percentile" lines of `dumpsys gfxinfo`: HWUI's GPU draw time
-# (from the swap call to the GPU fence, so it includes queue wait and clock ramp-up) over every
-# frame, in 1 ms buckets. The gallery's come from its frame report (report=1 for this scenario):
-# GPU execution time between timestamps in its own command buffer, read from the `report ...
-# gpu_ns=` log lines (about one frame a second while it draws, `gpu_ns=--` skipped; a window gives
-# about 10 to 20 samples, so with nearest-rank p99 is the largest of them, and p90 too under 20).
-# The two numbers measure different things and the bias favours the gallery (its number leaves out
-# the wait HWUI's includes), so the summary gives them no verdict ("design differs: measured
-# differently") and shows both. Flutter has no gfxinfo: the scenario refuses it.
+# Reading the numbers:
+# - The frame report costs the gallery GPU time that a twin does not pay, so it is on only in the
+#   -gpu scenarios.
+# - GPU time gets no verdict. A HWUI twin's comes from `dumpsys gfxinfo` and includes the wait in
+#   the queue, the gallery's from timestamps in its own command buffer, about one frame a second.
+# - page:refresh gets no verdict on frames: the gallery's spinner steps 8 times a second, Material's
+#   draws every frame.
+# - page:transition also writes the window's frames to <raw>-frames-<start>-<app>-run<N>.tsv and a
+#   summary to <raw>-bursts.txt. Odd bursts are pushes, even ones pops.
+# - The HTTPS peak memory is coarse, since each reading takes a few hundred ms.
 #
-# The card feed (page:feed, 2026-11-30), the heavy-screen twin of page:list: the same window (40 s,
-# ten flings 4 s apart, the same frame and CPU rows, no second window) on the gallery's card feed (scene S2) against the Compose or Flutter twin's Feed page. The gallery
-# opens on its feed through the lab property, debug.framebind.renderer=report=0,open=s2 (set before
-# its launch with the report value, read back, cleared after, as in every scenario); the twins open
-# on it through the intent extra `--es open feed` (am start, right after `am force-stop`). The
-# platform-views twin has no feed: the run refuses it. The flings are battery-ab.sh's feed swipe, 60% to 40% of the height over
-# 300 ms, forward and back in turn so the feed stays in range. Before the window the UI dump must
-# hold a node "Card 1"; the run stops with an error otherwise. Not part of `all`.
-#
-# Two more heavy screens in the same way (2026-11-30), each against Compose or Flutter only, none
-# in `all`. The gallery opens on them with report=0,open=s3 and report=0,open=s7; the twins with
-# `--es open sheets` and `--es open transition`, each launch right after `am force-stop` (the extra
-# is read once, at activity start). The platform-views twin has none of the three pages and is
-# refused. Every window is 40 s: ten cycles, 4 s apart.
-#   page:sheets: the card feed under an opaque sheet holding "Done", which opens a dialog with
-#     "Close". The UI dump must hold "Done" first. "Close" is looked up before the window in a
-#     second dump taken after tapping "Done" (the dialog is another window in the Compose twin),
-#     and tapped to put the page back. A cycle: tap "Done", 2 s, tap "Close", 2 s.
-#   page:transition: the card feed, each card's "Open" pushes a text page and system Back pops
-#     it. The dump must hold "Card 1" and an "Open". A dry cycle (the first "Open", Back) runs
-#     before the window and must leave "Card 1" showing. A cycle: tap the first "Open" (the
-#     topmost), 2 s, `input keyevent BACK`, 2 s. No uiautomator runs inside a window, so the
-#     window checks the focus (a Back that left the app stops the next input) and a dump after
-#     the window must show "Card 1" again; the error stops the run. Each run also writes the
-#     window's presented frames to <raw without .tsv>-frames-<invocation start>-<app>-run<N>.tsv
-#     (a row per frame: burst, phase push or pop, frame in the burst, present_ns, interval_ns,
-#     period_ns, long, slow_start; see present_stats) and appends "<app> run <N> invocation=<start>
-#     push_bursts=.. push_first_interval_p50_ms=.. push_first_interval_p90_ms=..
-#     push_long_intervals=.. push_slow_at_burst_start=.." and the same for pop to <raw without
-#     .tsv>-bursts.txt (burst_summary). The phase is the burst's number: odd bursts are pushes
-#     (Open), even ones pops (Back).
-#   page:sheets-island (2026-12-03): page:sheets with the island dialog (the dialog grows out of a
-#     pill at the top centre, docs/specs/2026-12-03-island-dialog.md), the same steps and checks.
-#     The gallery opens with report=0,open=s9, the Compose twin with `--es open sheets-island`
-#     (the island dialog is drawn in its own window, not a platform dialog window, so its frames
-#     are the app's); the dry cycle (tap "Done", find "Close", tap it) stops the run when "Close"
-#     is not on screen. The platform-views twin and the Flutter twin have no such page and are
-#     refused.
-#
-# The HTTPS plugin against a direct HttpsURLConnection call (page:https, 2026-12-12; rule 17, the
-# HTTPS plugin's plan, section 5). Both apps must be measure builds, which trust the run's
-# throwaway certificate (scripts/build-android.sh release --lab-https-ca <pem>, and the Compose
-# twin with -Pframebind.labHttpsCa=<pem>), with the Mac's TLS server answering /1mib and /32mib on
-# localhost:8443 and `adb reverse tcp:8443 tcp:8443` set; the script sets up none of these. The
-# gallery opens on its HTTPS lab screen with report=0,open=https, the Compose twin on its HTTPS
-# page with `--es open https`. The labels "Run 1 MiB" and "Run 32 MiB" must be on screen. For each
-# size in turn the script reads its button's place from a UI dump taken just before the tap (a
-# finished run line wraps onto more lines and moves the buttons below it), taps the button, waits
-# HTTPS_START_WAIT_S (since 2026-12-24 each app waits as long between the tap and its first
-# request, so the press feedback, which keeps the CPU clock up, ends first), then reads `dumpsys
-# meminfo` back to back (the peak PSS during the run) and takes a UI dump after every third read,
-# until the size's line holds a result. The peak is coarse: each read takes a few hundred ms and
-# runs code in the app, and the dumps fall inside the run, alike for both apps. Each app sends 10
-# requests one after another and times each from the call to the bytes in hand (Rust's Response,
-# the twin's ByteArray); its line `https size=<1mib|32mib> requests=10 body_bytes=<n>
-# median_us=<n> min_us=<n> max_us=<n>` is the same in both apps, read from the dump's text or
-# content description (parse_https_line). Rows per size: https_<size>_median_us and
-# https_<size>_pss_peak_kb (judged), https_<size>_min_us, _max_us, _requests and _body_bytes
-# (information). After HTTPS_SETTLE_S the memory rows of read_memory are the settled reading. A
-# line `failed=<word>`, or none within HTTPS_MAX_SAMPLES reads, stops the run. Compose only (the
-# platform-views and Flutter twins have no HTTPS page); not part of `all`; 10 runs by default.
-#
-# The Images page (page:images, 2026-12-19): the gallery opens on
-# its Images page as a screen of its own with report=0,open=images, the Compose twin on its
-# Images page with `--es open images` (the platform-views and Flutter twins
-# have none and are refused). The UI dump must hold the hero's label "Mountain by a lake". The
-# window is page:list's: 40 s, ten flings 4 s apart over the thumbnails, forward on the even ones
-# and back on the odd, so the list stays in range; the same frame and CPU rows. Not part of
-# `all`. The gallery's `images=` lines (framebind-host's statistics::images_line, once a second
-# with the `frames=` line once its image cache has done anything) are read from the same logcat
-# read as the `frames=` lines (frame_window, parse_images_stats), in every scenario whose window
-# has such a line, and the twin's, the same line under the tag ComposeTwin, in this scenario.
-# Both become the information rows images_lines, images_decodes, images_decode_p50_us, images_decode_p95_us,
-# images_bytes_held_max and images_evictions.
-#
-# The Lists page's screens (page:mixed, page:refresh, page:grid and page:sections, 2026-12-26; the
-# lists plan, docs/plans/2026-12-11-essentials-lists.md): a list of rows of mixed heights, pull to
-# refresh, a grid of three columns and a list with sticky headers. The gallery is opened as a user
-# opens them, "Lists" on Home and then the screen's row, both by label; the Compose twin starts on
-# the screen alone with `--es open <name>` (the platform-views and Flutter twins have none and are
-# refused). So the gallery holds Home and the Lists page under the screen, which draw nothing while
-# they are covered. The UI dump must hold "Note 1", "Row 1", "Tile 1" with "Tile 9", or
-# "Today, 09:00" (the Lists page itself shows tiles 1 to 6). Every window is 40 s. Mixed, grid and sections: page:list's ten flings, all forward. Refresh: ten pulls
-# 4 s apart at the list's top, each a drag from 30% to 70% of the height over 400 ms, which starts
-# a refresh of 1.5 s that ends before the next pull. The gallery's spinner steps 8 times a second
-# where Material's indicator draws every frame, so the frame rows of page:refresh get no verdict
-# ("design differs: stepped against every frame"). None is part of `all`.
-#
-# The glass page (page:glass and page:glass-gpu, 2026-12-26; the glass plan's task 12,
-# docs/plans/2026-12-14-glass-pass.md): the List page's rows scrolling under a floating capsule bar
-# that shows them blurred. The gallery starts in the Soft look, its default, and is brought there as
-# a user does it: the Lab tab, "Glass" of the Look control, the Home tab, the List row. So it holds
-# Home under the page, and has built the Lab page once. The Compose twin starts on its page with
-# `--es open glass` (the platform-views and Flutter twins have none and are refused). The dump must
-# hold "Row 1" and "Earlier today", a header the gallery's List has in the Glass look alone. A
-# gallery that logged a warning=Glass... line (over its time budget, a GPU too weak, too many
-# surfaces) may have drawn solid bars, so the run stops with no row. page:glass is page:list's
-# window, ten flings in 40 s, then GLASS_SETTLE_S of rest and the memory rows. page:glass-gpu is the
-# same window for GPU time alone, measured differently on the two sides as in page:list-gpu, with one
-# more thing to know: the gallery's glass pass has a command buffer of its own, so its gpu_*_ms is the
-# sum of the report line's gpu_ns and glass_gpu_ns (which come from two frames next to each other),
-# and glass_gpu_*_ms is the glass pass alone. Neither is part of `all`.
-#
-# The first frame after a return (return:list, 2026-12-10, part S task 19, G1 and G5): launch, open
-# the List page, send the app Home, wait RETURN_AWAY_S (10 s: past the gallery's wipe and purge on
-# the move to the background, host-contract section 13, and the wait of the background scenario),
-# then bring it back as a user does: one `am start -W -n <package>/<activity>`, the intent of a
-# cold start, which resumes the app's task. The same adb call reads /proc/uptime before and after
-# the start, so the first reading, placed on SurfaceFlinger's clock with the clock offset, is the
-# return's start; the measure is the time to the first frame the app's layer presented at or after
-# it (the --latency ring the other scenarios read; the layer is looked up again, since a new
-# surface can have a new layer id). Rows: return_first_frame_ms (the start of the adb command to
-# the presented frame: /proc/uptime steps by 10 ms and `am` starts a few ms after the first
-# reading, the same for both apps), return_total_ms (am start -W's TotalTime, the activity
-# manager's own figure), return_command_ms (the adb call's length, information) and
-# return_launch_state (HOT for a task resumed). A start that is not HOT, or a ring so full that
-# the first frame may have rolled out, marks the run invalid; a List page that is not on screen
-# afterwards stops the run. Nothing that runs code in the app is called between Home and the
-# frame. Not part of `all`. Only the List page: the Compose twin has no Fields page.
-#
-# The one-time Compose app (benchmarks/android-compose, package dev.framebind.composetwin) is a
-# third app, named only on the command line: `--apps gallery,compose` (and `--layer
-# compose=<name>`). It runs against the gallery alone, in the scenarios of the release
-# baselines (launch, settled, rest, background, page:list, size), battery, page:list-gpu and
-# page:feed, and its rows go to raw files
-# of their own (<date>-compose-<scenario>.tsv unless --raw is given). It is not a standing
-# column: the defaults stay gallery and twin.
-#
-# The Flutter app (benchmarks/android-flutter, package dev.framebind.fluttertwin, roadmap
-# R-DX-9) is a third app in the same way: `--apps gallery,flutter` (and `--layer
-# flutter=<name>`), the same seven scenarios, raw files <date>-flutter-<scenario>.tsv. Its frames
-# are read from its SurfaceView's layer, not its window's, and it has no gfxinfo rows: HWUI
-# draws none of its frames. Compose and Flutter are never run together.
-#
-# Phone safety: the script checks that the app is the focused window before every input and
-# every UI dump, stops when more than one device is attached unless ANDROID_SERIAL is set, never
-# runs uiautomator inside a measured window, deletes its dump file on the phone at once, and on
-# any exit (also Ctrl-C and a closed terminal) force-stops both apps, resets the battery state
-# if it unplugged it, disables timestats if it was off before, clears debug.framebind.renderer
-# if it set it (see the frame report above), puts debug.framebind.frame_stats back to the value it
-# found (the run sets it to 1), and prints what it restored.
-# It never clears the phone's logs. With more than one device attached, ANDROID_SERIAL=<serial>
-# in front of the command selects the phone (adb honours it; `adb devices` lists the serials).
+# The phone: input goes only to the focused app. debug.framebind.renderer must be empty at the
+# start. On every exit the script stops the apps and restores the battery state, timestats,
+# debug.framebind.renderer and debug.framebind.frame_stats. It never clears the logs or the battery
+# statistics. With more than one device attached, ANDROID_SERIAL=<serial> selects the phone.
 set -euo pipefail
 
 compare_scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# measure.sh exits on a first argument other than debug or release, before its source-only
-# return, so it is sourced with an explicit one. Its parse_* helpers are reused.
+# measure.sh reads its first argument before its source-only return, so it needs a valid one.
 MEASURE_SOURCE_ONLY=1 source "$compare_scripts_dir/measure.sh" debug
 framebind_dir="$(cd "$compare_scripts_dir/.." && pwd)"
 
-# --- The two apps ----------------------------------------------------------------------------
 GALLERY_PKG="dev.framebind.gallery"
 GALLERY_ACTIVITY=".MainActivity"
 TWIN_PKG="dev.framebind.nativetwin"
 TWIN_ACTIVITY=".MainActivity"
-# The one-time Compose app: never in the default APPS (see the usage above).
+# Never in the default APPS.
 COMPOSE_PKG="dev.framebind.composetwin"
 COMPOSE_ACTIVITY=".MainActivity"
-# The Flutter app: never in the default APPS either.
+# Never in the default APPS.
 FLUTTER_PKG="dev.framebind.fluttertwin"
 FLUTTER_ACTIVITY=".MainActivity"
-# The layer each app's frames are read from; empty means "pick it from dumpsys SurfaceFlinger
-# --list" (pick_layer). Set by --layer app=<name> or the environment.
+# The layer each app's frames are read from. Empty means pick_layer looks it up.
 LAYER_OVERRIDE_GALLERY="${GALLERY_LAYER:-}"
 LAYER_OVERRIDE_TWIN="${TWIN_LAYER:-}"
 LAYER_OVERRIDE_COMPOSE="${COMPOSE_LAYER:-}"
 LAYER_OVERRIDE_FLUTTER="${FLUTTER_LAYER:-}"
-# The one file the script writes on the phone; removed straight after each dump and on exit.
+# The one file the script writes on the phone, removed after each dump and on exit.
 UI_DUMP_PATH="/sdcard/fb-compare-dump.xml"
-# Fixed samples typed on the Fields page (never user data); %s is how `input text` sends a space.
+# %s is how `input text` sends a space.
 SAMPLE_NAME='abc%sdef'
 SAMPLE_EMAIL='sample@example.com'
 SAMPLE_PASSWORD='Sample-pass-42'
 SAMPLE_NOTE='Sixty%scharacters%sof%sfixed%ssample%stext%styped%sinto%sthe%snote%sok'
-# The Fields page's two tapped fields, by hint: the Note card's title, which comes first in both
-# apps' dumps, carries the same word (recorded 2026-11-19, scripts/fixtures/compare/
-# ui-dump-fields-*.xml).
+# By hint: the Note card's title comes first in both apps' dumps and has the same word.
 FIELDS_NAME='hint:Name'
 FIELDS_NOTE='hint:Note'
-# The --latency poll cadence: the ring keeps 127 frames, about 1 s at 120 Hz.
+# The ring keeps 127 frames, about 1 s at 120 Hz.
 POLL_S=0.5
 # A poll of this many rows shows a full ring. Android 17 prints no row for an unused place, where
-# older versions print zeros, and showed 122 to 127 rows for a full one.
+# older versions print zeros, and shows 122 to 127 rows for a full one.
 FULL_RING_ROWS=120
-# "Quiet": no new or pending frame for four polls in a row (2 s), at most 60 polls (30 s).
+# "Quiet" is no new or pending frame for four polls in a row (2 s), within 60 polls.
 QUIET_POLLS=4
 QUIET_MAX_POLLS=60
 
@@ -274,15 +122,13 @@ app_apk() {
   esac
 }
 
-# --- Parsers: stdin to stdout, each reads its whole input -------------------------------------
-# Captured text is handed to them with a here-string, not a pipe: a reader that stops early
-# would SIGPIPE the writer and trip pipefail.
+# The parsers read their whole input and get captured text from a here-string. A reader that stops
+# early would end the writer with SIGPIPE, which pipefail turns into a failure.
 
 # Candidate layers of package $1 in `dumpsys SurfaceFlinger --list`: names that start with
-# "<package>/". On Android 16 each line is "RequestedLayerState{<name> parentId=<n>}"; older
-# releases print the bare name. The window's container repeats the name behind a hex prefix,
-# and the activity record and its input sink are named "ActivityRecord{..." and
-# "<hex> ActivityRecordInputSink ...", so none of those starts with the package.
+# "<package>/". On Android 16 a line is "RequestedLayerState{<name> parentId=<n>}", on older
+# releases the bare name. The window's container and the activity record hold the name behind a
+# prefix.
 parse_layers() {
   tr -d '\r' | awk -v pkg="$1" '
     {
@@ -291,22 +137,20 @@ parse_layers() {
       sub(/^RequestedLayerState\{/, "", n)
       sub(/ parentId=.*$/, "", n)
       sub(/\}$/, "", n)
-      # Android 17 (seen on a Pixel 6, 2026-11-21) names the frame layer of a window
-      # "VRI-<package>/<activity>#<n>"; the prefix is part of the name.
+      # Android 17 names the frame layer of a window "VRI-<package>/<activity>#<n>".
       if (index(n, pkg "/") == 1 || index(n, "VRI-" pkg "/") == 1) print n
     }'
 }
-# The buffer layers of package $1's SurfaceViews, where a Flutter app's frames go: on Android
-# 16 "SurfaceView[<package>/<activity>]@0(BLAST)#<n>". The SurfaceView's container, its
-# "Background for" layer and the window's own layer hold no frames of the page.
+# The buffer layers of package $1's SurfaceViews, where a Flutter app's frames go:
+# "SurfaceView[<package>/<activity>]@0(BLAST)#<n>" on Android 16. The container and the "Background
+# for" layer hold no frames.
 parse_surface_layers() {
-  # The name may begin with a hex token and a space ("f4da2d7 SurfaceView[...](BLAST)#4909", seen
-  # on a Xiaomi phone, 2026-11-20); the token is part of the layer's name, so it is printed.
+  # The name may begin with a hex token and a space, which is part of it.
   parse_all_layer_names | awk -v pfx="SurfaceView[$1/" '
     { m = $0; sub(/^[0-9a-f]+ /, "", m) }
     index(m, pfx) == 1 && index(m, "(BLAST)#") > 0'
 }
-# 0 when package $1 on the phone is the APK file $2, byte for byte (SHA-256 of its base APK).
+# Whether package $1 on the phone is the APK file $2, by the SHA-256 of its base APK.
 installed_is() {
   local path want got
   path="$(adb shell pm path "$1" 2>/dev/null | tr -d '\r' | sed -n 's/^package://p' | head -n 1)" || return 1
@@ -315,7 +159,7 @@ installed_is() {
   got="$(adb shell sha256sum "$path" 2>/dev/null | tr -d '\r' | cut -d ' ' -f 1)" || return 1
   [ -n "$got" ] && [ "$got" = "$want" ]
 }
-# Every layer name of `dumpsys SurfaceFlinger --list`, one a line, without the Android 16 frame.
+# Every layer name of `dumpsys SurfaceFlinger --list`, one a line.
 parse_all_layer_names() {
   tr -d '\r' | awk '
     {
@@ -327,8 +171,8 @@ parse_all_layer_names() {
       print n
     }'
 }
-# The one layer of package $1 (with $2 "surface", its SurfaceView's layer); fails, listing
-# every candidate, unless there is exactly one.
+# The one layer of package $1 (with $2 "surface", its SurfaceView's). Fails and lists the candidates
+# unless there is exactly one.
 pick_layer() {
   local found count
   if [ "${2:-}" = surface ]; then found="$(parse_surface_layers "$1")"; else found="$(parse_layers "$1")"; fi
@@ -342,11 +186,9 @@ pick_layer() {
   return 1
 }
 
-# Centre "x y" of the node whose text, content-desc or hint equals label $1 exactly, from a
-# `uiautomator dump`; the $2-th such node (default the first). Empty when there is none.
-# A label "hint:<text>" matches the hint only: an empty field reports its hint as its text too,
-# but a heading with the same words has no hint.
-# A false positive: an awk program, its $fields are awk's, not the shell's.
+# Centre "x y" of the $2-th node (default the first) whose text, content-desc or hint is label $1,
+# from a `uiautomator dump`. "hint:<text>" matches the hint only: an empty field reports its hint as
+# its text too, but a heading with the same words has no hint. The $fields are awk's.
 # shellcheck disable=SC2016
 UI_AWK='
   function attr(line, name,   i, rest, j) {
@@ -361,10 +203,8 @@ UI_AWK='
     gsub(/&/, "\\&amp;", label); gsub(/</, "\\&lt;", label)
     gsub(/>/, "\\&gt;", label); gsub(/"/, "\\&quot;", label)
   }
-  # A content description matches when it is the label, or when it starts with the label and
-  # ", ": a list row is named by its title, subtitle and value joined (AccessKit reads a row
-  # without a label of its own from its children, as TalkBack reads a native list item), so
-  # "Row 3" finds "Row 3, Item 3 of 10,000, 09:27" and never "Row 30, ...".
+  # A list row is named by its title, subtitle and value joined with ", ", so "Row 3" finds "Row 3,
+  # Item 3 of 10,000, 09:27" and never "Row 30, ...".
   attr($0, "hint") == label || (!hint_only && (attr($0, "text") == label || attr($0, "content-desc") == label || index(attr($0, "content-desc"), label ", ") == 1)) {
     k++
     if (nth == 0 || k == nth) {
@@ -382,22 +222,20 @@ parse_bounds_all() {
   tr '>' '\n' | awk -v label="$1" -v nth=0 "$UI_AWK"
 }
 
-# `dumpsys SurfaceFlinger --latency <layer>`: a line with one number is the refresh period in ns
-# at the time of the poll; each other line is "desired actual ready" in ns. Unused rows are
-# zeros; a frame queued but not yet presented has INT64_MAX (19 digits) as its actual present.
-# The script's polls also carry `/proc/uptime` before and after ("<s> <s>" lines).
+# `dumpsys SurfaceFlinger --latency <layer>`: a line with one number is the refresh period in ns,
+# each other line is "desired actual ready" in ns. Unused rows are zeros, and a frame not yet
+# presented has INT64_MAX as its actual present. The polls also carry `/proc/uptime` before and
+# after.
 parse_latency_period() {
   tr -d '\r' | awk '!f && NF == 1 && $1 ~ /^[0-9]+$/ { print $1; f = 1 }'
 }
-# The presented frames: "desired actual ready" with a real actual present.
+# The presented frames.
 parse_latency() {
   tr -d '\r' | awk 'NF == 3 && $2 != "0" && length($2) < 19 { print $1, $2, $3 }'
 }
-# Several polls, concatenated, to one "actual period" line per presented frame, sorted. A frame
-# seen in two polls has the same actual present and is counted once; a frame pending in one
-# poll counts from the poll that saw it presented. Its period is that of the first poll that
-# saw it presented. Only frames after $1 (the baseline's newest, ns) and within [$2, $3] (the
-# window's edges on the same clock, ns) when given.
+# Joins several polls into one sorted "actual period" line per presented frame. The actual present
+# identifies a frame, and its period is that of the first poll that saw it presented. Keeps only
+# frames after $1 (ns) and within [$2, $3] when given.
 join_latency() {
   tr -d '\r' | awk -v after="${1:-}" -v from="${2:-}" -v to="${3:-}" '
     NF == 1 && $1 ~ /^[0-9]+$/ { per = $1; next }
@@ -410,7 +248,7 @@ join_latency() {
     }
     END { for (a in seen) print a, seen[a] }' | sort -n
 }
-# Every refresh period seen in the polls, smallest first.
+# Every refresh period in the polls, smallest first.
 latency_periods() {
   tr -d '\r' | awk 'NF == 1 && $1 ~ /^[0-9]+$/ { print $1 }' | sort -n -u
 }
@@ -421,8 +259,8 @@ latency_signature() {
     NF == 3 && length($2) >= 19 { p++ }
     END { print (m == "" ? 0 : m), p + 0 }'
 }
-# Joins where frames may have been lost: a poll whose ring is full (no unused row, and at least
-# FULL_RING_ROWS) and whose oldest frame is newer than the previous poll's newest. Prints the count.
+# Counts the joins where frames may have been lost: a full ring whose oldest frame is newer than the
+# previous poll's newest.
 latency_suspect() {
   tr -d '\r' | awk -v full="$FULL_RING_ROWS" '
     function close_poll() {
@@ -443,8 +281,8 @@ latency_suspect() {
     }
     END { close_poll(); print s + 0 }'
 }
-# Seconds to wait after a poll so the next one starts POLL_S after this one started: the poll's
-# first and last /proc/uptime lines give its duration. POLL_S when they are missing.
+# Seconds to wait so that the next poll starts POLL_S after this one started, from the poll's first
+# and last /proc/uptime lines. POLL_S when they are missing.
 poll_sleep() {
   tr -d '\r' | awk -v cad="$POLL_S" '
     NF == 2 && $1 ~ /^[0-9]+\.[0-9]+$/ { n++; if (n == 1) a = $1; b = $1 }
@@ -455,53 +293,39 @@ poll_sleep() {
     }'
 }
 
-# Frame statistics of one window (spec 5.4, the controller's burst rulings). Input on stdin:
-# "actual period" per presented frame, sorted (join_latency). Arguments:
-# 1. the placed scripted inputs, "down:up:kind" tokens (ns on SurfaceFlinger's clock; kind move,
-#    hold, tap, key or text; a token "down:up" is a move when up > down, else a tap);
-# 2. the number of bursts the input declares (0: none declared);
-# 3. whether the input clock is known (default: when inputs are given);
-# 4. the number of input records that could not be placed (each may explain one gap over G);
-# 5. the number of holds among all records (default: the hold tokens), each adding one rest to
-#    the bursts declared when gaps_unexplained is counted. gaps_unexplained is the difference
-#    between the rests seen and those expected, either way (two bursts merged count too).
+# Frame statistics of one window from sorted "actual period" lines (join_latency). Arguments:
+# 1. the placed inputs, "down:up:kind" tokens in ns on SurfaceFlinger's clock; kind is move, hold,
+#    tap, key or text; "down:up" is a move when up > down, else a tap
+# 2. the number of bursts the input declares (0: none declared)
+# 3. whether the input clock is known (default: when inputs are given)
+# 4. the number of inputs that could not be placed; each may explain one gap over G
+# 5. the number of holds among all inputs (default: the hold tokens); each adds one rest to the
+#    bursts declared when gaps_unexplained is counted
+# 6. a file for the frame rows, 7. the phase words of the bursts, "a b" alternating
 #
-# Each present-to-present interval d, from frame a to frame b, is judged against the period p of
-# its later frame. L = T = 60 ms cover the clock's uncertainty (ruling K1):
+# Each interval d from frame a to frame b is judged against the refresh period p of b. L = T = 60 ms
+# cover the clock's uncertainty.
 # - d <= 1.5 p: in a burst.
-# - over 1.5 p with a scripted DOWN in (a + L, b + T], or the UP of an input that does not move
-#   (a tap, a hold, a key, typed text) there: a rest gap (it ends a burst). During a hold nothing
-#   draws between the press showing and the release, so that gap holds the UP; a freeze during a
-#   hold cannot be told from it with this source. A DOWN within L of the frame before is not a
-#   rest: a late frame right after a touch during motion stays a miss or a stall.
-# - entirely inside a hold's span [DOWN - T, UP + T]: hold timed (the app's own timers draw
-#   while the finger stays: the press at about 100 ms, the long-press at 400 or 500 ms); counted
-#   in hold_timed, not a stall or a miss, and left out of avg, p99 and max.
-# - two refreshes long (round(d / p) = 2, d <= 2.5 p) and inside a moving gesture's span
-#   [DOWN - T, UP + 40 ms + T]: input paced (a drag draws one frame per MOVE event, and its
-#   last two-refresh intervals end up to 42 ms after the UP); left out of avg, p99 and max. A
-#   tap or a hold paces nothing, and the fling's first frames after that are judged.
-# - over G = 250 ms otherwise: a stall, unless an input record that could not be placed is left
-#   to explain it (then a rest gap, counted in gaps_unexplained when it exceeds the bursts
-#   declared). Without the input clock every interval over G is a rest gap. A stall ends a burst
-#   and counts as a missed refresh.
-# - otherwise over 1.5 p: a missed refresh inside the burst; it stays in avg, p99 and max.
-# missed_vsyncs adds round(d / p) - 1 for each missed refresh and stall. slow_at_burst_start
-# counts the missed refreshes among the first 8 intervals of a burst that follows a rest of 1 s
-# or more (the window's first burst follows the quiet wait before it): the panel may still be at
-# its resting rate there (they stay counted as misses). input_clock is 1 when the clock is known
-# and every record was placed.
-# With a file path as argument 6, one row per presented frame goes to that file (header first):
-# burst (counted from 1, a new one after each rest gap; a stall stays in its burst), phase (the
-# word of the burst from argument 7, "a b" alternating by the burst's number: odd bursts are a,
-# even ones b; "-" without it), frame (the number in its burst), present_ns, interval_ns (to the
-# frame before; NA for a burst's first frame, whose rest gap is not an interval of the burst),
-# period_ns (the refresh period of the poll that first saw the frame, NA when none was read; the
-# judgement above uses 16666667 then), long (1 when the interval is judged a missed refresh or a
-# stall above, 0 otherwise: input-paced and hold-timed intervals are 0) and slow_start (1 where the
-# interval is counted in slow_at_burst_start, so the rows sum to that count). An extra or a merged
-# rest shifts the labels of every later burst. The statistics line is the same with or without
-# the file.
+# - Over 1.5 p with a DOWN in (a + L, b + T], or the UP of an input that does not move: a rest,
+#   which ends the burst. A DOWN right after frame a is no rest, so a late frame after a touch stays
+#   a miss. A freeze during a hold cannot be told from a rest.
+# - Inside a hold's span [DOWN - T, UP + T]: hold timed, since the app's own timers draw then. Left
+#   out of avg, p99 and max.
+# - Two refreshes long (d <= 2.5 p) inside a move's span [DOWN - T, UP + 40 ms + T]: input paced,
+#   since a drag draws one frame per MOVE event. Left out of avg, p99 and max.
+# - Over G = 250 ms otherwise: a stall, which ends the burst and counts as a missed refresh. It is a
+#   rest when an unplaced input is left to explain it, or when the input clock is unknown.
+# - Over 1.5 p otherwise: a missed refresh. It stays in avg, p99 and max.
+#
+# missed_vsyncs adds round(d / p) - 1 for each missed refresh and stall. slow_at_burst_start counts
+# the missed refreshes in the first 8 intervals after a rest of 1 s or more, where the panel may
+# still be at its resting rate. gaps_unexplained is the difference between the rests seen and
+# expected, either way. input_clock is 1 when the clock is known and every input was placed.
+#
+# The frame rows are burst (from 1), phase, frame (its number in the burst), present_ns, interval_ns
+# (NA for a burst's first frame), period_ns (NA when none was read, and then judged as 16666667),
+# long (a missed refresh or a stall) and slow_start (counted in slow_at_burst_start). An extra or a
+# merged rest shifts the phases of every later burst.
 present_stats() {
   local clock="${3:-}"
   if [ -z "$clock" ]; then
@@ -572,7 +396,7 @@ present_stats() {
           close_burst(); stalls++; missed++; mv += int(d / p + 0.5) - 1; long_rest = 0
           continue
         }
-        # While the finger is held the app timers draw (the press, the long-press): information.
+        # While the finger is held the timers of the app draw (the press, the long-press).
         if (kind == "hold") { bsize++; pos++; held++; continue }
         bsize++; pos++; motion += d; nb_++; bv[nb_] = d
         if (kind == "paced") { paced_n++; continue }
@@ -587,13 +411,13 @@ present_stats() {
       for (i = 2; i <= nb_; i++) { x = bv[i]; for (j = i - 1; j >= 1 && bv[j] > x; j--) bv[j + 1] = bv[j]; bv[j + 1] = x }
       avg = "NA"; p99 = "NA"; mx = "NA"; med = "NA"; hz = "NA"
       if (nv > 0) { avg = ms(s / nv); p99 = ms(v[int((nv * 99 + 99) / 100)]); mx = ms(v[nv]) }
-      # The render rate: the median of every interval inside a burst (input-paced ones too).
+      # The render rate: the median of every interval inside a burst, input-paced ones too.
       if (nb_ > 0) {
         m = (nb_ % 2) ? bv[(nb_ + 1) / 2] : (bv[nb_ / 2] + bv[nb_ / 2 + 1]) / 2
         med = sprintf("%.3f", m / 1e6); hz = sprintf("%.1f", 1e9 / m)
       }
-      # Rests expected: one fewer than the bursts declared, plus one more per hold (it rests at its
-      # DOWN and again at its UP). More rests, or fewer (two bursts merged), are unexplained.
+      # Rests expected: one fewer than the bursts declared, plus one per hold, which rests at its
+      # DOWN and again at its UP.
       gu = "NA"
       nh = (holds != "") ? holds + 0 : nhold
       if (declared > 0) { gu = rest - (declared - 1 + nh); if (gu < 0) gu = -gu }
@@ -605,12 +429,11 @@ present_stats() {
       if (ff != "") write_rows()
     }'
 }
-# One line from the frame rows file $1 of present_stats (arguments 6 and 7), for each phase word
-# of $2..: "<phase>_bursts=N <phase>_first_interval_p50_ms=X <phase>_first_interval_p90_ms=X
-# <phase>_long_intervals=N <phase>_slow_at_burst_start=N". The first interval of a burst is the one
-# between its first two frames; p50 and p90 are the nearest-rank percentiles of those intervals
-# over the phase's bursts (NA when no burst has two frames); long_intervals counts the rows marked
-# long and slow_at_burst_start the rows marked slow_start, over all the phase's bursts.
+# One line from the frame rows file $1, for each phase word of $2..: "<phase>_bursts=N
+# <phase>_first_interval_p50_ms=X <phase>_first_interval_p90_ms=X <phase>_long_intervals=N
+# <phase>_slow_at_burst_start=N".
+# The first interval of a burst lies between its first two frames. The percentiles are nearest-rank,
+# NA when no burst has two frames.
 burst_summary() {
   local file="$1"
   shift
@@ -643,9 +466,9 @@ kv() {
   awk -v k="$1" '{ for (i = 1; i <= NF; i++) if (index($i, k "=") == 1) v = substr($i, length(k) + 2) } END { print v }'
 }
 
-# The input clock. SurfaceFlinger stamps frames with CLOCK_MONOTONIC; /proc/uptime is BOOTTIME.
-# `dumpsys meminfo <pid>` prints "Uptime: <monotonic ms> Realtime: <boottime ms>" first, so the
-# offset between the two clocks is Realtime - Uptime (ms). It changes only when the phone sleeps.
+# SurfaceFlinger stamps frames with CLOCK_MONOTONIC, while /proc/uptime is BOOTTIME. `dumpsys
+# meminfo <pid>` prints both first, "Uptime: <monotonic ms> Realtime: <boottime ms>", which gives
+# the offset in ms. It changes only when the phone sleeps.
 parse_clock_offset() {
   tr -d '\r' | awk '!f && $1 == "Uptime:" && $3 == "Realtime:" { print $4 - $2; f = 1 }'
 }
@@ -653,15 +476,13 @@ parse_clock_offset() {
 uptime_ns() {
   tr -d '\r' | awk -v off="$1" '!f && NF == 2 && $1 ~ /^[0-9]+\.[0-9]+$/ { printf "%.0f\n", ($1 * 1000 - off) * 1e6; f = 1 }'
 }
-# The last /proc/uptime line on stdin, on SurfaceFlinger's clock, in ns (offset $1 in ms).
+# The last /proc/uptime line, as above.
 uptime_ns_last() {
   tr -d '\r' | awk -v off="$1" 'NF == 2 && $1 ~ /^[0-9]+\.[0-9]+$/ { u = $1 } END { if (u != "") printf "%.0f\n", (u * 1000 - off) * 1e6 }'
 }
-# The first frame one --latency poll on stdin shows as presented at or after $1 (ns on
-# SurfaceFlinger's clock): "first=<ns or NA> oldest=<ns or NA> rolled=<0|1> frames=<n>". Pending
-# frames (a 19 digit present time) and unused rows are not frames. rolled is 1 when the ring is
-# full (no unused row) and its oldest frame is at or after $1: older frames may have rolled out,
-# so "first" may not be the first.
+# The first frame in one --latency poll presented at or after $1 (ns on SurfaceFlinger's clock):
+# "first=<ns or NA> oldest=<ns or NA> rolled=<0|1> frames=<n>". rolled is 1 when the ring is full
+# and its oldest frame is at or after $1, so that "first" may not be the first.
 first_frame_after() {
   tr -d '\r' | awk -v from="$1" '
     NF == 3 && $1 == "0" && $2 == "0" { zeros++; next }
@@ -678,20 +499,17 @@ first_frame_after() {
 return_ms() {
   awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f\n", (a - b) / 1e6 }'
 }
-# Input records to one line each: "down up kind err_ms" in ns on SurfaceFlinger's clock, or
-# "NA kind" when the record cannot be placed. A record is "### input [<n>] [<kind> <ms>]", then
-# /proc/uptime, the input, /proc/uptime, (for gestures and keys) the RecentQueue blocks of
-# `dumpsys input`, /proc/uptime. The kind (move, hold, tap, key, text) and the gesture's duration
-# come from the header, or from a recorder's "cmd=input ..." comment line.
-# - Gestures and keys: the first RecentQueue block is the dispatcher's; an event's time is the
-#   dump's time minus its age, the dump lying between the second and last uptime lines (their
-#   half distance plus the 10 ms step of /proc/uptime is the record's uncertainty, err_ms).
-#   Only MotionEvents count for touches and KeyEvents for keys, and only events after the first
-#   uptime line (less 20 ms for its step): the earliest DOWN and latest UP. The queue keeps 10
-#   events, so a long gesture loses its DOWN: then DOWN = UP - the gesture's duration.
-# - Typed text: the queue is not used (a long text overflows it); the input spans from the uptime
-#   line before the command to the one after it, and that span is its uncertainty.
-# A record with no kind (no header and no "cmd=" line) is an error: the script always writes one.
+# Turns input records into "down up kind err_ms" lines in ns on SurfaceFlinger's clock, or "NA kind"
+# for one that cannot be placed. A record is "### input [<n>] [<kind> <ms>]", /proc/uptime, the
+# input, /proc/uptime, the RecentQueue blocks of `dumpsys input` (for gestures and keys),
+# /proc/uptime. A recorded file can have a "cmd=input ..." comment line instead of kind and
+# duration. A record with neither is an error.
+# - Gestures and keys: the first RecentQueue block is the dispatcher's. An event's time is the
+#   dump's time minus its age, and the dump lies between the second and last uptime lines, which
+#   gives err_ms. The queue keeps 10 events, so a long gesture loses its DOWN: then DOWN = UP -
+#   duration.
+# - Typed text would overflow the queue. The input spans the uptime lines around the command, and
+#   that span is its uncertainty.
 parse_input_times() {
   tr -d '\r' | awk -v off="$1" '
     function out_na() { print "NA", (kind == "" ? "unknown" : kind) }
@@ -747,11 +565,10 @@ parse_input_times() {
     END { flush() }'
 }
 
-# `dumpsys SurfaceFlinger --timestats -dump`: every record of layer $1 summed (SurfaceFlinger
-# keeps one record per display and render rate): total and dropped frames, the number of
-# records and their rates, the last average rate and SetFrameRate vote, the present2present
-# histogram's non-empty buckets (ms:count) and its p99 bucket. Empty when the layer has no
-# record. The global block at the top (presentToPresent) belongs to no layer.
+# Sums every record of layer $1 in `--timestats -dump` (there is one per display and render rate):
+# total and dropped frames, the records and their rates, the last average rate and SetFrameRate
+# vote, the present2present histogram's non-empty buckets (ms:count) and its p99 bucket. Empty
+# without a record. The global block at the top belongs to no layer.
 parse_timestats() {
   tr -d '\r' | awk -v layer="$1" '
     /^displayRefreshRate = / { dr = $3 }
@@ -791,16 +608,16 @@ parse_timestats() {
       printf "total=%d dropped=%d records=%d rates=%s average_fps=%s vote_hz=%s hist=%s p99_ms=%s\n", total, dropped, nrec, rates, (fps == "" ? "NA" : fps), (vote == "" ? "NA" : vote), hist, p99
     }'
 }
-# 1 when the frames joined from the polls ($1) and timestats' total ($2) disagree by more than
-# 3 frames or 2%, else 0; NA without a timestats total.
+# 1 when the frames joined from the polls ($1) and timestats' total ($2) differ by more than 3
+# frames or 2%, else 0. NA without a total.
 frames_mismatch() {
   awk -v f="$1" -v t="$2" 'BEGIN {
     if (t == "" || f == "") { print "NA"; exit }
     d = f - t; if (d < 0) d = -d; lim = 0.02 * f; if (lim < 3) lim = 3
     print (d > lim) ? 1 : 0 }'
 }
-# The frame rate layer $1 requests, from the layer hierarchy of `dumpsys SurfaceFlinger`:
-# "<Hz> <compatibility> <category>", or "none" when it requests nothing.
+# The frame rate layer $1 requests, from `dumpsys SurfaceFlinger`: "<Hz> <compatibility> <category>"
+# or "none".
 parse_layer_vote() {
   tr -d '\r' | awk -v layer="$1" '
     !f {
@@ -821,8 +638,8 @@ parse_active_hz() {
   tr -d '\r' | awk '!f && /activeMode=\{/ { i = index($0, "vsyncRate="); if (i > 0) { split(substr($0, i + 10), v, " "); print v[1]; f = 1 } }'
 }
 
-# `cat /proc/uptime /proc/<pid>/stat`: utime + stime in ticks (fields 14 and 15). The command
-# name in field 2 may hold spaces and parentheses, so fields are counted after its last ")".
+# utime + stime in ticks (fields 14 and 15) from `cat /proc/uptime /proc/<pid>/stat`. The command
+# name in field 2 may hold spaces and parentheses, so fields count from its last ")".
 parse_ticks() {
   tr -d '\r' | awk '!f && /\) / { line = $0; sub(/.*\) /, "", line); split(line, a, " "); print a[12] + a[13]; f = 1 }'
 }
@@ -830,21 +647,19 @@ parse_ticks() {
 parse_uptime_cs() {
   tr -d '\r' | awk 'NR == 1 { printf "%.0f\n", $1 * 100 }'
 }
-# `am start -W`: "TotalTime WaitTime" in ms; empty when either is missing. TotalTime ends 23 ms
-# (gallery) and 33 ms (twin) before each app's first presented frame on the test phone, so it
-# measures both the same way.
+# "TotalTime WaitTime" in ms from `am start -W`, empty when either is missing.
 parse_am_start() {
   tr -d '\r' | awk '/^TotalTime:/ { t = $2 } /^WaitTime:/ { w = $2 } END { if (t != "" && w != "") print t, w }'
 }
-# `am start -W`: the LaunchState word (COLD, WARM, HOT); empty when there is none.
+# The LaunchState word of `am start -W` (COLD, WARM, HOT), or nothing.
 parse_launch_state() {
   tr -d '\r' | awk '/^LaunchState:/ { s = $2 } END { print s }'
 }
-# `dumpsys thermalservice`: the thermal status (0 = none).
+# The thermal status in `dumpsys thermalservice` (0 = none).
 parse_thermal() {
   tr -d '\r' | awk '!f && /^Thermal Status:/ { print $3; f = 1 }'
 }
-# `dumpsys package dexopt`: the compile status of package $1 (its first ABI line).
+# The compile status of package $1 in `dumpsys package dexopt` (its first ABI line).
 parse_compile_filter() {
   tr -d '\r' | awk -v p="[$1]" '
     { l = $0; sub(/^[ \t]+/, "", l) }
@@ -855,17 +670,17 @@ parse_compile_filter() {
       if (i > 0) { s = substr(l, i + 8); print substr(s, 1, index(s, "]") - 1); f = 1 }
     }'
 }
-# `dumpsys batterystats --charged <pkg>`: "<total mAh> <cpu mAh>" of UID $1 (as u0a539). On
-# Android 16 the CPU share is the "cpu=" that starts the indented line right after the UID line;
-# NA when that line is not there (the later "(on battery, ...)" lines are parts of it).
+# "<total mAh> <cpu mAh>" of UID $1 (as u0a539) from `dumpsys batterystats --charged <pkg>`. On
+# Android 16 the CPU share is the "cpu=" that starts the line after the UID's; NA when it is not
+# there.
 parse_battery_mah() {
   tr -d '\r' | awk -v uid="$1" '
     want { want = 0; l = $0; sub(/^[ \t]+/, "", l); if (index(l, "cpu=") == 1) { split(substr(l, 5), v, " "); cpu = v[1] } }
     !f && $1 == "UID" && $2 == uid ":" { tot = $3; f = 1; want = 1; cpu = "NA" }
     END { if (f) print tot, cpu }'
 }
-# `dumpsys package <pkg>`: the app's user id as batterystats names it (10539 -> u0a539), from
-# appId= (Android 16) or userId= (older).
+# The app's user id as batterystats names it (10539 -> u0a539), from appId= (Android 16) or userId=
+# (older) in `dumpsys package <pkg>`.
 parse_uid() {
   tr -d '\r' | awk '!f && match($0, /(appId|userId)=[0-9]+/) {
     s = substr($0, RSTART, RLENGTH); sub(/.*=/, "", s); n = s + 0
@@ -875,7 +690,7 @@ parse_uid() {
 parse_version_name() {
   tr -d '\r' | awk '!f && match($0, /versionName=[^ ]+/) { print substr($0, RSTART + 12, RLENGTH - 12); f = 1 }'
 }
-# `dumpsys battery`: "level=<n> powered=<ac|usb|wireless|none>".
+# "level=<n> powered=<ac|usb|wireless|none>" from `dumpsys battery`.
 parse_battery_state() {
   tr -d '\r' | awk '
     /AC powered: true/ { p = p (p == "" ? "" : "+") "ac" }
@@ -884,33 +699,33 @@ parse_battery_state() {
     !l && /^ *level:/ { l = $2 }
     END { print "level=" l, "powered=" (p == "" ? "none" : p) }'
 }
-# `dumpsys accessibility`: touch exploration and the number of bound services.
+# Touch exploration and the number of bound services in `dumpsys accessibility`.
 parse_a11y() {
   tr -d '\r' | awk '
     !t && match($0, /touchExplorationEnabled=[a-z]+/) { t = substr($0, RSTART + 24, RLENGTH - 24) }
     !b && /Bound services:/ { line = $0; b = 1; n = gsub(/Service\[/, "", line) }
     END { print "touch=" t, "bound=" n + 0 }'
 }
-# `dumpsys meminfo <pkg>`: the Pss of App Summary row $1 ("Java Heap") in KB; empty when missing.
+# The Pss of App Summary row $1 ("Java Heap") in KB from `dumpsys meminfo <pkg>`, or nothing.
 parse_meminfo_row() {
   tr -d '\r' | awk -v row="$1" '
     { l = $0; sub(/^ +/, "", l) }
     !f && index(l, row ":") == 1 { split(substr(l, length(row) + 2), a, " "); if (a[1] ~ /^[0-9]+$/) { print a[1]; f = 1 } }'
 }
-# `dumpsys meminfo <pkg>`: the Pss Total of table row $1 ("EGL mtrack", "Native Heap") in KB;
-# empty when missing (never 0, which would be judged).
+# The Pss Total of table row $1 ("EGL mtrack") in KB. Nothing when it is missing, since a 0 would be
+# judged.
 meminfo_table_kb() {
   tr -d '\r' | awk -v row="$1" '
     { l = $0; sub(/^ +/, "", l) }
     !f && index(l, row " ") == 1 { split(substr(l, length(row) + 1), a, " "); if (a[1] ~ /^[0-9]+$/) { print a[1]; f = 1 } }'
 }
-# Whether `dumpsys meminfo <pkg>` found the process ("No process found" otherwise, status 0).
+# Whether `dumpsys meminfo <pkg>` found the process. It exits 0 either way.
 meminfo_has_process() {
   tr -d '\r' | awk '/^ *TOTAL( PSS:)? +[0-9]/ { f = 1 } END { exit !f }'
 }
-# `unzip -lv <apk>`: the APK's size for one phone (ABI $2), given its bytes $1: the file minus
-# the entries of other ABIs, and within it the native library (compressed and not), the dex
-# files and the resources, in bytes.
+# The APK's size for ABI $2 from `unzip -lv`, given its bytes $1: the file minus the entries of
+# other ABIs, and within it the native library (compressed and not), the dex files and the
+# resources.
 apk_one_abi_bytes() {
   tr -d '\r' | awk -v bytes="$1" -v abi="$2" '
     NF >= 8 && $1 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
@@ -922,9 +737,8 @@ apk_one_abi_bytes() {
     }
     END { printf "total=%d lib=%d lib_uncompressed=%d dex=%d res=%d\n", bytes - other, lib, libu, dex, res }'
 }
-# The gallery's frames= lines (logcat): the number of lines, the smallest frames= (120 when
-# every line covers a full stats window), the median of ui_avg_us and render_avg_us, the
-# highest ui_p99_us and render_p99_us.
+# The gallery's frames= lines: their number, the smallest frames= (120 when every line covers a full
+# window), the median ui_avg_us and render_avg_us, the highest ui_p99_us and render_p99_us.
 parse_host_stats() {
   tr -d '\r' | awk '
     function val(k,   i, s) { i = index($0, " " k "="); if (i == 0) return ""; s = substr($0, i + length(k) + 2); sub(/ .*$/, "", s); return s + 0 }
@@ -944,11 +758,9 @@ parse_host_stats() {
       printf "lines=%d frames_min=%d ui_avg_us=%d ui_p99_us=%d render_avg_us=%d render_p99_us=%d\n", n, fmin, median(ua, n), up, median(ra, n), rp
     }'
 }
-# The gallery's `images=<decodes> decode_p50_us=<n> decode_p95_us=<n> bytes_held=<n>
-# evictions=<n>` lines (logcat): the number of lines; the last line's decodes and evictions
-# (counts since the app started) and its decode_p50_us and decode_p95_us (the cache's own
-# percentiles of its last 64 decodes); the largest bytes_held. Nothing when there is none. Only
-# a line whose message starts with images= counts, so the lab's `retention images=` lines do not.
+# The `images=<decodes> decode_p50_us=<n> decode_p95_us=<n> bytes_held=<n> evictions=<n>` log lines:
+# their number, the last line's counts since the app started and percentiles of the last 64 decodes,
+# and the largest bytes_held. The lab's `retention images=` lines do not count.
 parse_images_stats() {
   tr -d '\r' | awk '
     function val(k,   i, s) { i = index($0, " " k "="); if (i == 0) return ""; s = substr($0, i + length(k) + 2); sub(/ .*$/, "", s); return s + 0 }
@@ -963,16 +775,14 @@ parse_images_stats() {
       printf "lines=%d decodes=%d decode_p50_us=%d decode_p95_us=%d bytes_held_max=%d evictions=%d\n", n, decodes, p50, p95, held_max, evictions
     }'
 }
-# `dumpsys gfxinfo <pkg>` (the twin's HWUI frames): the first 50th, 90th and 99th percentiles, ms.
+# The first 50th, 90th and 99th percentiles of HWUI's frames in ms, from `dumpsys gfxinfo <pkg>`.
 parse_gfxinfo() {
   tr -d '\r' | awk '
     !a && /^50th percentile:/ { a = $3 } !b && /^90th percentile:/ { b = $3 } !c && /^99th percentile:/ { c = $3 }
     END { if (a != "") { sub(/ms$/, "", a); sub(/ms$/, "", b); sub(/ms$/, "", c); print "p50=" a, "p90=" b, "p99=" c } }'
 }
-# The same dump's GPU time per frame (HWUI, since about Android 10; the line format is from memory
-# of AOSP's JankTracker/ProfileData dump, not read from a recording: the recorded sample is trimmed,
-# so its lack of GPU lines tells nothing): lines "<N>th gpu percentile: <M>ms". The first 50th,
-# 90th and 99th, ms, as "gpu_p50=.. gpu_p90=.. gpu_p99=.."; nothing when the dump has none of them.
+# HWUI's GPU time per frame from the same dump, lines "<N>th gpu percentile: <M>ms", as "gpu_p50=..
+# gpu_p90=.. gpu_p99=..". Nothing when the dump has none.
 parse_gfxinfo_gpu() {
   tr -d '\r' | awk '
     { sub(/^[ \t]+/, "") }
@@ -983,12 +793,9 @@ parse_gfxinfo_gpu() {
       print "gpu_p50=" a, "gpu_p90=" b, "gpu_p99=" c
     }'
 }
-# The gallery's `report ui_ns=.. render_ns=.. gpu_ns=.. ..` log lines (Framebind:I, one a second
-# while it draws, with the frame report on (page:list-gpu); framebind-render's report/mod.rs `Display`): the GPU time
-# of each line that has one (`gpu_ns=--` lines are skipped) as the number of samples and the
-# nearest-rank 50th, 90th and 99th percentile in ms. Each line is one frame, the latest the
-# render thread published, so the samples are a sparse sample of the window, not every frame; with
-# nearest-rank, p99 (and p90 under 20 samples) is the largest sample.
+# The GPU time in the gallery's `report ... gpu_ns=..` log lines: the number of samples and the
+# nearest-rank 50th, 90th and 99th percentile in ms. Each line is one frame a second, so the samples
+# are sparse, and p99 (under 20 samples p90 too) is the largest.
 parse_report_gpu() {
   tr -d '\r' | awk '
     function ms(x,   s) { s = sprintf("%.3f", x / 1e6); sub(/0+$/, "", s); sub(/\.$/, "", s); return s }
@@ -1006,9 +813,8 @@ parse_report_gpu() {
       printf "samples=%d gpu_p50=%s gpu_p90=%s gpu_p99=%s\n", n, ms(v[rank(50)]), ms(v[rank(90)]), ms(v[rank(99)])
     }'
 }
-# The same lines on a page with glass: the frame's GPU time with the glass pass's, which is in no
-# other number of the line (`gpu_ns` and `glass_gpu_ns`), and the glass pass alone, in ms. Only lines
-# that hold both count: a sum with one missing would read too low.
+# The same on a page with glass: `gpu_ns` plus `glass_gpu_ns`, and the glass pass alone. Only lines
+# that hold both count, since a sum with one missing would read too low.
 parse_report_glass_gpu() {
   tr -d '\r' | awk '
     function ms(x,   s) { s = sprintf("%.3f", x / 1e6); sub(/0+$/, "", s); sub(/\.$/, "", s); return s }
@@ -1027,27 +833,26 @@ parse_report_glass_gpu() {
       printf " glass_gpu_p50=%s glass_gpu_p90=%s glass_gpu_p99=%s\n", ms(glass[rank(50)]), ms(glass[rank(90)]), ms(glass[rank(99)])
     }'
 }
-# Fails when the gallery's log on stdin holds a glass warning, each of which means surfaces drawn as
-# their solid fallback (the WARN_GLASS_* words of framebind-render).
+# Fails when the gallery's log on stdin has a glass warning: glass was then drawn as its solid
+# fallback.
 glass_is_live() {
   ! grep -q 'warning=Glass' <<<"$(tr -d '\r')"
 }
-# `wm size` ($1) and `wm density` ($2): the size and density in use, and whether both are the
-# panel's own (no "Override" line).
+# The size and density in use, from `wm size` ($1) and `wm density` ($2), and whether both are the
+# panel's own.
 display_state() {
   printf '%s\n%s\n' "$1" "$2" | tr -d '\r' | awk '
     /^Physical size:/ { ps = $3 } /^Override size:/ { os = $3 }
     /^Physical density:/ { pd = $3 } /^Override density:/ { od = $3 }
     END { printf "size=%s density=%s default=%s\n", (os != "" ? os : ps), (od != "" ? od : pd), (os == "" && od == "" ? "yes" : "no") }'
 }
-# `dumpsys SurfaceFlinger --timestats -dump` before the run: 1 when it printed nothing (timestats
-# never enabled since boot, or "statsStart = 0"), else 0 (it holds data: it is or was on, and the dump cannot tell).
+# Before the run: 1 when `--timestats -dump` shows that timestats was never enabled since boot, else
+# 0. With data in it the dump cannot tell on from off.
 timestats_off() {
   tr -d '\r' | awk '/^statsStart = / && $3 != "0" { f = 1 } END { print f ? 0 : 1 }'
 }
 
-# --- Statistics and the verdict rule (spec 7.2) ----------------------------------------------
-# One source for the floors, the measures that get no verdict, the verdict and number format.
+# The floors, the measures without a verdict, the verdict and the number format.
 RULES_AWK='
   function base(m) { sub(/^w2_/, "", m); return m }
   function floor_of(m) {
@@ -1064,10 +869,8 @@ RULES_AWK='
     if (m ~ /^size_.*bytes$/) return 1024
     return 0
   }
-  # Recorded beside the verdicts, not judged: counts that are not lower-is-better, conditions
-  # seen during the window, the cross-checks, and each app'"'"'s internal measures (spec 5.4).
-  # The heaps are not judged one by one: the gallery works in its native heap and the twin in
-  # its Java heap; total PSS, graphics and GPU memory are.
+  # Recorded beside the verdicts and not judged. The heaps are among them, because the gallery works
+  # in its native heap and a twin in its Java heap; total PSS, graphics and GPU memory are judged.
   function info(m) {
     m = base(m)
     return m ~ /^(frames|intervals|bursts|present_max_ms|period_min_ns|period_max_ns|cpu_tick_ms|window_cs|frames_suspect|frames_mismatch|layer_vote|thermal_after|rest_gaps|rest_ms_total|rest_ms_max|input_paced|gaps_unexplained|input_clock|motion_ms|render_hz|slow_at_burst_start|java_heap_kb|native_heap_kb|gpu_samples|invalid|self_paced|fling_window|input_clock_err_ms|input_text_err_ms|hold_timed|return_command_ms)$/ || m ~ /^glass_gpu_/ || m ~ /^(ts_|ui_|render_|host_|gfx_)/ || m ~ /^https_.*_(requests|body_bytes|min_us|max_us)$/
@@ -1092,9 +895,9 @@ RULES_AWK='
 floor_for() {
   awk -v m="$1" "$RULES_AWK"' BEGIN { print floor_of(m) }'
 }
-# Lower is better for every judged measure: "level" when the medians differ by at most the
-# larger spread or the measure's floor, else "ahead" (Framebind lower) or "behind".
-# Arguments: native median, native spread, Framebind median, Framebind spread, floor.
+# verdict <native median> <native spread> <Framebind median> <Framebind spread> <floor>. Lower is
+# better for every judged measure: "level" when the medians differ by at most the larger spread or
+# the floor, else "ahead" (Framebind lower) or "behind".
 verdict() {
   awk -v nm="$1" -v ns="$2" -v fm="$3" -v fs="$4" -v fl="$5" "$RULES_AWK"' BEGIN { print verdict_of(nm, ns, fm, fs, fl) }'
 }
@@ -1104,28 +907,22 @@ median_range() {
     { a[NR] = $1 }
     END { m = (NR % 2) ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2; print fmt(m), fmt(a[NR] - a[1]) }'
 }
-# Raw rows (TSV with a header) to one Markdown table per scenario, variant and invocation (one
-# `compare.sh run`; invocations are never merged): native (twin) and Framebind (gallery) medians
-# and spreads, the run counts and the verdict.
-# - Runs pair up by run number. When one run of a pair is invalid (frames lost between polls,
-#   the clock changed, unreadable or uncertain), the pair is left out; when one has a timestats
-#   mismatch, the pair's frame rows are left out. The heading says how many pairs were dropped.
-# - No verdict below 3 pairs, with unequal counts, with mixed app versions on a side, or when the
-#   two apps ran at different font scales or display sizes (recorded, never required to be a
-#   given value; shown under the heading), or when the set ran on more than one OS build
-#   (ro.build.fingerprint, shown under the heading; older raw files have none).
-# - At rest and in the background the interval rows and cpu_ms_per_frame are information;
-#   frames presented (floor 1) and the CPU rows are judged. On pages frames are information.
-# - "design differs", in this order, on the rows they concern: the widgets pages' frame rows
-#   (dialog layer not polled) and page:refresh's (a stepped spinner); the interval rows of self-paced pages (self-paced content); the
-#   interval rows when input_clock differs between sides or runs or any run has unexplained gaps
-#   (clock differs); the interval and per-frame rows when render rates differ by more than 10%
-#   (refresh rate); missed and p99 rows when slow_at_burst_start differs (rest length) or when
-#   input_paced differs by more than 10% and at least 3 (input pacing); CPU over a page window
-#   when the frames drawn differ by more than 10% or the window flings (frames drawn).
-# - cpu_ms_per_frame's floor is 2 ticks over the smaller frame count; cpu_pct's 2 ticks over the
+# Turns raw rows into one Markdown table per scenario, variant and invocation, with medians,
+# spreads, run counts and the verdict.
+# - Runs pair up by run number. A pair with an invalid run is left out. With a timestats mismatch
+#   only its frame rows are. The heading counts the pairs dropped.
+# - No verdict below 3 pairs, with unequal counts, mixed app versions, different font scales or
+#   display sizes, or more than one OS build.
+# - At rest and in the background the interval rows and cpu_ms_per_frame are information, and the
+#   frames presented (floor 1) and the CPU rows are judged. On pages the frames are information.
+# - "design differs" replaces the verdict, in this order: the widgets pages' frame rows (the
+#   dialog's layer is not polled) and page:refresh's; the interval rows of self-paced pages; the
+#   interval rows when input_clock differs or a run has unexplained gaps; the interval and per-frame
+#   rows when the render rates differ by more than 10%; missed and p99 rows when slow_at_burst_start
+#   differs or input_paced differs by more than 10% and at least 3; CPU over a page window when the
+#   frames drawn differ by more than 10% or the window flings.
+# - cpu_ms_per_frame's floor is 2 ticks over the smaller frame count, cpu_pct's 2 ticks over the
 #   window.
-# - Fairness notes (spec 5.2) follow the verdict.
 summarise() {
   tr -d '\r' | awk -F '\t' "$RULES_AWK"'
     function get(name) { return (name in col) ? $(col[name]) : "" }
@@ -1143,7 +940,7 @@ summarise() {
       return out
     }
     function differs(a, b,   hi) { hi = (a > b) ? a : b; if (hi <= 0) return 0; return ((a > b ? a - b : b - a) > 0.1 * hi) }
-    # A "|"-separated list, sorted, so two sides with the same values in another order match.
+    # A "|"-separated list, sorted, so that the order of the values does not matter.
     function sorted_list(s,   n, i, j, t, a, out) {
       n = split(s, a, "|")
       for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t }
@@ -1264,10 +1061,9 @@ summarise() {
     }'
 }
 
-# --- Device steps: every phone call goes through adb, so the test can replace it --------------
-# Whether the focused window (`dumpsys window` on stdin) is package $1's: an activity window
-# "Window{<id> u<n> <package>/<activity>}" or the app's own dialog "Window{<id> u<n> <package>}".
-# A system window about the app ("Application Not Responding: <package>") is not the app.
+# Whether the focused window (`dumpsys window` on stdin) is package $1's: "Window{<id> u<n>
+# <package>/<activity>}" or the app's own dialog "Window{<id> u<n> <package>}". A system window
+# about the app ("Application Not Responding: <package>") is not.
 focus_ok() {
   local line
   line="$(parse_focus)"
@@ -1281,8 +1077,7 @@ focus_ok() {
     exit 1
   }' <<<"$line"
 }
-# Stops unless the app (package $pkg) is the focused window. Input sent to another app would tap
-# whatever it shows. Another app's window name is never printed.
+# Input sent to another app would tap whatever it shows. That app's window name is never printed.
 require_app_focus() {
   local out
   if ! out="$(adb shell dumpsys window)"; then
@@ -1293,17 +1088,14 @@ require_app_focus() {
   echo "error: another window has focus, not $pkg; stopped before sending input." >&2
   exit 1
 }
-# The check the phone runs itself in the same command as the input, so nothing can take the
-# focus between the check and the input: the focused window must be the app's activity or its
-# own dialog ("Window{<id> u<n> <package>[/<activity>]}").
+# The same check, run by the phone in the command that sends the input, so nothing can take the
+# focus in between.
 focus_guard() {
   printf '%s' "dumpsys window | grep -m 1 mCurrentFocus= | grep -qE 'Window[{][0-9a-f]+ u[0-9]+ ${pkg//./\\.}(/[^ }]+)?[}]'"
 }
-# One `input` command after the focus check: send_input <kind> <duration ms> <input args>, the
-# kind being move, hold, tap, key or text. Inside a window (INPUT_LOG set) the same adb call reads
-# /proc/uptime around it and, for gestures and keys, the dispatcher's recent events, so the input
-# can be placed on SurfaceFlinger's clock (parse_input_times); dumpsys input runs in system_server.
-# The record's header carries the kind and duration.
+# send_input <kind> <duration ms> <input args>, the kind being move, hold, tap, key or text. With
+# INPUT_LOG set the same adb call reads /proc/uptime around the input and the dispatcher's recent
+# events, from which parse_input_times places it on SurfaceFlinger's clock.
 INPUT_LOG=""
 send_input() {
   local kind="$1" dur="$2" out body
@@ -1331,11 +1123,10 @@ send_input() {
   if [ -n "$INPUT_LOG" ]; then printf '### input %s %s\n%s\n' "$kind" "$dur" "$out" >>"$INPUT_LOG"; fi
 }
 do_tap() { send_input tap 0 tap "$1" "$2"; }
-# Half the screen upwards in 100 ms (as measure.sh): the content scrolls down.
+# Half the screen upwards in 100 ms, as in measure.sh.
 fling() { send_input move 100 swipe "$((SCREEN_W / 2))" "$((SCREEN_H * 3 / 4))" "$((SCREEN_W / 2))" "$((SCREEN_H / 4))" 100; }
-# The card feed's swipe (page:feed, as battery-ab.sh's feed workload): 60% to 40% of the height
-# over 300 ms, shorter and slower than the List's, so one fling stays inside the feed's range; the
-# flings go up and down in turn so the feed does not run out.
+# 60% to 40% of the height over 300 ms: shorter and slower than the List's, so one fling stays
+# inside the feed.
 FEED_FROM_PERCENT=60
 FEED_TO_PERCENT=40
 FEED_SWIPE_MS=300
@@ -1348,7 +1139,7 @@ fling_down() { send_input move 100 swipe "$((SCREEN_W / 2))" "$((SCREEN_H / 4))"
 # A finger held still at x y for $3 ms.
 hold() { send_input hold "$3" swipe "$1" "$2" "$1" "$2" "$3"; }
 drag() { send_input move "$5" swipe "$1" "$2" "$3" "$4" "$5"; }
-# A row swiped right at height $1: from 10% to 80% of the width in 150 ms.
+# A row swiped right at height $1, from 10% to 80% of the width in 150 ms.
 swipe_right() { send_input move 150 swipe "$((SCREEN_W / 10))" "$1" "$((SCREEN_W * 8 / 10))" "$1" 150; }
 key_back() { send_input key 0 keyevent KEYCODE_BACK; }
 key_enter() { send_input key 0 keyevent KEYCODE_ENTER; }
@@ -1356,8 +1147,7 @@ key_home() { send_input key 0 keyevent KEYCODE_HOME; }
 # The samples are fixed strings with no quote in them.
 type_text() { send_input text 0 text "'$1'"; }
 
-# The screen as uiautomator sees it, the app focused. Written to a file on the phone (the form
-# spec 6.3 allows), read, and deleted at once; the text is kept in memory only, never printed.
+# The dump goes through a file on the phone, deleted at once. Its text is never printed.
 ui_dump() {
   local xml
   require_app_focus
@@ -1377,7 +1167,7 @@ ui_dump() {
   fi
   printf '%s' "$xml"
 }
-# Centre of the control labelled $1 on screen, from a fresh dump.
+# Centre of the control labelled $1, from a fresh dump.
 find_label() {
   local xml c
   xml="$(ui_dump)" || return 1
@@ -1418,7 +1208,7 @@ label_xy() {
   echo "error: label '$1' was not resolved before the window" >&2
   return 1
 }
-# x and y of a resolved label into XY_X and XY_Y; fails when it was not resolved.
+# The same into XY_X and XY_Y. Fails when the label was not resolved.
 xy_of() {
   local c
   c="$(label_xy "$1")" || return 1
@@ -1429,13 +1219,12 @@ tap_label() {
   do_tap "$XY_X" "$XY_Y"
 }
 
-# One --latency poll of layer $1 with /proc/uptime before and after it. The layer name is quoted
-# for the phone's shell, which parses the command line again.
+# One --latency poll of layer $1. The name is quoted for the phone's shell, which parses the command
+# line again.
 poll_latency() {
   adb shell "cat /proc/uptime; dumpsys SurfaceFlinger --latency '$1'; cat /proc/uptime"
 }
-# Waits until the app's layer $1 shows no new and no pending frame for QUIET_POLLS polls in a
-# row (2 s), at most 30 s. The same rule for both apps (spec 6.2).
+# Waits until layer $1 shows no new and no pending frame for QUIET_POLLS polls in a row.
 wait_quiet() {
   local layer="$1" out sig last="" still=0 i
   for ((i = 0; i < QUIET_MAX_POLLS; i++)); do
@@ -1452,10 +1241,8 @@ wait_quiet() {
   done
   echo "warning: $layer still drew after 30 s" >&2
 }
-# Taps the control labelled $1 and waits for quiet on the current layer. The gallery's Home lists
-# its ten pages in a grouped list under the Counter and Theme cards: a row below the fold is not
-# in the UI dump, so when the label is not found one fling scrolls Home to its end, where every
-# row shows, and the dump is read again.
+# Taps the control labelled $1 and waits for quiet. A row of Home below the fold is not in the UI
+# dump, so when the label is not found one fling scrolls to the end and the dump is read again.
 open_page() {
   local c x y
   if ! c="$(find_label "$1" 2>/dev/null)"; then
@@ -1468,9 +1255,8 @@ open_page() {
   wait_quiet "$CUR_LAYER"
 }
 
-# The layer of app $1: the override, else the one candidate in `--list` (retried for 5 s: the
-# previous launch's layer can linger for a moment after a force-stop). A name with a single
-# quote is refused: it could not be quoted for the phone's shell.
+# The layer of app $1: the override, else the one candidate, retried for 5 s because the previous
+# launch's layer can linger. A name with a single quote could not be quoted for the phone's shell.
 app_layer() {
   local over p out i kind
   case "$1" in
@@ -1498,24 +1284,23 @@ app_layer() {
   done
   pick_layer "$p" "$kind" <<<"$out"
 }
-# Whether app $1's frames are HWUI's, read from gfxinfo: the twins'. The gallery has its own
-# log lines, and HWUI draws none of the Flutter app's frames.
+# Whether app $1's frames are HWUI's. HWUI draws none of the gallery's or the Flutter app's.
 reads_gfxinfo() {
   case "$1" in gallery | flutter) return 1 ;; esac
   return 0
 }
-# Where app $1 draws: "surface" for Flutter (its FlutterSurfaceView), empty for the window.
+# "surface" for Flutter, which draws in a SurfaceView, and empty for a window.
 layer_kind() {
   if [ "$1" = flutter ]; then echo surface; fi
 }
-# The app's pid, empty when it is not running (pidof then fails, which is not an error here).
+# Empty when the app is not running. pidof then fails, which is no error here.
 app_pid() {
   local out
   out="$(adb shell pidof "$pkg" || true)"
   awk 'NR == 1 { print $1 }' <<<"$(tr -d '\r' <<<"$out")"
 }
 now_s() { date +%s; }
-# Waits for the start of the next whole second, so a window's length in whole seconds is exact.
+# Waits for the next whole second, so a window's length in whole seconds is exact.
 align_second() {
   local s
   s="$(now_s)"
@@ -1532,9 +1317,8 @@ read_clock_offset() {
   out="$(adb shell 'dumpsys meminfo 1 | head -n 2' || true)"
   parse_clock_offset <<<"$out"
 }
-# Marks run $2 of app $1 in scenario $3 invalid when the clock offset read before it ($4) or
-# after it ($5) is unreadable, or when the two differ by more than 2 ms (they are read
-# separately in whole ms; a larger change means the phone slept). Prints nothing otherwise.
+# Marks run $2 of app $1 in scenario $3 invalid when the clock offset before it ($4) or after it
+# ($5) is unreadable, or when they differ by more than 2 ms: the phone slept.
 check_clock() {
   if [ -z "$4" ] || [ -z "$5" ]; then
     emit "$1" "$2" "$3" invalid clock-unreadable text
@@ -1543,23 +1327,30 @@ check_clock() {
   fi
 }
 
-# One measured window of $3 seconds on app $1's layer $2, with input function $4 running in the
-# background from the window's start; $5 is the number of bursts that input starts. CPU comes
-# from /proc/<pid>/stat at both ends; frames from --latency polls on a fixed 0.5 s cadence after
-# a baseline poll, joined by actual-present time and kept between the two /proc reads when the
-# clock offset (CLOCK_OFFSET) is known. Nothing that runs code in the app (meminfo, gfxinfo,
-# uiautomator) runs inside the window: gfxinfo is reset before and read after. Timestats is
-# cleared before and dumped right after the last poll. Sets the W_* globals. Arguments 6 and 7, when
-# given, are the frame rows file and the phase words of the bursts (present_stats).
 WINDOW_BG=""
 CLOCK_OFFSET=""
-# Input of analyse_window, set by frame_window: where the per-frame rows go and the phase words of
-# the bursts (present_stats arguments 6 and 7); empty when the window writes none.
+# Arguments 6 and 7 of present_stats, or empty.
 A_BURST_FILE=""
 A_BURST_LABELS=""
+# Waits for the window's input to end and fails when it did.
+finish_window_input() {
+  local st=0
+  wait "$WINDOW_BG" || st=$?
+  WINDOW_BG=""
+  if [ "$st" -eq 0 ]; then return 0; fi
+  echo "error: the input of the window failed (status $st)" >&2
+  rm -f "$INPUT_LOG"
+  INPUT_LOG=""
+  return 1
+}
+
+# frame_window <app> <layer> <seconds> <input function> <bursts> [<frame rows file> <phase words>]:
+# measures one window with the input running in the background and sets the W_* globals. CPU comes
+# from /proc/<pid>/stat at both ends, frames from --latency polls every 0.5 s after a baseline poll.
+# Nothing that runs code in the app (meminfo, gfxinfo, uiautomator) runs inside the window.
 frame_window() {
   local app="$1" layer="$2" secs="$3" fn="$4" declared="${5:-0}"
-  local p base polls="" out t0="" pid proc0 proc1 deadline st=0 log ts records
+  local p base polls="" out t0="" pid proc0 proc1 deadline log ts records
   case "$layer" in
     *"'"*)
       echo "error: a layer name with a single quote cannot be used" >&2
@@ -1593,14 +1384,7 @@ frame_window() {
     out="$(poll_latency "$layer")" || out=""
     polls="$polls$out"$'\n'
     if [ -n "$WINDOW_BG" ] && ! kill -0 "$WINDOW_BG" 2>/dev/null; then
-      wait "$WINDOW_BG" || st=$?
-      WINDOW_BG=""
-      if [ "$st" -ne 0 ]; then
-        echo "error: the input of the window failed (status $st)" >&2
-        rm -f "$INPUT_LOG"
-        INPUT_LOG=""
-        return 1
-      fi
+      finish_window_input || return 1
     fi
     sleep "$(poll_sleep <<<"$out")"
   done
@@ -1609,14 +1393,7 @@ frame_window() {
   ts="$(adb shell dumpsys SurfaceFlinger --timestats -dump)" || ts=""
   proc1="$(adb shell cat /proc/uptime "/proc/$pid/stat")" || { echo "error: could not read /proc/$pid/stat" >&2; return 1; }
   if [ -n "$WINDOW_BG" ]; then
-    wait "$WINDOW_BG" || st=$?
-    WINDOW_BG=""
-    if [ "$st" -ne 0 ]; then
-      echo "error: the input of the window failed (status $st)" >&2
-      rm -f "$INPUT_LOG"
-      INPUT_LOG=""
-      return 1
-    fi
+    finish_window_input || return 1
     if [ "$(now_s)" -gt $((deadline + 1)) ]; then
       echo "error: the input ran past the ${secs} s window; the window is not fixed length" >&2
       rm -f "$INPUT_LOG"
@@ -1652,16 +1429,14 @@ frame_window() {
     fi
   fi
 }
-# Whether app $1 logs `images=` lines in this scenario: the Compose twin's Images page logs the
-# gallery's line, field for field, under the tag ComposeTwin (benchmarks/android-compose,
-# ImagesModel.kt), so page:images reads both apps with parse_images_stats.
+# Whether app $1 logs `images=` lines in this scenario. The Compose twin's Images page logs the
+# gallery's line under the tag ComposeTwin.
 twin_logs_images() {
   [ "$1" = compose ] && [ "${sc:-}" = page:images ]
 }
-# The statistics of one window from what frame_window gathered (A_* globals): the baseline poll,
-# the polls, the input records, /proc at both ends, the clock offset (empty: unknown) and the
-# bursts declared. Without a clock, or when an input record cannot be placed, the threshold rule
-# and the declared bursts are used instead of the inputs.
+# The statistics of one window from what frame_window gathered in the A_* globals. Without a clock,
+# or for an input that cannot be placed, the 250 ms threshold and the declared bursts take the
+# inputs' place.
 analyse_window() {
   local base_max from="" to="" placed="" tokens="" unplaced=0 clock=0 periods holds=""
   base_max="$(join_latency <<<"$A_BASE" | awk 'END { print $1 }')"
@@ -1672,12 +1447,12 @@ analyse_window() {
     from="$(uptime_ns "$A_OFFSET" <<<"$A_PROC0")"
     to="$(uptime_ns "$A_OFFSET" <<<"$A_PROC1")"
     placed="$(parse_input_times "$A_OFFSET" <<<"$A_INPUTS")"
-    # Records that could not be placed fall back one by one (present_stats), not the window.
+    # Inputs that could not be placed fall back one by one, not the whole window.
     tokens="$(awk '$1 != "NA" && NF >= 3 { printf "%s:%s:%s ", $1, $2, $3 }' <<<"$placed")"
-    # An unplaced hold may explain two gaps (its DOWN and its UP), any other record one.
+    # An unplaced hold may explain two gaps (its DOWN and its UP), any other input one.
     unplaced="$(awk '$1 == "NA" { n += ($2 == "hold") ? 2 : 1 } END { print n + 0 }' <<<"$placed")"
-    # The window is judged by its gestures' and keys' uncertainty; typed text spans its command
-    # (hundreds of ms for a long text) and is recorded on its own row.
+    # Typed text spans its whole command, hundreds of ms for a long one, so its uncertainty has a
+    # row of its own and does not judge the window.
     W_CLOCK_ERR="$(awk '$1 != "NA" && NF >= 4 && $3 != "text" && (m == "" || $4 + 0 > m) { m = $4 + 0 } END { print m }' <<<"$placed")"
     W_TEXT_ERR="$(awk '$1 != "NA" && $3 == "text" && (m == "" || $4 + 0 > m) { m = $4 + 0 } END { print m }' <<<"$placed")"
     holds="$(awk '($1 == "NA" && $2 == "hold") || $3 == "hold" { n++ } END { print n + 0 }' <<<"$placed")"
@@ -1691,7 +1466,6 @@ analyse_window() {
   W_ELAPSED_CS=$(($(parse_uptime_cs <<<"$A_PROC1") - $(parse_uptime_cs <<<"$A_PROC0")))
 }
 
-# --- Raw rows --------------------------------------------------------------------------------
 COND_HEADER=$'model\tandroid\tapp_version\tcommit\tcompile_filter\tthermal_before\tbattery\tbrightness\tfont_scale\tdisplay\ttheme\taccessibility\ttime\tos_build\tinvocation'
 # The conditions of a row with none read (the size scenario): 14 empty fields.
 BLANK_COND=$'\t\t\t\t\t\t\t\t\t\t\t\t\t'
@@ -1704,18 +1478,16 @@ VARIANT="release"
 one_line() {
   tr -d '\r' | tr '\t\n' '  ' | sed 's/  *$//'
 }
-# The header line of a raw file.
 raw_header() {
   printf 'date\tapp\tvariant\trun\tscenario\tmeasure\tvalue\tunit\t%s\n' "$COND_HEADER"
 }
-# Whether rows may be appended to raw file $1: it is missing or empty, or its header is the
-# current one. Rows under another header (an older file without os_build) would put each
-# value under the wrong column name.
+# Whether rows may be appended to raw file $1: missing, empty, or with the current header. Under
+# another header the values would stand below the wrong names.
 raw_header_ok() {
   [ ! -s "$1" ] || [ "$(head -n 1 "$1")" = "$(raw_header | tr -d '\n')" ]
 }
-# The raw file of scenario $1: --raw, or the day's file of the scenario; a run with the Compose
-# app has a file of its own, so its rows never share a set with the twin's.
+# The raw file of scenario $1: --raw, or the day's file. A run with the Compose or Flutter app or a
+# renderer switch has a file of its own.
 raw_file() {
   local part="" stage=""
   if uses_compose; then part="compose-"; fi
@@ -1723,19 +1495,16 @@ raw_file() {
   if [ -n "${GALLERY_STAGE:-}" ]; then stage="-${GALLERY_STAGE//=/-}"; fi
   echo "${raw_out:-$framebind_dir/benchmarks/results/android/raw/$(date +%F)-$part${1//:/-}$stage.tsv}"
 }
-# Whether the Compose app is one of APPS.
 uses_compose() {
   case " $APPS " in *" compose "*) return 0 ;; esac
   return 1
 }
-# Whether the Flutter app is one of APPS.
 uses_flutter() {
   case " $APPS " in *" flutter "*) return 0 ;; esac
   return 1
 }
-# A run with the Compose or the Flutter app: without the twin and without each other (summarise
-# puts every app but the gallery on the native side) and only in the scenarios $1 of the
-# release baselines. Prints why it refuses.
+# Refuses a run with the Compose or Flutter app beside the twin or each other (summarise puts every
+# app but the gallery on the native side), or in a scenario of $1 it does not have.
 check_third_app() {
   local sc name=Compose
   if ! uses_compose && ! uses_flutter; then return 0; fi
@@ -1796,9 +1565,7 @@ check_third_app() {
     esac
   done
 }
-# page:feed, page:sheets, page:sheets-island, page:transition, page:https, page:images, page:glass and
-# the Lists page's screens have no counterpart in the platform-views twin (it has Home, List and Fields only): refuses a run of the scenarios $1 that
-# names one of them together with it. Prints why.
+# Refuses the platform-views twin in a scenario of $1 whose page it does not have.
 check_heavy_page_apps() {
   local sc
   for sc in $1; do
@@ -1847,14 +1614,13 @@ check_heavy_page_apps() {
       ;;
   esac
 }
-# Appends one row: app run scenario measure value unit, then the run's conditions and the
-# invocation id.
+# emit <app> <run> <scenario> <measure> <value> <unit>: appends one row with the run's conditions
+# and the invocation id.
 emit() {
   if [ -z "$5" ] || [ "$5" = NA ]; then return 0; fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$1" "$VARIANT" "$2" "$3" "$4" "$5" "$6" "${COND:-$BLANK_COND}" "$INVOCATION" >>"$RAW"
 }
-# The images rows of one window (W_IMAGES), the gallery's and the Compose twin's alike. Empty, so
-# no row, while the window has no images= line.
+# The images rows of one window. Empty, so no row, while the window has no images= line.
 emit_images() {
   local app="$1" run="$2" sc="$3" pre="$4" k
   for k in lines decodes evictions; do emit "$app" "$run" "$sc" "${pre}images_$k" "$(kv "$k" <<<"${W_IMAGES:-}")" count; done
@@ -1908,15 +1674,15 @@ emit_window() {
     emit "$app" "$run" "$sc" "${pre}gfx_p90_ms" "$(kv p90 <<<"$W_INTERNAL")" ms
     emit "$app" "$run" "$sc" "${pre}gfx_p99_ms" "$(kv p99 <<<"$W_INTERNAL")" ms
   fi
-  # Frames may have been lost between two polls: the run is invalid (summarise leaves it out).
+  # Frames may have been lost between two polls. summarise leaves an invalid run out.
   if [ "${W_SUSPECT:-0}" != 0 ]; then emit "$app" "$run" "$sc" "${pre}invalid" lost-frames text; fi
-  # An input placed with more uncertainty than the rest-gap tolerance (60 ms) cannot be trusted.
+  # More uncertainty than the tolerance of a rest (60 ms) cannot be trusted.
   if [ -n "${W_CLOCK_ERR:-}" ] && awk -v e="$W_CLOCK_ERR" 'BEGIN { exit !(e > 60) }'; then
     emit "$app" "$run" "$sc" "${pre}invalid" clock-uncertain text
   fi
 }
-# Memory, read between windows only (dumpsys meminfo runs code in the app). Fails when the app
-# is gone; a missing row is left out rather than recorded as 0.
+# Memory, read between windows only, since meminfo runs code in the app. Fails when the app is gone.
+# A missing row is left out, not recorded as 0.
 read_memory() {
   local app="$1" run="$2" sc="$3" mem pid gpu
   mem="$(adb shell dumpsys meminfo "$pkg")" || { echo "error: dumpsys meminfo failed" >&2; return 1; }
@@ -1948,10 +1714,10 @@ read_display() {
   density="$(adb shell wm density)" || density=""
   display_state "$size" "$density"
 }
-# The conditions of spec 6.6 for the current app, one TSV fragment in COND.
+# Reads the run's conditions for the current app into COND, one TSV fragment.
 read_conditions() {
   local commit out
-  # A copy of the sources with no repository, such as a downloaded archive, has no commit to name.
+  # A downloaded archive has no repository and so no commit to name.
   if commit="$(git -C "$framebind_dir" rev-parse --short HEAD 2>/dev/null)"; then
     if [ -n "$(git -C "$framebind_dir" status --porcelain -- .)" ]; then commit="$commit-dirty"; fi
   else
@@ -1973,15 +1739,11 @@ read_conditions() {
   theme="$(adb shell cmd uimode night | one_line)"
   out="$(adb shell dumpsys accessibility)"
   a11y="$(parse_a11y <<<"$out")"
-  # The OS build: a run on another OS (GrapheneOS against stock) is never judged against it.
+  # A run on another OS build is never judged against this one.
   os_build="$(adb shell getprop ro.build.fingerprint | one_line)"
   COND="$model"$'\t'"$android"$'\t'"$version"$'\t'"$commit"$'\t'"$filter"$'\t'"$thermal"$'\t'"$battery"$'\t'"$brightness"$'\t'"$font"$'\t'"$display"$'\t'"$theme"$'\t'"$a11y"$'\t'"$(date '+%H:%M')"$'\t'"$os_build"
 }
-# Spec 5.2 row 17 (changed 2026-11-21): battery saver off and the battery above 20%. The level
-# alone slows nothing; battery saver does, and it turns on by itself at a low level. The level
-# is recorded with every row. Font scale and display size (rows 5 and 17) are recorded
-# with every row, not required to be any value; summarise gives no verdict when the two apps of
-# a set ran with different ones.
+# Battery saver slows the phone and turns on by itself at a low level.
 check_conditions() {
   local out level saver
   out="$(adb shell dumpsys battery)" || out=""
@@ -1996,7 +1758,7 @@ check_conditions() {
     return 1
   fi
 }
-# Refuses to start a run above thermal status 0: waits up to 5 minutes, checking every 15 s.
+# Waits up to 5 minutes for thermal status 0.
 wait_cool() {
   local i t
   for ((i = 0; i < 21; i++)); do
@@ -2013,12 +1775,11 @@ wait_cool() {
   exit 1
 }
 
-# --- Scenarios (spec 6.2 and 6.5): the same functions for both apps ---------------------------
 use_app() {
   CUR_APP="$1"
   pkg="$(app_pkg "$1")"
 }
-# Cold start; sets LAUNCH ("TotalTime WaitTime") and CUR_LAYER. Extra arguments go to am start.
+# Cold start. Sets LAUNCH ("TotalTime WaitTime") and CUR_LAYER. Extra arguments go to am start.
 launch_app() {
   local out t0=""
   adb shell am force-stop "$pkg"
@@ -2031,10 +1792,8 @@ launch_app() {
   LAUNCH="$(parse_am_start <<<"$out")"
   CUR_LAYER="$(app_layer "$CUR_APP")" || return 1
 }
-# Stops a gallery arm whose renderer switch the host ignored: the host logs
-# `warning=RendererProp count=<n>` when it ignores pairs of its renderer value, and an arm whose
-# switch did not apply must not record rows as if it had. Reads the gallery's log since $1, the
-# phone's clock before the start; nothing to check for another app or a gallery with no switch.
+# Stops a gallery arm whose renderer switch the host ignored (`warning=RendererProp` in the log
+# since $1), so that it records no rows as if the switch had applied.
 check_stage_applied() {
   local log
   if [ "$CUR_APP" != gallery ] || [ -z "$GALLERY_STAGE" ]; then return 0; fi
@@ -2089,13 +1848,12 @@ scenario_background() {
   emit_window "$1" "$2" background ""
 }
 
-# The wait away from the app in return:list, and how many --latency polls look for the first frame.
+# The wait is past the gallery's own clean-up after a move to the background.
 RETURN_AWAY_S=10
 RETURN_POLLS=10
-# The first frame the layer of the running app presented at or after $1 (ns on SurfaceFlinger's
-# clock): looks the layer up again (a new surface can have a new id), polls up to RETURN_POLLS
-# times, and sets CUR_LAYER and RETURN_INFO (the "first=... rolled=..." line of first_frame_after).
-# Not run in a command substitution: CUR_LAYER must reach the caller.
+# Finds the first frame the running app presented at or after $1 (ns on SurfaceFlinger's clock) and
+# sets CUR_LAYER and RETURN_INFO. A new surface can have a new layer id, so it is looked up again.
+# Not for a command substitution, which would lose CUR_LAYER.
 RETURN_INFO=""
 return_first_frame() {
   local i layer out info
@@ -2113,7 +1871,7 @@ return_first_frame() {
   echo "error: no frame was presented in $RETURN_POLLS polls after the return" >&2
   return 1
 }
-# Rows of one return: the measures and the validity marks (see the usage text).
+# The rows of one return. A start that is not HOT, or a rolled ring, makes the run invalid.
 emit_return() {
   local app="$1" run="$2" sc="$3" total="$4" state="$5" cmd_ms="$6" first_ms="$7" rolled="$8"
   emit "$app" "$run" "$sc" return_first_frame_ms "$first_ms" ms
@@ -2123,8 +1881,8 @@ emit_return() {
   if [ "$state" != HOT ]; then emit "$app" "$run" "$sc" invalid return-not-hot text; fi
   if [ "$rolled" = 1 ]; then emit "$app" "$run" "$sc" invalid return-ring-full text; fi
 }
-# return:list. The one adb call reads /proc/uptime on both sides of the start, so the adb round
-# trip is outside the measure.
+# One adb call reads /proc/uptime on both sides of the start, so the adb round trip stays outside
+# the measure.
 scenario_return() {
   local app="$1" run="$2" page="$3" out parsed total state t0 t1 first_ms="" cmd_ms="" rolled=0
   if [ "$page" != list ]; then
@@ -2159,7 +1917,7 @@ scenario_return() {
   check_shown "List page after the return" "Row 3" || return 1
 }
 
-# Ten flings 4 s apart: the twin's fling runs up to about 2.8 s, so 3 s left too short a rest.
+# Ten flings 4 s apart. A twin's fling runs up to about 2.8 s and needs a rest after it.
 input_list() {
   local i
   for ((i = 0; i < 10; i++)); do
@@ -2167,7 +1925,7 @@ input_list() {
     fling || return 1
   done
 }
-# The feed's flings, ten 4 s apart like the List's: forward on the even ones, back on the odd.
+# Forward on the even ones, back on the odd, so the feed stays in range.
 input_feed() {
   local i
   for ((i = 0; i < 10; i++)); do
@@ -2175,8 +1933,7 @@ input_feed() {
     if [ $((i % 2)) -eq 0 ]; then fling_feed || return 1; else fling_feed_back || return 1; fi
   done
 }
-# The Images page's flings, ten 4 s apart like the List's: page:list's swipe forward on the even
-# ones, its reverse on the odd, so the thumbnails stay in range.
+# The List's swipe forward on the even ones, its reverse on the odd, so the photos stay in range.
 input_images() {
   local i
   for ((i = 0; i < 10; i++)); do
@@ -2184,8 +1941,8 @@ input_images() {
     if [ $((i % 2)) -eq 0 ]; then fling || return 1; else fling_down || return 1; fi
   done
 }
-# The Pull to refresh screen's pulls, ten 4 s apart, each at the list's top (nothing scrolls it):
-# down from 30% to 70% of the height over 400 ms, more than twice what starts a refresh.
+# Pulls at the top of the list, from 30% to 70% of the height over 400 ms, more than twice what
+# starts a refresh.
 REFRESH_FROM_PERCENT=30
 REFRESH_TO_PERCENT=70
 REFRESH_PULL_MS=400
@@ -2230,7 +1987,7 @@ input_motion() {
     tap_label Run || return 1
   done
 }
-# The push is inside the window: opening the page shapes every script (spec 6.5).
+# The push is inside the window, since opening the page shapes every script.
 input_text() {
   at_offset 0
   tap_label Text || return 1
@@ -2243,7 +2000,7 @@ input_text() {
   at_offset 12
   fling_down
 }
-# IME actions (Next, Done) are sent as Enter: a single-line field runs its action on Enter.
+# A single-line field runs its IME action (Next, Done) on Enter.
 input_fields() {
   at_offset 0
   tap_label "$FIELDS_NAME" || return 1
@@ -2306,8 +2063,8 @@ input_widgets() {
   at_offset 25
   tap_label "Show snackbar"
 }
-# The dialog's Delete is found before the window: open the dialog, dump, take the Delete that is
-# not the page's own Delete icon button, close it with Back.
+# Finds the dialog's Delete before the window: opens the dialog, takes the Delete that is not the
+# page's own icon button, and closes it with Back.
 prepare_widgets() {
   local xml page_xy all
   resolve_labels Add Edit Delete Step Spinner Unknown "Open dialog" "Show snackbar" || return 1
@@ -2324,8 +2081,8 @@ prepare_widgets() {
   key_back || return 1
   wait_quiet "$CUR_LAYER"
 }
-# Stops unless the UI dump (taken outside any window) holds a node for each label given after the
-# name $1 of what should be on screen. A label matches exactly: "Card 10" is not "Card 1".
+# check_shown <what> <label>...: stops unless a UI dump holds a node for each label, matched
+# exactly.
 check_shown() {
   local what="$1" xml label
   shift
@@ -2337,9 +2094,8 @@ check_shown() {
     fi
   done
 }
-# The lab key that opens the gallery on the screen of heavy page $1 (battery-ab.sh's open=s2 for
-# the feed, the scene set's S3, S9 and S7), empty for any other page. The twins open the same screens
-# through the intent extra `--es open <page>`.
+# The lab key that opens the gallery on heavy page $1, or nothing. The twins take `--es open
+# <page>`.
 page_lab_key() {
   case "$1" in
     feed) echo s2 ;;
@@ -2350,9 +2106,8 @@ page_lab_key() {
     images) echo images ;;
   esac
 }
-# The label of the Lists page's row that opens the gallery's screen of page $1 (the `LABEL` of
-# crates/framebind-gallery/src/lists/<name>.rs), empty for any other page. The Compose twin opens
-# the same screen through the intent extra `--es open <page>`.
+# The label of the Lists page's row for page $1 (the `LABEL` of
+# crates/framebind-gallery/src/lists/<name>.rs), or nothing.
 lists_row_label() {
   case "$1" in
     mixed) echo "Mixed heights" ;;
@@ -2361,10 +2116,8 @@ lists_row_label() {
     sections) echo "Sections" ;;
   esac
 }
-# Launches app $1 on page $2: the twins' extra for a heavy page or a Lists screen (launch_app stops the app first,
-# and the extra is read once at activity start), the platform-views twin's stepped flag, else a
-# plain start (the gallery's heavy pages open through the renderer property, its Lists screens by
-# their labels: open_lists_screen).
+# Launches app $1 on page $2. A twin gets an intent extra, read once at activity start. The
+# gallery's heavy pages open through the renderer property and its Lists screens by their labels.
 launch_page() {
   if [ "$2" = widgets-stepped ] && [ "$1" = twin ]; then
     launch_app --ez stepped true
@@ -2374,17 +2127,17 @@ launch_page() {
     launch_app
   fi
 }
-# Opens the gallery's screen of page $1 from Home: the Lists page, then the screen's row.
+# Opens the Lists page from Home, then the row of page $1.
 open_lists_screen() {
   open_page Lists || return 1
   open_page "$(lists_row_label "$1")"
 }
-# The rest after the glass page's window, before its memory is read, in seconds.
+# In seconds, after the window and before memory is read.
 GLASS_SETTLE_S=5
-# The phone's clock before the glass page's app started; empty for an app with no renderer of ours.
+# The phone's clock before the app started, empty for a twin.
 GLASS_SINCE=""
-# Launches app $1 on the glass page and checks that it shows: the gallery by the Look control of its
-# Lab tab and the List row of Home, since it starts in the Soft look.
+# Launches app $1 on the glass page. The gallery starts in the Soft look, so it is switched to Glass
+# on the Lab tab first.
 open_glass_page() {
   GLASS_SINCE=""
   if [ "$1" = gallery ]; then GLASS_SINCE="$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"; fi
@@ -2398,8 +2151,8 @@ open_glass_page() {
   fi
   check_page_shown glass
 }
-# Stops a gallery run of the glass page that drew solid bars in place of glass at any time since its
-# start: the renderer warns once, so the window's own lines are not enough.
+# Stops a gallery run that drew solid bars in place of glass. The renderer warns once, so the log is
+# read from the app's start.
 require_live_glass() {
   local log
   if [ -z "$GLASS_SINCE" ]; then return 0; fi
@@ -2418,15 +2171,14 @@ check_page_shown() {
     images) check_shown "Images page" "$IMAGES_HERO" ;;
     mixed) check_shown "Mixed heights screen" "Note 1" ;;
     refresh) check_shown "Pull to refresh screen" "Row 1" ;;
-    # Not "Tile 1" alone: the fixed grid on the Lists page holds tiles 1 to 6.
+    # Not "Tile 1" alone: the grid on the Lists page holds tiles 1 to 6.
     grid) check_shown "Grid screen" "Tile 1" "Tile 9" ;;
     sections) check_shown "Sections screen" "Today, 09:00" ;;
     glass) check_shown "glass page" "Row 1" "Earlier today" ;;
   esac
 }
-# Sheets: resolves "Done", taps it, takes a second dump (the dialog is another window, so its
-# "Close" is not in the page's dump) and taps "Close" to put the page back. The coordinates of
-# "Close" go to SHEETS_CLOSE_XY for the window.
+# Finds "Done" and, in a second dump with the dialog open, its "Close", which is in another window.
+# Taps "Close" to put the page back.
 SHEETS_CLOSE_XY=""
 prepare_sheets() {
   local xml x y
@@ -2454,10 +2206,8 @@ input_sheets() {
     do_tap "$x" "$y" || return 1
   done
 }
-# Transition: resolves the first "Open" (the topmost in the dump) and runs one cycle before the
-# window, Open then Back, to check that Back returns to the feed (no uiautomator runs inside the
-# window, so the window itself can only check the focus: a Back that left the app stops the next
-# input, and a dump after the window checks the last one).
+# Finds the first "Open" and runs one cycle before the window, to check that Back returns to the
+# feed. Inside the window only the focus can be checked.
 prepare_transition() {
   resolve_labels Open || return 1
   tap_label Open || return 1
@@ -2476,10 +2226,9 @@ input_transition() {
     key_back || return 1
   done
 }
-# Per page, one line: the label that opens it, the window in seconds, the input, the bursts it
-# starts (a hold adds one more rest, counted from its record), whether the page draws on its own
-# (self-paced: one tick a second on Plugins, the caret blinking every 500 ms on Fields, the
-# stepped spinner and bar, the refresh indicator) and whether the window flings (spec 5.2 row 9).
+# One line per page: the label that opens it, the window in seconds, the input, the bursts it
+# starts, whether the page draws on its own (self-paced: a tick, a caret, a stepped spinner) and
+# whether the window flings.
 page_attrs() {
   case "$1" in
     list) echo "List 40 input_list 10 0 1" ;;
@@ -2507,8 +2256,8 @@ page_attrs() {
       ;;
   esac
 }
-# page:<name>: launch, open the page by its label, resolve the labels the input taps, one
-# window. The List page has a second window on a fresh List page (tap a row, swipe one).
+# Launches the app, opens page $3, resolves the labels its input taps and measures one window. The
+# List page has a second window, on a fresh page.
 scenario_page() {
   local app="$1" run="$2" name="$3" label secs fn bursts selfp flings burst_file
   local attrs
@@ -2543,15 +2292,14 @@ scenario_page() {
     transition) prepare_transition ;;
     *) true ;;
   esac || return 1
-  # Quiet after the dump, so its aftermath stays out of the window (spec 6.3).
+  # Keeps the dump's aftermath out of the window.
   wait_quiet "$CUR_LAYER" || return 1
   W_SELF_PACED="$selfp" W_FLINGS="$flings"
   if [ "$name" = transition ]; then
-    # The bursts alternate: Open pushes, Back pops.
     burst_file="$(burst_frames_file "$app" "$run")"
     frame_window "$app" "$CUR_LAYER" "$secs" "$fn" "$bursts" "$burst_file" "push pop" || return 1
-    # The last Back, checked outside the window: the feed must show again. A run that stops here
-    # records no rows, so it keeps no frames file either.
+    # The last Back is checked outside the window. A run that stops here records no rows and keeps
+    # no frames file.
     if ! { wait_quiet "$CUR_LAYER" && check_shown feed "Card 1"; }; then
       rm -f "$burst_file"
       return 1
@@ -2574,27 +2322,24 @@ scenario_page() {
     open_page List || return 1
     resolve_labels "Row 3" "Row 4" || return 1
     wait_quiet "$CUR_LAYER" || return 1
-    # The second window taps a row and swipes one: no fling.
+    # Taps a row and swipes one, with no fling.
     W_FLINGS=0
     frame_window "$app" "$CUR_LAYER" 10 input_list_second 2 || return 1
     emit_window "$app" "$run" "page:$name" w2_
   fi
   W_SELF_PACED=0 W_FLINGS=0
 }
-# The invocation's start time (its first 15 characters, as in INVOCATION), which keeps the frames
-# of two invocations that share a raw file apart; empty when there is no invocation.
+# The invocation's start time, which keeps the frames of two invocations apart, or nothing.
 invocation_stamp() {
   echo "${INVOCATION%%-*}"
 }
-# The frame rows file of app $1's run $2 of the transition window, beside the raw file.
+# The frame rows file of app $1's run $2, beside the raw file.
 burst_frames_file() {
   local stamp
   stamp="$(invocation_stamp)"
   echo "${RAW%.tsv}-frames-${stamp:+$stamp-}$1-run$2.tsv"
 }
-# The summary line of the transition window's frame rows file $3 (burst_summary), printed and kept
-# as a line "<app> run <N> invocation=<start time> <summary>" (no invocation word without an
-# invocation) in the file beside the raw file, <raw without .tsv>-bursts.txt.
+# Prints the summary of the frame rows file $3 and appends it to <raw>-bursts.txt.
 save_burst_summary() {
   local line stamp
   stamp="$(invocation_stamp)"
@@ -2603,19 +2348,14 @@ save_burst_summary() {
   echo "$line" >>"${RAW%.tsv}-bursts.txt"
 }
 
-# --- The HTTPS plugin against a direct call: page:https (2026-12-12) -------------------------------
 HTTPS_SIZES="1mib 32mib"
-# The wait both apps make between a tap and the first timed request (the gallery's START_WAIT_MS,
-# the Compose twin's HttpsModel.START_WAIT_MS), in seconds. The script waits it out too: samples
-# taken in it would see no request, and the first UI dump, which takes a second or more, could
-# cover a whole 1 MiB run and leave its peak unread.
+# Both apps wait this long between a tap and the first timed request, so that the press feedback,
+# which keeps the CPU clock up, ends first. Samples taken in it would see no request.
 HTTPS_START_WAIT_S=1.5
-# PSS samples of one size's run: back to back from right after that wait, with no wait between
-# them, and a UI dump after every HTTPS_DUMP_EVERY-th sample to see whether the run ended. Ten
-# requests of 32 MiB through adb reverse take seconds, far under this bound.
+# PSS samples are taken back to back, with a UI dump after every third to see whether the run ended.
 HTTPS_MAX_SAMPLES=540
 HTTPS_DUMP_EVERY=3
-# The wait after the last run before the settled memory reading.
+# The wait after the last run, before the settled memory reading.
 HTTPS_SETTLE_S=5
 # The label of the button that runs size $1.
 https_button() {
@@ -2624,9 +2364,9 @@ https_button() {
     32mib) echo "Run 32 MiB" ;;
   esac
 }
-# The run line of size $1 from a UI dump on stdin: the first text or content description that
-# starts with "https size=<size> " (the gallery puts a text's words in its content description,
-# Compose in its text). Empty when there is none.
+# The run line of size $1 from a UI dump: the first text or content description that starts with
+# "https size=<size> ". The gallery puts a text's words in its content description, Compose in its
+# text.
 parse_https_line() {
   tr '>' '\n' | awk -v size="$1" '
     function attr(line, name,   i, rest, j) {
@@ -2643,17 +2383,14 @@ parse_https_line() {
       }
     }'
 }
-# Whether run line $1 holds a result: a finished run or a failed one.
+# Whether run line $1 is of a finished or a failed run.
 https_line_final() {
   case "$1" in *" median_us="* | *" failed="*) return 0 ;; esac
   return 1
 }
-# Reads size $2's button from a fresh UI dump and taps it (the line of a finished size wraps onto
-# more lines and moves the buttons below it, so a place read before the first run goes stale),
-# waits HTTPS_START_WAIT_S, as the app does, samples PSS from then on and looks at the UI every HTTPS_DUMP_EVERY samples until
-# its line holds a result; emits the size's rows for app $1, run $3. Fails on a failed run or when
-# no result comes. The peak is coarse: `dumpsys meminfo` takes a few hundred ms per sample and
-# runs code in the app, and the UI dumps fall inside the run, alike for both apps.
+# https_run_size <app> <size> <run>: taps the size's button, samples PSS until its line holds a
+# result and emits the rows. The button's place comes from a fresh dump, since a finished line wraps
+# and moves the buttons below it.
 https_run_size() {
   local app="$1" size="$2" run="$3" i k mem pss peak="" xml line="" label
   label="$(https_button "$size")"
@@ -2699,30 +2436,18 @@ scenario_https() {
   read_memory "$app" "$run" page:https || return 1
 }
 
-# --- GPU time per frame: page:list-gpu (2026-11-30) ----------------------------------------------
-# The phone has no GPU power counters, so GPU time per frame is the measure. The twins are HWUI:
-# `dumpsys gfxinfo` prints their GPU percentiles at no cost, read after the window as for
-# page:list. The gallery draws with its own Vulkan renderer and gives GPU time only through its
-# frame report. The gallery app turns that report on itself, and its GPU timestamps cost the
-# gallery time the twins do not pay, so the frame report is off in every scenario of a gallery run
-# (report=0) and on only in page:list-gpu (report=1): `debug.framebind.renderer` is set before the
-# gallery's launch (run_scenario) and cleared after the scenario, the one helper for all of them.
-# The twin's run of page:list-gpu is the same input, so the two sides pair in one scenario. The
-# property must be empty at the start (check_renderer_prop_free) and is cleared on every exit
-# (cleanup).
+# The gallery's frame report (report=1) is the only source of its GPU time, and its timestamps cost
+# the gallery time that a twin does not pay. So the property is set before every launch of the
+# gallery, to report=1 in the -gpu scenarios and to report=0 in all others.
 RENDERER_PROP="debug.framebind.renderer"
 RENDERER_PROP_SET=0
-# Whether a run of the scenarios $1 (a space-separated list) sets the renderer property: any
-# scenario that drives the phone, with the gallery among the apps (size reads the APK only).
+# Whether a run of the scenarios $1 sets the property: any that drives the phone with the gallery.
 uses_renderer_prop() {
   if [ "$1" = size ]; then return 1; fi
   case " $APPS " in *" gallery "*) return 0 ;; esac
   return 1
 }
-# The renderer value of the gallery's run of scenario $1: the frame report on for page:list-gpu and
-# page:glass-gpu and off for every other scenario; the heavy pages (feed, sheets, island sheets,
-# transition) add their lab key (page_lab_key: open=s2, open=s3, open=s9, open=s7), which opens the gallery on that screen (open=s2 is the
-# value of battery-ab.sh's feed workload).
+# The renderer value of the gallery in scenario $1: the frame report, and a heavy page's lab key.
 gallery_report_value() {
   case "$1" in
     page:list-gpu | page:glass-gpu) echo "report=1${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
@@ -2730,10 +2455,10 @@ gallery_report_value() {
     *) echo "report=0${GALLERY_STAGE:+,$GALLERY_STAGE}" ;;
   esac
 }
-# The longest value the lab property takes (battery-ab-device.sh: MAX_PROP_BYTES).
+# As MAX_PROP_BYTES in battery-ab-device.sh.
 MAX_RENDERER_PROP_BYTES=91
-# Stops unless the renderer property is empty: a value left by an earlier session would change
-# what the gallery runs with, and clearing it afterwards would erase the operator's setting.
+# A value left by an earlier run would change what the gallery runs with, and clearing it would
+# erase somebody's setting.
 check_renderer_prop_free() {
   local got
   got="$(adb shell getprop "$RENDERER_PROP" | tr -d '\r')" || { echo "error: could not read $RENDERER_PROP" >&2; return 1; }
@@ -2742,8 +2467,7 @@ check_renderer_prop_free() {
     return 1
   fi
 }
-# Sets the renderer property to $1 (report=0 or report=1) for the gallery's next start. The flag
-# is raised first, so an exit between the write and the read-back still clears the property.
+# Sets the property to $1. The flag goes up first, so an exit before the read-back still clears it.
 set_renderer_report() {
   local got
   if [ "${#1}" -gt "$MAX_RENDERER_PROP_BYTES" ]; then
@@ -2758,8 +2482,7 @@ set_renderer_report() {
     return 1
   fi
 }
-# Empties the property again and reads it back; the flag drops only when it is empty. The
-# remote shell reads '' as an empty value.
+# The flag drops only when the property reads back empty.
 clear_renderer_prop() {
   local got
   adb shell setprop "$RENDERER_PROP" "''" || { echo "error: could not clear $RENDERER_PROP" >&2; return 1; }
@@ -2770,9 +2493,8 @@ clear_renderer_prop() {
   fi
   RENDERER_PROP_SET=0
 }
-# The GPU rows of a window (W_GPU): the frames of the window and the sample count as information,
-# then the 50th, 90th and 99th percentile in ms, and on the glass page the gallery's glass pass alone.
-# A side with none leaves them out.
+# The GPU rows of a window: its frames and the sample count as information, the percentiles in ms,
+# and on the glass page the glass pass alone.
 emit_gpu() {
   local app="$1" run="$2" sc="$3" k
   emit "$app" "$run" "$sc" frames "$(kv frames <<<"$W_FRAMES")" count
@@ -2780,8 +2502,7 @@ emit_gpu() {
   for k in p50 p90 p99; do emit "$app" "$run" "$sc" "gpu_${k}_ms" "$(kv "gpu_$k" <<<"$W_GPU")" ms; done
   for k in p50 p90 p99; do emit "$app" "$run" "$sc" "glass_gpu_${k}_ms" "$(kv "glass_gpu_$k" <<<"$W_GPU")" ms; done
 }
-# The flings of page $3, list (page:list's first window: the same labels, input and length) or glass,
-# with GPU time per frame recorded instead of the CPU and frame rows.
+# The flings of page $3 (list or glass) with GPU time per frame in place of the CPU and frame rows.
 scenario_gpu() {
   local app="$1" run="$2" name="$3" attrs label secs fn bursts
   attrs="$(page_attrs "$name")" || exit 2
@@ -2803,10 +2524,9 @@ scenario_gpu() {
   if [ "$name" = glass ]; then require_live_glass || return 1; fi
   emit_gpu "$app" "$run" "page:$name-gpu"
 }
-# "<total mAh> <cpu mAh>" used between two readings of parse_battery_mah: $2 (after) minus $1
-# (before; empty when the UID had no line yet, which counts as 0). The CPU part is NA when the
-# after reading has none. Fails when the after reading has no line, or when a difference is
-# negative: the statistics were reset in between (for example by a full charge).
+# "<total mAh> <cpu mAh>" used between two readings of parse_battery_mah: $2 minus $1, which is
+# empty when the UID had no line yet. Fails without an after reading, or when a difference is
+# negative: the statistics were reset in between.
 battery_mah_diff() {
   if [ -z "$2" ]; then
     echo "error: no batterystats line for the app's UID after the window" >&2
@@ -2823,26 +2543,21 @@ battery_mah_diff() {
   }
 }
 POWERSTATS_SERVICE="android.hardware.power.stats.IPowerStats/default"
-# Whether the phone has the power-sensor service (Pixel 6 and newer). Reading it changes nothing.
+# Whether the phone has the power-sensor service. Reading it changes nothing.
 has_powerstats() {
   local out
   out="$(adb shell dumpsys -l)" || return 1
   grep -qF "$POWERSTATS_SERVICE" <<<"$(tr -d '\r' <<<"$out")"
 }
-# Saves the power-sensor service's full output to file $1, raw: its format on the test phone is
-# not known yet, so it is parsed after the first real capture, not here.
+# Saves the service's output to file $1 as it is.
 save_powerstats() {
   local out
   out="$(adb shell dumpsys "$POWERSTATS_SERVICE")" || return 1
   printf '%s\n' "$out" >"$1"
 }
-# One minute of List flings (one every 3 s) and one at rest, on battery, then the app's
-# estimated use: batterystats read right before the launch and again at the end, after minus
-# before (no `batterystats --reset`: the phone's battery history is never wiped, 2026-11-21).
-# batterystats counts only while the phone believes it is on battery, so the charging state is
-# faked off for the window and restored at once and on any exit. Where the phone has power
-# sensors, their raw dumps are saved beside the raw file before and after the window. The
-# screen's share is not on the app's batterystats lines on Android 16, so it is not recorded.
+# One minute of List flings and one at rest, then the app's estimated use from batterystats. It
+# counts only while the phone believes it is on battery, so the charging state is faked off for the
+# window and restored on any exit. On Android 16 the app's lines lack the screen's share.
 BATTERY_UNPLUGGED=0
 scenario_battery() {
   local app="$1" run="$2" i out uid before after mah ps=""
@@ -2875,7 +2590,7 @@ scenario_battery() {
   emit "$app" "$run" battery battery_mah "${mah% *}" mAh
   emit "$app" "$run" battery battery_cpu_mah "${mah#* }" mAh
 }
-# The APK for one phone (arm64-v8a), split by part (spec 8). Needs no device.
+# The APK for one phone (arm64-v8a), split by part. Needs no device.
 scenario_size() {
   local app="$1" run="$2" apk bytes listing sizes
   apk="$(app_apk "$app" "$VARIANT")"
@@ -2889,25 +2604,23 @@ scenario_size() {
   emit "$app" "$run" size size_res_bytes "$(kv res <<<"$sizes")" bytes
 }
 
-# --- Run setup and clean-up ------------------------------------------------------------------
 RUN_STARTED=0
 TIMESTATS_ON=0
 TIMESTATS_WAS_OFF=1
 APPS="gallery twin"
-# The renderer switch of the gallery's arm (`gallery:<key>=<value>` in --apps), empty for none.
+# The renderer switch of the gallery's arm, empty for none.
 GALLERY_STAGE=""
-# The hero's label on the Images page (crates/framebind-gallery/src/images/photos.rs, HERO_LABEL).
+# HERO_LABEL of crates/framebind-gallery/src/images/photos.rs.
 IMAGES_HERO="Mountain by a lake"
-# Whether $1 is a gallery arm's renderer switch: one `<key>=<value>` of lower-case letters,
-# digits and `_`, whose key is not one the script sets itself (open, report).
+# Whether $1 is a gallery arm's renderer switch: one `<key>=<value>` of lower-case letters, digits
+# and `_`, whose key is not open or report, which the script sets itself.
 gallery_stage_ok() {
   local key="${1%%=*}" value="${1#*=}"
   case "$1" in *=*=* | *[!a-z0-9_=]* | '') return 1 ;; *=*) ;; *) return 1 ;; esac
   case "$key" in '' | open | report) return 1 ;; esac
   [ -n "$value" ]
 }
-# The --apps value $1 (comma-separated) to APPS and GALLERY_STAGE: `gallery:<switch>` is the
-# gallery with that renderer switch. Prints why and fails on a bad switch or a second gallery.
+# Splits the --apps value $1 into APPS and GALLERY_STAGE.
 parse_apps() {
   local entry list="" galleries=0
   GALLERY_STAGE=""
@@ -2991,12 +2704,10 @@ cleanup() {
   fi
   echo "restored: $done_list; both apps force-stopped" >&2
 }
-# adb honours ANDROID_SERIAL; with it unset, exactly one device.
+# adb honours ANDROID_SERIAL. Without it there must be exactly one device.
 check_device() {
   local devices
-  # Split at the tab before the state: a phone on wireless debugging found by mDNS has a space in
-  # its serial.
-  devices="$(adb devices | awk -F '\t' 'NR > 1 && $2 == "device" { print $1 }')"
+  devices="$(attached_devices)"
   if [ -z "$devices" ]; then
     echo "error: no device connected" >&2
     exit 1
@@ -3025,13 +2736,13 @@ default_runs() {
     *) echo 5 ;;
   esac
 }
-# The first 12 hex digits of file $1's SHA-256 (shasum, or sha256sum where there is no shasum).
+# The first 12 hex digits of file $1's SHA-256.
 file_sha12() {
   local out
   if command -v shasum >/dev/null 2>&1; then out="$(shasum -a 256 "$1")" || return 1; else out="$(sha256sum "$1")" || return 1; fi
   awk 'NR == 1 { print substr($1, 1, 12) }' <<<"$out"
 }
-# The apps in the order of run $1: as given on odd runs, reversed on even runs (A B, B A).
+# The apps as given on odd runs and reversed on even ones.
 run_order() {
   if [ $(($1 % 2)) -eq 1 ]; then
     awk '{ $1 = $1; print }' <<<"$APPS"
@@ -3039,9 +2750,8 @@ run_order() {
     awk '{ for (i = NF; i >= 1; i--) printf "%s%s", $i, (i > 1 ? " " : "\n") }' <<<"$APPS"
   fi
 }
-# One scenario of one app. The gallery runs with the frame report off (on for page:list-gpu):
-# the renderer property is set before the scenario starts the app and cleared after it, whether
-# the scenario succeeded or not.
+# Sets the renderer property before the gallery's scenario and clears it after, whether the scenario
+# succeeded or not.
 run_scenario() {
   local sc="$1" app="$2" run="$3" st=0
   if [ "$app" = gallery ]; then set_renderer_report "$(gallery_report_value "$sc")" || return 1; fi
@@ -3124,9 +2834,8 @@ cmd_run() {
     case "$CLK_TCK" in '' | *[!0-9]*) echo "error: could not read CLK_TCK" >&2; exit 1 ;; esac
     check_conditions || exit 1
     for app in $APPS; do
-      # A phone may ask on screen to confirm an install (Xiaomi's USB install prompt, Play
-      # Protect). The app is installed again only when the phone holds another build, or when
-      # the run must start from a fresh install (--no-compile).
+      # A phone may ask on screen to confirm an install, so an app is installed again only when the
+      # phone holds another build or the run needs a fresh one (--no-compile).
       if [ "$compile" = 0 ] || ! installed_is "$(app_pkg "$app")" "$(app_apk "$app" "$VARIANT")"; then
         adb install -r "$(app_apk "$app" "$VARIANT")" >/dev/null
       fi
@@ -3146,7 +2855,7 @@ cmd_run() {
     if [ ! -s "$RAW" ]; then raw_header >"$RAW"; fi
     n="${runs:-$(default_runs "$sc")}"
     if [ "$sc" = size ]; then n=1; fi
-    # Interleaved and alternating: A B, then B A, so drift hits both alike.
+    # Alternating, so that drift hits both alike.
     for ((run = 1; run <= n; run++)); do
       for app in $(run_order "$run"); do
         use_app "$app"
@@ -3188,8 +2897,7 @@ cmd_build() {
   fi
   (cd "$framebind_dir/android" && ./gradlew -p ../benchmarks/android-views ":app:$task")
 }
-# Prints, for each app, the candidate layers and the one the script would read: for checking
-# the picker on a device with the app in front.
+# Prints each app's candidate layers and the one the script would read.
 cmd_layers() {
   local app out p
   if [ "${1:-}" = --apps ]; then parse_apps "${2:-}" || exit 2; fi
@@ -3211,7 +2919,7 @@ cmd_layers() {
   done
 }
 
-# A false positive on `exit 0`: it runs when the script is not sourced and `return` fails.
+# `exit 0` runs only when the script is not sourced and `return` fails.
 # shellcheck disable=SC2317
 if [ "${COMPARE_SOURCE_ONLY:-}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
 

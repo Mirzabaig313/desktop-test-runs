@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the notifications plugin merges into the app's manifest: one permission, which the app's
-     allowlist (the `permission.*` keys of its `framebind-app.properties`) must name, and two
-     components that no other app can reach. POST_NOTIFICATIONS is a runtime permission on Android
-     13 and later. The alarms are inexact and need no permission.
-     The receiver posts a scheduled notification when its alarm fires. The activity takes a tap and
-     opens the app: it draws nothing, stays in no history and not in the recent apps, and has a task
-     of its own. -->
+<!-- The app's `framebind-app.properties` must allow the permission, a runtime one from Android 13.
+     The alarms are inexact and need none. Neither component is exported. The activity takes a tap
+     and opens the app without drawing anything. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

@@ -1,17 +1,11 @@
-//! The List page. Its root shows the Soft tree here or the Glass tree (`list_glass.rs`), by the
-//! gallery's layout. The Soft tree: a top bar, a search field, four filter chips and 10,000 rows
-//! in a virtual list. A row is an avatar, a title, a subtitle and a time; a swipe to the right
-//! deletes it and the snackbar's Undo puts it back. A long press selects a row, and while any row
-//! is selected a tap toggles a row and Back clears the selection before it goes back.
+//! The List page: 10,000 rows in a virtual list with a search, filters, swipe to delete with Undo,
+//! and a selection.
 //!
-//! The rows, the filter and the search, the deletes and the selection are [`ListModel`]'s, made in
-//! the page's scope, outside the layout's switch; each tree only reads and calls them, and both
-//! build their bar, their rows' selection, their swipe and their list from the functions here, so
-//! neither writes any of it again.
+//! The state is made in the page's scope, above the layout's switch. The Soft tree here and the
+//! Glass tree in `list_glass.rs` share the bar, the swipe and the selection.
 //!
-//! To accessibility services each row is a list item named by its title, with its subtitle and
-//! time as its value and whether it is selected, and a Delete button for the swipe. A click, and
-//! Enter or Space, toggles the row's selection: core has no long-press action to offer.
+//! A screen reader and a keyboard have no long press, so activating a row toggles its selection,
+//! and the swipe is a Delete button for them.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -26,22 +20,20 @@ use framebind_widgets::{
     virtual_list,
 };
 
-use crate::Gallery;
 use crate::layout::{by_layout, page_bar};
 use crate::list_data::{self, Filter, ListModel};
 use crate::list_glass;
+use crate::{Gallery, hide_from_readers};
 
 pub(crate) use crate::list_data::ITEMS_LABEL;
 
-/// A row's height in the default look at `Touch` with no font scale, in dp: what
-/// [`list_row_height`] gives for a row of two lines. The scene set's scroll offsets are made
-/// from it; the page itself takes the height from the look and the font scale.
+/// A row's height in the default look at `Density::Touch` and font scale 1, in dp. The scene set
+/// derives its scroll offsets from it. The page takes the height from the look.
 pub(crate) const ROW_HEIGHT: f32 = 68.0;
 
-/// The placeholder of the search field.
 const SEARCH_PLACEHOLDER: &str = "Search 10,000 rows";
 
-/// The page's state, made in its scope (so popping the page frees it).
+/// The page's state, freed when the page is popped.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ListState {
     pub(crate) model: ListModel,
@@ -51,7 +43,7 @@ pub(crate) struct ListState {
 
 #[cfg(test)]
 thread_local! {
-    /// The state of the List page built last, for the tests to drive.
+    /// The state of the page built last, for the tests to drive.
     static PROBE: Cell<Option<ListState>> = const { Cell::new(None) };
 }
 
@@ -60,13 +52,11 @@ pub(crate) fn probe() -> Option<ListState> {
     PROBE.with(Cell::get)
 }
 
-/// Runs in the screen's own scope (see [`Navigator::push`](framebind_widgets::Navigator::push)).
 pub(crate) fn screen(g: Gallery) -> impl View {
     screen_at(g, signal(0.0))
 }
 
-/// [`screen`] with its scroll offset in `offset`, which the caller owns: the lab page sets it
-/// to the scene set's frames before it pushes the page.
+/// [`screen`] scrolled by the caller's `offset`.
 pub(crate) fn screen_at(g: Gallery, offset: Signal<f32>) -> impl View {
     let state = ListState {
         model: ListModel::new(),
@@ -78,8 +68,7 @@ pub(crate) fn screen_at(g: Gallery, offset: Signal<f32>) -> impl View {
         PROBE.with(|probe| probe.set(Some(state)));
         crate::build_counts::bump(crate::build_counts::Tree::List);
     }
-    // The state and the snackbar host sit outside the layout's switch, so a switch keeps the
-    // rows, the selection and a snackbar on screen.
+    // Above the layout's switch, so a switch keeps the rows, the selection and an open snackbar.
     snackbar_host(by_layout(
         g,
         move |g| tree(g, state),
@@ -98,9 +87,7 @@ fn tree(g: Gallery, s: ListState) -> impl View {
     .grow(1.0)
 }
 
-/// The top bar ([`page_bar`]): a large title where the page is a root of the sidebar form, else the
-/// standard bar with Back. While a row is selected its Back arrow clears the selection, as system
-/// Back does (see [`back_catcher`]); the next press pops.
+/// The page's bar. While rows are selected, Back clears the selection first.
 pub(crate) fn bar(g: Gallery, model: ListModel) -> impl View {
     let pushed = g.is_pushed();
     let bar = page_bar(g, "List", pushed);
@@ -116,7 +103,6 @@ pub(crate) fn bar(g: Gallery, model: ListModel) -> impl View {
     })
 }
 
-/// The search field. The tab bar goes while the keyboard it brings up is shown.
 fn search_box(s: ListState) -> impl View {
     let model = s.model;
     column((search_field(s.search)
@@ -126,8 +112,8 @@ fn search_box(s: ListState) -> impl View {
     .padding_xy(SPACE.l, SPACE.xs)
 }
 
-/// The chips: one chosen of [`Filter::ALL`]. A chip lines up with the page's edge once the room
-/// its focus ring takes inside the row is counted.
+/// The filter chips. The padding leaves room for a chip's focus ring, so the chips line up with the
+/// page's edge.
 fn filter_chips(model: ListModel) -> impl View {
     let chips: Vec<_> = Filter::ALL
         .iter()
@@ -142,9 +128,8 @@ fn filter_chips(model: ListModel) -> impl View {
     column((chip_row(chips).label("Filter"),)).padding_xy(SPACE.m, 0.0)
 }
 
-/// An element that takes system Back while a row is selected and clears the selection; it exists
-/// only then, so the navigator's own handler is the one used otherwise. Only the end of a gesture
-/// acts, and the rest of it is taken too.
+/// Takes the system's Back while rows are selected, and clears the selection. The handler exists
+/// only then, so the navigator handles Back otherwise.
 pub(crate) fn back_catcher(model: ListModel) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let slot = cx.element();
@@ -171,8 +156,6 @@ pub(crate) fn back_catcher(model: ListModel) -> impl View {
     }
 }
 
-/// The virtual list, built again when a row's height changes (the font scale, the density) with
-/// the first visible row kept.
 fn rows(s: ListState) -> impl View {
     rows_by_height(s.offset, move |height| {
         #[cfg(test)]
@@ -182,17 +165,14 @@ fn rows(s: ListState) -> impl View {
             height,
             move |index| row(s.model, s.model.visible_at(index)),
         )
-        // Rows are keyed by number, so a row (and a swipe in motion in it) moves with its
-        // number when one above it is deleted or a filter takes rows out.
+        // Keyed by row number, so a row keeps its swipe when one above it goes.
         .key(move |index| s.model.visible_at(index))
         .under_bars()
     })
 }
 
-/// A holder of the list `list(height)` makes, with `offset` as its scroll offset, for rows of two
-/// lines: built again when the row height changes (the font scale, the density), with the offset
-/// scaled by new over old height so the first visible row stays. A recolouring look builds
-/// nothing.
+/// A virtual list of two-line rows, built again when the row height changes. The offset is scaled
+/// with the height, so the first visible row stays.
 pub(crate) fn rows_by_height(
     offset: Signal<f32>,
     list: impl Fn(f32) -> VirtualList + 'static,
@@ -225,21 +205,17 @@ pub(crate) fn rows_by_height(
     }
 }
 
-/// A row: its content slides over a Danger-coloured backing, so a swipe shows red behind it. The
-/// swipe row paints the backing only where the moved content uncovers it, towards either edge
-/// (towards the start the content only resists, and the red still shows).
 fn row(model: ListModel, id: Option<u32>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let Some(id) = id else {
-            // The list shrank under a row about to go.
+            // The list shrank, and this row is about to go.
             return cx.element();
         };
         swipe_to_delete(model, id, row_content(model, id)).build(cx)
     }
 }
 
-/// `content` over a Danger-coloured backing that a swipe uncovers; a swipe to the end deletes row
-/// `id` ([`delete`]), and to accessibility services it is a Delete button beside the row.
+/// `content` with a red backing that a swipe uncovers. A swipe to the end deletes row `id`.
 pub(crate) fn swipe_to_delete(model: ListModel, id: u32, content: impl View + 'static) -> SwipeRow {
     swipe_row(content)
         .on_swipe(SwipeEdge::End, move || delete(model, id))
@@ -248,8 +224,7 @@ pub(crate) fn swipe_to_delete(model: ListModel, id: u32, content: impl View + 's
         .background(SwipeEdge::End, ColorRole::Danger)
 }
 
-/// Deletes row `id` and says so in a snackbar whose Undo puts it back. The snackbar is announced
-/// to accessibility services as it shows.
+/// Deletes row `id` and offers Undo in a snackbar.
 pub(crate) fn delete(model: ListModel, id: u32) {
     if model.delete(id) {
         snackbar(format!("Row {id} deleted"))
@@ -258,8 +233,7 @@ pub(crate) fn delete(model: ListModel, id: u32) {
     }
 }
 
-/// The row with the line under it. A long press selects the row; a tap toggles it while a row is
-/// selected. A click, and Enter or Space, toggles it always: they have no long press.
+/// The row, with a separator under it.
 fn row_content(model: ListModel, id: u32) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let selected = memo(move || model.is_selected(id));
@@ -269,7 +243,7 @@ fn row_content(model: ListModel, id: u32) -> impl View {
             .subtitle(list_data::subtitle(id))
             .value(list_data::time_text(id))
             .leading(avatar(list_data::initials(id)).selected(move || selected.get()))
-            // The avatar's check says the row is selected: no second check at the row's end.
+            // The avatar shows the check.
             .end_check(false);
         let content = build_selectable(cx, model, id, selected, content);
         let line = cx.element();
@@ -292,18 +266,13 @@ fn row_content(model: ListModel, id: u32) -> impl View {
         cx.bind_visual(line, move || {
             Visual::default().background(source.get().colors.separator)
         });
-        cx.bind_semantics(line, || framebind_core::Semantics {
-            hidden: true,
-            ..framebind_core::Semantics::default()
-        });
+        hide_from_readers(cx, line);
         holder
     }
 }
 
-/// Builds `row` (row `id` of `model`) as a row that can be selected, cut to one line a text so it
-/// fits a virtual list's height. A long press selects it; a tap toggles it while a row is
-/// selected; a click, and Enter or Space, toggle it always, since they have no long press.
-/// `selected` is a memo of the row's selection, which the caller may read for its own parts.
+/// Builds a row that can be selected: a long press selects it, a tap toggles it while any row is
+/// selected, and activating it always toggles it.
 pub(crate) fn build_selectable(
     cx: &mut BuildCx,
     model: ListModel,

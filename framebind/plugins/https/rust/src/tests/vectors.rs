@@ -1,6 +1,4 @@
-//! Checks the request and unsent lines of `plugins/https/wire-vectors.txt`: each request the
-//! file's comment states, written by `wire::encode`, gives exactly its hex, and each unsent
-//! line's request is refused as a path.
+//! Checks the request and unsent lines of `plugins/https/wire-vectors.txt` against `wire::encode`.
 
 use std::time::Duration;
 
@@ -14,16 +12,13 @@ use crate::{HttpsConfig, Method, Request, RequestError, wire};
 
 pub(super) const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// The prefix of a request line's name.
 pub(super) const REQUEST_PREFIX: &str = "request-";
 
-/// The unsent request line whose fault is a header; every other one's is its path.
+/// The unsent request line whose fault is a header. Every other one's is its path.
 pub(super) const UNSENT_EXPECT: &str = "unsent-expect";
 
-/// The prefix of an unsent request line's name.
 pub(super) const UNSENT_PREFIX: &str = "unsent-";
 
-/// The `name => hex` lines of the file, in file order.
 pub(super) fn lines() -> Vec<(&'static str, &'static str)> {
     VECTORS
         .lines()
@@ -36,7 +31,6 @@ pub(super) fn lines() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// `text` as bytes, from lowercase hex with two digits a byte.
 pub(super) fn from_hex(text: &str) -> Vec<u8> {
     hex_bytes(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
@@ -49,7 +43,6 @@ fn body(request: Request, bytes: &[u8]) -> Request {
     request.body(Zeroizing::new(bytes.to_vec()))
 }
 
-/// The request each line's comment states, under the default configuration.
 pub(super) fn request_named(name: &str) -> Option<Request> {
     let items = "https://api.example.com/v1/items/7";
     Some(match name {
@@ -84,7 +77,6 @@ pub(super) fn request_named(name: &str) -> Option<Request> {
     })
 }
 
-/// The file's `limits` configuration.
 pub(super) fn limits_config() -> HttpsConfig {
     HttpsConfig {
         connect_timeout_ms: 5_000,
@@ -137,8 +129,7 @@ fn every_request_case_has_a_vector() {
     }
 }
 
-/// The method byte, the host, the port and the path at the head of a request's bytes, read with
-/// the codec.
+/// The method byte, the host, the port and the path at the head of a request's bytes.
 fn head_of(bytes: &[u8]) -> (u8, String, u16, String) {
     let mut reader = Reader::new(bytes);
     assert_eq!(reader.u8().expect("a version"), 1);
@@ -170,8 +161,7 @@ fn every_unsent_vector_is_refused_by_its_fault() {
         } else {
             (&[][..], RequestError::Path)
         };
-        // The whole line is that GET under the default configuration and nothing more, written
-        // as if no check ran.
+        // The whole line is that GET under the default configuration, written as if no check ran.
         let unchecked = Checked {
             method: Method::Get,
             host: &host,
@@ -224,7 +214,7 @@ fn an_empty_body_differs_from_none() {
         "a/b",
     );
     let empty = encoded(&body(empty, b""), &config).expect("an empty body");
-    // None ends in the option byte 0; an empty body in the option byte 1 and a length of 0.
+    // None ends in the option byte 0, an empty body in the option byte 1 and a length of 0.
     assert_eq!(none.last(), Some(&0));
     assert_eq!(empty[empty.len() - 5..], [1, 0, 0, 0, 0]);
 }

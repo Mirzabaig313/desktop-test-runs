@@ -9,24 +9,23 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "keyring", "dpapi", "secrets", "plugin"]
 categories = ["authentication", "os::linux-apis", "os::windows-apis"]
-# Left out of the package: every folder `tests`, which read files outside this crate, and the file
-# of vectors that they read. They run in the repository.
+# Tests, and their vectors, that read files outside this crate.
 exclude = ["tests/", "blob-vectors.txt"]
 
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-plugin-secure-store = { path = "../rust", version = "=0.1.0" }
-# Wipes every copy of a secret; already used by framebind-core.
+# Wipes every copy of a secret.
 zeroize.workspace = true
 
-# The Secret Service (`org.freedesktop.secrets`), over the session bus. Linux only.
+# The Secret Service (`org.freedesktop.secrets`), over the session bus.
 [target.'cfg(target_os = "linux")'.dependencies]
 framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
 futures-lite.workspace = true
 zbus.workspace = true
 
-# DPAPI and the SHA-256 of CNG, the folder of the user's local app data, and the rename and the
-# delete of a file through its handle. Windows only.
+# DPAPI, the SHA-256 of CNG, the folder of the user's local app data, and the rename and the delete
+# of a file through its handle.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
@@ -36,8 +35,6 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell",
 ] }
 
-# `framebind-test` gives the tests a host's threads, the allocator that sees an unwiped block and
-# `plugin::assert_no_logging`.
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }
 

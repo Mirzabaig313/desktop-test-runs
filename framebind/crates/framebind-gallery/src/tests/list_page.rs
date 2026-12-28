@@ -1,8 +1,4 @@
-//! The List page, the Soft tree: a search field, four filter chips and 10,000 rows, each with an
-//! avatar, a title, a subtitle and a time; a swipe deletes a row and the snackbar's Undo puts it
-//! back; a long press selects, and while a row is selected a tap toggles. The two points the
-//! device scripts rely on are here too: the rows are named "Row N", and `LIST_MARKER` finds
-//! "Row 1".
+//! The List page's Soft tree. The device scripts rely on the row names "Row N".
 
 use accesskit::{Action, NodeId, Role, TreeUpdate};
 use framebind_core::testing::{self, AppCounts};
@@ -17,44 +13,19 @@ use super::{H, Phone, SCALE, W, node_box, phone, quads};
 use crate::list;
 use crate::list_data::Filter;
 
-/// The List row on the home screen.
+/// The page's index among the pages.
 const LIST: usize = 0;
 
-/// A tap on a chip, from the touch down to the settled frame, in heap operations: the event,
-/// the matching ids found again, the list keyed again and the frames that draw it. 13,108 before
-/// a selected row dropped its end check: the rows with no check slot build fewer elements.
-/// 12,964 on rustybuzz 0.20.1: 81 layouts and 31 shaped runs, 30 and 26 fewer operations each
-/// on harfrust (2026-12-12). 9,728 before the page's root became the layout's keyed child, one
-/// box and one keyed binding more (2026-12-14). 9,744 before each font kept its shape plans
-/// (2026-12-15): the 31 shaped runs find their plans, 29 fewer each. 8,845 before a run's glyphs
-/// went straight into the paragraph's list (2026-12-15): 2 fewer for each of the 31 runs.
-/// 8,783 before each row and chip held its hover strength and handler (2026-12-16). 8,847 before
-/// effect and memo reruns kept their lists' room (2026-12-17). 8,530 before the home screen under
-/// the page had an eleventh row, the Desktop row (2026-12-19); which operation that row adds to
-/// the tap was not traced.
+/// The heap operations of a tap on a chip, from the touch down to the settled frame.
 const CHIP_OPS: u64 = 8_531;
-/// The second key typed in the search field, from the key to the settled frame: the matching ids
-/// found again against the text and the frames that draw it. Core's keyed children and the
-/// virtual list keep their rows in `std` hash maps, whose order changes from one process to the
-/// next, so the count moves by a few operations between runs (17,749 to 17,753 seen in ten; 17,996
-/// to 18,000 before the rows lost their check slot); a tap on a chip did not move. The exact pin
-/// of what the filter itself costs is in `list_data.rs`. 12,437 in five runs since the test plays
-/// the soft keyboard (300 dp over the page's lower rows); before, the focus alone hid the bar and
-/// the page ran down to the gesture inset. 9,349 in three runs on harfrust 0.16.2 (2026-12-12),
-/// against 12,437 on rustybuzz 0.20.1: 83 layouts and 23 shaped runs, 30 and 26 fewer
-/// operations each on harfrust. 9,367 since the page's root is the layout's keyed child, one box
-/// and one keyed binding more (2026-12-14). 8,698 in three runs since each font keeps its shape
-/// plans (2026-12-15): the 23 shaped runs find their plans, 29 fewer each. 8,652 in three runs
-/// since a run's glyphs go straight into the paragraph's list (2026-12-15): 2 fewer a run.
-/// 8,715 since each row and chip holds its hover strength and handler (2026-12-16), as the chip's pin.
-/// 8,438 in three runs since effect and memo reruns keep their lists' room (2026-12-17), and
-/// 8,410 in three runs since a signal's set reuses its box (2026-12-18).
+/// The heap operations of the second key typed in the search field, to the settled frame. The rows
+/// are kept in `std` hash maps with a random order, so the count moves a little from run to run.
+/// `list_data.rs` has the exact cost of the filter.
 const KEY_OPS: u64 = 8_410;
-/// How far a run's count may be from [`KEY_OPS`]. A search that formatted each title would add
-/// at least 10,000.
+/// How far a run may be from [`KEY_OPS`]. A search that formatted each title would add at least
+/// 10,000.
 const KEY_OPS_SLACK: u64 = 6;
 
-/// What the tree says about a row.
 #[derive(Debug)]
 struct Row {
     id: NodeId,
@@ -64,7 +35,6 @@ struct Row {
     selected: Option<bool>,
 }
 
-/// A phone on the List page, settled.
 fn list_phone() -> Phone {
     let mut p = phone();
     p.open(LIST);
@@ -72,7 +42,7 @@ fn list_phone() -> Phone {
     p
 }
 
-/// The nodes named "Row N", in tree order. A snackbar's "Row N deleted" is not a row.
+/// The nodes named "Row N". A snackbar's "Row N deleted" is not a row.
 fn rows_in(u: &TreeUpdate) -> Vec<Row> {
     u.nodes
         .iter()
@@ -94,12 +64,11 @@ fn rows(p: &mut Phone) -> Vec<Row> {
     rows_in(&tree(&mut p.app))
 }
 
-/// The titles of the rows the tree shows, in order.
 fn titles(p: &mut Phone) -> Vec<String> {
     rows(p).into_iter().map(|r| r.title).collect()
 }
 
-/// The row named `title`: exactly one node carries each title, and it is a list item.
+/// Exactly one node may carry the title, and it is a list item.
 fn row(p: &mut Phone, title: &str) -> Row {
     let mut found: Vec<Row> = rows(p).into_iter().filter(|r| r.title == title).collect();
     assert_eq!(found.len(), 1, "one node named {title}");
@@ -108,7 +77,6 @@ fn row(p: &mut Phone, title: &str) -> Row {
     row
 }
 
-/// How many rows the list holds, as its accessibility node says.
 fn list_len(p: &mut Phone) -> usize {
     let u = tree(&mut p.app);
     let lists: Vec<_> = u
@@ -136,7 +104,6 @@ fn key(p: &mut Phone, c: char) {
     p.frame();
 }
 
-/// Taps the search field and types `text`.
 fn search(p: &mut Phone, text: &str) {
     focus_search(p);
     text.chars().for_each(|c| key(p, c));
@@ -155,8 +122,8 @@ fn tap_row(p: &mut Phone, title: &str) {
     p.settle();
 }
 
-/// The numbers of 1 to 10,000 whose title "Row N" holds `needle`, found by formatting each, which
-/// is what the page must not do.
+/// The numbers whose title contains `needle`, found by formatting each title, which the page must
+/// not do.
 fn ids_with(needle: &str, keep: impl Fn(u32) -> bool) -> Vec<u32> {
     (1..=10_000_u32)
         .filter(|id| keep(*id) && format!("row {id}").contains(needle))
@@ -205,7 +172,7 @@ fn rows_carry_avatar_title_subtitle_and_time() {
     assert_eq!(first.value.as_deref(), Some("Item 1 of 10,000, 09:41"));
     let second = row(&mut p, "Row 2");
     assert_eq!(second.value.as_deref(), Some("Item 2 of 10,000, 09:34"));
-    // The initials are drawn, not read: the avatar is not a node of its own.
+    // The avatar is not a node of its own.
     let u = tree(&mut p.app);
     assert!(
         u.nodes
@@ -224,7 +191,7 @@ fn search_filters_rows_by_title() {
     let shown = titles(&mut p);
     assert_eq!(&shown[..3], ["Row 12", "Row 112", "Row 120"]);
     assert!(shown.iter().all(|t| t.contains("12")), "{shown:?}");
-    // Case does not matter, and the title is "Row N", so the word finds every row.
+    // Every title contains the word, in any case.
     for _ in 0..2 {
         p.app
             .key_event(KeyEvent::new(Key::Backspace, Modifiers::default()));
@@ -331,7 +298,7 @@ fn undo_puts_the_row_back_in_place() {
 fn undo_brings_back_only_its_own_row() {
     let mut p = list_phone();
     swipe_delete(&mut p, "Row 2");
-    // A second delete replaces the snackbar: its Undo is the only one, and brings back its row.
+    // A second delete replaces the snackbar, and its Undo brings back the second row.
     swipe_delete(&mut p, "Row 3");
     assert_eq!(&titles(&mut p)[..2], ["Row 1", "Row 4"]);
     let undo = node_box(&mut p, Role::Button, "Undo");
@@ -350,7 +317,7 @@ fn delete_does_not_archive_the_row() {
     swipe_delete(&mut p, "Row 1");
     choose(&mut p, "Archived");
     assert_eq!(list_len(&mut p), 2_000, "Row 1 was not archived");
-    // A row that is archived, deleted there, is gone from every filter.
+    // A row deleted under one filter is gone from all.
     swipe_delete(&mut p, "Row 5");
     assert_eq!(list_len(&mut p), 1_999);
     choose(&mut p, "All");
@@ -366,12 +333,10 @@ fn long_press_selects_and_tap_toggles() {
         Some(false),
         "a row says it is not selected"
     );
-    // With nothing selected a tap selects nothing.
     tap_row(&mut p, "Row 1");
     assert_eq!(is_selected(&mut p, "Row 1"), Some(false));
     long_press_row(&mut p, "Row 2");
     assert_eq!(is_selected(&mut p, "Row 2"), Some(true));
-    // Now a tap toggles, and a swipe-free list keeps both.
     tap_row(&mut p, "Row 3");
     assert_eq!(is_selected(&mut p, "Row 3"), Some(true));
     assert_eq!(is_selected(&mut p, "Row 2"), Some(true));
@@ -379,7 +344,7 @@ fn long_press_selects_and_tap_toggles() {
     assert_eq!(is_selected(&mut p, "Row 2"), Some(false));
     tap_row(&mut p, "Row 3");
     assert_eq!(is_selected(&mut p, "Row 3"), Some(false));
-    // The last one went: a tap selects nothing again.
+    // The last selected row was deselected, so a tap selects nothing again.
     tap_row(&mut p, "Row 1");
     assert_eq!(is_selected(&mut p, "Row 1"), Some(false));
 }
@@ -403,8 +368,7 @@ fn enter_and_an_accessibility_click_toggle_the_selection() {
     );
     p.app
         .key_event(KeyEvent::new(Key::Char(' '), Modifiers::default()));
-    // The focus is on Row 3 after the click's own focus move or stays on Row 2: Space toggles the
-    // row that has it, so one of the two is off now.
+    // Space toggles the row with the focus, Row 2 or Row 3, so one of the two is off now.
     p.settle();
     let on = [is_selected(&mut p, "Row 2"), is_selected(&mut p, "Row 3")];
     assert_eq!(on.iter().filter(|s| **s == Some(true)).count(), 1, "{on:?}");
@@ -425,8 +389,7 @@ fn back_clears_the_selection_first() {
     assert_eq!(p.depth(), 1);
 }
 
-/// How far the time of the row named `title` ends from the row's right edge, in dp: the time is
-/// the right-most muted text of the row (the subtitle is short).
+/// How far the time ends from the row's right edge, in dp. It is the right-most muted text.
 fn time_gap_dp(p: &mut Phone, title: &str) -> f32 {
     let b = row_box(p, title);
     let scene = p.settle();
@@ -445,9 +408,8 @@ fn a_selected_row_keeps_no_room_for_an_end_check() {
     let mut p = list_phone();
     let at_rest = time_gap_dp(&mut p, "Row 3");
     long_press_row(&mut p, "Row 2");
-    // The row's end check and its room are gone: the avatar's check says it is selected, and
-    // the time sits at the row's padding on every row, as it did before the row was selected.
-    // The times differ in their digits, so the gaps agree to within a digit's side bearing.
+    // The avatar shows the selection, so the time stays at the row's padding. The digits differ, so
+    // the gaps agree only to within a side bearing.
     for title in ["Row 2", "Row 3"] {
         let gap = time_gap_dp(&mut p, title);
         assert!(
@@ -480,7 +442,6 @@ fn a_deleted_row_leaves_the_selection() {
     let mut p = list_phone();
     long_press_row(&mut p, "Row 1");
     swipe_delete(&mut p, "Row 1");
-    // Nothing is selected now: a tap selects nothing, and Back pops at once.
     tap_row(&mut p, "Row 2");
     assert_eq!(is_selected(&mut p, "Row 2"), Some(false));
     assert!(p.app.back(BackEvent::Invoked));
@@ -515,7 +476,7 @@ fn swipe_red_shows_only_where_uncovered() {
     let y = slot[1] + slot[3] / 2.0;
     let rest = p.settle();
     assert!(quads(&rest, danger).is_empty(), "no red at rest");
-    // Held part way to the right (the delete edge), then to the left (it only resists there).
+    // Held part way to the delete edge, then to the other side, where the row only resists.
     for to in [200.0_f32, -100.0] {
         p.touch(PointerPhase::Down, 100.0 * SCALE, y, 1);
         p.touch(PointerPhase::Move, 110.0 * SCALE, y, 16);
@@ -555,8 +516,7 @@ fn list_page_builds_bounded_rows() {
         for _ in 0..30 {
             p.frame();
             let live = AppCounts::of(&p.app).live_elements - home_elements;
-            // A row is about 22 elements and the list keeps 4 rows beyond each edge: the first fling
-            // brings the rows above the top into range.
+            // A row is about 22 elements, and the list keeps 4 rows beyond each edge.
             assert!(
                 live < rows + 120,
                 "{live} elements while flinging, {rows} at the start"
@@ -565,12 +525,10 @@ fn list_page_builds_bounded_rows() {
     }
     let scrolled = p.app.update(|| state.offset.get_untracked());
     assert!(scrolled > 2_000.0, "the flings went far: {scrolled}");
-    // A jump to the middle too.
     p.app
         .update(|| state.offset.set(5_000.0 * list::ROW_HEIGHT));
     p.settle();
     assert!(AppCounts::of(&p.app).live_elements - home_elements < rows + 120);
-    // Popping frees the page: its rows, the list and the search.
     assert!(p.app.back(BackEvent::Invoked));
     p.settle();
     assert_eq!(AppCounts::of(&p.app).live_elements, home_elements);
@@ -597,7 +555,7 @@ fn rows_start_at_the_same_edge() {
     let (lo, hi) = lefts
         .iter()
         .fold((f32::MAX, f32::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
-    // Glyph side bearings differ by a pixel or two; a 4 dp step is 11 px.
+    // Side bearings differ by a pixel or two. A step of 4 dp would be 11 px.
     assert!(hi - lo < 4.0, "the rows' first glyphs start at {lefts:?}");
 }
 
@@ -625,7 +583,7 @@ fn list_page_at_rest_wants_no_frame() {
     long_press_row(&mut p, "Row 2");
     assert!(p.frame().is_none(), "with a row selected");
     swipe_delete(&mut p, "Row 4");
-    // The snackbar runs a timer of its own for 10 s and then rests.
+    // The snackbar's timer runs for 10 s.
     p.settle();
     assert!(p.frame().is_none(), "after the snackbar went");
 }
@@ -655,7 +613,7 @@ fn filter_change_costs_its_pinned_count() {
     assert_eq!(ops, CHIP_OPS, "a tap on the Starred chip");
     choose(&mut p, "All");
     focus_search(&mut p);
-    // Typed on the soft keyboard: the host sends its height and the bar goes.
+    // The host sends the keyboard's height, and the tab bar goes.
     p.keyboard(300.0);
     key(&mut p, '1');
     p.settle();
@@ -670,11 +628,10 @@ fn filter_change_costs_its_pinned_count() {
 }
 
 #[test]
-fn scripts_markers_are_still_row_titles() {
+fn scripts_markers_are_row_titles() {
     let mut p = list_phone();
-    // `compare.sh` finds "Row 3" and "Row 4" by label, and `battery-ab-device.sh` looks for
-    // Row 1's label in a UI dump, its title alone or its joined name ("Row 1, Item 1 of 10,000,
-    // 09:41"): one node carries each title, and it is on screen.
+    // `compare.sh` and `battery-ab-device.sh` find these rows by their labels, so each must be on
+    // screen once.
     for title in ["Row 1", "Row 3", "Row 4"] {
         let b = row_box(&mut p, title);
         assert!(

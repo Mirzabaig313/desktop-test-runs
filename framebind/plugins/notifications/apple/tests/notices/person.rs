@@ -1,17 +1,13 @@
-//! The person at the keyboard: what they are asked, and what they answer.
-
 use std::io::{IsTerminal, Write, stdin, stdout};
 use std::thread;
 use std::time::Duration;
 
 use super::app;
 
-/// How long a step has to show, or to go, before the person is asked: longer than the second after
-/// which a removal is made once more.
+/// Longer than the second after which a removal is made once more.
 const SETTLED: Duration = Duration::from_secs(3);
 
-/// A run of the check app: whether the half answered right so far, and whether the person saw what
-/// they should. With no terminal nobody is asked, and the answers of the half alone count.
+/// With no terminal nobody is asked, and only the answers of the half count.
 pub struct Person {
     pub passed: bool,
     is_there: bool,
@@ -32,13 +28,11 @@ impl Person {
         self.is_there
     }
 
-    /// Notes whether the half answered right, and prints `see`.
     pub fn note(&mut self, see: &str, is_right: bool) {
         println!("{}: {see}", if is_right { "ok   " } else { "WRONG" });
         self.passed &= is_right;
     }
 
-    /// Notes the same, and asks what the person saw.
     pub fn step(&mut self, see: &str, is_right: bool) {
         self.note(see, is_right);
         if !self.is_there {
@@ -57,7 +51,6 @@ impl Person {
         self.come_to_front();
     }
 
-    /// Prints what the person does, and waits until it is done.
     pub fn does(&self, request: &str) {
         println!("{request}");
         if self.is_there {

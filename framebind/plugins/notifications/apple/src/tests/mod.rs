@@ -1,5 +1,4 @@
-//! The half over a fake notification center, run by the driver as a host runs a half: what is
-//! posted, what is left after a removal, the taps, and the random orders of every half.
+//! The half over a fake notification center, run by the driver as a host runs a half.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,10 +26,9 @@ mod posts;
 mod removals;
 mod taps;
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hang: every wait ends by the event it waits for.
 const LONG: Duration = Duration::from_secs(10);
 
-/// The answer of a call that did what it was asked.
 const DONE: Result<Vec<u8>, PluginError> = Ok(Vec::new());
 
 /// A post that the system took, and one that the user's settings refuse.
@@ -43,15 +41,13 @@ fn is_failure<T>(answer: &Result<T, PluginError>) -> bool {
     matches!(answer, Err(PluginError::Plugin { .. }))
 }
 
-/// The surface of a half in the run of the app that is on, which waits for `center` no longer than
-/// `wait`.
+/// A half's surface in the current run of the app, which waits for `center` no longer than `wait`.
 fn surface(center: &Arc<FakeCenter>, wait: Duration, taps: TapSink) -> AppleSurface {
     let owner = Arc::new(NotificationsOwner::default());
     let notices = testing::notices(center, NAMES, Arc::clone(&owner) as _, wait);
     AppleSurface::new(notices.expect("there is room"), &owner, taps)
 }
 
-/// The notifications of another plugin of the app, on the same center.
 fn other_plugin(center: &Arc<FakeCenter>) -> Notices {
     use framebind_notice_center::{Arrival, Names, NoticeOwner, Presentation, Tap};
 
@@ -69,7 +65,6 @@ fn other_plugin(center: &Arc<FakeCenter>) -> Notices {
     testing::notices(center, LIVE_UPDATES, Arc::new(Other), LONG).expect("there is room")
 }
 
-/// A run of the app over a center, whose time the test moves.
 struct App {
     center: Arc<FakeCenter>,
     engine: Arc<NoticeEngine<AppleSurface>>,
@@ -81,7 +76,7 @@ impl App {
         App::within(center, LONG)
     }
 
-    /// One whose calls wait for the center no longer than `wait`.
+    /// Its calls wait for the center no longer than `wait`.
     fn within(center: &Arc<FakeCenter>, wait: Duration) -> App {
         let engine = Arc::new(engine_with_held_clock(|taps| surface(center, wait, taps)));
         App {
@@ -91,7 +86,6 @@ impl App {
         }
     }
 
-    /// The app is killed, and starts again.
     fn restart(self) -> App {
         // A killed app closes no half. This one owes nothing, so its close does nothing.
         let center = Arc::clone(&self.center);
@@ -109,14 +103,13 @@ impl App {
         self.call(method, payload).answer()
     }
 
-    /// Posts `content`, and leaves its answer waiting for the interval.
     fn show(&self, content: &Content<'_>) -> CallTicket {
         let show = self.call(SHOW, content.show());
         self.driver.wait_for_calls();
         show
     }
 
-    /// Posts `content` where the show waits for a second first, and has the time pass.
+    /// The show waits for a second first, and the time passes here.
     fn show_later(&self, content: &Content<'_>) -> Result<Vec<u8>, PluginError> {
         let show = self.call(SHOW, content.show());
         let started = Instant::now();
@@ -130,7 +123,6 @@ impl App {
         }
     }
 
-    /// The answer of a schedule in a minute.
     fn schedule(&self, content: &Content<'_>) -> Result<Vec<u8>, PluginError> {
         self.answer(SCHEDULE, content.schedule(60_000))
     }
@@ -144,12 +136,10 @@ impl App {
         pass_time(&self.engine, millis);
     }
 
-    /// Has time pass until the engine has nothing left to do.
     fn settle(&self) {
         run_until_idle(&self.engine, 250, || self.center.pass_time(250));
     }
 
-    /// The titles on screen, of this plugin and of others.
     fn on_screen(&self) -> Vec<String> {
         self.center.read(|state| titles(&state.list))
     }
@@ -173,7 +163,6 @@ const SILENT: u8 = 0;
 const NORMAL: u8 = 1;
 const URGENT: u8 = 2;
 
-/// A notification as a request holds it.
 #[derive(Clone, Copy)]
 struct Content<'a> {
     id: u32,
@@ -231,7 +220,6 @@ impl<'a> Content<'a> {
     }
 }
 
-/// The request to remove `id`.
 fn one(id: u32) -> Vec<u8> {
     id.to_le_bytes().to_vec()
 }

@@ -1,35 +1,29 @@
 #!/usr/bin/env bash
-# Live Activities on Firebase Test Lab iPhones (lab tooling, never shipped).
-# It builds, with swiftc and no Xcode project, an app and the UI tests that drive it
-# (plugins/live-update/apple/lab/) inside a copy of Xcode's XCTRunner.app, signs all of it ad hoc,
-# writes the .xctestrun file, zips them, and prints the `gcloud firebase test ios run` command that
-# runs the zip on two iPhones. With --run it runs that command, which takes one device run per
-# --device.
+# Tests Live Activities on iPhones in Firebase Test Lab. It builds an app and the UI tests that
+# drive it (plugins/live-update/apple/lab/) in a copy of Xcode's XCTRunner.app, signs all of it ad
+# hoc, zips it and prints the `gcloud firebase test ios run` command, or runs it with --run.
 # Usage: lab-live-activity.sh [--app probe|plugin|gallery] [--only <test>]... [--run]
 #                             [--no-build | --zip <file>] [--entry extension-main|linker-default]
 #                             [--device model=<id>,version=<ios>[,locale=<id>]]...
-#   --app       probe: ActivityKit alone (lab/probe/), the default.
-#               plugin: a small app over the plugin's own Swift files and its widget extension
-#               (lab/plugin/), with the probe's app beside it as the second app with an activity.
-#               gallery: the gallery that `build-apple.sh ipa --release` made.
-#   --only      runs only this test of the app's class (test03Hidden); may be repeated. It is
-#               written into the zip.
-#   --run       runs the printed command. It needs a gcloud signed in to a Firebase project; the
-#               script reads and prints neither, and masks the addresses, bucket, project and
-#               account in what gcloud prints. gcloud's own output is kept in gcloud-<app>.log in the
-#               build folder, which git ignores.
-#   --no-build  uses the zip of the last build.
-#   --zip       uses this zip, built on another Mac.
-#   --entry     the probe's widget extension's entry point: extension-main links with
-#               `-e _NSExtensionMain`, as Xcode does for an app extension; linker-default leaves
-#               Swift's own main, with which the extension exits as soon as the system starts it
-#               (measured on iOS 26.3).
-#   --device    replaces the two default devices; may be repeated.
-# LAB_LIVE_ACTIVITY_HOME_IS_NOBODY=1 lets a built file hold a path under the home folder, which else
-# ends the build: only for a rented Mac, whose user name names no person.
-# Everything is built in target/apple/live-activity-lab/, which each build empties first.
-# DEVELOPER_DIR is the environment's, else Xcode-beta's; the selected Xcode is not changed.
-# Exit: 0 done, 1 a build step or a check failed, 2 bad arguments, else gcloud's own exit code.
+#   --app       probe: ActivityKit alone (the default); plugin: a small app over the plugin's Swift
+#               files and widget extension, with the probe beside it; gallery: the gallery that
+#               `build-apple.sh ipa --release` made
+#   --only      runs only this test (test03Hidden); may be repeated. It is written into the zip.
+#   --run       runs the command, one device run for each --device. gcloud has to be signed in to a
+#               Firebase project. Names of the project, bucket and account are masked in the output;
+#               the full output is in gcloud-<app>.log in the build folder.
+#   --no-build  uses the zip of the last build
+#   --zip       uses this zip
+#   --entry     how the probe's widget extension starts: extension-main as Xcode links it
+#               (`-e _NSExtensionMain`), linker-default at Swift's own main, with which it exits at
+#               once
+#   --device    replaces the two default devices; may be repeated
+#
+# Needs Xcode; DEVELOPER_DIR names it (default: Xcode-beta). Builds in
+# target/apple/live-activity-lab/, which each build empties first. A built file that holds a path
+# under the home folder ends the build, unless LAB_LIVE_ACTIVITY_HOME_IS_NOBODY=1 says that the user
+# name there names no person.
+# Exit codes: 0 done, 1 a build step or a check failed, 2 bad arguments, else gcloud's own.
 set -euo pipefail
 
 usage() {
@@ -106,7 +100,7 @@ out_dir="${framebind_dir:?}/target/apple/live-activity-lab"
 products="$out_dir/Debug-iphoneos"
 probe_app="$products/LiveActivityProbe.app"
 built_gallery="$framebind_dir/target/apple/ios/Payload/Framebind Gallery.app"
-# The apps in the zip, the one under test first, the class of its tests, and the run's longest time.
+# The apps in the zip, the one under test first.
 case "$subject" in
   probe) apps=("$probe_app") test_class=LiveActivityLab timeout=5m ;;
   plugin) apps=("$products/LiveUpdateLab.app" "$probe_app") test_class=PluginActivityLab timeout=25m ;;
@@ -117,7 +111,7 @@ test_bundle="$runner/PlugIns/LiveActivityLab.xctest"
 xctestrun="$out_dir/LiveActivityLab.xctestrun"
 archive="${zip_given:-$out_dir/live-activity-$subject.zip}"
 
-# Runs a tool quietly, with its output in $1.log; shows that and stops when it fails.
+# Runs a tool quietly, with its output in $1.log. Shows that and stops when it fails.
 run_tool() {
   local label="$1"
   shift
@@ -133,12 +127,12 @@ check_failed() {
   exit 1
 }
 
-# The plugin's own build steps: the lab app is built as an app's route builds one.
+# The plugin's own build steps, as an app's build uses them.
 # shellcheck source=../plugins/live-update/apple/swift/build-live-activity.sh
 . "$framebind_dir/plugins/live-update/apple/swift/build-live-activity.sh"
 
-# swiftc for the iPhone with the minimum $1. It runs in the lab folder on relative paths, so that
-# no path of this Mac is compiled in.
+# swiftc for the iPhone with the minimum $1. Relative paths keep this Mac's folders out of the
+# build.
 compile() {
   local minimum="$1"
   shift
@@ -162,8 +156,6 @@ build_probe() {
     probe/widget/ProbeWidget.swift probe/ProbeAttributes.swift
 }
 
-# The lab app over the plugin's Swift files, built with the functions that an app's build uses, its
-# widget extension included.
 build_plugin_app() {
   local app="${apps[0]}" file sources=() swift_files=() live_activity_flags=()
   mkdir -p "$app"
@@ -184,10 +176,9 @@ copy_gallery() {
   run_tool ditto ditto "$built_gallery" "${apps[0]}"
 }
 
-# Xcode's runner template with its placeholders filled in, and the test bundle. As in an unsigned
-# Xcode build, the runner is arm64 only and packs no XCTest framework: it loads the ones Test Lab's
-# own Xcode puts on the phone. With this Xcode's frameworks packed and the arm64e part kept, every
-# run ended as "Infrastructure error" (benchmarks/README.md); which of the two did it is not known.
+# Xcode's runner template with its placeholders filled in, and the test bundle. Like an unsigned
+# Xcode build it is arm64 only and packs no XCTest framework: Test Lab's Xcode puts its own on the
+# phone. With the frameworks and the arm64e part, runs end as "Infrastructure error".
 build_runner() {
   local platform template key
   platform="$(xcrun --sdk iphoneos --show-sdk-platform-path)"
@@ -210,9 +201,8 @@ build_runner() {
     GalleryActivityLab.swift
 }
 
-# Ad hoc: Test Lab signs everything again with its own certificate. From the inside out, since a
-# bundle's signature covers what is in it. The entitlements are the ones of Xcode's runner template
-# (get-task-allow), on the bundles that run as a process.
+# From the inside out, since a bundle's signature covers what is in it. Test Lab signs everything
+# again. The entitlements are those of Xcode's runner template (get-task-allow).
 sign_products() {
   local app item entitled=(--force --sign - --entitlements "$lab_dir/entitlements.plist")
   for app in "${apps[@]}"; do
@@ -226,8 +216,8 @@ sign_products() {
   done
 }
 
-# Format version 1, the form Xcode 27 writes for a scheme with no test plan. xcodebuild puts its own
-# folders in for __TESTROOT__ (the folder of this file) and __TESTHOST__ (the runner).
+# Format version 1, which Xcode 27 writes for a scheme with no test plan. xcodebuild fills in
+# __TESTROOT__ (this file's folder) and __TESTHOST__ (the runner).
 write_xctestrun() {
   local chosen="" test app products_list=""
   for test in ${only[@]+"${only[@]}"}; do chosen+="<string>$test_class/$test</string>"; done
@@ -284,7 +274,7 @@ build() {
   build_runner
   sign_products
   write_xctestrun
-  # The zip goes to another company's machine: a path of this Mac would carry its user's name.
+  # The zip goes to another company's machine, and a path of this Mac can name its user.
   if [ "${LAB_LIVE_ACTIVITY_HOME_IS_NOBODY:-0}" != 1 ] && command grep -r -q -F -e "$HOME" "$products" "$xctestrun"; then
     echo "error: a built file holds a path under the home folder" >&2
     exit 1
@@ -292,8 +282,7 @@ build() {
   (cd "$out_dir" && run_tool zip zip -q -r -X "$archive" Debug-iphoneos LiveActivityLab.xctestrun)
 }
 
-# What gcloud prints names the project, its bucket and the account: in the addresses, and, for an
-# error, in the sentence.
+# gcloud names the project, its bucket and the account in addresses and in error messages.
 mask() {
   sed -E -e 's#(https?|gs)://[^] )]*#<address>#g' -e 's/test-lab-[A-Za-z0-9_-]+/<bucket>/g' \
     -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<account>/g' \

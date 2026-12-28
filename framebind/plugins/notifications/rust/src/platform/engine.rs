@@ -1,6 +1,3 @@
-//! The decisions of a notifications half, over the system's notifications as a [`NoticeSurface`]:
-//! what each call does, and when it is answered.
-
 use std::any::Any;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -23,20 +20,19 @@ use super::{
 };
 use crate::{Abilities, CHANNEL};
 
-/// A notifications half over a [`NoticeSurface`]: a [`PlatformHalf`] on the plugin's channel that a
-/// platform's half hands its calls and hooks to.
+/// The [`PlatformHalf`] over a [`NoticeSurface`], to which a platform's half hands its calls and
+/// hooks.
 ///
 /// - Calls run one at a time, in the order they came. A request that does not decode, or that
 ///   breaks a rule of [`Notification`](crate::Notification), is `PluginError::BadMessage` and
 ///   reaches no surface.
 /// - A [`SHOW`] first removes what its id has scheduled, and is answered `MIN_SHOW_INTERVAL_MS`
-///   after its post, from the thread `framebind-notice-pace`. One that was not posted is answered
-///   at once.
+///   after its post. One that was not posted is answered at once.
 /// - The surface gets the title of a hidden notification and never its text, since a locked screen
 ///   could show it.
 /// - A [`REMOVE`] or a [`CLEAR`] is answered once the surface answered. One that fails is the
-///   call's error, and the engine makes it again by itself until it holds. No removal that is made
-///   later takes away what was shown since.
+///   call's error, and the engine repeats it by itself until it holds. No later removal takes away
+///   what was shown since.
 /// - A post that lands after a removal of its id came is removed again.
 /// - A method of the surface that hangs is given up on after
 ///   [`MAX_SURFACE_CALL_MS`](super::MAX_SURFACE_CALL_MS), and one that panics has failed. The
@@ -45,24 +41,21 @@ use crate::{Abilities, CHANNEL};
 /// `cancel` does nothing: what was posted stays, and a show cancelled before its post posts
 /// nothing.
 ///
-/// `close` removes nothing, since a notification outlives the app, and returns at once. Only when a
-/// removal is owed, by a clear that failed for example, does it try that once more, and wait for it
-/// at most [`MAX_CLOSE_REMOVAL_MS`](super::MAX_CLOSE_REMOVAL_MS). An engine dropped without a close
-/// does the same and waits for nothing.
-///
-/// `Debug` shows counts only.
+/// `close` removes nothing that is not owed, since a notification outlives the app. A removal that
+/// is owed, by a clear that failed for example, is tried once more, for at most
+/// [`MAX_CLOSE_REMOVAL_MS`](super::MAX_CLOSE_REMOVAL_MS). With none owed it does not wait. An
+/// engine dropped without a close does the same and never waits.
 pub struct NoticeEngine<S: NoticeSurface> {
     pub(super) shared: Arc<Shared<S>>,
     taps: TapSink,
     /// The surface was told to start its taps, and not to stop.
     has_taps: AtomicBool,
-    /// The surface was told of the close.
     has_closed: AtomicBool,
 }
 
 impl<S: NoticeSurface> NoticeEngine<S> {
-    /// An engine over the surface that `make_surface` makes, which gets the sink of its taps. The
-    /// engine runs nothing and starts no thread until the first call or listen.
+    /// `make_surface` gets the sink of the surface's taps. The engine starts no thread until the
+    /// first call or listen.
     pub fn new(make_surface: impl FnOnce(TapSink) -> S) -> NoticeEngine<S> {
         let taps = TapSink::new();
         NoticeEngine {
@@ -174,15 +167,14 @@ impl<S: NoticeSurface> NoticeEngine<S> {
         }
     }
 
-    /// Has the surface end what it runs for taps.
     fn stop_taps(&self) {
         if self.has_taps.swap(false, Ordering::SeqCst) {
             self.shared.surface.stop_taps();
         }
     }
 
-    /// Tells the surface of the close, then has the pace thread make what is owed, and ends the
-    /// taps. Waits for nothing. The first panic of the surface's, which stops none of it.
+    /// Tells the surface of the close, has the pace thread make what is owed, and ends the taps.
+    /// Does not wait. Returns the first panic of the surface, which stops none of it.
     fn begin_close(&self) -> Result<(), Box<dyn Any + Send>> {
         self.taps.close();
         let told = catch_unwind(AssertUnwindSafe(|| {
@@ -202,7 +194,7 @@ impl<S: NoticeSurface> NoticeEngine<S> {
     }
 }
 
-/// Sends `answer` when the call has none.
+/// Sends `answer` unless the call was answered.
 fn answer_once(reply: &Mutex<Option<HalfReply>>, answer: Result<Vec<u8>, PluginError>) {
     let reply = reply.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(reply) = reply {
@@ -215,8 +207,7 @@ impl<S: NoticeSurface> PlatformHalf for NoticeEngine<S> {
         CHANNEL
     }
 
-    /// 1, which has the calls run in the order they came: a clear sent after a show never runs
-    /// before it.
+    /// One, so a clear sent after a show never runs before it.
     fn concurrency(&self) -> usize {
         1
     }
@@ -251,8 +242,8 @@ impl<S: NoticeSurface> PlatformHalf for NoticeEngine<S> {
         self.stop_taps();
     }
 
-    /// A remove or a clear that waited in the host's queue is owed all the same, and the close
-    /// makes it. Anything else is dropped.
+    /// A remove or a clear that waited in the host's queue is still owed, and the close makes it.
+    /// Anything else is dropped.
     fn unrun(&self, call: HalfCall) {
         match call.method() {
             REMOVE => {
@@ -265,7 +256,7 @@ impl<S: NoticeSurface> PlatformHalf for NoticeEngine<S> {
         }
     }
 
-    /// A panic of the surface's goes on once the removals had their time.
+    /// A panic of the surface goes on once the removals had their time.
     fn close(&self) {
         let ended = self.begin_close();
         self.shared.wait_for_removals();

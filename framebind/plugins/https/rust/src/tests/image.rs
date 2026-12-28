@@ -1,8 +1,3 @@
-//! `image_loader`: a network picture's fetch through `Https::send`, with `TestNative` as the
-//! platform half: the reply's body as the encoded bytes, the status and error mapping, a
-//! cancel, the URL kept out of every `Debug` and wiped, and one picture shown through the image
-//! cache.
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
@@ -21,29 +16,23 @@ use crate::image::fetch;
 use crate::platform::decode_request;
 use crate::{CHANNEL, Https, HttpsConfig, MAX_HEADER_BYTES, image_loader};
 
-/// The most waits for the image pool the shown-picture test makes before it gives up.
+/// The most waits for the image pool before a test gives up.
 const MAX_WAITS: usize = 64;
 
-/// The picture's URL: its path and query must never show in a `Debug`.
+/// Its path and query must never show in a `Debug`.
 const URL: &str = "https://img.example.com/photos/hidden-picture.jpg?sig=hidden-signature";
 
-/// The marker text of the wipe test, in the URL's path; a `'static` literal, so the test holds
-/// no heap copy of it.
+/// A literal, so the test holds no heap copy of it.
 const MARKER: &str = "framebind-image-url-secret";
 
-/// The encoded bytes every answering platform half here sends back.
 const PICTURE: &[u8] = b"encoded picture bytes";
 
-/// The app's `User-Agent` in the tests that pass one.
 const USER_AGENT: &str = "ExampleApp/1.0";
 
-/// The configuration of the clients made with `client_with`: `img.example.com` allowed, the
-/// default limits.
 fn pictures() -> HttpsConfig {
     allowing(&["img.example.com"])
 }
 
-/// A reply with `status`, no kept header and `body`.
 fn reply(status: u32, body: &[u8]) -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(1).u32(status);
@@ -52,15 +41,13 @@ fn reply(status: u32, body: &[u8]) -> Vec<u8> {
     w.finish()
 }
 
-/// A platform half that answers every call with `status` and `PICTURE`.
 fn answering(status: u32) -> impl FnOnce(&TestNative) {
     move |native| {
         native.answer(CHANNEL.name(), move |_, _| Ok(reply(status, PICTURE)));
     }
 }
 
-/// `fetch` of `url` on a worker thread (a blocking call on the UI thread trips a debug
-/// assertion); the result arrives on the receiver.
+/// On a worker thread, as a blocking call on the UI thread trips a debug assertion.
 fn fetch_on_worker(
     https: &Https,
     url: &str,
@@ -70,13 +57,11 @@ fn fetch_on_worker(
     let url = Zeroizing::new(url.to_owned());
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        // The test may have failed and dropped the receiver: nothing is left to tell.
         let _ = tx.send(fetch(&https, &url, None, &token));
     });
     rx
 }
 
-/// `fetch_on_worker`, then its result with the bytes copied out.
 fn fetch_and_wait(https: &Https, url: &str, token: &CancelToken) -> Result<Vec<u8>, ImageError> {
     fetch_on_worker(https, url, token)
         .recv_timeout(HANG_GUARD)
@@ -84,7 +69,6 @@ fn fetch_and_wait(https: &Https, url: &str, token: &CancelToken) -> Result<Vec<u
         .map(|bytes| bytes.to_vec())
 }
 
-/// The status of a fetch answered with `status`.
 fn fetched_with(status: u32) -> Result<Vec<u8>, ImageError> {
     let (_app, _native, https) = client_with(pictures(), answering(status));
     fetch_and_wait(&https, URL, &CancelToken::new())
@@ -272,9 +256,8 @@ fn the_url_is_wiped_when_the_image_drops() {
             let url = Zeroizing::new(format!("https://img.example.com/{MARKER}.jpg"));
             let image = image_loader(&https, url, None).expect("a URL within the cap");
             drop(image);
-            // A refused URL is wiped too: the loader holding it drops in the refusal.
-            // Made at its full size first: a `String` that grows frees its smaller buffer,
-            // marker and all, which is the test's own copy and not the loader's.
+            // Made at its full size first: a `String` that grows frees its smaller buffer, marker
+            // and all, which would be the test's own copy and not the loader's.
             let mut long = Zeroizing::new(String::with_capacity(2 * MAX_IMAGE_KEY_BYTES));
             long.push_str("https://img.example.com/");
             long.push_str(MARKER);
@@ -287,8 +270,7 @@ fn the_url_is_wiped_when_the_image_drops() {
     assert_eq!(freed, 0, "no block is freed holding the URL");
 }
 
-/// The `User-Agent` value of each call in `sent`, read back with the platform half's request
-/// reader; `None` for a call that names none. Any other message fails the test.
+/// The `User-Agent` value of each call in `sent`, `None` for a call that names none.
 fn user_agents(sent: &[Outgoing]) -> Vec<Option<Vec<u8>>> {
     sent.iter()
         .map(|message| {
@@ -349,7 +331,7 @@ fn a_bad_user_agent_is_refused() {
 #[test]
 fn a_body_over_the_client_cap_is_a_load_error() {
     let mut app = TestApp::bare();
-    // A half that sends a body over the request's cap: the reply decoder refuses it whole.
+    // A body over the request's cap: the reply decoder refuses it whole.
     let native = app.install_native(answering(200));
     let config = HttpsConfig {
         max_body_bytes: PICTURE.len() - 1,
@@ -373,7 +355,6 @@ fn a_fetch_frees_no_block_holding_the_url() {
         let (fetched, freed) = watch(MARKER, || {
             fetch(&https, &url, Some(USER_AGENT), &token).map(|bytes| bytes.len())
         });
-        // The test may have failed and dropped the receiver: nothing is left to tell.
         let _ = tx.send((fetched, freed));
     });
     let (fetched, freed) = rx.recv_timeout(HANG_GUARD).expect("the fetch ends");
@@ -384,8 +365,7 @@ fn a_fetch_frees_no_block_holding_the_url() {
     );
 }
 
-/// The layout of the picture: a 64 dp square when `shown`, else no size, so the cache starts no
-/// job for it.
+/// With no size the cache starts no job for the picture.
 fn square(shown: bool) -> LayoutStyle {
     let side = if shown { 64.0 } else { 0.0 };
     LayoutStyle {
@@ -395,9 +375,7 @@ fn square(shown: bool) -> LayoutStyle {
     }
 }
 
-/// A screen of one network picture of `URL`, made again each time `attempt` changes: the
-/// picture's state (of the latest picture), the signal that shows it, and the signal that makes
-/// the picture again.
+/// A screen of one network picture of `URL`, made again each time `attempt` changes.
 struct PictureScreen {
     app: TestApp,
     state: Rc<Cell<Option<Memo<ImageState>>>>,
@@ -406,8 +384,6 @@ struct PictureScreen {
     woke: Receiver<()>,
 }
 
-/// An app showing one network picture of `URL` at no size, with the fake decoder, its client
-/// made in the root's build, and a wake hook reporting on a channel.
 fn picture_screen(user_agent: Option<&'static str>) -> PictureScreen {
     let state = Rc::new(Cell::new(None));
     let signals = Rc::new(Cell::new(None));
@@ -437,7 +413,7 @@ fn picture_screen(user_agent: Option<&'static str>) -> PictureScreen {
     let (tx, woke) = mpsc::channel();
     let tx = Mutex::new(tx);
     app.app_mut().set_wake(Arc::new(move || {
-        // The test may have ended and dropped the receiver: nothing is left to tell.
+        // The test may have ended and dropped the receiver.
         let _ = tx.lock().unwrap_or_else(PoisonError::into_inner).send(());
     }));
     let (shown, attempt) = signals.get().expect("the root's build ran");
@@ -470,8 +446,7 @@ impl PictureScreen {
     }
 }
 
-/// A platform half that answers its calls with `statuses` in order, each with a test-format
-/// picture.
+/// Answers the calls with `statuses` in order, each with a test-format picture.
 fn answering_in_turn(statuses: Vec<u32>) -> impl FnOnce(&TestNative) {
     move |native| {
         let encoded = FakeDecoder::encode(32, 32, [10, 20, 30, 255]);
@@ -514,7 +489,7 @@ fn a_new_image_retries_a_failed_fetch() {
         [None],
         "one fetch, no User-Agent"
     );
-    // The old image drops with its element; the new one of the same URL fetches again.
+    // The old image drops with its element. The new one of the same URL fetches again.
     screen.app.update(|| screen.attempt.set(1));
     assert_eq!(screen.settle(), ImageState::Shown);
     assert_eq!(

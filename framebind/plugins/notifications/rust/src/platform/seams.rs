@@ -1,6 +1,5 @@
-//! The seams of this crate's own tests, over the held clock of [`testing`](super::testing): a gate
-//! that parks a show or a schedule before the engine looks at it, threads that the OS refuses, and
-//! waits for what the engine's threads did.
+//! What this crate's own tests change in the engine and wait for, over the held clock of
+//! [`testing`](super::testing).
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{MutexGuard, PoisonError};
@@ -9,28 +8,23 @@ use std::time::Duration;
 use super::shared::{Shared, State};
 use super::{NoticeEngine, NoticeSurface, testing};
 
-/// A hang guard only.
+/// Only stops a hang.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// What a test changes in the engine's way.
 #[derive(Default)]
 pub(super) struct Seams {
     /// Where the next post says that it came, and what it waits for before the engine looks at it.
     post_gate: Option<(Sender<()>, Receiver<()>)>,
-    /// The OS starts no thread.
     refuses_threads: bool,
     /// How many times a thread was about to wait for time to pass or for a change.
     waits: usize,
     /// The held time at which the last of them looked at the clock.
     looked_at: Duration,
-    /// A schedule waits for the second removal of its id.
     pub(super) awaits_second: bool,
-    /// The close knows until when it waits.
     pub(super) is_close_waiting: bool,
 }
 
 impl<S: NoticeSurface> Shared<S> {
-    /// Counts a wait.
     pub(super) fn note_wait<'a>(&self, mut state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
         state.seams.waits += 1;
         state.seams.looked_at = state.clock.now();
@@ -65,13 +59,12 @@ impl<S: NoticeSurface> Shared<S> {
 }
 
 impl<S: NoticeSurface> NoticeEngine<S> {
-    /// Moves the clock.
     pub(super) fn advance(&self, millis: u32) {
         testing::pass_time(self, millis);
     }
 
-    /// Moves the clock and waits until the pace thread, the one that waits, looked at the new time
-    /// and waits again with nothing in hand, so a test can say what it did.
+    /// Moves the clock and waits until the pace thread looked at the new time and waits again with
+    /// nothing in hand.
     pub(super) fn advance_and_look(&self, millis: u32) {
         self.advance(millis);
         let what = "the pace thread looks at the new time";
@@ -105,20 +98,18 @@ impl<S: NoticeSurface> NoticeEngine<S> {
         self.shared.lock().seams.refuses_threads = refuses;
     }
 
-    /// Waits until the close has its end and waits for it.
     pub(super) fn wait_for_the_closes_wait(&self) {
         self.shared
             .wait_until_seen("the close waits", |state| state.seams.is_close_waiting);
     }
 
-    /// Moves the clock and waits until `threads` of them looked at the new time and wait again.
+    /// Moves the clock and waits until `threads` threads looked at the new time and wait again.
     pub(super) fn advance_with_waiting(&self, millis: u32, threads: usize) {
         let before = self.shared.lock().seams.waits;
         self.advance(millis);
         self.shared.wait_for_waits(before + threads);
     }
 
-    /// Waits until `count` removals of `id` came.
     pub(super) fn wait_for_removals_of(&self, id: u32, count: u64) {
         let id = crate::NotificationId::new(id);
         while self.shared.lock().debts.removals_of(id) < count {
@@ -126,7 +117,6 @@ impl<S: NoticeSurface> NoticeEngine<S> {
         }
     }
 
-    /// Waits until a schedule waits for the second removal of its id.
     pub(super) fn wait_for_a_waiting_schedule(&self) {
         self.shared
             .wait_until_seen("a schedule waits", |state| state.seams.awaits_second);

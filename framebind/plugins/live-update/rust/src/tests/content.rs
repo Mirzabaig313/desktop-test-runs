@@ -67,7 +67,7 @@ fn title_one_byte_over_is_refused() {
 
 #[test]
 fn text_limits_count_bytes_not_characters() {
-    // 32 characters of 3 bytes fill the limit; 33 characters are 33 characters but 99 bytes.
+    // 32 characters of 3 bytes fill the limit; 33 characters are 99 bytes.
     let at_limit = LiveContent {
         title: "☃".repeat(MAX_TITLE_BYTES / 3),
         ..LiveContent::default()
@@ -444,9 +444,9 @@ fn a_blank_or_joiner_only_title_is_refused() {
     }
 }
 
-/// Characters that show nothing, though a text may hold them: tag characters, variation
-/// selectors, the Mongolian vowel separator, the combining grapheme joiner, the invisible
-/// operators and the Braille blank.
+/// Characters that show nothing, though a text may hold them: tag characters, variation selectors,
+/// the Mongolian vowel separator, the combining grapheme joiner, the invisible operators and the
+/// Braille blank.
 const BLANK: &[char] = &[
     '\u{E0000}',
     '\u{E0020}',

@@ -3,34 +3,30 @@ name = "framebind-plugin-notifications-desktop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
-# only the crates that inherit it.
+# No `publish` key: the workspace's `publish = false` binds only the crates that inherit it.
 license.workspace = true
 description = "The notifications plugin's platform half for Linux, over the desktop portal, and Windows, as toasts, for Framebind apps."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "notifications", "linux", "windows", "plugin"]
 categories = ["gui", "api-bindings"]
-# Left out of the package: tests that read files outside this crate. They run in the
-# repository.
+# Tests that read files outside this crate.
 exclude = ["tests/public_api.rs"]
 
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-plugin-notifications = { path = "../rust", version = "=0.1.0" }
-# `unwind::drop_panic_payload`, for the threads and the systems' callbacks that catch a panic
-# (guideline 53).
+# For `drop_panic_payload`.
 framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 
-# The desktop portal's Notification, over the session bus. Linux only.
+# The desktop portal's Notification, over the session bus.
 [target.'cfg(target_os = "linux")'.dependencies]
 framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
 # The app's own name on that bus, on which a tap arrives.
 futures-lite.workspace = true
 zbus.workspace = true
 
-# The toasts and the app's two keys in the user's registry. Windows only. Each feature is a module
-# of bindings, with the calls that need it.
+# The toasts and the app's two keys in the user's registry.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, features = [
     "Data_Xml_Dom",                 # XmlDocument, what a toast holds

@@ -1,7 +1,4 @@
-//! The Lists page: a standard bar and one grouped list of screens that show the lists in
-//! `framebind-widgets` (mixed row heights, pull to refresh, a lazy grid, sticky section headers)
-//! beside a fixed grid. Each screen is a row of the list and its own file here; the page has one
-//! tree for both layouts. `data` holds the fixtures the screens share with the Compose twin.
+//! The Lists page: a row for each screen that shows a kind of list, and a fixed grid below them.
 
 use framebind_core::View;
 use framebind_widgets::{ColorRole, ListRow, icons, list_row, list_section};
@@ -17,13 +14,10 @@ mod mixed;
 pub(crate) mod refresh;
 mod sections;
 
-/// The label of the page's one group.
 const SCREENS_LABEL: &str = "Screens";
 
-/// The label of the fixed grid's section.
 const FIXED_GRID_LABEL: &str = "Fixed grid";
 
-/// The page, at the top of a screen of its own.
 pub(crate) fn screen(g: Gallery) -> impl View {
     fixed_bar_page(
         top_bar(g, "Lists"),
@@ -48,7 +42,6 @@ fn fixed_grid_section() -> impl View {
     )
 }
 
-/// The rows of the page's group, in the order they show. A screen adds its row here.
 fn screen_rows(g: Gallery) -> Vec<ListRow> {
     vec![
         list_row(mixed::LABEL)
@@ -72,4 +65,9 @@ fn screen_rows(g: Gallery) -> Vec<ListRow> {
             .chevron()
             .on_tap(move || g.nav.push(move || sections::screen(g))),
     ]
+}
+
+/// The number of the item at `index`. Rows, notes and tiles are numbered from 1.
+fn number_of(index: usize) -> u32 {
+    u32::try_from(index).map_or(u32::MAX, |i| i.saturating_add(1))
 }

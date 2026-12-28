@@ -1,5 +1,4 @@
-//! A notification as it goes over the wire, each text borrowed, and the rules it keeps. The rules
-//! and the wire are written once, over this form.
+//! A notification as it goes over the wire, each text borrowed, and the rules it keeps.
 
 use std::fmt;
 
@@ -10,18 +9,17 @@ use crate::id::Place;
 use crate::limits::{MAX_CHANNEL_ID_BYTES, MAX_TEXT_BYTES, MAX_TITLE_BYTES};
 use crate::notification::Importance;
 
-/// The id of the channel that needs no name.
 pub(crate) const DEFAULT_CHANNEL_ID: &str = "default";
 
 /// What a [`NoticeSurface`](crate::platform::NoticeSurface) hands to the system: a
-/// [`Notification`](crate::Notification) with its texts borrowed. Every rule of one holds for it.
+/// [`Notification`](crate::Notification) with its texts borrowed. It keeps every rule of one.
 ///
-/// The texts are wiped once the surface returns: a surface that needs one after that copies it, and
+/// The texts are wiped once the surface returns. A surface that needs one after that copies it, and
 /// wipes its copy. `Debug` shows lengths and numbers, never a text.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PostedNotification<'a> {
-    /// `Notification::channel`.
+    /// The channel.
     pub channel: PostedChannel<'a>,
     /// The title.
     pub title: &'a str,
@@ -40,15 +38,14 @@ pub struct PostedNotification<'a> {
 pub struct PostedChannel<'a> {
     /// Its id, 1 to `MAX_CHANNEL_ID_BYTES` of `a` to `z`, `0` to `9` and `_`.
     pub id: &'a str,
-    /// Its name in the system's settings; `None` for the default channel alone.
+    /// Its name in the system's settings; `None` only for the default channel.
     pub name: Option<&'a str>,
     /// How much its notifications ask for attention.
     pub importance: Importance,
 }
 
 /// A [`LockScreen`] with the public title borrowed. A surface treats a mode that it does not know
-/// as
-/// [`Hidden`](PostedLockScreen::Hidden). `Debug` shows the mode and a length.
+/// as [`Hidden`](PostedLockScreen::Hidden). `Debug` shows the mode and a length.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PostedLockScreen<'a> {
@@ -78,8 +75,8 @@ impl From<LockScreen> for PostedLockScreen<'static> {
 }
 
 impl<'a> PostedNotification<'a> {
-    /// A notification with `title` and what [`Notification::fixed`](crate::Notification::fixed)
-    /// leaves at its default.
+    /// A notification with `title` and the defaults of
+    /// [`Notification::fixed`](crate::Notification::fixed).
     pub const fn new(title: &'a str) -> PostedNotification<'a> {
         PostedNotification {
             channel: PostedChannel {
@@ -94,8 +91,8 @@ impl<'a> PostedNotification<'a> {
         }
     }
 
-    /// The notification for a system that cannot keep it off a locked screen: at
-    /// `PostedLockScreen::Hidden` the title and never the text.
+    /// For a system that cannot keep a notification off a locked screen: a hidden one keeps its
+    /// title and loses its text.
     pub(crate) fn without_hidden_text(self) -> PostedNotification<'a> {
         let is_hidden = self.lock_screen == PostedLockScreen::Hidden;
         PostedNotification {
@@ -104,7 +101,7 @@ impl<'a> PostedNotification<'a> {
         }
     }
 
-    /// Checks every rule, in the order of the wire; the first refusal is the one returned.
+    /// Checks every rule, in the order of the wire. The first refusal is the one returned.
     pub(crate) fn validate(&self) -> Result<(), ContentError> {
         self.channel.validate()?;
         check_title(self.title, Field::Title)?;
@@ -120,7 +117,6 @@ impl<'a> PostedNotification<'a> {
         Ok(())
     }
 
-    /// `Debug` under the name `name`: lengths and numbers, never a text.
     pub(crate) fn fmt_as(&self, name: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (lock_screen, public_title) = match self.lock_screen {
             PostedLockScreen::Hidden => (0, None),
@@ -140,14 +136,12 @@ impl<'a> PostedNotification<'a> {
     }
 }
 
-/// Lengths and numbers, never a text.
 impl fmt::Debug for PostedNotification<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.fmt_as("PostedNotification", f)
     }
 }
 
-/// The lengths of the id and the name, and the importance.
 impl fmt::Debug for PostedChannel<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PostedChannel")
@@ -158,7 +152,6 @@ impl fmt::Debug for PostedChannel<'_> {
     }
 }
 
-/// The mode and the length of a public title, never the title.
 impl fmt::Debug for PostedLockScreen<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -183,7 +176,6 @@ impl PostedChannel<'_> {
     }
 }
 
-/// A channel's id: 1 to `MAX_CHANNEL_ID_BYTES` of `a` to `z`, `0` to `9` and `_`.
 fn check_channel_id(id: &str) -> Result<(), ContentError> {
     if id.is_empty() {
         return Err(ContentError::Empty(Field::ChannelId));
@@ -200,7 +192,6 @@ fn check_channel_id(id: &str) -> Result<(), ContentError> {
     Ok(())
 }
 
-/// A title, a public title or a channel's name: the rules of a text, and it shows something.
 fn check_title(title: &str, field: Field) -> Result<(), ContentError> {
     check_text(title, field, MAX_TITLE_BYTES)?;
     if shows_something(title) {
@@ -210,7 +201,6 @@ fn check_title(title: &str, field: Field) -> Result<(), ContentError> {
     }
 }
 
-/// The shared rule for text that leaves the app, with its fault told for `field`.
 fn check_text(text: &str, field: Field, max_bytes: usize) -> Result<(), ContentError> {
     check_outside_text(text, max_bytes).map_err(|error| match error {
         OutsideTextError::TooLong => ContentError::TooLong(field),

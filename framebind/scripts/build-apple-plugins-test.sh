@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Tests what build-apple.sh does for the plugins' Apple halves, on the stub tools of
-# build-apple-test-support.sh: the frameworks the halves name, the Live Activity of the ipa and sim
-# routes, and the measure build of --lab-https-ca.
+# build-apple-test-support.sh: the frameworks they name, the Live Activity of the ipa and sim
+# routes, and the measuring build of --lab-https-ca.
 # Usage: scripts/build-apple-plugins-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
 # shellcheck source=build-apple-test-support.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build-apple-test-support.sh"
 
-# --- the plugins' Apple halves ------------------------------------------------------------------------
 # Every gallery route links what the halves' manifests name, and no twin route does.
 use_all_routes="catalyst mac ipa sim"
 for route in $use_all_routes; do
@@ -22,7 +21,7 @@ for route in $use_all_routes; do
     if [ "$(command grep -cx UserNotifications "$file")" != 1 ]; then fail "half frameworks, $route: UserNotifications is not named once"; fi
   done
 done
-# A manifest the script cannot read is refused before swiftc, never passed over.
+# A manifest the script cannot read is refused before swiftc.
 gallery_toml="$fb/crates/framebind-gallery-apple/Cargo.toml"
 picker_toml="$fb/plugins/file-picker/apple/Cargo.toml"
 cp "$gallery_toml" "$work/gallery.kept"
@@ -40,7 +39,7 @@ printf '[package.metadata.framebind.apple]\nframeworks = [\n    "UniformTypeIden
 refuse_manifest "frameworks over lines" "plugins/file-picker/apple/Cargo.toml: frameworks is not one line of names"
 printf '[package.metadata.framebind.apple]\nframeworks = ["-Xlinker"]\n' >"$picker_toml"
 refuse_manifest "a flag as a framework" "plugins/file-picker/apple/Cargo.toml: frameworks is not one line of names"
-# Other valid forms of the table, each of which the script does not read.
+# Valid forms of the table that the script does not read.
 unread="plugins/file-picker/apple/Cargo.toml names frameworks in a form that this script does not read"
 for form in '[package.metadata.framebind.apple] # a comment\nframeworks = ["UniformTypeIdentifiers"]' \
   '  [package.metadata.framebind.apple]\nframeworks = ["UniformTypeIdentifiers"]' \
@@ -62,7 +61,7 @@ for form in '[dependencies.framebind-plugin-sensors-apple]\npath = "x"' '  frame
   printf '%b\n' "$form" >>"$gallery_toml"
   refuse_manifest "half $form" "$unread"
 done
-# Read, not passed over: a half with a digit in its name, and comments that name a table.
+# A half with a digit in its name is read, and comments that name a table are not.
 echo 'framebind-plugin-nfc2-apple = { path = "x" }' >>"$gallery_toml"
 refuse_manifest "a half with a digit" "plugins/nfc2/apple/Cargo.toml does not exist"
 printf '# frameworks = ["Fixed"] in [package.metadata.framebind.apple]\n[package]\n' >"$picker_toml"
@@ -73,7 +72,6 @@ expect_status "comments alone" 0
 cp "$work/gallery.kept" "$gallery_toml"
 cp "$work/picker.kept" "$picker_toml"
 
-# --- the Live Activity of the ipa and sim routes ------------------------------------------------------
 for route in ipa sim; do
   use_route "$route"
   live_app="$ios_app" live_pack="$ipa_file" live_sdk="$isdk" live_platform=iPhoneOS live_suffix="" live_slices="arm64"
@@ -87,7 +85,8 @@ for route in ipa sim; do
   run "$route"
   expect_status "$label" 0
 
-  # The app: the shim in its module, without its tests, ActivityKit weak, no framework of the views.
+  # The shim is in the app's module without its tests, ActivityKit is weak, and the views'
+  # frameworks are absent.
   for file in "$STUB_LOG"/swiftc-args.*; do
     for want_arg in "${live#"$fb"/}/swift/LiveActivityShim.swift" "${live#"$fb"/}/swift/LiveAttributes.swift" "$live/include" \
       "-weak_framework" "ActivityKit"; do
@@ -98,7 +97,7 @@ for route in ipa sim; do
   done
   expect_plist_key "$label" "$live_app/Info.plist" NSSupportsLiveActivities true raw
 
-  # The extension: one swiftc call a slice, its entry point, its plist, its place in the package.
+  # One swiftc call a slice, its entry point, its plist, its place in the package.
   n=0
   for slice in $live_slices; do
     for want_arg in "$slice-apple-ios16.1$live_suffix" "$live_sdk" "-application-extension" "-e" "_NSExtensionMain" \
@@ -115,12 +114,10 @@ for route in ipa sim; do
     fail "$label: the package has no extension"
   fi
 
-  # Signed from the inside out: the extension, then the app, which nothing changes afterwards; the
-  # app's signature is no --deep one, which would sign the extension over.
+  # Signed from the inside out. A --deep signature of the app would sign the extension over.
   signs="$(printf '%s\n' "$calls" | awk -F'|' '$1 == "codesign" && $5 ~ /--sign/ { print $5 }')"
   if [ "$signs" != "--force --sign - $appex"$'\n'"--force --sign - $live_app" ]; then fail "$label: the signatures are '$signs'"; fi
 
-  # What the app loads: ActivityKit strongly or not at all, or a framework of the views.
   for entry in "strong|ActivityKit is not loaded weakly" "none|ActivityKit is not loaded weakly" \
     "WidgetKit|the app loads WidgetKit" "SwiftUI|the app loads SwiftUI"; do
     use_route "$route"
@@ -142,7 +139,8 @@ for route in ipa sim; do
   expect_refused "$label, own main" 1
   expect_err "$label, own main" "the extension starts at 'its own main', not at _NSExtensionMain"
 
-  # The extension has no privacy manifest: any API of the list is refused, one the app declares too.
+  # The extension has no privacy manifest, so any API of the list is refused, one the app declares
+  # too.
   for entry in "nm|_stat needs NSPrivacyAccessedAPICategoryFileTimestamp" \
     "nm|_mach_absolute_time needs NSPrivacyAccessedAPICategorySystemBootTime" \
     "strings|systemUptime needs NSPrivacyAccessedAPICategorySystemBootTime" \
@@ -160,7 +158,6 @@ for route in ipa sim; do
     fi
   done
 
-  # Its executable is for the route's platform, with the minimum that its Info.plist names.
   use_route "$route"
   live_platform_number=2
   if [ "$route" = sim ]; then live_platform_number=7; fi
@@ -177,7 +174,6 @@ for route in ipa sim; do
   expect_err "$label, the extension's minimum" "otool: the extension's minimum is '16.0', expected 16.1 (arm64 slice)"
   if [ -e "$live_pack" ]; then fail "$label, the extension's minimum: the app was packed"; fi
 
-  # Its tools fail as the others do.
   use_route "$route"
   export EXTENSION_SWIFTC_EXIT=1
   run "$route"
@@ -191,7 +187,6 @@ for route in ipa sim; do
   expect_err "$label, the extension's codesign fails" "codesign failed (see target/apple/${route/ipa/ios}/codesign-extension.log)"
   if [ -e "$live_pack" ]; then fail "$label, the extension's codesign fails: the app was packed"; fi
 done
-# Each simulator slice's loads are read.
 use_route sim
 sed 's/LC_LOAD_WEAK_DYLIB/LC_LOAD_DYLIB/' "$OTOOL_LOAD" >"$work/load.txt"
 export OTOOL_LOAD_x86_64="$work/load.txt"
@@ -204,7 +199,7 @@ run sim
 expect_status "sim live activity, x86_64 extension" 1
 expect_err "sim live activity, x86_64 extension" "otool: the extension's minimum is '16.0', expected 16.1 (x86_64 slice)"
 
-# The Mac, Catalyst and the twins have none of it: ActivityKit has no Mac or Catalyst API.
+# ActivityKit has no Mac or Catalyst API.
 for route in catalyst mac twin twin-mac twin-ipa twin-sim; do
   use_route "$route"
   case "$route" in
@@ -219,9 +214,8 @@ for route in catalyst mac twin twin-mac twin-ipa twin-sim; do
   if [ -n "$(find "$fb/target/apple" -name Info.plist -exec grep -l NSSupportsLiveActivities {} +)" ]; then fail "$route: the plist has NSSupportsLiveActivities"; fi
 done
 
-# --- --lab-https-ca: a measure build ------------------------------------------------------------------
-# The certificate reaches openssl by its absolute path and cargo as DER with the feature; the version
-# names the build. Without the option none of it is there, whatever the caller exported.
+# The certificate reaches openssl by its absolute path and cargo as DER with the feature. Without
+# the option none of it is there, whatever the caller exported.
 printf 'pem\n' >"$work/lab ca.pem"
 measure_line="measure build: not for release"
 for route in $use_all_routes; do
@@ -233,7 +227,7 @@ for route in $use_all_routes; do
   der="$fb/target/apple/$lab_out/lab-https-ca.der"
   run "$route" --lab-https-ca "../lab ca.pem"
   expect_status "lab, $route" 0
-  # The first and the last line say what it is, and no line names the certificate.
+  # No line of the output may name the certificate.
   if [ "$(printf '%s\n' "$out" | sed -n '1p;$p')" != "$measure_line"$'\n'"$measure_line" ]; then fail "lab, $route: the first and last lines are not '$measure_line' ($out)"; fi
   if [[ "$out$err" == *"lab ca"* || "$out$err" == *.der* ]]; then fail "lab, $route: the output names the certificate ($out)"; fi
   cargo_calls="$(printf '%s\n' "$calls" | awk -F'|' '$1 == "cargo"')"
@@ -255,7 +249,6 @@ for route in $use_all_routes; do
   if [[ "$calls" == *lab-https* || "$calls" == *framebind_lab* || "$calls" == *openssl* ]]; then fail "no lab, $route: a measure build's argument ($calls)"; fi
   expect_plist_key "no lab, $route" "$lab_plist" CFBundleShortVersionString 0.1.0 raw
 done
-# On forge too.
 write_pin forge
 use_route ipa
 run ipa --lab-https-ca "$work/lab ca.pem"
@@ -277,8 +270,7 @@ run mac --lab-https-ca
 expect_status "lab with no file" 64
 run mac --lab-https-ca "$work/lab ca.pem" --lab-https-ca "$work/lab ca.pem"
 expect_status "lab twice" 64
-# A named identity would make an app that runs on other machines; ad hoc under the hardened runtime
-# is allowed.
+# A named identity would make an app that runs on other machines.
 for order in first last; do
   if [ "$order" = first ]; then set -- --sign "Some Identity" --lab-https-ca "$work/lab ca.pem"; else set -- --lab-https-ca "$work/lab ca.pem" --sign "Some Identity"; fi
   run mac "$@"

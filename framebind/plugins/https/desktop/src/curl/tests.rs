@@ -1,5 +1,4 @@
-//! The library on this machine: its functions, an option of each type, the header list and the
-//! reuse of a handle. No test here reaches a network.
+//! Runs against this machine's libcurl. No test here reaches a network.
 
 use std::ffi::c_int;
 use std::ptr;
@@ -15,7 +14,7 @@ use crate::curl_rules::load::{LIBRARIES, Loader as _, MIN_VERSION, load};
 use crate::curl_rules::settings::{Setting, option};
 use crate::engine::{Exchange, Stack, Transfer};
 
-/// The process's library, which every machine that runs these tests has.
+/// Every machine that runs these tests has the library.
 fn library() -> Library {
     match LIBRARY.get_or_init(|| load(&System)) {
         Ok((library, _)) => *library,
@@ -40,13 +39,13 @@ fn the_library_is_one_the_half_can_use() {
 #[test]
 fn an_option_of_each_type_arrives_as_it_was_given() {
     for name in LIBRARIES {
-        // Debian installs both; elsewhere the second is often missing.
+        // Debian installs both. Elsewhere the second is often missing.
         let Some(library) = Library::open(name) else {
             continue;
         };
         assert!(System.init(&library), "{name:?}");
         let easy = Easy::new(library).expect("a handle");
-        // Each value libcurl refuses is refused only if it arrived whole.
+        // libcurl can only refuse a value that arrived whole.
         assert_eq!(set(&easy, &Setting::Long(option::NETRC, 0)), 0);
         assert_eq!(set(&easy, &Setting::Long(option::NETRC, 3)), 43);
         assert_eq!(set(&easy, &Setting::Long(option::NETRC, i32::MIN)), 43);
@@ -59,7 +58,6 @@ fn an_option_of_each_type_arrives_as_it_was_given() {
     }
 }
 
-/// The client of a half that runs one call at once.
 fn transfer() -> CurlTransfer {
     let library = library();
     let Some(Ok((_, version))) = LIBRARY.get() else {
@@ -118,7 +116,7 @@ fn released(what: String) {
 
 unsafe extern "C" fn watched_reset(handle: *mut Curl) {
     released("the handle is reset".to_owned());
-    // SAFETY: the caller's handle, handed on as it came.
+    // SAFETY: the caller's handle, passed on.
     unsafe { (library().easy_reset)(handle) }
 }
 
@@ -133,7 +131,7 @@ unsafe extern "C" fn watched_free(list: *mut CurlSlist) {
         lines += 1;
     }
     released(format!("{lines} lines freed with {left} bytes left"));
-    // SAFETY: the caller's list, handed on as it came.
+    // SAFETY: the caller's list, passed on.
     unsafe { (library().slist_free_all)(list) }
 }
 
@@ -160,7 +158,7 @@ fn the_handle_lets_go_of_a_request_before_its_header_list_is_wiped_and_freed() {
 fn a_url_of_another_scheme_is_not_sent() {
     let transfer = transfer();
     let mut task = crate::tests::task_of(&crate::tests::Wire::new(crate::tests::GET));
-    // Port 1 refuses a connection, which would answer `Connect`; the file is there, and reading it
+    // Port 1 refuses a connection, which would answer `Connect`. The file is there, and reading it
     // would end well.
     for url in [
         "http://localhost:1/",

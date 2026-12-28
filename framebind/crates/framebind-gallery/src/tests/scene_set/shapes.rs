@@ -1,4 +1,4 @@
-//! Each app shape draws what it exists to measure, at both configurations in both themes.
+//! Checks that each scene draws what it is there to measure.
 
 use framebind_core::Scene;
 use framebind_core::testing;
@@ -15,7 +15,7 @@ use super::{
 use crate::scene_set::feed::SPINNER_DP;
 use crate::scene_set::{Config, SAFE_AREA, SceneId, form};
 
-/// The cards of a feed frame: `Surface` quads with the card's radius, in paint order.
+/// The cards of a feed frame: `Surface` quads with the card's radius.
 pub(super) fn cards(scene: &Scene, config: Config, dark: bool) -> Vec<(usize, QuadInstance)> {
     let surface = to_linear_premul(default_theme(dark).colors.surface);
     let radius = RADIUS.l * config.scale;
@@ -34,14 +34,14 @@ fn card_feed_draws_a_hairline_card_and_no_shadow() {
         let scrolled = named(&f, "scrolled");
         let drawn = cards(scrolled, config, dark);
         assert!(drawn.len() >= 2, "cards are drawn");
-        // Edges come from a 1 dp `Separator` line, and a resting card casts no shadow.
+        // A card has a 1 dp `Separator` line and no shadow.
         let line = to_linear_premul(default_theme(dark).colors.separator);
         for (_, card) in &drawn {
             assert_eq!(card.border, line, "{card:?}");
             assert_eq!(card.border_width, config.scale, "{card:?}");
         }
         assert!(testing::instances(scrolled).shadows.is_empty());
-        // Two frames 1 px apart: every card moved up by one pixel.
+        // A scroll of 1 px moves every card up by one pixel.
         let next = cards(named(&f, "scrolled 1 px down"), config, dark);
         assert_eq!(next.len(), drawn.len());
         for ((_, a), (_, b)) in drawn.iter().zip(&next) {
@@ -74,7 +74,6 @@ fn a_dialog_draws_one_shadow_under_its_card() {
             .collect();
         assert_eq!(cards.len(), 1, "one dialog card");
         assert_eq!(instances.shadows.len(), 1, "one shadow");
-        // The shadow is the card's box moved down by the level's offset, with its radius.
         let (card, shadow) = (cards[0], instances.shadows[0]);
         let moved = [
             card.bounds[0],
@@ -94,7 +93,7 @@ fn a_dialog_draws_one_shadow_under_its_card() {
     });
 }
 
-/// The sheet: the `Surface` quad over the lower 60% of the surface, with its index.
+/// The `Surface` quad over the lower 60% of the surface, with its index.
 fn sheet(scene: &Scene, config: Config, dark: bool) -> Option<(usize, QuadInstance)> {
     let (w, h) = (config.width_px as f32, config.height_px as f32);
     let surface = to_linear_premul(default_theme(dark).colors.surface);
@@ -108,8 +107,7 @@ fn sheet(scene: &Scene, config: Config, dark: bool) -> Option<(usize, QuadInstan
     })
 }
 
-/// How many cards and glyphs of the page lie wholly under the sheet, painted before it: the
-/// content the sheet hides. At each configuration, both themes alike.
+/// How many cards and glyphs lie wholly under the sheet.
 fn hidden_under_sheet(config: Config) -> (usize, usize) {
     match config.name {
         "Poco X8 Pro" => (1, 189),
@@ -118,7 +116,6 @@ fn hidden_under_sheet(config: Config) -> (usize, usize) {
     }
 }
 
-/// The sheet frame: the stated cards and glyphs lie wholly under the sheet, painted before it.
 fn check_sheet_frame(scene: &Scene, config: Config, dark: bool) {
     let (s, sheet_quad) = sheet(scene, config, dark).expect("the sheet");
     let sheet_at = paint_order(scene, Kind::Quad, s);
@@ -144,8 +141,6 @@ fn check_sheet_frame(scene: &Scene, config: Config, dark: bool) {
     );
 }
 
-/// The dialog frame: the sheet is still drawn, the scrim over it, and after the scrim only the
-/// dialog's card and what is in it.
 fn check_dialog_frame(scene: &Scene, config: Config, dark: bool) {
     let (w, h) = (config.width_px as f32, config.height_px as f32);
     let (s, _) = sheet(scene, config, dark).expect("the sheet stays under the dialog");
@@ -197,10 +192,9 @@ fn stacked_sheets_hide_cards_under_the_sheet_then_a_scrim_covers_both() {
     });
 }
 
-/// S8's scale: the dialog panel is drawn at 0.95 of its laid-out size.
 const DIALOG_SCALE: f32 = 0.95;
 
-/// Whether a glyph's quad differs in size from its source rectangle: a scaled glyph.
+/// Whether a glyph's quad and its source rectangle differ in size.
 fn is_scaled(g: &GlyphInstance) -> bool {
     g.bounds[2] != g.uv[2] || g.bounds[3] != g.uv[3]
 }
@@ -210,8 +204,7 @@ fn the_panel_draws_at_point_nine_five() {
     at_every_config_and_theme(|config, dark| {
         let f = frames(SceneId::DialogScaled, config, dark);
         let instances = testing::instances(named(&f, "settled"));
-        // The panel's text and icon are the glyphs of the dialog, each at 0.95 of its raster;
-        // the cards and the sheet under the scrim are unscaled.
+        // Only the panel's text and icon are scaled.
         let scaled: Vec<_> = instances.glyphs.iter().filter(|g| is_scaled(g)).collect();
         assert!(scaled.len() > 10, "the panel's glyphs: {}", scaled.len());
         assert!(
@@ -225,7 +218,7 @@ fn the_panel_draws_at_point_nine_five() {
                 "glyph {g:?} is not at {DIALOG_SCALE}"
             );
         }
-        // The panel's radius is the dialog's multiplied by the scale; no unscaled card has it.
+        // The panel's radius is scaled too, which no other card has.
         let surface = to_linear_premul(default_theme(dark).colors.surface);
         let radius = RADIUS.l * DIALOG_SCALE * config.scale;
         let panels: Vec<_> = instances
@@ -234,8 +227,8 @@ fn the_panel_draws_at_point_nine_five() {
             .filter(|q| q.fill == surface && (q.radii[0] - radius).abs() < 1e-3)
             .collect();
         assert_eq!(panels.len(), 1, "one panel at the scaled radius");
-        // The scale is about the panel's centre: the panel is laid out centred in the window
-        // inside the system bars, and its centre is where it was drawn at scale 1.
+        // The panel is scaled about its centre, so the centre is that of the window inside the
+        // system bars.
         let [x, y, w, h] = panels[0].bounds;
         let laid_out_centre = (
             config.width_px as f32 / 2.0,
@@ -251,11 +244,8 @@ fn the_panel_draws_at_point_nine_five() {
     });
 }
 
-/// The least share of the surface the text page's glyph rectangles cover, in every frame. Body
-/// text on its lines, inside the page's margins, covers 19.2% to 21.1% at both configurations
-/// (Soft's 16 dp body on a 24 dp line, measured 2026-12-09; 20.9% to 23.1% on the old 1.3 line
-/// height); 0.18 is the floor below which the page no longer fills the screen with text, the
-/// shape the scene stands for.
+/// The least share of the surface that the page's glyphs cover. Below it, the page would no longer
+/// be full of text.
 const TEXT_PAGE_MIN_GLYPH_SHARE: f32 = 0.18;
 
 #[test]
@@ -285,7 +275,6 @@ fn the_text_page_scrolls_and_grows_with_the_font_scale() {
     });
 }
 
-/// The quads with a border that shows, in paint order.
 fn bordered(scene: &Scene) -> Vec<(usize, QuadInstance)> {
     let quads = testing::instances(scene).quads;
     quads
@@ -295,14 +284,13 @@ fn bordered(scene: &Scene) -> Vec<(usize, QuadInstance)> {
         .collect()
 }
 
-/// Every field of each glyph, to compare: a glyph's `Debug` leaves its place and size out.
+/// A glyph's `Debug` output leaves its place and size out.
 fn glyph_fields(glyphs: &[GlyphInstance]) -> Vec<[[f32; 4]; 4]> {
     let fields = |g: &GlyphInstance| [g.bounds, g.uv, g.color, g.clip];
     glyphs.iter().map(fields).collect()
 }
 
-/// The quads of `b` whose index or content differs from `a`'s, after checking that the two
-/// have as many.
+/// The quads of `b` that differ from `a`'s. Both must have as many.
 fn differing_quads(a: &Scene, b: &Scene) -> Vec<usize> {
     let (a, b) = (testing::instances(a).quads, testing::instances(b).quads);
     assert_eq!(a.len(), b.len());
@@ -311,8 +299,7 @@ fn differing_quads(a: &Scene, b: &Scene) -> Vec<usize> {
         .collect()
 }
 
-/// The glyphs drawn in the text viewport of the field whose box is `field`: those inside the
-/// box and clipped to it (the eye button's icon is not).
+/// The glyphs in the field at `field`, without the eye button's icon.
 fn field_text(glyphs: &[GlyphInstance], field: [f32; 4]) -> Vec<GlyphInstance> {
     glyphs
         .iter()
@@ -331,8 +318,8 @@ fn check_form_frames(f: &super::Frames, config: Config, dark: bool) {
         .iter()
         .any(|q| q.fill == to_linear_premul(colors.primary_fill) && q.border_width == 0.0);
     assert!(button, "the primary button");
-    // Focused, the first field's border alone changes: Primary, 2 dp. The off half of the
-    // blink still pushes the caret's quad, transparent, so it is taken out first.
+    // Only the first field's border may change. The hidden caret is still a quad, so it is taken
+    // out first.
     let focused = named(f, "caret off");
     let off = testing::instances(focused);
     let hidden: Vec<usize> = (0..off.quads.len())
@@ -354,8 +341,7 @@ fn check_form_frames(f: &super::Frames, config: Config, dark: bool) {
     assert_eq!(before.border, to_linear_premul(colors.field_border));
     assert_eq!(after.border_width, 2.0 * config.scale);
     assert_eq!(before.border_width, 1.0 * config.scale);
-    // The caret frames differ by the caret quad's colour alone: it is in both, in one place in
-    // the draw order, shown in Primary and hidden transparent.
+    // The two frames differ only in the colour of the caret's quad.
     let on = testing::instances(named(f, "caret on"));
     assert_eq!(glyph_fields(&on.glyphs), glyph_fields(&off.glyphs));
     assert_eq!(on.quads.len(), off.quads.len(), "the caret is in both");
@@ -365,7 +351,6 @@ fn check_form_frames(f: &super::Frames, config: Config, dark: bool) {
     assert_eq!(differing, hidden, "the caret's quad alone differs");
     let caret = hidden[0];
     assert_eq!(on.quads[caret].fill, to_linear_premul(colors.primary));
-    // Every other field of the quad is the same (border width, radii and clip included).
     let mut hidden_caret = on.quads[caret];
     hidden_caret.fill = [0.0; 4];
     assert_eq!(
@@ -373,8 +358,8 @@ fn check_form_frames(f: &super::Frames, config: Config, dark: bool) {
         format!("{:?}", off.quads[caret]),
         "the hidden caret is the shown one with its fill replaced"
     );
-    // The secret field draws one mask dot per character of the secret, all one shape on one
-    // line (the atlas region differs with the dot's sub-pixel position, so it is not compared).
+    // A dot for each character, all one shape on one line. The atlas region depends on the
+    // sub-pixel position and is not compared.
     let dots = field_text(&testing::instances(calm).glyphs, fields[2].1.bounds);
     assert_eq!(
         dots.len(),
@@ -393,7 +378,7 @@ fn the_form_draws_borders_caret_and_masked_secret() {
         let mut shown = Shown::new(SceneId::Form, config, dark);
         let f = frames_of(&mut shown, SceneId::Form);
         check_form_frames(&f, config, dark);
-        // The caret's blink at its deadline shows the caret again.
+        // The next blink shows the caret again.
         let back_on = shown.after_deadline();
         let on = named(&f, "caret on");
         assert_eq!(
@@ -401,7 +386,7 @@ fn the_form_draws_borders_caret_and_masked_secret() {
             fingerprint(on),
             "the blink turns it on"
         );
-        // The secret is masked for accessibility services too: the field reads as dots.
+        // The secret is masked for screen readers too.
         let u = tree(&mut shown.app);
         assert_eq!(holding(&u, form::SECRET), []);
         let field = one(&u, accesskit::Role::PasswordInput, "Password");
@@ -411,7 +396,7 @@ fn the_form_draws_borders_caret_and_masked_secret() {
     });
 }
 
-/// The quads of `b` that differ from `a`'s, after checking that nothing else differs.
+/// The quads of `b` that differ from `a`'s. Nothing else may differ.
 fn changed_quads(a: &Scene, b: &Scene) -> Vec<[f32; 4]> {
     let (ai, bi) = (testing::instances(a), testing::instances(b));
     assert_eq!(format!("{:?}", ai.shadows), format!("{:?}", bi.shadows));
@@ -443,9 +428,8 @@ fn the_spinner_steps_change_only_the_spinner() {
     });
 }
 
-/// The glyphs of each page in a frame of S7, by their clip, which moves with the page: the
-/// text page's starts right of the surface's left edge while it slides in or is held; the
-/// feed's starts at the left edge and, while the feed is pushed aside, ends short of the right.
+/// The glyphs of the feed and of the text page, told apart by their clips: the text page's starts
+/// right of the surface's left edge while it moves.
 fn pages(scene: &Scene, w: f32) -> (Vec<GlyphInstance>, Vec<GlyphInstance>) {
     let glyphs = testing::instances(scene).glyphs;
     let feed = glyphs
@@ -457,7 +441,7 @@ fn pages(scene: &Scene, w: f32) -> (Vec<GlyphInstance>, Vec<GlyphInstance>) {
     (feed, text)
 }
 
-/// The right edge of the feed's clip and the left edge of the text page's, in px.
+/// In px.
 fn page_edges(feed: &[GlyphInstance], text: &[GlyphInstance]) -> (f32, f32) {
     (feed[0].clip[0] + feed[0].clip[2], text[0].clip[0])
 }
@@ -470,8 +454,7 @@ fn check_transition_frames(f: &super::Frames, config: Config) {
             assert!(pa != pb, "{a} and {b} draw the same");
         }
     }
-    // Both pages are drawn in every slide frame, and both move between frames: their clips,
-    // and the glyphs at their moving edges.
+    // Both pages move between two slide frames.
     let mut last: Option<((f32, f32), (f32, f32))> = None;
     for name in ["slide frame 3", "slide frame 6", "slide frame 9"] {
         let (feed, text) = pages(named(f, name), w);
@@ -494,8 +477,7 @@ fn check_transition_frames(f: &super::Frames, config: Config) {
         }
         last = Some((edges, (feed_right, text_left)));
     }
-    // At rest the text page is not clipped; held half way it has moved towards the end edge,
-    // by at most 8% of the width.
+    // Held half way, the text page has moved by at most 8% of the width.
     assert!(
         pages(named(f, "text page"), w).1.is_empty(),
         "the page rests in place"
@@ -511,7 +493,7 @@ fn the_transition_moves_both_pages_and_holds_a_back_gesture() {
         let mut shown = Shown::new(SceneId::Transition, config, dark);
         let f = frames_of(&mut shown, SceneId::Transition);
         check_transition_frames(&f, config);
-        // The held gesture's timeout drops it: the page springs back where it rests.
+        // The gesture times out, and the page springs back.
         let dropped = shown.after_deadline();
         assert!(
             fingerprint(&dropped) == fingerprint(named(&f, "text page")),

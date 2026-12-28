@@ -1,32 +1,9 @@
-//! The Fields page. Its root shows the Soft tree here or the Glass tree (`fields_glass.rs`), by the
-//! gallery's layout, both over the one [`FieldsState`] the root makes, so a layout switch keeps
-//! every field's text. The Soft tree: a large title over three sections, each a card. "Account" has
-//! a name, an email, a password and Continue, "Note" a line that echoes what the app reads from the
-//! fields through `on_change` and a note, and "States" the other states of a field: a one-time code
-//! (a secret field with its own eye label, which never copies), a nickname that a button disables,
-//! a read-only field, a disabled one, one with an error and a search field. Next on the name moves
-//! to the email, Next on the email to the password (through focus handles), and Done on the
-//! password closes the keyboard. Continue under the password is disabled until the email and the
-//! password are filled in; it checks the email, showing an error under it and focusing it when it
-//! has no `@`. The email and the password are a sign-in form to the user's password manager, and the
-//! code takes a one-time code (`TextField::autofill`); no other field of the page has a hint.
+//! The Fields page: a sign-in form, a note, a field in each state, and a custom widget that takes
+//! the arrow keys.
 //!
-//! The States card's filters are options of the field (`accept` and `max_chars`), so no
-//! `on_change` fixes the text afterwards: the code takes digits only and six at most, a plain
-//! "Digits" field digits only (the keyboard shows letters, so a filtered letter is seen), and
-//! the nickname twenty characters with a counter under it. A fourth card, "Keys", holds a box
-//! that is a slider to a screen reader and takes the arrow keys through `BuildCx::on_key` and
-//! `BuildCx::on_adjust`.
-//!
-//! The note sits low on the page, below empty space, so on the phone the keyboard opens over
-//! it and the scroll view has to bring its caret back. The echo line sits in the note's card,
-//! above the note: the scroll view brings back only the caret, so a line below the note would
-//! stay under the keyboard while the note is typed in.
-//!
-//! The state and every field are `pub(crate)` parts that a tree reads and builds from, so
-//! another tree over the same state (the Glass one) writes none of them again. The tab bar goes
-//! while the soft keyboard is up (`Env::keyboard_inset`), not while a field has the focus: the
-//! read-only field brings up no keyboard, so the bar stays for it.
+//! [`FieldsState`] is made once in the page's scope. The Soft tree here and the Glass tree in
+//! `fields_glass.rs` are built from the same field functions over it, so a layout switch keeps
+//! every text.
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -45,74 +22,58 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::home::{room_below, space};
 use crate::layout::{by_layout, fixed_bar_page, page_bar, roomy_bar};
 use crate::section::section;
-use crate::{Gallery, fields_glass};
+use crate::{Gallery, fields_glass, hide_from_readers};
 
-/// The empty space above the note, in dp: it puts the note in the lower part of a phone's
-/// screen, or below it, where the keyboard opens. The tab bar ends the page, so the note starts
-/// under it, and under the keyboard while that is up. (The platform-views twin reads the next
-/// line as text.)
+/// Empty space in dp that puts the note low on a phone, where the keyboard opens over it and the
+/// page has to scroll its caret into view.
 const NOTE_DROP_DP: f32 = 360.0 - (MIN_TOUCH_DP + SPACE.s);
 
-/// The email's error when Continue finds no `@` in it: a fixed text, never the email's.
 pub(crate) const EMAIL_ERROR: &str = "Enter an email address";
 
-/// What the States card's error field says: a fixed text, never the field's.
 pub(crate) const STATE_ERROR: &str = "This field has an error";
 
-/// The text the read-only field starts with, and its only text.
 pub(crate) const READ_ONLY_TEXT: &str = "A value to copy";
 
-/// How many digits the one-time code takes.
 const CODE_DIGITS: usize = 6;
 
-/// How many characters the nickname takes.
 const MAX_NICKNAME_CHARS: usize = 20;
 
-/// The Keys card's number at the start, and its lowest and highest value.
 pub(crate) const NUMBER_START: i32 = 5;
 pub(crate) const MIN_NUMBER: i32 = 0;
 pub(crate) const MAX_NUMBER: i32 = 10;
 
-/// The page's state, made in its scope (so popping the page drops the buffers, and the
-/// password's is wiped).
+/// The page's state. Popping the page drops the buffers, which wipes the password.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FieldsState {
     pub(crate) name: Signal<EditBuffer>,
     pub(crate) email: Signal<EditBuffer>,
     pub(crate) password: Signal<EditBuffer>,
     pub(crate) note: Signal<EditBuffer>,
-    /// The one-time code, a secret.
     pub(crate) code: Signal<EditBuffer>,
     pub(crate) nickname: Signal<EditBuffer>,
-    /// Whether the nickname field is enabled, which its button switches.
     pub(crate) nickname_on: Signal<bool>,
-    /// The read-only field's text, which no edit changes.
+    /// The text never changes.
     pub(crate) read_only: Signal<EditBuffer>,
-    /// The disabled field's text; it never changes.
     pub(crate) disabled: Signal<EditBuffer>,
-    /// Whether the disabled field is enabled: it never is.
+    /// Always false.
     pub(crate) disabled_on: Signal<bool>,
-    /// The error field's text.
     pub(crate) error_text: Signal<EditBuffer>,
-    /// The search field's text.
     pub(crate) search: Signal<EditBuffer>,
-    /// The email's error, set and cleared by Continue.
+    /// Set and cleared by Continue.
     pub(crate) email_error: Signal<Option<&'static str>>,
-    /// Whether the email and the password are both filled in: Continue's enabled value.
+    /// Whether the email and the password are both filled in.
     filled: Memo<bool>,
-    /// The plain field that takes digits only.
     pub(crate) digits: Signal<EditBuffer>,
-    /// The nickname's length in graphemes, for its counter.
+    /// In graphemes, for the counter.
     nickname_len: Memo<usize>,
-    /// The Keys card's number.
     pub(crate) number: Signal<i32>,
     email_focus: FocusHandle,
     password_focus: FocusHandle,
     echo: Signal<Echo>,
 }
 
-/// What the echo line shows, written by the fields' `on_change`. The password has no
-/// `on_change`, so nothing of it, not even its length, can reach the line.
+/// What the echo line shows, written by the fields' `on_change`. The password has no `on_change`,
+/// so nothing of it reaches the line, not even its length.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Echo {
     /// Lengths in graphemes.
@@ -124,7 +85,7 @@ struct Echo {
 
 #[cfg(test)]
 thread_local! {
-    /// The state of the Fields page built last, for the tests to drive.
+    /// The state of the page built last, for the tests to drive.
     static PROBE: Cell<Option<FieldsState>> = const { Cell::new(None) };
 }
 
@@ -133,7 +94,6 @@ pub(crate) fn probe() -> Option<FieldsState> {
     PROBE.with(Cell::get)
 }
 
-/// The echo line: each field's length in graphemes, and the email's text.
 pub(crate) fn echo_line(s: FieldsState) -> String {
     s.echo.with(|e| {
         format!(
@@ -147,17 +107,17 @@ fn graphemes(s: &str) -> usize {
     s.graphemes(true).count()
 }
 
-/// The page as a tab's root: the large title.
+/// The page as a tab's root, with the large title.
 pub(crate) fn screen(g: Gallery) -> impl View {
     page(g, false)
 }
 
-/// The page pushed from a row: the standard bar with Back.
+/// The page pushed over another one, with Back in its bar.
 pub(crate) fn pushed(g: Gallery) -> impl View {
     page(g, true)
 }
 
-/// Runs in the screen's own scope, so the state outlives a layout switch.
+/// The state is made here, in the screen's scope, so it outlives a layout switch.
 fn page(g: Gallery, pushed: bool) -> impl View {
     let s = new_state();
     #[cfg(test)]
@@ -169,7 +129,6 @@ fn page(g: Gallery, pushed: bool) -> impl View {
     )
 }
 
-/// The Soft tree over `s`.
 fn soft_tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         #[cfg(test)]
@@ -198,7 +157,6 @@ fn soft_tree(g: Gallery, s: FieldsState, pushed: bool) -> impl View {
     }
 }
 
-/// The page's state, every buffer empty but the read-only field's.
 fn new_state() -> FieldsState {
     let (email, password) = (
         signal(EditBuffer::new("")),
@@ -229,9 +187,7 @@ fn new_state() -> FieldsState {
     }
 }
 
-/// Whether `email` and `password` both hold text. Of each buffer it reads only whether its
-/// text is empty (the byte length behind `str::is_empty`), so nothing of the password, not
-/// even its length, leaves the memo: only this one bool does.
+/// Reads only whether the password is empty, so neither its text nor its length leaves the memo.
 fn both_filled(email: Signal<EditBuffer>, password: Signal<EditBuffer>) -> Memo<bool> {
     memo(move || {
         let email_filled = email.with(|b| !b.text().is_empty());
@@ -240,7 +196,6 @@ fn both_filled(email: Signal<EditBuffer>, password: Signal<EditBuffer>) -> Memo<
     })
 }
 
-/// Name, Email, Password and Continue.
 fn account_card(g: Gallery, s: FieldsState) -> impl View {
     card((
         name_field(s),
@@ -251,7 +206,6 @@ fn account_card(g: Gallery, s: FieldsState) -> impl View {
     .gap(SPACE.s)
 }
 
-/// The name: words capitalised, Next moves to the email.
 pub(crate) fn name_field(s: FieldsState) -> impl View {
     let (echo, email_focus) = (s.echo, s.email_focus);
     text_field(s.name)
@@ -261,8 +215,7 @@ pub(crate) fn name_field(s: FieldsState) -> impl View {
         .on_change(move |t| echo.update(|e| e.name = graphemes(t)))
 }
 
-/// The email the user signs in with, so its autofill hint is the user name's: Next moves to the
-/// password, and Continue's error shows under it.
+/// The user signs in with the email, so the password manager gets it as the user name.
 pub(crate) fn email_field(s: FieldsState) -> impl View {
     let (echo, password_focus, error) = (s.echo, s.password_focus, s.email_error);
     text_field(s.email)
@@ -280,8 +233,7 @@ pub(crate) fn email_field(s: FieldsState) -> impl View {
         })
 }
 
-/// The password. It has no `on_change`, so nothing of it reaches the echo line. Done gives the
-/// focus up, which closes the keyboard; the password then has no caret.
+/// No `on_change`, so nothing of the password reaches the echo line. Done closes the keyboard.
 pub(crate) fn password_field(g: Gallery, s: FieldsState) -> impl View {
     let focus = g.env.focus;
     secret_field(s.password)
@@ -291,9 +243,8 @@ pub(crate) fn password_field(g: Gallery, s: FieldsState) -> impl View {
         .on_enter(EnterAction::Done, move || focus.set(None))
 }
 
-/// Continue: enabled while the email and the password are filled in. An email without `@`
-/// gets [`EMAIL_ERROR`] and the focus; a good one clears the error and gives the focus up.
-/// It reads the email only, never the password.
+/// Checks that the email has an `@`: shows [`EMAIL_ERROR`] and focuses the field when it has none.
+/// Never reads the password.
 pub(crate) fn continue_button(g: Gallery, s: FieldsState) -> impl View {
     let (email, error, email_focus, focus) = (s.email, s.email_error, s.email_focus, g.env.focus);
     button("Continue").enabled(s.filled).on_tap(move || {
@@ -307,19 +258,17 @@ pub(crate) fn continue_button(g: Gallery, s: FieldsState) -> impl View {
     })
 }
 
-/// The echo line, then a note of 3 to 8 lines (then it scrolls).
 fn note_card(s: FieldsState) -> impl View {
     card((echo_text(s), note_field(s))).gap(SPACE.s)
 }
 
-/// The line that echoes what the fields' `on_change` wrote.
 pub(crate) fn echo_text(s: FieldsState) -> impl View {
     text(move || echo_line(s))
         .style(TypeRole::Caption)
         .color(ColorRole::OnSurfaceMuted)
 }
 
-/// The note: 3 lines, growing to 8.
+/// 3 lines, growing to 8.
 pub(crate) fn note_field(s: FieldsState) -> impl View {
     let echo = s.echo;
     text_field(s.note)
@@ -328,8 +277,6 @@ pub(crate) fn note_field(s: FieldsState) -> impl View {
         .on_change(move |t| echo.update(|e| e.note = graphemes(t)))
 }
 
-/// The field states: a one-time code, a nickname that its button disables, then the read-only
-/// field, the disabled one, the one with an error and a search field.
 fn states_card(s: FieldsState) -> impl View {
     card((
         code_field(s),
@@ -345,8 +292,7 @@ fn states_card(s: FieldsState) -> impl View {
     .gap(SPACE.s)
 }
 
-/// A one-time code: a secret field that takes [`CODE_DIGITS`] digits and no more, names its eye
-/// "Show code" and never copies.
+/// A one-time code of [`CODE_DIGITS`] digits: a secret field that cannot be copied.
 pub(crate) fn code_field(s: FieldsState) -> impl View {
     secret_field(s.code)
         .placeholder("Code")
@@ -357,8 +303,6 @@ pub(crate) fn code_field(s: FieldsState) -> impl View {
         .max_chars(CODE_DIGITS)
 }
 
-/// A nickname of at most [`MAX_NICKNAME_CHARS`] characters that [`disable_button`] disables and
-/// enables again.
 pub(crate) fn nickname_field(s: FieldsState) -> impl View {
     text_field(s.nickname)
         .placeholder("Nickname")
@@ -366,7 +310,7 @@ pub(crate) fn nickname_field(s: FieldsState) -> impl View {
         .enabled(s.nickname_on)
 }
 
-/// The line under the nickname: how many of its characters are used, as "12 / 20".
+/// The nickname's length, as "12 / 20".
 pub(crate) fn nickname_counter(s: FieldsState) -> impl View {
     let used = s.nickname_len;
     text(move || format!("{} / {MAX_NICKNAME_CHARS}", used.get()))
@@ -374,7 +318,6 @@ pub(crate) fn nickname_counter(s: FieldsState) -> impl View {
         .color(ColorRole::OnSurfaceMuted)
 }
 
-/// The button that switches the nickname field off and on.
 pub(crate) fn disable_button(s: FieldsState) -> impl View {
     let on = s.nickname_on;
     button(move || if on.get() { "Disable" } else { "Enable" }.to_owned())
@@ -382,56 +325,47 @@ pub(crate) fn disable_button(s: FieldsState) -> impl View {
         .on_tap(move || on.set(!on.get_untracked()))
 }
 
-/// A field that shows its text and takes no edit. It brings up no keyboard, so the tab bar stays
-/// while it has the focus.
 pub(crate) fn read_only_field(s: FieldsState) -> impl View {
     text_field(s.read_only)
         .placeholder("Read only")
         .read_only(|| true)
 }
 
-/// A field that is always disabled.
 pub(crate) fn disabled_field(s: FieldsState) -> impl View {
     text_field(s.disabled)
         .placeholder("Disabled")
         .enabled(s.disabled_on)
 }
 
-/// A field that always shows [`STATE_ERROR`].
 pub(crate) fn error_field(s: FieldsState) -> impl View {
     text_field(s.error_text)
         .placeholder("Error")
         .error(|| Some(STATE_ERROR.to_owned()))
 }
 
-/// A plain field that takes digits only, with the keyboard's letters: a letter typed is seen
-/// refused.
+/// Takes digits only. The keyboard keeps its letters, so a letter typed is seen to be refused.
 pub(crate) fn digits_field(s: FieldsState) -> impl View {
     text_field(s.digits)
         .placeholder("Digits")
         .accept(|c| c.is_ascii_digit())
 }
 
-/// A search field, with its clear button.
 pub(crate) fn search(s: FieldsState) -> impl View {
     search_field(s.search)
 }
 
-/// The Keys card: a line that says what to do, and the box that takes the arrow keys.
 fn keys_card(s: FieldsState) -> impl View {
     card((keys_hint(), keys_box(s))).gap(SPACE.s)
 }
 
-/// The line over the Keys box.
 pub(crate) fn keys_hint() -> impl View {
     caption("Tab to the box, then press the arrow keys. Tab leaves it")
 }
 
-/// A box that shows [`FieldsState::number`], between [`MIN_NUMBER`] and [`MAX_NUMBER`]. To a
-/// screen reader it is a slider named "Number" with that range and a step of 1 (`on_adjust`:
-/// increment, decrement and set value). The claim `on_key` is there to show a custom widget's
-/// keys: it takes Up and Down, and Left and Right adjust as on any slider. Tab is never
-/// claimed, so it leaves the box, and any other key is not taken. A tap does not focus it.
+/// A number to change with the arrow keys. To a screen reader it is a slider.
+///
+/// `on_key` claims Up and Down. Left and Right arrive as `on_adjust`, as on any slider, and Tab
+/// leaves the box.
 pub(crate) fn keys_box(s: FieldsState) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let number = s.number;
@@ -478,21 +412,16 @@ pub(crate) fn keys_box(s: FieldsState) -> impl View {
                 ..Semantics::default()
             }
         });
-        cx.bind_semantics(shown, || Semantics {
-            hidden: true,
-            ..Semantics::default()
-        });
+        hide_from_readers(cx, shown);
         e
     }
 }
 
-/// Moves `number` by `by` and holds it in its range.
 fn step_number(number: Signal<i32>, by: i32) {
     number.update(|n| *n = (*n + by).clamp(MIN_NUMBER, MAX_NUMBER));
 }
 
-/// The claim: Up and Down step the number, and say so even at an end of the range, so the focus
-/// stays on the box. Any other key is not taken.
+/// True at an end of the range too, so the arrow does not move the focus.
 fn claim_vertical(number: Signal<i32>, event: KeyEvent) -> bool {
     match event.key {
         Key::Up => step_number(number, 1),
@@ -502,15 +431,11 @@ fn claim_vertical(number: Signal<i32>, event: KeyEvent) -> bool {
     true
 }
 
-/// What a screen reader's increment, decrement and set value, and the keys the claim leaves,
-/// do to `number`.
 fn adjust_number(number: Signal<i32>, adjust: Adjust) {
     match adjust {
         Adjust::Increment => step_number(number, 1),
         Adjust::Decrement => step_number(number, -1),
-        // The core clamps into the range, and the value is whole at the step of 1.
         Adjust::Set(value) => number.set((value.round() as i32).clamp(MIN_NUMBER, MAX_NUMBER)),
-        // `Adjust` is `#[non_exhaustive]`.
         _ => {}
     }
 }

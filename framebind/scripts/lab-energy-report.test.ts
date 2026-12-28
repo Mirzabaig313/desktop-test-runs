@@ -1,6 +1,5 @@
-// Tests of scripts/lab-energy-report.ts: the trace reader on the recorded probe 2 trace (a Pixel 8
-// on Test Lab: 24 rails, 11 samples over 9.6 s), and the arithmetic and the report on traces built
-// here with known numbers. Run: bun test scripts/lab-energy-report.test.ts
+// Tests of lab-energy-report.ts on a recorded trace (a Pixel 8: 24 rails, 11 samples over 9.6 s)
+// and on traces built here with known numbers.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,7 +47,7 @@ describe("the recorded probe 2 trace", () => {
   });
 
   test("sums the groups over the whole span", () => {
-    // Each rail has its own sample times, a few ms apart: take the span all of them cover.
+    // Each rail has its own sample times, so take the span all of them cover.
     const start = Math.max(...rails.map((rail) => rail.samples[0].t));
     const end = Math.min(...rails.map((rail) => rail.samples[10].t));
     const groups = groupPowerMw(rails, start, end);
@@ -64,7 +63,8 @@ describe("power over a window", () => {
     const rail: Rail = { index: 0, name: "a", subsystem: "GPU", samples: [{ t: 1000, e: 0 }, { t: 2000, e: 100_000 }, { t: 4000, e: 500_000 }] };
     expect(energyAt(rail, 1500)).toBe(50_000);
     expect(energyAt(rail, 3000)).toBe(300_000);
-    // 100 mW in the first second, 200 mW after: [1500, 3500] holds 0.5 s of the first and 1.5 s of the second.
+    // 100 mW in the first second, 200 mW after: [1500, 3500] holds 0.5 s of the first and 1.5 s of
+    // the second.
     expect(averagePowerMw(rail, 1500, 3500)).toBe(175);
   });
 
@@ -120,7 +120,7 @@ describe("a run of arms on disk", () => {
   const dir = mkdtempSync(join(tmpdir(), "lab-energy-report-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  // Arm n of one round: label, GPU power. Window 2000 to 62000 ms, trace 1000 to 66000 ms.
+  // Label and GPU power of each arm. The window is 2000 to 62000 ms, the trace 1000 to 66000 ms.
   const arms = [
     ["G", 100], ["G0", 101], ["C", 200], ["F", 300], ["F", 304], ["C", 204], ["G0", 103], ["G", 102],
   ] as const;
@@ -142,14 +142,14 @@ describe("a run of arms on disk", () => {
     writeFileSync(`${prefix}meta.txt`, meta(i + 1, label));
     writeFileSync(`${prefix}rails.perfetto-trace`, trace(gpuMw));
   });
-  // Arm 9 has no trace and a list that did not scroll; arm 10 has a thermal status before.
+  // Arm 9 has no trace and a list that did not scroll. Arm 10 has a thermal status before.
   writeFileSync(join(dir, "nested", "arm-09-meta.txt"), meta(9, "G", { first_row_after_text: "Row 1" }));
   writeFileSync(join(dir, "nested", "arm-10-meta.txt"), meta(10, "G", { thermal_before: "2" }));
   writeFileSync(join(dir, "nested", "arm-10-bstats-uid.txt"), "9,0,i,uid,10234,dev.framebind.gallery\n9,10234,l,pwi,uid,0.25,1\n");
   writeFileSync(join(dir, "nested", "arm-10-rails.perfetto-trace"), trace(110));
 
-  // Arm 11 kept only the whole checkin (the filter found no uid on the phone): the reader takes the
-  // meta file's uid and the line of that uid, not the first pwi line.
+  // Arm 11 kept only the whole checkin: the reader takes the line of the meta file's uid, not the
+  // first pwi line.
   writeFileSync(join(dir, "nested", "arm-11-meta.txt"), meta(11, "C", { uid: "10234" }));
   writeFileSync(
     join(dir, "nested", "arm-11-bstats-checkin.txt"),

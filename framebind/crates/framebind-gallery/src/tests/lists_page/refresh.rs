@@ -1,6 +1,3 @@
-//! The Pull to refresh screen: a pull at the top of its list, the button and the accessibility
-//! action each start a refresh of 1.5 s, and the line above the list counts the ones that ended.
-
 use accesskit::Role;
 use framebind_core::PointerPhase;
 
@@ -9,10 +6,8 @@ use super::super::{FRAME_NS, Phone, node_box, phone};
 use crate::Page;
 use crate::lists::refresh::REFRESH_DEMO_MS;
 
-/// The row of the Lists page, and the bar's title of the screen it opens.
 const LABEL: &str = "Pull to refresh";
 
-/// A phone on the screen, settled.
 fn refresh_phone() -> Phone {
     let mut p = phone();
     p.open(Page::Lists.index());
@@ -29,7 +24,6 @@ fn counts(p: &mut Phone, n: u32) -> bool {
     u.nodes.iter().any(|(_, n)| n.value() == Some(&*words))
 }
 
-/// Whether the indicator turns.
 fn turns(p: &mut Phone) -> bool {
     let u = tree(&mut p.app);
     u.nodes
@@ -37,7 +31,6 @@ fn turns(p: &mut Phone) -> bool {
         .any(|(_, n)| n.role() == Role::ProgressIndicator && n.label() == Some("Refresh"))
 }
 
-/// Draws frames for `ms` ms.
 fn run(p: &mut Phone, ms: u32) {
     let end = p.now + i64::from(ms) * 1_000_000;
     while p.now < end {
@@ -45,7 +38,7 @@ fn run(p: &mut Phone, ms: u32) {
     }
 }
 
-/// A drag down at the list's top by `px` px, held still, then lifted.
+/// Drags down at the list's top by `px`, holds, and lifts.
 fn pull(p: &mut Phone, px: f32) {
     let u = tree(&mut p.app);
     let list = u.nodes.iter().find(|(_, n)| n.role() == Role::List);
@@ -71,14 +64,14 @@ fn refresh_screen_counts_finished_refreshes() {
     pull(&mut p, far);
     p.frame();
     assert!(turns(&mut p) && counts(&mut p, 0), "it runs");
-    // A pull while it runs starts no other.
+    // A pull while a refresh runs starts no other.
     pull(&mut p, far);
     run(&mut p, REFRESH_DEMO_MS);
     assert!(counts(&mut p, 1));
     p.settle();
     assert!(!turns(&mut p));
 
-    // A short pull refreshes nothing; the button does.
+    // A short pull refreshes nothing.
     let short = 100.0 * p.scale;
     pull(&mut p, short);
     p.frame();

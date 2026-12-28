@@ -1,5 +1,5 @@
-//! libcurl's easy interface called directly, as a program with no framework calls it: the same
-//! library the half loads, with the options that matter for the comparison and nothing else.
+//! libcurl's easy interface called directly, as a program with no framework calls it: the library
+//! the half loads, with the options that matter for the comparison.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
 use std::ptr::{self, NonNull};
@@ -17,7 +17,7 @@ unsafe extern "C" {
 const RTLD_NOW: c_int = 2;
 const GLOBAL_ALL: c_long = 3;
 
-// The options' and the info's numbers, `curl/curl.h`.
+// From `curl/curl.h`.
 const WRITEDATA: c_int = 10_001;
 const URL: c_int = 10_002;
 const WRITEFUNCTION: c_int = 20_011;
@@ -59,7 +59,7 @@ struct Library {
 fn library() -> Library {
     static LIBRARY: OnceLock<Library> = OnceLock::new();
     *LIBRARY.get_or_init(|| {
-        // SAFETY: a NUL-terminated name; the library is never closed.
+        // SAFETY: a NUL-terminated name. The library is never closed.
         let handle = unsafe { dlopen(c"libcurl.so.4".as_ptr(), RTLD_NOW) };
         assert!(!handle.is_null(), "libcurl.so.4 is installed");
         let find = |name: &CStr| {
@@ -68,7 +68,8 @@ fn library() -> Library {
             assert!(!address.is_null(), "{name:?}");
             address
         };
-        // SAFETY: each field's type is the C signature `curl/curl.h` and `curl/easy.h` give that name.
+        // SAFETY: each field's type is the C signature `curl/curl.h` and `curl/easy.h` give that
+        // name.
         let library = unsafe {
             Library {
                 global_init: function(find(c"curl_global_init")),
@@ -86,13 +87,12 @@ fn library() -> Library {
     })
 }
 
-/// The function at `address`.
-///
 /// # Safety
-/// `address` is a function's whose `extern "C"` pointer type is `F`.
+///
+/// `address` is the address of a function whose `extern "C"` pointer type is `F`.
 unsafe fn function<F: Copy>(address: *mut c_void) -> F {
     const { assert!(size_of::<F>() == size_of::<*mut c_void>()) }
-    // SAFETY: the caller's duty; the two have one size.
+    // SAFETY: by this function's contract. The two have one size.
     unsafe { std::mem::transmute_copy(&address) }
 }
 
@@ -101,7 +101,6 @@ pub fn load() {
     library();
 }
 
-/// The library and those under it, by name and version.
 pub fn version() -> String {
     // SAFETY: a static NUL-terminated string of the library's.
     let text = unsafe { CStr::from_ptr((library().version)()) };
@@ -115,7 +114,7 @@ pub struct Client(NonNull<c_void>);
 unsafe impl Send for Client {}
 
 impl Client {
-    /// A handle that trusts the certificate of `place` alone.
+    /// Trusts the certificate of `place` alone.
     pub fn new(place: &Place) -> Client {
         let library = library();
         // SAFETY: the library is initialised.
@@ -126,8 +125,8 @@ impl Client {
             flags: 1,
         };
         let (set, curl) = (library.setopt, handle.as_ptr());
-        // SAFETY: the handle is live, and each value has the type its option's page names; strings
-        // and the certificate are copied.
+        // SAFETY: the handle is live, and each value has the type documented for its option.
+        // Strings and the certificate are copied.
         let codes = unsafe {
             [
                 set(curl, PROTOCOLS_STR, c"https".as_ptr()),
@@ -146,7 +145,6 @@ impl Client {
         Client(handle)
     }
 
-    /// The answer to a `GET` of `path`.
     pub fn get(&mut self, place: &Place, path: &str) -> Answer {
         let (library, curl) = (library(), self.0.as_ptr());
         let url = CString::new(format!("https://localhost:{}{path}", place.port)).expect("no NUL");
@@ -157,8 +155,8 @@ impl Client {
         };
         let context: *mut c_void = ptr::from_mut(&mut answer).cast();
         let mut status: c_long = 0;
-        // SAFETY: the handle is live; the URL is copied; the answer outlives the transfer, and
-        // nothing else uses it meanwhile; the info is a `long`.
+        // SAFETY: the handle is live, and the URL is copied. The answer outlives the transfer, and
+        // nothing else uses it meanwhile. The info is a `long`.
         let codes = unsafe {
             [
                 (library.setopt)(curl, URL, url.as_ptr()),
@@ -190,7 +188,6 @@ impl Drop for Client {
     }
 }
 
-/// `CURLOPT_WRITEFUNCTION`.
 unsafe extern "C" fn on_body(
     data: *const c_char,
     size: usize,
@@ -212,7 +209,6 @@ unsafe extern "C" fn on_body(
     chunk.len()
 }
 
-/// `CURLOPT_HEADERFUNCTION`.
 unsafe extern "C" fn on_header(
     data: *const c_char,
     size: usize,

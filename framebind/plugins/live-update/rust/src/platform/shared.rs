@@ -1,15 +1,14 @@
-//! What the engine's calls, its hooks and its pace thread share: which live update has which
-//! slot, which slots owe a removal, and who uses the surface.
+//! What the engine's calls, its hooks and its pace thread share: which live update has which slot,
+//! which slots owe a removal, and who uses the surface.
 //!
-//! One lock guards it all, and one condition variable tells of every change. The lock is held only
-//! to read or change the state: the surface's methods, a call's answer and the drop of either's
-//! values run with it free. It holds no text.
+//! One lock guards it all. It is held only to read or change the state: the surface's methods, a
+//! call's answer and the drops of both run with it free. It holds no text.
 //!
 //! **A removal is owed before it is made.** An end marks its slot as owing one, and
 //! [`Shared::settle_removals`] makes what is owed. A removal that fails, or panics, is owed again,
-//! and the pace thread makes it after a wait that grows, until it succeeds or the half closes; no
-//! further call is needed. A slot that owes one is given to no live update. Every slot owes one when
-//! the engine is made, which is the sweep of what an earlier run left.
+//! and the pace thread repeats it after a wait that grows, until it succeeds or the half closes. A
+//! slot that owes one is given to no live update. Every slot owes one when the engine is made,
+//! which is the sweep of what an earlier run left.
 
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -22,15 +21,13 @@ use super::{LatePost, LiveSurface, Outcome, PostedContent, Removal, ShowReply};
 use crate::limits::{FIRST_END_RETRY_MS, MAX_END_RETRY_MS};
 use crate::{MAX_LIVE_UPDATES, Promotion};
 
-/// The longest a half's `close` waits for the removal of what it posted, in ms. The control
-/// thread runs the close, and every half of the app shares it. Past the bound the removal goes on
-/// on `framebind-live-pace`, for as long as the process lives. It is the last try: one that fails
-/// is left to the first call of the app's next run, whose sweep removes it. The Kotlin half has no
-/// twin: its `onDetach` removes on the main thread.
+/// The longest a half's `close` waits for the removal of what it posted, in ms. Every half of the
+/// app shares the thread that closes them. Past it the removal goes on for as long as the process
+/// lives.
 pub const MAX_CLOSE_REMOVAL_MS: u32 = 250;
 
-/// How long after a removal that was only asked for ([`Removal::Asked`]) the second one is made, in
-/// ms: the time a post that it overtook has to arrive. The Kotlin half has no twin.
+/// How long after a removal that was only asked for ([`Removal::Asked`]) the second one is made: a
+/// post that it overtook has arrived by then.
 const SECOND_REMOVAL_MS: u32 = 1_000;
 
 pub(super) struct Shared<S> {
@@ -58,7 +55,6 @@ pub(super) struct State {
     pub(super) seams: super::fake_clock::Seams,
 }
 
-/// The time since the engine was made.
 pub(super) struct Clock {
     started: Instant,
     #[cfg(test)]
@@ -109,7 +105,6 @@ impl Slot {
     }
 }
 
-/// A live update that has a slot.
 struct Live {
     id: u32,
     /// Its own number: an id can come again, since the app's half counts up and wraps.
@@ -124,14 +119,12 @@ struct Live {
     is_stale: bool,
 }
 
-/// A show the surface answered.
 pub(super) struct Posted {
     pub(super) slot: usize,
     pub(super) number: u64,
     pub(super) reply: ShowReply,
 }
 
-/// Where a show goes.
 enum Place {
     Slot {
         slot: usize,
@@ -169,7 +162,6 @@ impl State {
         live.is_some_and(|live| live.number == number && !live.is_stale)
     }
 
-    /// Ends the live update of every slot, and has every slot owe a removal.
     fn end_every_slot(&mut self) {
         for slot in &mut self.slots {
             slot.live = None;
@@ -177,8 +169,8 @@ impl State {
         }
     }
 
-    /// Gives live update `id` its slot, or the free one that was used longest ago: a late post of an
-    /// ended live update then rarely finds a newer one in its slot. `None` when no slot is free.
+    /// Gives live update `id` its slot, or the free one that was used longest ago: a late post of
+    /// an ended live update then rarely finds a newer one in its slot. `None` when no slot is free.
     fn take_slot(&mut self, id: u32) -> Option<Place> {
         let is_its_own = |slot: &Slot| slot.live.as_ref().is_some_and(|live| live.id == id);
         if let Some(at) = self.slots.iter().position(is_its_own) {
@@ -207,7 +199,7 @@ impl State {
         })
     }
 
-    /// The place of a show whose live update has slot `at`; a stale one gives it back.
+    /// A stale live update gives its slot back.
     fn known_place(&mut self, at: usize) -> Option<Place> {
         let live = self.slots[at].live.take()?;
         let number = live.number;
@@ -231,10 +223,10 @@ impl State {
         })
     }
 
-    /// Files the surface's answer to a show, `None` when it failed or panicked. Whether the slot
-    /// owes a removal for it: its live update ended while it was posted; or the surface says that
-    /// it is gone, which it can be to the app and still on a lock screen; or the first show failed
-    /// and could have posted all the same.
+    /// Files the surface's answer to a show, `None` when it failed or panicked. Returns whether the
+    /// slot owes a removal for it: its live update ended while it was posted; or the surface says
+    /// that it is gone, which it can be to the app and still on a lock screen; or the first show
+    /// failed and could have posted all the same.
     fn file_answer(
         &mut self,
         slot: usize,
@@ -308,7 +300,7 @@ impl State {
         of_slots.chain([self.pace.retry_at]).flatten().min()
     }
 
-    /// Takes what is owed: for each slot, whether a removal is, and whether it is a second one.
+    /// For each slot, whether a removal is owed, and whether it is a second one.
     fn take_owed(&mut self) -> [Option<IsSecond>; MAX_LIVE_UPDATES] {
         self.pace.retry_at = None;
         std::array::from_fn(|at| {
@@ -319,7 +311,6 @@ impl State {
     }
 }
 
-/// Whether a removal is the second of one that was only asked for.
 #[derive(Clone, Copy)]
 struct IsSecond(bool);
 
@@ -334,8 +325,7 @@ impl<S: LiveSurface> Shared<S> {
         }
     }
 
-    /// A poisoned lock is taken over: no code of a surface's or a host's runs under it, so the
-    /// state is whole.
+    /// A poisoned lock is taken over: no code of a surface or a host runs under it.
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -347,13 +337,13 @@ impl<S: LiveSurface> Shared<S> {
         (live.count(), state.pace.held.len())
     }
 
-    /// Makes the removals that are owed, the first call's sweep among them, for a call that uses
-    /// no slot.
+    /// Makes the removals that are owed, the first call's sweep among them, for a call that uses no
+    /// slot.
     ///
     /// # Errors
     ///
-    /// `PluginError::HostGone` once closed. A removal that fails stays owed and is no error of
-    /// this call.
+    /// `PluginError::HostGone` once closed. A removal that fails stays owed and is no error of this
+    /// call.
     pub(super) fn settle_before_call(self: &Arc<Self>) -> Result<(), PluginError> {
         let _turn = self.take_turn()?;
         let _still_owed = self.settle_removals();
@@ -412,8 +402,8 @@ impl<S: LiveSurface> Shared<S> {
         })
     }
 
-    /// A place for a show of `id`. When there is none, the answer is `settled`'s error if a removal
-    /// that failed keeps a slot back.
+    /// When there is no place, the answer is `settled`'s error if a removal that failed keeps a
+    /// slot back.
     fn admit(&self, id: u32, settled: Result<(), PluginError>) -> Result<Place, PluginError> {
         let mut state = self.lock();
         if state.is_closed {
@@ -467,8 +457,8 @@ impl<S: LiveSurface> Shared<S> {
         })
     }
 
-    /// Notes an end that came in a call that never runs, since the host closed. Each live update ends
-    /// with the close anyway; what an earlier run left goes with it now, as at any first call.
+    /// Notes an end that came in a call that never runs, since the host closed. Each live update
+    /// ends with the close anyway; what an earlier run left goes with it now, as at any first call.
     pub(super) fn note_unrun_end(&self) {
         self.lock().was_called = true;
     }
@@ -478,13 +468,14 @@ impl<S: LiveSurface> Shared<S> {
     ///
     /// # Errors
     ///
-    /// The first failure of a removal, which the engine makes again by itself; so a surface's
-    /// `Busy`, which would have the app's half send its end again, is a failure of the plugin.
+    /// The first failure of a removal, which the engine repeats by itself. So a surface's `Busy`,
+    /// which would have the app's half send its end again, becomes a failure of the plugin.
     fn end_slots(
         self: &Arc<Self>,
         end: impl FnOnce(&mut State) -> Vec<Held>,
     ) -> Result<(), PluginError> {
-        // Noted before the turn, which a close can take away: what an earlier run left goes then too.
+        // Noted before the turn, which a close can take away: what an earlier run left goes then
+        // too.
         let was_called = mem::replace(&mut self.lock().was_called, true);
         let turn = self.take_turn();
         if turn.is_err() && !was_called {
@@ -508,8 +499,8 @@ impl<S: LiveSurface> Shared<S> {
         })
     }
 
-    /// Makes the removals that are owed. The first error, after each was tried; what failed is
-    /// owed again, and has a time for the next try.
+    /// Makes the removals that are owed. Returns the first error, after each was tried. What failed
+    /// is owed again, and has a time for the next try.
     pub(super) fn settle_removals(self: &Arc<Self>) -> Result<(), PluginError> {
         let owed = self.lock().take_owed();
         if owed.iter().all(Option::is_none) {
@@ -551,8 +542,8 @@ impl<S: LiveSurface> Shared<S> {
         Ok(Turn(self))
     }
 
-    /// Ends every live update for good, drops the held answers, and has the pace thread remove
-    /// what may be on screen, once. Waits for nothing. A call that runs now undoes its own post.
+    /// Ends every live update for good, drops the held answers, and has the pace thread remove what
+    /// may be on screen, once. Does not wait. A call that runs now undoes its own post.
     pub(super) fn begin_close(self: &Arc<Self>) {
         let mut state = self.lock();
         if state.is_closed {
@@ -647,15 +638,15 @@ impl<S: LiveSurface> Drop for UnfiledShow<'_, S> {
 
 /// Removals being made. Those left when it drops, by an error or a panic of the surface's, are owed
 /// again, and the pace thread makes them after a wait that doubles from `FIRST_END_RETRY_MS` to
-/// `MAX_END_RETRY_MS`; after the close it makes none.
+/// `MAX_END_RETRY_MS`. After the close it makes none.
 struct Unsettled<'a, S: LiveSurface> {
     shared: &'a Arc<Shared<S>>,
     owed: [Option<IsSecond>; MAX_LIVE_UPDATES],
 }
 
 impl<S: LiveSurface> Unsettled<'_, S> {
-    /// The surface removed what `slot` holds, or asked for it; then a second removal is due, unless
-    /// this is one or a live update shows something there.
+    /// After a removal that was only asked for a second one is due, unless this is one or a live
+    /// update shows something in the slot.
     fn removed(&mut self, slot: usize, removal: Removal) {
         let is_second = self.owed[slot].take().is_some_and(|IsSecond(is)| is);
         if removal == Removal::Done || is_second {

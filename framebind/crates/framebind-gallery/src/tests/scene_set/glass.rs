@@ -1,6 +1,3 @@
-//! The glass scenes, S10 to S13: what each holds, that its fallback is a solid box, what keeps a
-//! blur from one frame to the next, and where no glass may be drawn.
-
 use framebind_core::Scene;
 use framebind_core::testing;
 use framebind_render::testing::reference::{GlassFrame, GlassFrames, Image};
@@ -16,7 +13,7 @@ const GLASS_SCENES: [SceneId; 4] = [
     SceneId::GlassFallback,
 ];
 
-/// Each frame of `id` by name, with its scene and its image with the glass pass run.
+/// The frames of `id` by name, each with its scene and its image after the glass pass.
 fn drawn(id: SceneId, config: Config, dark: bool) -> Vec<(&'static str, Scene, Image)> {
     let mut shown = Shown::new(id, config, dark);
     let mut frames = Vec::new();
@@ -28,12 +25,11 @@ fn drawn(id: SceneId, config: Config, dark: bool) -> Vec<(&'static str, Scene, I
     frames
 }
 
-/// The bounds of glass surface `i` of `scene`, in px: x, y, w, h.
+/// In px: x, y, w, h.
 fn bounds(scene: &Scene, i: usize) -> [f32; 4] {
     testing::instances(scene).glass[i].bounds
 }
 
-/// The pixels of `image` in row `y` from `x` to `x + w`.
 fn row(image: &Image, y: f32, x: f32, w: f32) -> Vec<[u8; 4]> {
     let (from, to) = (x.ceil() as u32, (x + w).floor() as u32);
     (from..to).map(|x| image.pixel(x, y as u32)).collect()
@@ -101,8 +97,8 @@ fn spinner_frame_reuses_backdrop() {
                 shown.render_glass(&scene),
             ));
         }
-        // One layer of three surfaces in every frame. The spinner's step keeps its blur: so nothing
-        // that changed lies in any surface's reach. A scroll does not.
+        // The spinner's step keeps the blur, since nothing changed within any surface's reach. A
+        // scroll does not.
         let expected = [(1, 0, 3, 0), (1, 0, 3, 0), (1, 0, 3, 0), (1, 1, 3, 0)];
         assert_eq!(planned, expected, "{what}");
         let (top, tabs, before) = &images[2];
@@ -130,7 +126,7 @@ fn the_fifth_layer_is_drawn_solid() {
         let counts = (plan.layers, plan.glass_surfaces, plan.fallback_surfaces);
         assert_eq!(counts, (4, 4, 1), "{}", config.name);
         let pixel = |i: usize| {
-            // Near the bar's start, clear of its label and of its rim.
+            // Near the bar's start, clear of its label and its rim.
             let [x, y, w, h] = bounds(scene, i);
             image.pixel((x + w * 0.2) as u32, (y + h * 0.5) as u32)
         };
@@ -164,7 +160,7 @@ fn nothing_shows_through_over_a_secret() {
             (2, 1),
             "{what}"
         );
-        // The field is the one secret: an icon or a dot of its mask lies under the bar.
+        // A dot of the masked field lies under the bar.
         let [x, y, w, h] = bounds(&scene, 0);
         let glyphs = testing::instances(&scene).glyphs;
         let under = |g: [f32; 4]| g[1] < y + h && g[1] + g[3] > y && g[0] >= x && g[0] < x + w;
@@ -172,9 +168,7 @@ fn nothing_shows_through_over_a_secret() {
             glyphs.iter().any(|g| under(g.bounds)),
             "{what}: the mask is under the bar"
         );
-        // With the pass and without it the bar is its solid fill: in every row there are only the fill,
-        // and the title's own colours between it and the text colour; left of the title and inside the
-        // edge line, only the fill.
+        // With or without the pass, each row of the bar has only the fill and the title's colours.
         let solid = opaque(fallback(dark));
         for image in [shown.render_glass(&scene), shown.render(&scene).image] {
             for line in 3..h as u32 - 3 {
@@ -188,8 +182,7 @@ fn nothing_shows_through_over_a_secret() {
     });
 }
 
-/// How far apart the darkest and the lightest pixel of the middle row of `scene`'s surface `i` are, in
-/// levels of green, away from its ends and its label.
+/// The range of green in the middle row of surface `i`, away from its ends and its label.
 fn spread(scene: &Scene, image: &Image, i: usize) -> u8 {
     let [x, y, w, h] = bounds(scene, i);
     let greens = (0..8).flat_map(|line| {
@@ -225,7 +218,7 @@ fn each_material_has_values_of_its_own() {
     use Material::{Blur, Clear, ReducedTransparency, Regular};
     for dark in [false, true] {
         let of = |material| style(material, Tier::Bar, dark);
-        // Clear has a lens, a light blur and no shadow; Blur is Regular with neither lens nor rim light.
+        // Clear has a light blur and no shadow. Blur is Regular without lens and rim light.
         let clear = of(Clear);
         assert!(clear.large.lens[0].0 > 0.0 && clear.large.blur_dp < 3.0);
         assert_eq!(clear.shadow, None);
@@ -240,7 +233,7 @@ fn each_material_has_values_of_its_own() {
             ([0.0; 2], [0.0; 2])
         );
         assert!(regular.shadow.is_some());
-        // A heavier tint and a wider blur, with no sharp read, when less may show.
+        // Reduce Transparency has a heavier tint and a wider blur.
         let reduced = of(ReducedTransparency);
         assert!(reduced.tint.3 > 200 && reduced.small.blur_dp > regular.small.blur_dp);
         assert_eq!(reduced.large.mix, [0.0; 2]);
@@ -268,7 +261,7 @@ fn the_sheet_rises_to_its_height() {
 
 #[test]
 fn a_frame_after_another_plans_the_same_glass() {
-    // The plan of a frame does not depend on the one before it, but for what is reused.
+    // A frame's plan does not depend on the one before, except for what is reused.
     let mut shown = Shown::new(SceneId::GlassMaterials, Config::PIXEL_6, false);
     let mut plans = GlassFrames::new();
     for frame in SceneId::GlassMaterials.frames() {

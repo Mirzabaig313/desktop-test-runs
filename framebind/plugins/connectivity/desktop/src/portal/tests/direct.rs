@@ -1,5 +1,4 @@
-//! The half's answer beside the portal's own, read with a plain `GetStatus` call of `zbus` that
-//! uses nothing of this crate's or of `framebind-portal`'s.
+//! Compares the half's answer with the portal's own, read with a plain `GetStatus` call of `zbus`.
 
 use std::collections::HashMap;
 
@@ -12,8 +11,6 @@ use super::fake::FakePortal;
 use super::fixture::{TestBus, bounded};
 use super::{driver, full_status, state};
 
-/// What the portal answers a program that asks it itself, on the plugin's wire: online, metered,
-/// and the kind, 4 (other) with a network and 0 with none.
 fn asked_directly(address: &Address) -> Vec<u8> {
     let status: HashMap<String, OwnedVariant> = bounded(async {
         let connection = Builder::address(address.clone()).build().await?;
@@ -57,7 +54,7 @@ fn a_call_and_a_watch_give_what_the_portal_answers_directly() {
         let direct = asked_directly(&bus.address);
         assert_eq!(state(&asking), Ok(direct.clone()), "{shown}");
         portal.signal_changes(1);
-        // The app is told of a state that differs from the last one alone.
+        // The app is told only of a state that differs from the last one.
         if told != direct {
             let event = log.wait_next();
             assert_eq!(event.event, CHANGED);

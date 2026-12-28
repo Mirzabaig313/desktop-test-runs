@@ -1,19 +1,16 @@
-//! What a code of Windows' encryption means. A closed list: a code that is not on it is
-//! `Unavailable`, which an app may try again, and never one of the final answers.
+//! What a code of Windows' encryption means. A code that is not listed is `Unavailable`, which an
+//! app may try again, and never one of the final answers.
 
 use framebind_plugin_secure_store::platform::ErrorCode;
 
-/// `ERROR_INVALID_DATA`.
 pub(crate) const INVALID_DATA: u32 = 13;
 
-/// `ERROR_INVALID_PARAMETER`.
 pub(crate) const INVALID_PARAMETER: u32 = 87;
 
-/// `NTE_BAD_KEY_STATE`: the user's master key cannot be opened. Seen after an administrator set a
-/// new password, with the key's file away, and for a file of another user.
+/// `NTE_BAD_KEY_STATE`: the user's master key cannot be opened. Windows says it after an
+/// administrator set a new password, without the key's file, and for a file of another user.
 pub(crate) const BAD_KEY_STATE: u32 = 0x8009_000B;
 
-/// The upper half of an `HRESULT` that carries a Win32 error.
 #[cfg(any(target_os = "windows", test))]
 const WIN32_FACILITY: u32 = 0x8007;
 

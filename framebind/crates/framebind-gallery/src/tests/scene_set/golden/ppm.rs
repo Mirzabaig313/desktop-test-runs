@@ -1,6 +1,4 @@
-//! A failing frame's image written where a person can open it: binary PPM (`P6`, no
-//! dependency), in Cargo's target folder, never in the repository. The images hold only the
-//! gallery's fixture text and shapes, no user data.
+//! Writes a failing frame's image as a binary PPM (`P6`) in Cargo's target folder.
 
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, Write};
@@ -8,11 +6,9 @@ use std::path::{Path, PathBuf};
 
 use framebind_render::testing::reference::Image;
 
-/// The folder's name: `tmp/framebind-scene-set` in the target folder.
 const FOLDER: &str = "framebind-scene-set";
 
-/// The nearest folder above the test executable that holds the `CACHEDIR.TAG` Cargo writes in
-/// its target folder.
+/// The nearest folder above the test executable with Cargo's `CACHEDIR.TAG`.
 fn target_folder() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let found = exe
@@ -21,12 +17,11 @@ fn target_folder() -> Option<PathBuf> {
     found.map(Path::to_path_buf)
 }
 
-/// The folder the images go in: `tmp/framebind-scene-set` in the target folder. The unit
-/// tests of a library get no `CARGO_TARGET_TMPDIR` (only integration tests do), so the target
-/// folder is found from the test executable. When it is not found, the folder is
-/// `framebind-scene-set-<process id>` in the system's temporary folder, which is shared on
-/// Linux: it is made with `create_dir` (mode 0700 on Unix), so a symbolic link in its place is
-/// refused, but a folder another user made there first, under the guessed name, is used.
+/// `tmp/framebind-scene-set` in the target folder. Unit tests get no `CARGO_TARGET_TMPDIR`, so the
+/// target folder is found from the test executable.
+///
+/// Without one it is a folder in the system's temporary folder, which other users share on Linux. A
+/// link in its place is refused, but a folder that another user made first is used.
 pub(super) fn image_dir() -> PathBuf {
     match target_folder() {
         Some(target) => target.join("tmp").join(FOLDER),
@@ -34,7 +29,7 @@ pub(super) fn image_dir() -> PathBuf {
     }
 }
 
-/// `name` as a file name: lowercase letters and digits, everything else one `-`.
+/// `name` in lowercase, with a `-` for everything but letters and digits.
 pub(super) fn file_name(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
@@ -47,7 +42,7 @@ pub(super) fn file_name(name: &str) -> String {
     format!("{}.ppm", out.trim_end_matches('-'))
 }
 
-/// The PPM bytes of `image`: the header, then R, G, B of each pixel (alpha is left out).
+/// The header, then R, G and B of each pixel, without the alpha.
 pub(super) fn ppm_bytes(image: &Image) -> Vec<u8> {
     let mut bytes = format!("P6\n{} {}\n255\n", image.width, image.height).into_bytes();
     bytes.reserve(image.pixels.len() / 4 * 3);
@@ -58,12 +53,13 @@ pub(super) fn ppm_bytes(image: &Image) -> Vec<u8> {
     bytes
 }
 
-/// Makes `dir`: the folders above it as needed, the last one with `create_dir` (mode 0700 on
-/// Unix). A folder that is there already is used only when it is a folder and not a link.
+/// Makes `dir` with mode 0700 on Unix. An existing one is used only if it is a folder and not a
+/// link.
 fn make_folder(dir: &Path) -> io::Result<()> {
     if let Some(parent) = dir.parent() {
         fs::create_dir_all(parent)?;
     }
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets a mode"))]
     let mut builder = DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -77,8 +73,7 @@ fn make_folder(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Writes `image` as `<dir>/<name>.ppm`, which is refused when a link is there already; the
-/// file's path.
+/// Writes `<dir>/<name>.ppm` and returns its path. Refuses a link in its place.
 pub(super) fn write_ppm_in(dir: &Path, name: &str, image: &Image) -> io::Result<PathBuf> {
     make_folder(dir)?;
     let path = dir.join(file_name(name));
@@ -92,7 +87,6 @@ pub(super) fn write_ppm_in(dir: &Path, name: &str, image: &Image) -> io::Result<
     Ok(path)
 }
 
-/// Writes `image` as `<image_dir>/<name>.ppm`; the file's path.
 pub(super) fn write_ppm(name: &str, image: &Image) -> io::Result<PathBuf> {
     write_ppm_in(&image_dir(), name, image)
 }

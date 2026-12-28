@@ -1,5 +1,3 @@
-//! Each row of the search table, the order of two items, and what a secret may be.
-
 use std::cmp::Ordering;
 
 use framebind_plugin_secure_store::MAX_SECRET_BYTES;

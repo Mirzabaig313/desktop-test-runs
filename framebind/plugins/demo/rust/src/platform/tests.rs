@@ -1,6 +1,3 @@
-//! What a half writes and reads against the crate's own readers and writers, and the engine over
-//! a fake source and a fake clock, run by the driver as a host runs a half.
-
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -18,7 +15,6 @@ use super::{
 };
 use crate::{CHANNEL, DeviceInfo, MAX_SLOW_MILLIS, decode_device_info, decode_state};
 
-/// A hang guard only: every wait ends by the event it waits for.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 const STATES: [PermissionState; 4] = [
@@ -36,7 +32,6 @@ fn info(model: &str) -> DeviceInfo {
     }
 }
 
-/// A device of model "Fake" whose notifications are `Denied`, and `Granted` once asked for.
 struct FakeDevice;
 
 impl DemoSource for FakeDevice {
@@ -53,7 +48,6 @@ impl DemoSource for FakeDevice {
     }
 }
 
-/// An engine on a clock that only the test moves.
 fn engine() -> Arc<DemoEngine<FakeDevice>> {
     Arc::new(DemoEngine::with_fake_clock(FakeDevice))
 }
@@ -64,7 +58,6 @@ fn slow_request(millis: u32) -> Vec<u8> {
     w.finish()
 }
 
-/// The seconds of the ticks that came so far.
 fn ticks(log: &EventLog) -> Vec<u64> {
     log.take()
         .iter()
@@ -84,7 +77,7 @@ fn seconds(payload: &[u8]) -> u64 {
 
 #[test]
 fn the_numbers_are_the_kotlin_halfs() {
-    // `DemoPlugin`'s companion constants.
+    // The constants of the Kotlin `DemoPlugin`.
     assert_eq!(
         (DEVICE_INFO, FAIL, SLOW, NOTIFICATIONS_ACCESS),
         (1, 2, 3, 4)
@@ -192,7 +185,6 @@ fn a_bad_call_is_refused() {
 
 #[test]
 fn a_sources_failure_is_the_answer() {
-    /// A platform with no answer to the one method, and a fault in the other.
     struct Broken;
     impl DemoSource for Broken {
         fn device_info(&self) -> Result<DeviceInfo, PluginError> {
@@ -216,7 +208,6 @@ fn slow_answers_after_its_time() {
     let ticket = driver.call(SLOW, slow_request(5_000));
     engine.wait_for_waits(1);
     engine.advance_and_look(4_999);
-    // Another call is answered meanwhile, on another thread.
     assert!(driver.call(DEVICE_INFO, Vec::new()).answer().is_ok());
     assert_eq!(ticket.try_answer(), None);
     engine.advance(1);
@@ -232,7 +223,6 @@ fn a_cancelled_slow_ends_unanswered() {
     let kept = driver.call(SLOW, slow_request(MAX_SLOW_MILLIS));
     engine.wait_for_waits(2);
     driver.cancel(&cancelled);
-    // The clock stands still: only the cancel ends it.
     engine.wait_for_slow_calls(1);
     assert_eq!(cancelled.try_answer(), None);
     assert_eq!(kept.try_answer(), None);
@@ -242,7 +232,6 @@ fn a_cancelled_slow_ends_unanswered() {
     assert_eq!(cancelled.try_answer(), None);
 }
 
-/// Runs `work` on another thread, and waits for its end with the hang guard.
 fn in_time(what: &str, work: impl FnOnce() + Send + 'static) {
     let (done_to, done) = mpsc::channel();
     thread::spawn(move || {
@@ -252,7 +241,6 @@ fn in_time(what: &str, work: impl FnOnce() + Send + 'static) {
     done.recv_timeout(HANG_GUARD).expect(what);
 }
 
-/// A `slow` made by hand, whose answer arrives on the receiver.
 fn slow_by_hand(id: u64, is_cancelled: bool) -> (HalfCall, Receiver<Result<Vec<u8>, PluginError>>) {
     let (answer_to, answer) = mpsc::channel();
     let reply = HalfReply::new(
@@ -269,7 +257,7 @@ fn slow_by_hand(id: u64, is_cancelled: bool) -> (HalfCall, Receiver<Result<Vec<u
 
 #[test]
 fn a_slow_cancelled_early_never_waits() {
-    // The host's cancel came before the call was noted: only its flag says so.
+    // The host's cancel came before the call was noted, so only the call's flag tells of it.
     let engine = engine();
     let (call, answer) = slow_by_hand(1, true);
     let runs = Arc::clone(&engine);
@@ -287,7 +275,7 @@ fn a_close_ends_every_slow_call() {
     let runs = Arc::clone(&engine);
     let running = thread::spawn(move || runs.call(call));
     engine.wait_for_waits(1);
-    // By hand: the driver's close runs the call's `cancel` first.
+    // Called directly, as the driver's close would run the call's `cancel` first.
     engine.close();
     let ended = answer.recv_timeout(HANG_GUARD);
     assert_eq!(ended, Ok(Err(PluginError::Cancelled)));
@@ -296,7 +284,6 @@ fn a_close_ends_every_slow_call() {
 
 #[test]
 fn a_slow_call_waits_on_the_real_clock() {
-    // Neither needs time to pass: one has none to wait, and a cancel ends the other.
     let engine = Arc::new(DemoEngine::new(FakeDevice));
     let driver = HalfDriver::new(Arc::clone(&engine) as Arc<dyn PlatformHalf>);
     let at_once = driver.call(SLOW, slow_request(0)).answer();
@@ -335,7 +322,7 @@ fn a_tick_comes_each_second() {
     assert_eq!(ticks(&log), [1, 2, 3]);
 }
 
-/// An emitter of the test's own: the driver drops an event while nobody listens.
+/// The driver drops an event while nobody listens, so the test needs its own emitter.
 fn recording_events() -> (HalfEvents, Receiver<u64>) {
     let (tick_to, sent) = mpsc::channel();
     let events = HalfEvents::new(Arc::new(move |_, payload: Vec<u8>| {
@@ -367,7 +354,7 @@ fn a_dropped_engine_ends_its_thread() {
     engine.listen(events);
     engine.wait_for_waits(1);
     drop(engine);
-    // The sender drops with the thread's own copy of it, and only then.
+    // The sender drops only with the thread's own copy of it.
     let end = sent.recv_timeout(HANG_GUARD);
     assert_eq!(end, Err(mpsc::RecvTimeoutError::Disconnected));
 }
@@ -404,7 +391,7 @@ fn a_relisten_takes_the_thread_over() {
 
 #[test]
 fn a_new_listener_counts_from_the_start() {
-    // The thread waits for the first one's tick when the second one takes its place.
+    // The thread waits for the first listener's tick when the second one takes its place.
     let engine = engine();
     let (first_events, first) = recording_events();
     let (second_events, second) = recording_events();
@@ -438,7 +425,7 @@ fn a_listen_after_the_end_ticks_again() {
     }
 }
 
-/// An emitter that says it is entered, then waits for `go`, and notes the order of its end.
+/// An emitter that reports when it is entered, waits for `go`, and notes the order of its end.
 fn parked_events(steps: &Arc<Mutex<Vec<&'static str>>>) -> (HalfEvents, Receiver<()>, Sender<()>) {
     let (entered_to, entered) = mpsc::channel();
     let (go, go_from) = mpsc::channel::<()>();
@@ -526,7 +513,7 @@ fn a_panicking_emitter_ends_nothing() {
     engine.listen(HalfEvents::new(Arc::new(|_, _| panic!("a host's fault"))));
     engine.wait_for_waits(1);
     engine.advance(TICK_INTERVAL_MS);
-    // The thread caught it and waits for the next tick.
+    // The thread caught the panic and waits for the next tick.
     engine.wait_for_waits(2);
     let (events, sent) = recording_events();
     engine.unlisten();
@@ -539,7 +526,6 @@ fn a_panicking_emitter_ends_nothing() {
 
 #[test]
 fn the_hooks_return_while_the_source_blocks() {
-    /// Says it is asked, then waits for `go`, as a dialog that waits for the user.
     struct Asking(Mutex<(Sender<()>, Receiver<()>)>);
     impl DemoSource for Asking {
         fn device_info(&self) -> Result<DeviceInfo, PluginError> {
@@ -558,7 +544,6 @@ fn the_hooks_return_while_the_source_blocks() {
     let driver = HalfDriver::new(Arc::new(DemoEngine::new(source)));
     let ticket = driver.call(NOTIFICATIONS_ACCESS, vec![1]);
     asked.recv_timeout(HANG_GUARD).expect("the source is asked");
-    // The others are answered while the dialog is up.
     assert!(driver.call(FAIL, Vec::new()).answer().is_err());
     driver.cancel(&ticket);
     driver.close();

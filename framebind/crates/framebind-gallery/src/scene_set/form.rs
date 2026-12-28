@@ -1,12 +1,12 @@
-//! S5, a form: labelled fields with borders, a masked secret field and a primary button.
+//! S5, a form with bordered fields, a masked secret and a button.
 
 use framebind_core::{EditBuffer, FocusHandle, View, signal};
 use framebind_widgets::{SPACE, TypeRole, button, column, secret_field, text, text_field};
 
-/// The secret field's fixture text: never shown, only its mask.
+/// Only its mask is ever drawn.
 pub(crate) const SECRET: &str = "fixture-only";
 
-/// The form; `focus` focuses its first field.
+/// `focus` focuses the first field.
 pub(super) fn page(focus: FocusHandle) -> impl View {
     let name = signal(EditBuffer::new("Fixture name"));
     let note = signal(EditBuffer::new("A fixed note"));

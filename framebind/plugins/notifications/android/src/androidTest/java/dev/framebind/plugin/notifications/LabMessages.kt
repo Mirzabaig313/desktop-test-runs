@@ -2,7 +2,7 @@ package dev.framebind.plugin.notifications
 
 import dev.framebind.host.plugin.MessageWriter
 
-/** What a row shows. [lock] is the byte of the wire: 0 hidden, 1 unless the user hides, 2 shown. */
+/** [lock] is the wire's byte: 0 hidden, 1 unless the user hides, 2 shown. */
 internal class LabNotice(
     val title: String,
     val text: String? = null,
@@ -14,18 +14,13 @@ internal class LabNotice(
     val publicTitle: String? = null,
 )
 
-/** One message to a plugin of the app. */
 internal class LabCall(val plugin: Int, val method: Int, val payload: ByteArray)
 
-/**
- * The messages the Rust halves send, written from the heads of `plugins/notifications` and
- * `plugins/live-update`'s `wire-vectors.txt`.
- */
+/** The Rust halves' messages, written from the headers of the `wire-vectors.txt` files. */
 internal object LabMessages {
     const val NOTICES = 0
     const val LIVE = 1
 
-    /** The Live Updates plugin's methods; its own names are not seen from here. */
     private const val LIVE_SHOW = 5
     private const val LIVE_END = 6
     private const val LIVE_END_ALL = 7
@@ -44,7 +39,6 @@ internal object LabMessages {
 
     fun clear() = notices(NoticeWire.CLEAR, ByteArray(0))
 
-    /** A live update with a title alone, hidden on a locked screen. */
     fun liveShow(id: Int, title: String) = LabCall(
         LIVE, LIVE_SHOW,
         MessageWriter().u32(id.toLong()).str(title).none().none().u8(0).none().u8(0)

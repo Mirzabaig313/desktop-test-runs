@@ -1,13 +1,11 @@
-//! The live updates of one app: the slots, the plugin's scope and the receiver that its handles
-//! and its retries send to.
+//! The live updates of one app: the slots, the plugin's scope and the receiver that its handles and
+//! its retries send to.
 //!
-//! The registry lives in `app_local` under its own private type and is reached only from code
-//! that runs inside the runtime: `start`, `end_all`, a handle's methods and the plugin's own
-//! callbacks. A handle's `Drop` never reaches it: it sends its id through a [`UiSender`], and
-//! the receiver releases the slot at the next delivery.
+//! The registry lives in `app_local`. A handle's `Drop` never reaches it: it sends its id through a
+//! [`UiSender`], and the receiver releases the slot at the next delivery.
 //!
-//! No `RefCell` borrow is held while a signal is set or a call is made. Every call of the plugin
-//! runs inside the plugin's own scope, so a screen's scope ending never cancels one.
+//! No `RefCell` borrow is held while a signal is set or a call is made. Every call runs inside the
+//! plugin's own scope, so the end of a screen never cancels one.
 
 pub(crate) mod end_timer;
 mod pacing;
@@ -26,7 +24,7 @@ use crate::limits::MAX_LIVE_UPDATES;
 use crate::wipe::Wiped;
 use crate::{LiveContent, LiveState, LiveUpdateError};
 
-/// What the plugin's receiver is sent. Plain data, so a handle may send it from anywhere.
+/// What the plugin's receiver is sent.
 #[derive(Debug, Clone)]
 pub(crate) enum Wake {
     /// A handle was dropped: end its live update and free its slot.
@@ -39,18 +37,17 @@ pub(crate) enum Wake {
     SendOwed,
 }
 
-/// What an end addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
     One(u32),
-    /// An end-all, with the ids of the live updates it closed. A busy end-all is sent again as
-    /// one end for each of them, so the retry cannot cancel a live update started after it. With
-    /// no id it is for what an earlier run of the app left, and is sent again as it is while no
-    /// live update is shown.
+    /// An end-all, with the ids of the live updates it closed. A busy end-all is sent again as one
+    /// end for each of them, so the retry cannot cancel a live update started after it. With no id
+    /// it is for what an earlier run of the app left, and is sent again as it is while no live
+    /// update is shown.
     All(Vec<u32>),
 }
 
-/// An end that a full queue refused more than `MAX_BUSY_RETRIES` times in a row: what it is for may
+/// An end that a full queue refused more than `MAX_BUSY_RETRIES` times in a row. What it is for may
 /// still be on screen, so it is kept until the platform half takes it.
 struct OwedEnd {
     /// One live update, or an end-all with no id.
@@ -67,7 +64,6 @@ struct Plugin {
     timer: Arc<EndTimer>,
 }
 
-/// One live update.
 struct Slot {
     id: u32,
     /// Owns `state`; a child of the plugin's scope, disposed with the slot.
@@ -76,20 +72,17 @@ struct Slot {
     /// Set by the handle's `Drop` when its send was refused: the plugin releases the slot when it
     /// next runs.
     lost: Rc<Cell<bool>>,
-    /// The newest content, waiting to be sent. A newer one replaces it. The slot holds the
-    /// content's texts, which is why they are wiped when they drop or are replaced; each send
-    /// encodes them again into a `Writer` that is finished only as the argument of the call.
+    /// The newest content, waiting to be sent. Each send encodes it into a `Writer` that is
+    /// finished only as the argument of the call.
     waiting: Option<Wiped<LiveContent>>,
     /// The content of the show in flight, kept for a busy answer.
     in_flight: Option<Wiped<LiveContent>>,
-    /// A show of this live update was sent and not answered.
     sending: bool,
     busy_in_a_row: u32,
     /// No more shows: refused, removed or ended.
     closed: bool,
-    /// Android may hold a notification of this live update, so its handle's end sends an end:
-    /// set when a show is sent, and cleared by a removal and by a refusal before any show was
-    /// shown.
+    /// The platform may show this live update, so its handle's end sends an end. Set when a show is
+    /// sent, and cleared by a removal and by a refusal before any show was shown.
     posted: bool,
     /// A show of this live update was answered as shown.
     shown_once: bool,
@@ -99,8 +92,8 @@ struct Slot {
 struct Inner {
     plugin: Option<Plugin>,
     slots: Vec<Slot>,
-    /// The ends that are kept. Each id counts as one of the `MAX_LIVE_UPDATES`, and an end-all
-    /// with no id is here at most once.
+    /// Each id counts as one of the `MAX_LIVE_UPDATES`, and an end-all with no id is here at most
+    /// once.
     owed: Vec<OwedEnd>,
     next_id: u32,
 }
@@ -121,7 +114,6 @@ impl Inner {
     }
 }
 
-/// The state of every live update of the app. The private key of its `app_local` value.
 #[derive(Default)]
 pub(crate) struct Registry {
     inner: RefCell<Inner>,
@@ -132,8 +124,8 @@ pub(crate) fn registry() -> Rc<Registry> {
 }
 
 impl Registry {
-    /// Made on first use: the scope and the receiver outlive the screen that started the first
-    /// live update, because the scope is a root scope.
+    /// Made on first use, in a root scope, so the scope and the receiver outlive the screen that
+    /// started the first live update.
     fn plugin(&self) -> Plugin {
         let existing = self.inner.borrow().plugin.clone();
         if let Some(plugin) = existing {
@@ -147,7 +139,6 @@ impl Registry {
         plugin
     }
 
-    /// Starts a live update: checks the content, takes a slot and sends the first show.
     pub(crate) fn start(&self, content: LiveContent) -> Result<LiveUpdate, LiveUpdateError> {
         // From here every path drops the content wiped, a refused one included.
         let content = Wiped::new(content);
@@ -183,7 +174,7 @@ impl Registry {
         Ok(LiveUpdate::new(id, state, plugin.wake, plugin.timer, lost))
     }
 
-    /// The next id no live update holds. Ids count up and wrap.
+    /// Ids count up and wrap.
     fn next_free_id(&self) -> u32 {
         let mut inner = self.inner.borrow_mut();
         loop {
@@ -195,8 +186,8 @@ impl Registry {
         }
     }
 
-    /// Replaces the waiting content of live update `id`, and sends it when no show is in
-    /// flight. A live update that ended, was removed or was refused takes none.
+    /// Replaces the waiting content, and sends it when no show is in flight. A live update that
+    /// ended, was removed or was refused takes none.
     pub(crate) fn update(&self, id: u32, content: LiveContent) -> Result<(), LiveUpdateError> {
         let content = Wiped::new(content);
         if !self.is_open(id) {
@@ -260,8 +251,8 @@ impl Registry {
         }
     }
 
-    /// Ends every live update: drops what waits, sets the open ones to `Ended` and sends one
-    /// end-all. The slots stay until their handles go.
+    /// Drops what waits, sets the open live updates to `Ended` and sends one end-all. The slots
+    /// stay until their handles go.
     pub(crate) fn end_all(&self) {
         self.release_lost();
         let plugin = self.plugin();
@@ -293,27 +284,25 @@ impl Registry {
         self.plugin().timer
     }
 
-    /// The receiver of the plugin's scope.
     fn wake(&self, wake: Wake) {
         self.catch_up();
         match wake {
             Wake::Release(id) => self.release(id),
             Wake::ShowAgain(id) => self.pump(id),
-            // Sent above.
+            // `catch_up` sent them.
             Wake::SendOwed => {}
             Wake::EndAgain(end, sent_again) => self.send_end_again(end, sent_again),
         }
     }
 
-    /// Sends the name of the notification channel, in the plugin's scope so the call outlives
-    /// the screen that made it. The reply is not read: a name that does not arrive leaves the
-    /// channel with the app's label.
+    /// In the plugin's scope, so the call outlives the screen that made it. The reply is not read:
+    /// a name that does not arrive leaves the channel with the app's label.
     pub(crate) fn send_channel_name(&self, payload: Vec<u8>) {
         pacing::call_in_plugin_scope(&self.plugin(), crate::wire::SET_CHANNEL_NAME, payload, drop);
     }
 }
 
-/// The app is gone, and the end timer's thread with it.
+/// The app is gone.
 impl Drop for Registry {
     fn drop(&mut self) {
         if let Some(plugin) = &self.inner.get_mut().plugin {

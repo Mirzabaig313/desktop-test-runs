@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds the file picker's Catalyst check app and starts it, for a person: a window with six
-# buttons over the half. What each pick answered is printed here.
+# Builds the file picker's Catalyst check app and starts it, for a person: a window with six buttons
+# over the half. It prints what each pick answered.
 # Usage: run.sh [--build]   (--build: the bundle and its checks only, no window)
-# The bundle is target/apple/file-picker-check/File Picker Check.app under the repository's root, signed ad hoc.
+# The bundle is target/apple/file-picker-check/File Picker Check.app, signed ad hoc.
 # Exit 0 passed or quit, 1 a check failed, 64 bad arguments.
 set -euo pipefail
 

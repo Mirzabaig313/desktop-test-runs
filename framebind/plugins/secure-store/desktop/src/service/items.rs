@@ -1,23 +1,21 @@
 //! The app's items: what is kept, found, stored and deleted.
 //!
-//! An item has three attributes, by which it is found: the schema, the app's id and the name.
-//! **They are no secret:** KWallet writes them to a plain file. No byte of a secret is in one, nor
-//! in the label.
+//! An item is found by three attributes: the schema, the app's id and the name. **They are no
+//! secret:** KWallet writes them to a plain file. No byte of a secret is in one, nor in the label.
 //!
 //! **Two items of one name.** A service can hold several, in two collections or from two programs
 //! that wrote at once. The newest counts ([`by_age`]). A put writes over the newest, or makes a new
 //! item where there is none, and then deletes the older ones. It deletes an item only while a newer
 //! one is there, and looks again after it: when nothing is left it stores once more.
 //!
-//! **What an answer proves.** A keyring can lock between any two calls, and says little of it. So
-//! "nothing" is said only when the collections are open behind the search too, and a write or a
-//! delete counts only when its collection is open behind it: KWallet answers both with success on a
-//! wallet that closed.
+//! **What an answer proves.** A keyring can lock between any two calls. So "nothing" is said only
+//! when the collections are still open after the search, and a write or a delete counts only when
+//! its collection is still open after it: KWallet answers both with success on a wallet that
+//! closed.
 //!
 //! **A window that stays.** KeePassXC keeps the window of a deletion open after its dismissal, and
 //! a late "yes" there deletes the item, with whatever was written over it since. So an item with
-//! such a window is left alone from then on: a put makes a new one beside it. The process remembers
-//! which.
+//! such a window is left alone from then on, and a put makes a new one beside it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -44,14 +42,14 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// The alias of the collection that new items go to.
 pub(super) const DEFAULT: &str = "default";
 
-/// The attributes of an item. Another one, or another value of the first, would find none of the
-/// secrets that are stored.
+/// The attributes of an item. With another one, or another value of the first, none of the stored
+/// secrets would be found.
 const SCHEMA_ATTRIBUTE: &str = "xdg:schema";
 const SCHEMA: &str = "framebind.secure_store";
 const APP_ATTRIBUTE: &str = "app";
 const NAME_ATTRIBUTE: &str = "name";
 
-/// The most collections that a service may show. Each is asked whether it is locked.
+/// Each is asked whether it is locked.
 const MAX_COLLECTIONS: usize = 256;
 
 /// How often a put begins when what it wrote was deleted by a program beside it.
@@ -62,7 +60,7 @@ pub(super) fn is_no_object(path: &ObjectPath<'_>) -> bool {
     path.as_str() == "/"
 }
 
-/// The collections of the service, each with whether it is locked.
+/// Each with whether it is locked.
 pub(super) struct Collections(Vec<(OwnedObjectPath, bool)>);
 
 impl Collections {
@@ -71,13 +69,13 @@ impl Collections {
         locked.map(|(path, _)| path.clone()).collect()
     }
 
-    /// None at all is as good as a locked one: `unlock` makes the first.
+    /// No collection counts as a locked one: `unlock` makes the first.
     fn has_locked(&self) -> bool {
         self.0.is_empty() || self.0.iter().any(|(_, is_locked)| *is_locked)
     }
 
-    /// Counts what was there `before` and is not any more as locked: KeePassXC takes a database
-    /// away whose tab is closed.
+    /// Counts what was there `before` and is not any more as locked: KeePassXC removes a database
+    /// whose tab is closed.
     fn with_lost_of(mut self, before: Collections) -> Collections {
         for (path, _) in before.0 {
             if !self.0.iter().any(|(known, _)| *known == path) {
@@ -116,12 +114,11 @@ impl Collections {
     }
 }
 
-/// What a search found.
 pub(super) struct Found {
-    /// As they were behind the search.
+    /// As they were after the search.
     collections: Collections,
-    /// A collection that is not shown can hold an item: there is no default one. GNOME Keyring does
-    /// not show a file that it cannot read, and has the collection `session` all the same.
+    /// There is no default collection, so one that is not shown can hold an item. GNOME Keyring
+    /// does not show a file that it cannot read, and still has the collection `session`.
     may_miss_one: bool,
     open: Vec<OwnedObjectPath>,
     pub(super) locked: Vec<OwnedObjectPath>,
@@ -142,7 +139,6 @@ impl Found {
     }
 }
 
-/// An open item with the time of its last change.
 struct Dated {
     path: OwnedObjectPath,
     modified: u64,
@@ -154,7 +150,6 @@ impl Dated {
     }
 }
 
-/// One call's use of the service.
 pub(super) struct Keyring {
     link: Arc<Link>,
     pub(super) line: Line,
@@ -192,12 +187,10 @@ impl Keyring {
         &self.session.owner
     }
 
-    /// Asks the service.
     pub(super) async fn ask(&mut self, request: zbus::Result<Message>) -> Result<Message, Failure> {
         self.line.ask(&self.session.owner, request).await
     }
 
-    /// The start of a call of the service's own object.
     pub(super) fn to_service(&self, method: &'static str) -> Builder<'_> {
         static PATH: ObjectPath<'static> = ObjectPath::from_static_str_unchecked(SERVICE_PATH);
         request(self.owner(), &PATH, SERVICE, method)
@@ -214,7 +207,6 @@ impl Keyring {
         read(&answer.body())
     }
 
-    /// Every collection, with whether it is locked.
     pub(super) async fn collections(&mut self) -> Result<Collections, Failure> {
         let service = ObjectPath::from_static_str_unchecked(SERVICE_PATH);
         let paths = self.property(&service, SERVICE, "Collections").await?;
@@ -247,7 +239,6 @@ impl Keyring {
         Ok(Some(path).filter(|path| !is_no_object(path)))
     }
 
-    /// The default collection, when it is open.
     async fn open_default(
         &mut self,
         collections: &Collections,
@@ -269,8 +260,7 @@ impl Keyring {
     /// The items of `name`, or all of the app's.
     ///
     /// With no collection open nothing is searched: a search can open KeePassXC's window. The
-    /// collections are read again behind the search, since one that locks before it hides its
-    /// items.
+    /// collections are read again after the search, since one that locks before it hides its items.
     pub(super) async fn find(&mut self, name: Option<&str>) -> Result<Found, Failure> {
         let before = self.collections().await?;
         let (mut open, mut locked) = (Vec::new(), Vec::new());
@@ -332,11 +322,10 @@ impl Keyring {
         Ok(items)
     }
 
-    /// What a put of `name` would find.
     pub(super) async fn look(&mut self, name: &str) -> Result<Kept, Failure> {
         let found = self.find(Some(name)).await?;
         match found.standing() {
-            // An item that never got its secret is as good as none.
+            // An item that never got its secret counts as none.
             Standing::Open if found.open.iter().all(|path| self.link.is_hollow(path)) => {
                 Ok(Kept::Nothing)
             }
@@ -373,8 +362,7 @@ impl Keyring {
         Ok(names.len())
     }
 
-    /// The secret of `name`, or `None` when the service shows none and nothing that could hold one
-    /// is locked.
+    /// `None` when the service shows no secret of `name` and nothing that could hold one is locked.
     pub(super) async fn get(&mut self, name: &str) -> Result<Option<Secret>, Failure> {
         let found = self.find(Some(name)).await?;
         match found.standing() {
@@ -408,7 +396,7 @@ impl Keyring {
         if let Some((_, secret)) = newest {
             return Ok(Some(secret));
         }
-        // Items without a secret are as good as none, and "none" has to be certain here too.
+        // Items without a secret count as none, and "none" has to be certain here too.
         if may_hide_one || self.default_collection().await?.is_none() {
             return Err(Failure::Locked);
         }
@@ -427,13 +415,13 @@ impl Keyring {
         Ok(only.collect())
     }
 
-    /// The secret of one item; `None` for an item that never got one.
+    /// `None` for an item that never got a secret.
     async fn secret_of(&mut self, item: &OwnedObjectPath) -> Result<Option<Secret>, Failure> {
         let get = request(self.owner(), item, ITEM, "GetSecret").build(&(&self.session.path,));
         let answer = self.ask(get).await;
         if matches!(answer, Err(Failure::TimedOut)) {
-            // The answer can still come, with the secret, and would wait in the connection, unread
-            // and out of reach of any wipe, until the next call. It goes with the connection.
+            // The answer can still come, with the secret, and would wait in the connection, out of
+            // reach of any wipe, until the next call. It goes with the connection.
             self.give_up();
         }
         let answer = answer.map_err(Failure::of_an_item)?;
@@ -456,7 +444,6 @@ impl Keyring {
         }
     }
 
-    /// Keeps `secret` under `name`.
     pub(super) async fn put(
         &mut self,
         name: &str,
@@ -524,8 +511,8 @@ impl Keyring {
         Ok(touched)
     }
 
-    /// Makes a new item in `collection`. A service that finds one of the same attributes there
-    /// writes over that one when it `replaces`, so two programs that make one at once end with one.
+    /// Makes a new item in `collection`. When it `replaces`, a service that finds one of the same
+    /// attributes there writes over that one, so two programs that make one at once end with one.
     async fn create(
         &mut self,
         collection: &ObjectPath<'_>,
@@ -584,7 +571,7 @@ impl Keyring {
         (&self.session.path, &[], secret.expose(), CONTENT_TYPE)
     }
 
-    /// Looks at what a put left: `written`, of which the first was written and the others deleted.
+    /// Checks what a put left: `written`, of which the first was written and the others deleted.
     ///
     /// Deletes what a program beside this one stored under `name` before it. `false` when nothing
     /// is there: that program deleted what was written. It is [`Failure::Locked`] when a collection
@@ -625,7 +612,7 @@ impl Keyring {
         Ok(!left.open.is_empty() || !left.locked.is_empty())
     }
 
-    /// Deletes every item of `name`; whether one was there.
+    /// Deletes every item of `name`. Returns whether one was there.
     pub(super) async fn delete(
         &mut self,
         name: &str,
@@ -653,7 +640,7 @@ impl Keyring {
         }
     }
 
-    /// Deletes what is open of `found`, and looks that it was open until then.
+    /// Deletes what is open of `found`, and checks that it was open until then.
     async fn delete_all(&mut self, found: &Found) -> Result<(), Failure> {
         for path in &found.open {
             self.delete_item(path).await?;
@@ -670,7 +657,7 @@ impl Keyring {
         }
     }
 
-    /// Deletes the item at `path`, also when it is gone already.
+    /// Deletes the item at `path`. One that is gone already is a success.
     async fn delete_item(&mut self, path: &OwnedObjectPath) -> Result<(), Failure> {
         let delete = request(self.owner(), path, ITEM, "Delete").build(&());
         let answer = match self.ask(delete).await {

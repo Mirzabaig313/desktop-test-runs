@@ -1,5 +1,3 @@
-//! The Sections screen: 10,000 rows under hour headers that stick.
-
 use accesskit::Role;
 use framebind_core::{BackEvent, testing};
 
@@ -8,7 +6,6 @@ use super::super::{FRAME_NS, Phone, node_box, phone};
 use crate::Page;
 use crate::lists::data::{is_section_header, section_count, section_entry_count};
 
-/// The row of the Lists page, and the bar's title of the screen it opens.
 const LABEL: &str = "Sections";
 
 fn sections_phone() -> Phone {
@@ -20,7 +17,7 @@ fn sections_phone() -> Phone {
     p
 }
 
-/// The list's box in px: `[x, y, w, h]`.
+/// In px, as `[x, y, w, h]`.
 fn list_box(p: &mut Phone) -> [f32; 4] {
     let u = tree(&mut p.app);
     let size = Some(section_entry_count() as usize);
@@ -33,7 +30,7 @@ fn list_box(p: &mut Phone) -> [f32; 4] {
     [b.x0, b.y0, b.width(), b.height()].map(|v| (v * s) as f32)
 }
 
-/// The place of the first entry that shows, and how many headers are at or above it.
+/// The place of the first visible entry, and how many headers are at or above it.
 fn first_shown(p: &mut Phone) -> (usize, usize) {
     let u = tree(&mut p.app);
     let first = u
@@ -46,7 +43,6 @@ fn first_shown(p: &mut Phone) -> (usize, usize) {
     (first, headers.count())
 }
 
-/// A flick up over the list, settled.
 fn fling(p: &mut Phone) {
     let [x, y, w, h] = list_box(p);
     let x = x + w / 2.0;
@@ -54,7 +50,7 @@ fn fling(p: &mut Phone) {
     p.settle();
 }
 
-/// Whether the last frame painted a box as wide as the list at its top, over its rows.
+/// Whether the last frame painted a box as wide as the list at its top.
 fn header_at_top(p: &mut Phone) -> bool {
     let [_, y, w, _] = list_box(p);
     p.app.repaint_all();
@@ -85,7 +81,6 @@ fn sections_screen_pins_the_hour_headers() {
     let (first, _) = first_shown(&mut p);
     assert!(first > 0 && !is_section_header(first as u32), "{first}");
     assert!(header_at_top(&mut p), "the hour's header is over the rows");
-    // At rest, and Back pops it.
     p.now += FRAME_NS;
     assert!(p.app.frame(p.now).is_none(), "a frame at rest");
     assert_eq!(p.app.next_deadline_ns(), None);

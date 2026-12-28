@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Tests lab-secure-store.sh with no device: the arguments it refuses, what a verdict makes of a row,
-# that a killed run is no failure by itself, that the second user is removed after a failure too,
-# and that the test app is removed at the end. A stub adb writes its calls to a file and answers each
-# step from STUB_FAIL, a word of a step that is to fail.
+# Tests lab-secure-store.sh with a stub adb that logs its calls and fails the step named in
+# STUB_FAIL. No device.
 # Usage: scripts/lab-secure-store-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 

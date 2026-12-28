@@ -17,7 +17,7 @@ fn secret() -> Secret {
     Secret::new(b"new".to_vec().into())
 }
 
-/// A put in a new process that ends in place of `step`: whether the put said that it stored.
+/// Returns whether the put said that it stored.
 fn put_until(device: &Device, step: usize) -> bool {
     let keeper = Process::on_an_iphone(device).keeper();
     let put = device.until_killed(step, || keeper.put(NEW, &secret(), ANY));
@@ -27,7 +27,7 @@ fn put_until(device: &Device, step: usize) -> bool {
     })
 }
 
-/// What a new process finds: never a secret of the old install, and the new one's when `is_stored`.
+/// Never a secret of the old install, and the new one's when `is_stored`.
 fn check_the_next_start(device: &Device, is_stored: bool, how: &str) {
     let keeper = Process::on_an_iphone(device).keeper();
     let old = keeper.get(OLD, ANY).expect("a get");
@@ -66,7 +66,6 @@ fn a_power_cut_at_each_step_ends_well() {
     end_at_each_step(true);
 }
 
-/// A second end in the start after the first one.
 #[test]
 fn two_kills_end_well() {
     for first in 0..STEPS {
@@ -88,7 +87,6 @@ fn two_kills_end_well() {
     }
 }
 
-/// An install that has run before loses nothing, wherever a later run ends.
 #[test]
 fn a_kill_in_a_later_run_erases_nothing() {
     for cuts_the_power in [false, true] {

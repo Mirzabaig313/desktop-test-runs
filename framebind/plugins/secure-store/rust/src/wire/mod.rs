@@ -1,7 +1,6 @@
 //! The messages between this crate and a platform half, in the layouts of
-//! `plugins/secure-store/wire-vectors.txt`: the numbers, the version and the switches here, the
-//! error codes in `codes`, the requests this crate writes in `request` and the replies it reads in
-//! `reply`. The other two directions are in `platform`.
+//! `plugins/secure-store/wire-vectors.txt`. This module writes requests and reads replies;
+//! `platform` does the opposite.
 
 use framebind_core::plugin::{DecodeError, Reader, Writer};
 
@@ -26,9 +25,8 @@ pub const SECURITY: u32 = 5;
 /// The method that opens a locked store, and may ask the user.
 pub const UNLOCK: u32 = 6;
 
-/// The byte that starts every message, in both directions. The two halves are published apart, so a
-/// changed layout or a new value of an enum takes the next number, and a reader refuses a number it
-/// does not know.
+/// The byte that starts every message. The two halves are published apart, so a changed layout or a
+/// new value of an enum takes the next number, and a reader refuses a number it does not know.
 pub(crate) const VERSION: u8 = 1;
 
 /// The byte of a get's reply when no secret has the name.
@@ -77,7 +75,7 @@ impl Switches {
     }
 }
 
-/// A message that is not in the layout. It says no more, and nothing of the message.
+/// A message that is not in the layout. It carries nothing of the message.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Malformed;
 
@@ -101,7 +99,6 @@ pub(crate) fn read_message<'m, T>(
     Ok(read)
 }
 
-/// A message with its version, for the fields behind it. It wipes every buffer it lets go of.
 pub(crate) fn start_message() -> Writer {
     let mut message = Writer::sensitive();
     message.u8(VERSION);

@@ -1,7 +1,5 @@
-//! What a store asks of the protection.
-
-/// What a [`SecureStore`](crate::SecureStore) asks of the protection. It travels with each put,
-/// get, `security` and `unlock`. The two parts are independent.
+/// What a [`SecureStore`](crate::SecureStore) asks of the protection. The two parts are
+/// independent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Strength {
     needs_app_only: bool,
@@ -25,7 +23,7 @@ impl Strength {
         }
     }
 
-    /// The same, and the key is held by hardware.
+    /// The same, with the key held by hardware.
     #[must_use]
     pub const fn in_hardware(self) -> Strength {
         Strength {

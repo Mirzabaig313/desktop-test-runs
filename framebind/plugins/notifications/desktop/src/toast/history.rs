@@ -1,5 +1,5 @@
-//! What Windows has of the plugin's: in the notification center, and in the schedule. Each call
-//! names the plugin's own group, and none reaches a toast of the app's own.
+//! What Windows has of the plugin's, in the notification center and in the schedule. Each call
+//! names the plugin's own group, so none reaches a toast of the app's own.
 
 use std::time::{Instant, SystemTime};
 

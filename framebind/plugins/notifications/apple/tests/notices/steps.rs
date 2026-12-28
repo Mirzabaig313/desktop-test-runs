@@ -25,13 +25,11 @@ const SHOWN: u8 = 2;
 const SILENT: u8 = 0;
 const NORMAL: u8 = 1;
 
-/// The half, run as a host runs it, and the taps it told.
 pub struct Notes {
     driver: HalfDriver,
     taps: EventLog,
 }
 
-/// A notification of the check's.
 pub struct Content<'a> {
     id: u32,
     title: &'a str,
@@ -73,12 +71,11 @@ impl Notes {
         Notes { driver, taps }
     }
 
-    /// Whether a show is answered as shown. The answer comes a second after the post.
+    /// The answer comes a second after the post.
     pub fn shows(&self, content: &Content<'_>) -> bool {
         self.driver.call(SHOW, content.request(None)).answer() == Ok(vec![0])
     }
 
-    /// Posts and does not wait for the answer.
     fn posts(&self, content: &Content<'_>) -> CallTicket {
         self.driver.call(SHOW, content.request(None))
     }
@@ -88,7 +85,6 @@ impl Notes {
         self.driver.call(SCHEDULE, request).answer() == Ok(vec![0])
     }
 
-    /// Whether a clear succeeds. Prints how long it took.
     fn clears(&self) -> bool {
         let started = Instant::now();
         let is_done = self.driver.call(CLEAR, Vec::new()).answer() == Ok(Vec::new());
@@ -104,14 +100,12 @@ impl Notes {
         self.driver.call(REMOVE, request).answer() == Ok(Vec::new())
     }
 
-    /// Whether `abilities` says that a tap is told.
     fn tells_taps(&self) -> bool {
         let abilities = self.driver.call(ABILITIES, Vec::new()).answer();
         println!("       abilities: {abilities:?}");
         abilities == Ok(vec![1, 0, 1, 1, 1, 1])
     }
 
-    /// The id and the place of the newest tap since the last look.
     pub fn last_tap(&self) -> Option<(u32, u32)> {
         let event = self.taps.take().pop()?.payload;
         let number = |at| {
@@ -133,7 +127,6 @@ impl Notes {
     }
 }
 
-/// Runs the steps of `case` and ends the process. What is on screen is the person's to judge.
 pub fn run(case: &str, notes: Notes) {
     if case.is_empty() {
         taps::note_the_tap(&notes);
@@ -176,7 +169,6 @@ pub fn run(case: &str, notes: Notes) {
     end(notes, &person);
 }
 
-/// Closes the half as a host does, and ends the process.
 fn end(notes: Notes, person: &Person) -> ! {
     notes.driver.close();
     notes.driver.wait_for_hooks();
@@ -227,8 +219,8 @@ fn calls(notes: &Notes, person: &mut Person) {
     );
 }
 
-/// A post right behind a clear, which has to stay, and one that takes the place of a scheduled one
-/// at the moment its time comes.
+/// A post right behind a clear, which has to stay, and one that replaces a scheduled one at the
+/// moment its time comes.
 fn show_after_a_clear(notes: &Notes, person: &mut Person) {
     let old = notes.posts(&Content::new(1, "Old text"));
     let is_cleared = notes.clears();
@@ -323,7 +315,6 @@ fn schedules(notes: &Notes, person: &mut Person) {
     );
 }
 
-/// An app that is killed with one on screen and one that is to come.
 fn leave(notes: &Notes, person: &mut Person) {
     let is_shown = notes.shows(&Content::new(1, "Left on screen"));
     person.step("SEE a banner \"Left on screen\"", is_shown);
@@ -336,7 +327,6 @@ fn leave(notes: &Notes, person: &mut Person) {
     std::process::exit(i32::from(!person.passed));
 }
 
-/// The run after it, of an app that starts locked: it clears.
 fn clean(notes: &Notes, person: &mut Person) {
     person.step(
         "SEE \"Left on screen\" and \"Comes while closed\" in Notification Center",
@@ -410,8 +400,8 @@ fn both_plugins(notes: &Notes, person: &mut Person) {
     live.wait_for_hooks();
 }
 
-/// A post, a lock and at once a quit, none of which waits for the one before. The app quits as the
-/// Mac host does: it tells the half to close and ends.
+/// None of the three waits for the one before. The app quits as the Mac host does: it tells the
+/// half to close and ends.
 fn quit(notes: Notes, mut person: Person) {
     let is_taken = notes.schedules(&Content::new(2, "Must not come"), 10_000);
     person.note("one is to come", is_taken);

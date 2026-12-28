@@ -1,5 +1,3 @@
-//! The decisions of a secure store half, over the system's store as a [`SecretKeeper`].
-
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -18,46 +16,41 @@ use crate::rules::check_secret_size;
 use crate::secret::Secret;
 use crate::security::{Readers, StoreSecurity};
 
-/// Whether this build runs in the simulator of an Apple system, and only there: `app_only` passes
-/// in it, so an app can be tried. It is decided by the compiler and by nothing that a half says.
+/// `app_only` passes in the simulator of an Apple system, so that an app can be tried there. The
+/// compiler decides it, nothing that a half says.
 pub(super) const IS_SIMULATOR: bool = cfg!(all(target_vendor = "apple", target_abi = "sim"));
 
-/// A secure store half over a [`SecretKeeper`]: a [`PlatformHalf`] on the plugin's channel that a
-/// platform's half hands its calls and hooks to.
+/// The [`PlatformHalf`] over a [`SecretKeeper`], to which a platform's half hands its calls and
+/// hooks. The [module docs](super) list its checks.
 ///
-/// - It makes the checks in the order of [`platform`](super), each before the keeper is asked for
-///   more.
-/// - Calls run one at a time, in the order they came, each on a thread `framebind-store-work`, for
-///   all the engines over one type of keeper in the process. The host's thread waits until the
-///   keeper answered or the call is cancelled, which the app's deadline does too. After that the
-///   keeper goes on to its end and what it answers is wiped; a put that has not reached
-///   [`SecretKeeper::put`] by then stores nothing. Until it ends, every call is [`ErrorCode::Busy`]
-///   at once, a `DELETE` and a `CLEAR` too.
-/// - A half has to pass `cancel` on. A host that calls it late or not at all sets the call's flag
-///   first, so nothing is stored and nothing is answered; but the host's thread then waits until
-///   the keeper ended, and the calls behind it wait too in place of being `Busy`.
-/// - An [`UNLOCK`](super::UNLOCK) runs on a thread `framebind-store-unlock` beside the others. A
-///   second one is [`ErrorCode::Busy`].
+/// - Calls run one at a time, in the order they came, for all the engines over one type of keeper
+///   in the process. The host's thread waits until the keeper answered or the call is cancelled,
+///   which the app's deadline does too.
+/// - After a cancel the keeper goes on to its end, and what it answers is wiped. A put that has not
+///   reached [`SecretKeeper::put`] by then stores nothing. Until the keeper ends, every call is
+///   [`ErrorCode::Busy`] at once, a `DELETE` and a `CLEAR` too.
+/// - A half has to pass `cancel` on. Without it nothing is stored or answered for a cancelled call
+///   either, but the host's thread and the calls behind it wait until the keeper ended.
+/// - An [`UNLOCK`](super::UNLOCK) runs beside the others. A second one is [`ErrorCode::Busy`].
 /// - A keeper that panics is [`ErrorCode::Unavailable`], and so is a thread that the system
 ///   refuses.
-/// - An error of the keeper's is the call's answer. The engine then does nothing more: it deletes
-///   nothing and asks for nothing weaker.
+/// - An error of the keeper is the call's answer. The engine deletes nothing because of it and asks
+///   for nothing weaker.
 ///
-/// `cancel` and `close` wake the host's thread, run the hook of an `unlock` that waits, and wait
-/// for nothing else. The engine's drop closes it. No thread is there while no call runs.
+/// `cancel` and `close` run the hook of an `unlock` that waits, and wait for nothing else. Dropping
+/// the engine closes it. No thread is there while no call runs.
 pub struct SecureStoreEngine<K: SecretKeeper> {
     pub(super) shared: Arc<Shared<K>>,
 }
 
 impl<K: SecretKeeper> SecureStoreEngine<K> {
-    /// An engine over `keeper`, which asks it nothing until the first call.
+    /// The keeper is asked nothing until the first call.
     pub fn new(keeper: K) -> SecureStoreEngine<K> {
         SecureStoreEngine {
             shared: Arc::new(Shared::new(keeper, Place::of::<K>())),
         }
     }
 
-    /// An engine that takes its turns at `place`.
     pub(super) fn at(keeper: K, place: Arc<Place>) -> SecureStoreEngine<K> {
         SecureStoreEngine {
             shared: Arc::new(Shared::new(keeper, place)),
@@ -93,7 +86,7 @@ impl<K: SecretKeeper> PlatformHalf for SecureStoreEngine<K> {
         CHANNEL
     }
 
-    /// 1, which keeps the calls in the order they came.
+    /// One, which keeps the calls in the order they came.
     fn concurrency(&self) -> usize {
         1
     }
@@ -146,7 +139,6 @@ impl<K: SecretKeeper> fmt::Debug for SecureStoreEngine<K> {
     }
 }
 
-/// What a request that has passed its own checks is answered with.
 fn answer(
     keeper: &impl SecretKeeper,
     is_wanted: &dyn Fn() -> bool,
@@ -174,13 +166,13 @@ fn answer(
                 .map(reply::security)
                 .map_err(not_about_the_strength)
         }
-        // An `unlock` has a thread of its own and does not come here.
+        // `call` gives an `unlock` a thread of its own.
         Request::Unlock { .. } => Err(ErrorCode::Unavailable),
     }
 }
 
-/// `delete`, `clear` and `security` are never refused for the strength, so an app is not told so by
-/// a keeper's slip either.
+/// `delete`, `clear` and `security` are never refused for the strength, also not by a keeper's
+/// mistake.
 fn not_about_the_strength(code: ErrorCode) -> ErrorCode {
     match code {
         ErrorCode::TooWeak | ErrorCode::NoHardware => ErrorCode::Unavailable,
@@ -188,17 +180,16 @@ fn not_about_the_strength(code: ErrorCode) -> ErrorCode {
     }
 }
 
-/// Whether a store that asks for `app_only` may use one with these readers.
 pub(super) const fn passes_app_only(readers: Readers, is_simulator: bool) -> bool {
     matches!(readers, Readers::ThisApp) || is_simulator
 }
 
-/// Whether the store may be used at `strength` at all. `app_only` is judged first.
+/// `app_only` is judged first.
 fn check_strength(keeper: &impl SecretKeeper, strength: Strength) -> Result<(), ErrorCode> {
     if strength.needs_app_only() && !passes_app_only(keeper.readers(), IS_SIMULATOR) {
         return Err(ErrorCode::TooWeak);
     }
-    // Asked by its own question: a `security` of `Unknown` or `NotMade` says nothing about it.
+    // Not read from `security`: its `Unknown` and `NotMade` say nothing about the hardware.
     if strength.needs_hardware() && keeper.has_hardware()? != Hardware::Here {
         return Err(ErrorCode::NoHardware);
     }
@@ -214,7 +205,7 @@ fn put(
 ) -> Result<Reply, ErrorCode> {
     check_strength(keeper, strength)?;
     match keeper.look(name)? {
-        // To replace it would lose the newer secret to an older app.
+        // Replacing it would lose the newer secret to an older app.
         Kept::UnknownVersion => return Err(ErrorCode::UnknownVersion),
         Kept::Nothing if keeper.count()? >= MAX_SECRETS => return Err(ErrorCode::Full),
         Kept::Nothing | Kept::Secret => {}

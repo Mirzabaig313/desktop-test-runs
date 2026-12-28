@@ -6,13 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The picked URI is checked before anything is opened: a scheme other than `content`, no
- * authority, an authority that resolves to no provider, or one of a provider of the app's own
- * uid answers code 2, and the document is never opened. Every failure's message is fixed.
- */
 class UriCheckTest {
-    /** Picks with [document] and returns the answer's code; asserts nothing was opened. */
     private fun refusedCode(document: FakeDocument, source: FakeSource): Int {
         val h = Harness(source)
         val pending = h.pick()
@@ -62,7 +56,6 @@ class UriCheckTest {
         val pending = h.pick()
         h.picker().answer(Harness.RESULT_OK, Intent())
         assertEquals(2, codeOf(pending.answer()))
-        // The slot is free again.
         h.pick(id = 2)
         h.picker()
     }

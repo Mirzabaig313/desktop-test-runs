@@ -1,5 +1,3 @@
-//! The source over a fake system, run by the driver as a host runs a half.
-
 use std::io::Cursor;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -13,16 +11,13 @@ use framebind_test::plugin::half::HalfDriver;
 use super::*;
 use crate::filter::ClassKey;
 
-/// A hang guard only: every wait ends by the event it waits for.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// The answer of a dialog the user closed.
 const CLOSED: [u8; 2] = [1, 0];
 
-/// How the fake dialog ends: the shell's path, or the failed call's `HRESULT`.
+/// The shell's path, or the failed call's `HRESULT`.
 type Ending = Result<Vec<u16>, i32>;
 
-/// What the fake system opens, by the path it is asked for.
 struct FakeFile {
     path: Vec<u16>,
     is_regular: bool,
@@ -30,12 +25,11 @@ struct FakeFile {
     bytes: Vec<u8>,
 }
 
-/// A system whose dialog says that it shows and then waits for its ending from the test.
+/// Its dialog reports that it shows and then waits for its ending from the test.
 struct FakeShell {
     shown: Mutex<Sender<Option<String>>>,
     endings: Mutex<Receiver<Ending>>,
     file: Option<FakeFile>,
-    /// How many paths it was asked to open.
     opened: AtomicUsize,
 }
 
@@ -96,7 +90,6 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// A half over a fake system, and the test's ends of its dialog.
 struct Rig {
     driver: HalfDriver,
     shell: Arc<FakeShell>,
@@ -129,7 +122,6 @@ impl Rig {
             .expect("the dialog shows")
     }
 
-    /// The answer of a pick whose dialog ends with `ending`.
     fn pick(&self, ending: Ending) -> Result<Vec<u8>, PluginError> {
         let ticket = self.driver.call(PICK, request(&[]));
         self.wait_shown();
@@ -142,7 +134,6 @@ impl Rig {
     }
 }
 
-/// A request for `types`.
 fn request(types: &[&str]) -> Vec<u8> {
     let len = |len: usize| u32::try_from(len).expect("short").to_le_bytes();
     let mut request = vec![1];
@@ -154,7 +145,6 @@ fn request(types: &[&str]) -> Vec<u8> {
     request
 }
 
-/// The reply of a file.
 fn picked(name: &str, mime_type: &str, bytes: &[u8]) -> Vec<u8> {
     let len = |len: usize| u32::try_from(len).expect("short").to_le_bytes();
     let mut reply = vec![1, 1];
@@ -190,7 +180,7 @@ fn a_picked_file_is_read() {
 
 #[test]
 fn a_file_of_no_known_type_is_bytes() {
-    // The fake knows `.txt` only as it is written; the registry takes either case.
+    // The fake knows `.txt` only as it is written. The registry ignores case.
     let rig = Rig::new(Some(FakeFile {
         path: units("\\\\?\\C:\\folder\\note.TXT\0"),
         ..note()
@@ -279,7 +269,7 @@ fn an_opened_files_size_over_the_cap_refuses_it() {
         ..note()
     }));
     let answer = rig.pick(Ok(units(r"C:\folder\note.txt")));
-    // Five bytes would have been read: the size alone refuses the file.
+    // The file itself holds five bytes: the size alone refuses it.
     assert_eq!(answer, Err(ErrorCode::TooLarge.into()));
 }
 
@@ -289,7 +279,6 @@ fn a_cancelled_dialog_stays_and_holds_the_place_until_it_is_closed() {
     let first = rig.driver.call(PICK, request(&[]));
     rig.wait_shown();
     rig.driver.cancel(&first);
-    // The hook returns while the dialog is up.
     rig.driver.wait_for_hooks();
     let second = rig.driver.call(PICK, request(&[]));
     assert_eq!(second.answer(), Err(ErrorCode::Busy.into()));

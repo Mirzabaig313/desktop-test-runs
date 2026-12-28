@@ -1,24 +1,19 @@
-//! Linux's values, from the files that hold them.
-
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::source::System;
 
-/// The firmware's name of the computer (the kernel's `drivers/firmware/dmi-id.c`). A device
-/// without this firmware, as most arm64 boards, has no such file.
+/// The computer's name in its firmware. Machines without DMI, such as most arm64 boards, have no
+/// such file.
 const MODEL_FILE: &str = "/sys/class/dmi/id/product_name";
 
-/// Where the system describes itself: the first one that is there, and that one alone
-/// (`os-release`'s own page).
+/// Only the first that exists is read, as `os-release(5)` says.
 const OS_RELEASE_FILES: [&str; 2] = ["/etc/os-release", "/usr/lib/os-release"];
 
-/// The most of one file that is read, 64 KiB. The rest is not read, and a line it cuts counts as
-/// not there.
+/// The most that is read of one file. A line cut by the limit counts as not there.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
-/// The machine the app runs on.
 pub(crate) struct LinuxSystem {
     model_file: PathBuf,
     os_release_files: Vec<PathBuf>,
@@ -53,8 +48,7 @@ impl System for LinuxSystem {
     }
 }
 
-/// The whole lines within the first [`MAX_FILE_BYTES`] of `path`, with U+FFFD for what is not
-/// UTF-8; `None` for a file that cannot be read.
+/// The whole lines within the first [`MAX_FILE_BYTES`] of `path`. What is not UTF-8 becomes U+FFFD.
 fn read_text(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
     let read = File::open(path)
@@ -67,7 +61,7 @@ fn read_text(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The value the lines of `text` give `name`, as a shell would read it: the last one counts.
+/// The value of `name`, as a shell would read it: the last assignment counts.
 fn read_assignment(text: &str, name: &str) -> Option<String> {
     let mut values = text.lines().filter_map(|line| {
         let (key, value) = line.trim().split_once('=')?;
@@ -76,9 +70,8 @@ fn read_assignment(text: &str, name: &str) -> Option<String> {
     values.next_back().flatten()
 }
 
-/// `value` without its quotes; `None` for quotes that do not match. Between double quotes a
-/// backslash stands before each character that means something to a shell; between single quotes
-/// it is one like any other.
+/// `value` without its quotes, or `None` when they do not match. A backslash escapes only between
+/// double quotes, and only the characters a shell treats as special there.
 fn unquote(value: &str) -> Option<String> {
     if let Some(rest) = value.strip_prefix('\'') {
         let text = rest.strip_suffix('\'')?;

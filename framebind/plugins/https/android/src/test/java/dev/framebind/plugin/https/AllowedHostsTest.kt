@@ -9,15 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/**
- * The allowed-host grammar and both constructors. The cases are those of the Rust half's
- * configuration tests (`plugins/https/rust/src/tests/config.rs`), so the two halves accept and
- * refuse the same entries.
- */
+/** The same cases as the Rust half's configuration tests. */
 class AllowedHostsTest {
     private fun label(n: Int) = "a".repeat(n)
 
-    /** A host of exactly [bytes] bytes, made of valid labels of at most 63 bytes. */
     private fun hostOf(bytes: Int): String {
         val host = StringBuilder()
         while (bytes - host.length > 64) host.append(label(63)).append('.')

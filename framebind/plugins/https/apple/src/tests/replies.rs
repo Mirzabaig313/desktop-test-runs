@@ -1,6 +1,3 @@
-//! The reply built from the session's events: each reply vector, the body cap, a refused
-//! response, a panicking callback, and the wipes on each way a call ends.
-
 use framebind_plugin_https::platform::ErrorCode;
 use framebind_test::free_spy::watch;
 use zeroize::Zeroizing;
@@ -9,7 +6,7 @@ use super::{GET, MARKER, Running, Wire, vector, vector_half, vector_names};
 use crate::engine::fault::{EntryPoint, panic_at};
 use crate::engine::{Disposition, Flow, TaskEnd};
 
-/// One reply vector: the request's kept names and body cap, then what the session delivers.
+/// The request's kept names and body cap, then what the session delivers.
 struct ReplyCase {
     name: &'static str,
     kept: &'static [&'static str],
@@ -32,7 +29,7 @@ fn case(name: &'static str, kept: &'static [&'static str], status: i64) -> Reply
     }
 }
 
-/// The reply lines, each written from its comment.
+/// Written from the comments of the vectors' file, not from the writer.
 fn reply_cases() -> Vec<ReplyCase> {
     vec![
         ReplyCase {
@@ -65,7 +62,7 @@ fn reply_cases() -> Vec<ReplyCase> {
     ]
 }
 
-/// The vector's message: its hex, and for a `-filled` line its body of `a`s.
+/// A `-filled` line's hex stops before its body of `a`s.
 fn reply_message(name: &str) -> Vec<u8> {
     let mut bytes = vector(name);
     if name.ends_with("-filled") {
@@ -100,7 +97,7 @@ fn each_reply_vector_is_written_as_listed() {
             fake.respond(task, case.status, &headers, -1),
             Disposition::Allow
         );
-        // Two chunks, so a reply of unknown length grows.
+        // Two chunks, so that a reply of unknown length grows.
         let (first, second) = case.body.split_at(case.body.len() / 2);
         assert_eq!(fake.data(task, first), Flow::Continue, "{}", case.name);
         assert_eq!(fake.data(task, second), Flow::Continue, "{}", case.name);

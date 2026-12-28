@@ -1,7 +1,3 @@
-//! The half with a fake system, under the driver that runs a half as a host does; Windows' values
-//! over a fake registry, and the crate's no-logging scan. Linux's files have their tests in
-//! `linux/tests.rs`, the registry itself in `registry/tests.rs`.
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -15,7 +11,6 @@ use crate::half::DemoHalf;
 use crate::source::System;
 use crate::windows_values::{Registry, RegistryText, WindowsSystem};
 
-/// A system with these values.
 #[derive(Default)]
 struct FakeSystem {
     model: Option<String>,
@@ -37,7 +32,6 @@ fn driver(system: impl System + 'static, app_version: &str) -> HalfDriver {
     HalfDriver::new(Arc::new(half))
 }
 
-/// The three texts the half answers.
 fn device_info(driver: &HalfDriver) -> [String; 3] {
     let reply = driver.call(DEVICE_INFO, Vec::new()).answer();
     let reply = reply.expect("the device's values");
@@ -83,7 +77,6 @@ fn notifications_need_no_permission() {
     assert_eq!(access(2), Err(PluginError::BadMessage));
 }
 
-/// A registry with these texts, by key and name.
 struct FakeRegistry(Vec<(&'static str, &'static str, Vec<u16>)>);
 
 impl Registry for FakeRegistry {
@@ -127,7 +120,7 @@ fn a_stored_text_is_read_leniently() {
         (units("\0"), ""),
         (units("no nul"), "no nul"),
         (units("a\0b\0"), "a"),
-        // Half of a pair.
+        // Half of a surrogate pair.
         (vec![0x61, 0xD800, 0x62, 0], "a\u{fffd}b"),
     ] {
         let registry = FakeRegistry(vec![(BIOS, "SystemProductName", stored)]);
@@ -152,7 +145,6 @@ fn a_new_half_answers_with_the_apps_version() {
     assert_eq!(device_info(&driver)[2], "7.8");
 }
 
-/// Checks that every call to `half` is answered `Missing` and that it sends nothing.
 fn assert_unavailable(half: DemoHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     let log = driver.listen();
@@ -188,7 +180,6 @@ fn ticks_and_slow_calls_reach_the_engine() {
     driver.unlisten();
     driver.wait_for_hooks();
     assert!(format!("{half:?}").contains("ticking: false"), "{half:?}");
-    // The longest wait, 10 s, which the cancel and the close each end at once.
     let longest = 10_000_u32.to_le_bytes().to_vec();
     let cancelled = driver.call(SLOW, longest.clone());
     let closed = driver.call(SLOW, longest);
@@ -199,7 +190,7 @@ fn ticks_and_slow_calls_reach_the_engine() {
     assert_eq!(closed.answer(), Err(PluginError::HostGone));
 }
 
-/// The systems' log functions, each built from two pieces so this file does not hold them.
+/// Built from two pieces, so that the scan does not find them in this file.
 const SYSTEM_LOG: [&str; 3] = [
     concat!("Output", "DebugString"),
     concat!("sys", "log"),

@@ -1,6 +1,5 @@
-//! The live update card of the Plugins page, driven through `TestApp` with `TestNative` as the
-//! Kotlin half of `framebind.live_update`: each control sends its call, each answer shows its
-//! text, and nothing runs at rest. The page tests at the end open the whole Plugins page.
+//! The live update card with `TestNative` as the platform half, and the whole Plugins page at the
+//! end.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +26,6 @@ const SHOW: u32 = 5;
 const END: u32 = 6;
 const END_ALL: u32 = 7;
 
-/// Every control of the card, in its order.
 const BUTTONS: [&str; 13] = [
     "Start",
     "Start journey",
@@ -44,7 +42,6 @@ const BUTTONS: [&str; 13] = [
     "Promotion settings",
 ];
 
-/// Every result line of the card.
 const LINES: [&str; 5] = [
     "Live update",
     "Lock screen",
@@ -53,7 +50,7 @@ const LINES: [&str; 5] = [
     "Promotion page",
 ];
 
-/// What a show carries, as the Kotlin half reads it.
+/// What a show carries on the wire.
 #[derive(Debug, PartialEq)]
 struct Show {
     id: u32,
@@ -80,7 +77,7 @@ enum Progress {
     },
 }
 
-/// The card alone, on the Poco's width, with `TestNative` answering as `set_answers` says.
+/// The card alone, with `TestNative` answering as `set_answers` says.
 fn card_app(set_answers: impl FnOnce(&TestNative)) -> (TestApp, Arc<TestNative>) {
     TestApp::with_native(
         || column((live_update_card(),)).padding(SPACE.l),
@@ -88,12 +85,12 @@ fn card_app(set_answers: impl FnOnce(&TestNative)) -> (TestApp, Arc<TestNative>)
     )
 }
 
-/// A card with no answers: a test replies to each call by hand.
+/// A card whose calls the test answers by hand.
 fn held_app() -> (TestApp, Arc<TestNative>) {
     card_app(|_| {})
 }
 
-/// The phone allows everything: shows are shown and requested, the page opens.
+/// A phone that allows everything.
 fn allow_all(native: &TestNative) {
     native.answer(CHANNEL, |method, _| match method {
         ACCESS | REQUEST_NOTIFICATIONS => Ok(access_reply(true, 0, 36)),
@@ -109,7 +106,6 @@ fn access_reply(notifications: bool, promotion: u8, platform_level: u32) -> Vec<
     w.finish()
 }
 
-/// The one call of `method` among `received`.
 fn only(received: Vec<PluginCall>, method: u32) -> PluginCall {
     let mut of_method: Vec<_> = received
         .into_iter()
@@ -191,7 +187,6 @@ fn decode_show(payload: &[u8]) -> Show {
     }
 }
 
-/// The newest show among `received`.
 fn last_show(received: Vec<PluginCall>) -> Show {
     let call = received
         .into_iter()
@@ -206,19 +201,16 @@ fn the_show(received: Vec<PluginCall>) -> (PluginCall, Show) {
     (call, show)
 }
 
-/// How many shows `received` holds.
 fn shows_in(received: Vec<PluginCall>) -> usize {
     received.iter().filter(|c| c.method == SHOW).count()
 }
 
-/// The native side answers the call `id` by hand, and the app delivers the answer.
 fn reply(app: &mut TestApp, id: u64, result: Result<Vec<u8>, PluginError>) {
     app.app().plugin_bridge().reply(id, result);
     app.settle();
 }
 
-/// Presses a Start button of a card with no answers, grants the notification request that
-/// follows, and returns the show that the grant sends.
+/// Presses a Start button, grants the notification request, and returns the show that follows.
 fn start_held(app: &mut TestApp, native: &TestNative, name: &str) -> (PluginCall, Show) {
     press_button(app, name);
     let request = only(plugin_calls(native), REQUEST_NOTIFICATIONS);
@@ -226,8 +218,8 @@ fn start_held(app: &mut TestApp, native: &TestNative, name: &str) -> (PluginCall
     the_show(plugin_calls(native))
 }
 
-/// Lets the step thread send `seconds` steps, as that many seconds would, and the app deliver
-/// each one. The fake clock does not move: the thread keeps its own time.
+/// Lets the step thread send `seconds` steps and the app deliver each. The fake clock does not
+/// move, since the thread keeps its own time.
 fn step_seconds(app: &mut TestApp, seconds: u32) {
     let thread = driver();
     for _ in 0..seconds {
@@ -236,8 +228,7 @@ fn step_seconds(app: &mut TestApp, seconds: u32) {
     }
 }
 
-/// Delivers what the other threads sent, as the host does in the background: no frame is drawn
-/// there, so this never calls `frame`.
+/// Delivers what other threads sent, as a host does in the background, where it draws no frame.
 fn deliver_without_frames(app: &mut TestApp) {
     for _ in 0..4 {
         if !app.app_mut().deliver_plugin() {
@@ -427,8 +418,7 @@ fn advance_holds_the_bar_at_its_end() {
         .into_iter()
         .filter(|c| c.method == SHOW)
         .collect();
-    // The start and twelve taps: the two taps past the end send the end again, never a value
-    // the plugin would refuse.
+    // The start and twelve taps. The two taps past the end send the end again.
     assert_eq!(shows.len(), 13);
     assert_eq!(
         decode_show(&shows[12].payload).progress,
@@ -458,8 +448,7 @@ fn advance_moves_a_journey_and_leaves_a_countdown() {
 
 #[test]
 fn the_lock_line_shows_the_picked_mode() {
-    // The picker's buttons look alike: `selected` reaches accessibility only, so the card says
-    // in words which mode the next start and steps take.
+    // `selected` reaches only screen readers, so the card also names the mode in words.
     let (mut app, _native) = card_app(allow_all);
     assert_eq!(line_text(&mut app, "Lock screen"), "hidden");
     press_button(&mut app, "Lock: public title");
@@ -478,7 +467,7 @@ fn auto_advance_steps_every_second() {
     assert_eq!(line_text(&mut app, "Auto advance"), "off");
     press_button(&mut app, "Advance every second");
     assert_eq!(line_text(&mut app, "Auto advance"), "on");
-    // The frame clock is not the thread's: five seconds of frames are no step.
+    // Frames are no steps: the thread has its own clock.
     app.advance_ms(5000);
     app.settle();
     assert!(plugin_calls(&native).is_empty());
@@ -553,7 +542,7 @@ fn auto_advance_stops_when_removed() {
 fn auto_advance_stops_when_refused() {
     let (mut app, native) = held_app();
     let (first, _) = start_held(&mut app, &native, "Start");
-    // The first show is unanswered, so the live update is still starting: a live state.
+    // The first show is unanswered, so the live update is still starting.
     press_button(&mut app, "Advance every second");
     assert_eq!(line_text(&mut app, "Auto advance"), "on");
     let thread = driver();
@@ -678,7 +667,7 @@ fn a_failed_call_shows_the_error() {
     assert_eq!(line_text(&mut app, "Live update"), "refused: failed");
 }
 
-/// Takes `count` of the plugin's slots with live updates the card does not own.
+/// Takes `count` of the plugin's slots.
 fn take_slots(app: &mut TestApp, count: usize) -> Vec<LiveUpdate> {
     (0..count)
         .map(|_| {
@@ -708,7 +697,7 @@ fn a_failed_start_still_ends_the_old_one() {
     let others = take_slots(&mut app, MAX_LIVE_UPDATES - 1);
     press_button(&mut app, "Start");
     plugin_calls(&native);
-    // The old live update is still releasing its slot, so the new one finds none.
+    // The old live update still holds its slot, so there is none for the new one.
     press_button(&mut app, "Start journey");
     assert_eq!(line_text(&mut app, "Live update"), "too many live updates");
     only(plugin_calls(&native), END);
@@ -751,7 +740,7 @@ fn a_refused_allow_notifications_shows_off() {
         line_text(&mut app, "Access"),
         "notifications off, promotion allowed, platform level 36"
     );
-    // A Start after the refusal asks again, and a second refusal starts nothing.
+    // A Start after the refusal asks again.
     press_button(&mut app, "Start");
     let again = only(plugin_calls(&native), REQUEST_NOTIFICATIONS);
     reply(&mut app, again.id, Ok(access_reply(false, 0, 36)));
@@ -824,7 +813,6 @@ fn a_missing_native_half_shows_unavailable() {
     assert_eq!(line_text(&mut app, "Live update"), "refused: unavailable");
     assert_eq!(line_text(&mut app, "Access"), "unavailable");
     assert_eq!(line_text(&mut app, "Promotion page"), "unavailable");
-    // The ends have nothing to end, and the card goes on working.
     press_button(&mut app, "End");
     press_button(&mut app, "End all");
     press_button(&mut app, "Start");
@@ -839,7 +827,7 @@ fn every_label_is_in_the_accessibility_tree() {
         let node = app.node(&button_finder(name));
         let b = node.bounds_dp;
         assert!(b.x1 - b.x0 >= 48.0, "{name} is 48 dp wide: {b:?}");
-        // Drawn at the look's 44 dp control height; the hit outset reaches 48 dp.
+        // The button is 44 dp high, and its hit outset adds up to 48 dp.
         assert!(b.y1 - b.y0 >= 44.0, "{name} is 44 dp high: {b:?}");
         assert!(
             b.x0 >= 0.0 && b.x1 <= 393.0,
@@ -871,7 +859,7 @@ fn the_buttons_wrap_inside_the_card_at_font_scale_2() {
         );
         assert!(b.y1 - b.y0 >= 44.0, "{name} keeps its height: {b:?}");
     }
-    // Rows that held two or three buttons at font scale 1 now fall onto more lines.
+    // Rows of two or three buttons wrap onto more lines.
     let top = |app: &mut TestApp, name: &str| app.node(&button_finder(name)).bounds_dp.y0;
     let starts = ["Start", "Start journey", "Start countdown"].map(|name| top(&mut app, name));
     assert!(starts[2] > starts[0], "the Start buttons wrap: {starts:?}");
@@ -1009,8 +997,7 @@ fn the_card_adds_nothing_at_rest() {
     app.assert_steady();
 }
 
-/// Scrolls the Plugins page a page at a time until the card's first and last buttons are both
-/// in the tree, and returns that tree: the card sits below the fold, above the Platform cards.
+/// Scrolls the page until the card's first and last buttons are in the tree.
 fn scroll_to_the_card(p: &mut super::super::Phone) -> accesskit::TreeUpdate {
     let holds = |u: &accesskit::TreeUpdate, name: &str| {
         u.nodes
@@ -1035,8 +1022,7 @@ fn the_plugins_page_holds_the_card() {
     let u = scroll_to_the_card(&mut p);
     one(&u, Role::Button, "Start");
     one(&u, Role::Label, "Live update");
-    // Opening the page asks no plugin anything but the Connectivity card's first ask and what the
-    // system can do with a notification.
+    // The Connectivity and Notifications cards ask once when the page opens.
     let calls = plugin_calls(&native);
     assert!(
         calls
@@ -1091,16 +1077,15 @@ fn the_card_follows_the_dark_theme() {
     p.app.set_system_dark(true);
     scroll_to_the_card(&mut p);
     let scene = p.settle();
-    // Cancel above the card, and the card's tonal buttons below its first row (the bar's Back is
-    // an icon button, with no fill).
+    // The Slow card's Cancel and this card's tonal buttons.
     assert!(tonal(&scene, true).len() >= 8, "{:?}", tonal(&scene, true));
     assert_eq!(
         tonal(&scene, false),
         Vec::<[f32; 4]>::new(),
         "no light colour"
     );
-    // The card's three Start buttons are filled with the theme's button colour. Indigo 600 is
-    // the same in both themes, so the light theme's mark is its white surface.
+    // The primary fill is the same colour in both themes, so the page's white surface tells which
+    // theme it is.
     let filled = quads(&scene, default_theme(true).colors.primary_fill);
     assert!(filled.len() >= 3, "{filled:?}");
     assert_eq!(quads(&scene, default_theme(false).colors.surface).len(), 0);

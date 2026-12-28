@@ -1,10 +1,8 @@
-//! The GPU time of a frame with glass on this Mac, a measurement run by hand:
-//! `CARGO_INCREMENTAL=0 cargo test -p framebind-gallery --release glass_gpu_time -- --ignored --nocapture`.
-//! It holds no time to a limit: the test prints names and numbers only.
+//! Prints the GPU time of a frame with glass on this Mac. Run it by hand: `CARGO_INCREMENTAL=0
+//! cargo test -p framebind-gallery --release glass_gpu_time -- --ignored --nocapture`.
 //!
-//! A GPU that waits between frames slows its clock, so equal frames take unequal times. Each case is
-//! drawn in many short rounds, in turn with the others, and its smallest time is printed beside the
-//! median: the smallest is the one that compares.
+//! A GPU slows its clock while it waits, so equal frames take unequal times. The cases take turns
+//! in many short rounds, and the smallest time is the one to compare.
 
 use framebind_core::{Scene, signal};
 use framebind_render::backend::RenderError;
@@ -14,13 +12,13 @@ use super::Shown;
 use crate::scene_set::glass::material::Material;
 use crate::scene_set::{Config, Controls, SceneId};
 
-/// How many rounds, how many frames of a case in each, and how many of those are drawn before a time is
-/// taken: a GPU time is read two or three draws late, so the first reads are of the case before.
+/// The rounds, the frames of a case in each, and how many of those are drawn before a time is
+/// taken. A GPU time arrives two or three draws late, so the first belong to the case before.
 const ROUNDS: usize = 12;
 const FRAMES: usize = 20;
 const WARM_UP: usize = 6;
 
-/// The smallest of `times` and their median, in microseconds; `--` of none.
+/// The smallest and the median, in microseconds.
 fn summary(mut times: Vec<u64>) -> String {
     times.sort_unstable();
     let us = |ns: &u64| format!("{:.0}", *ns as f64 / 1000.0);
@@ -31,13 +29,13 @@ fn summary(mut times: Vec<u64>) -> String {
     }
 }
 
-/// One way to draw a scene: its frames in turn, on a renderer of its own.
+/// One way to draw a scene, on a renderer of its own.
 struct Case {
     name: &'static str,
     metal: Renderer,
     shown: Shown,
     scenes: Vec<Scene>,
-    /// Forget the backdrop keys before each frame.
+    /// Forget the backdrops before each frame, so that all are drawn and blurred again.
     forget: bool,
     frame_ns: Vec<u64>,
     glass_ns: Vec<u64>,
@@ -45,10 +43,8 @@ struct Case {
 }
 
 impl Case {
-    /// `id`'s second frame, the settled one, again and again, with its surfaces of glass or solid, and
-    /// with the backdrop keys forgotten before each frame (every backdrop drawn and blurred again, as
-    /// when it changes) or kept (none is). Every case draws the same frame, so their times compare.
-    /// `Ok(None)` without a Metal device.
+    /// The settled second frame of `id`, with surfaces of glass or solid. Every case draws the same
+    /// frame. `Ok(None)` without a Metal device.
     fn new(
         name: &'static str,
         id: SceneId,
@@ -96,7 +92,8 @@ impl Case {
             let report = self.metal.frame_report(scene);
             self.reused = report.cost.glass.reused;
             self.frame_ns.extend(report.gpu_ns);
-            // A frame that kept its backdrops has no glass pass: the report holds an older one's time.
+            // A frame that reused its backdrops has no glass pass, and the report still holds an
+            // older time.
             if self.reused == 0 {
                 self.glass_ns.extend(report.glass_gpu_ns);
             }
@@ -118,7 +115,7 @@ fn glass_gpu_time() -> Result<(), RenderError> {
             ),
             ("glass, backdrop kept", (false, false, Material::Regular)),
         ];
-        // Clear reads the light blur, which has a texture of its own; only the bars take a material.
+        // Clear's light blur has a texture of its own. Only the bars take a material.
         if id == SceneId::GlassBars {
             ways.push((
                 "clear, backdrop drawn again",

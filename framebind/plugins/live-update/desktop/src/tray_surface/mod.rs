@@ -1,26 +1,22 @@
 //! The plugin's [`LiveSurface`] on Windows: one icon in the notification area for every live
-//! update, and the bar of the taskbar's button.
+//! update, and the bar of the taskbar's button. The icon's tooltip has the title of the live update
+//! that started last, and the bar shows the progress of the last started one that has any.
 //!
-//! **What is on screen.** The icon's tooltip has the title of the live update that started last,
-//! and the bar shows the progress of the last started one that has any. A first show raises a
-//! balloon, where the system and the live update's mode allow one.
-//!
-//! **No title is the first or the last thing that Windows is told of an icon,** since it keeps
-//! both. Windows 11 has the first tooltip of a program's icon in the user's registry
-//! (`Control Panel\NotifyIconSettings`, `InitialTooltip`), and Explorer keeps the last one of an
-//! icon after its program ended and writes it to the registry too (`TrayNotify`, `IconStreams`). So
-//! an icon is added with the app's name, gets its title by a change, and has the app's name again,
-//! and no balloon, before it is deleted.
+//! **No title is the first or the last thing that Windows is told of an icon,** since it keeps both
+//! in the user's registry: Windows 11 the first tooltip (`Control Panel\NotifyIconSettings`),
+//! Explorer the last one, also after the program ended (`TrayNotify`). So an icon is added with the
+//! app's name, gets its title by a change, and has the app's name again, and no balloon, before it
+//! is deleted.
 //!
 //! **An end** puts the title of another live update in the tooltip where one goes on and no balloon
 //! was raised. Else it deletes the icon, and adds it again without a balloon for those that go on.
 //! A show at `Hidden` after a balloon does the same first. `Removal::Done` means that the shell
-//! carried those calls out; that it refused one says nothing, for it can refuse what it could do.
+//! carried those calls out. That it refused one says nothing, for it can refuse what it could do.
 //!
-//! **Overlaps.** At the close an `end_all` can run beside a show, an end or an `end_all` that
-//! waits for the shell. Each end has a number, and what began before the newest one changes
-//! nothing more; what it had asked for by then, it takes down itself. The lock guards the state
-//! only, never a call of the shell.
+//! **Overlaps.** At the close an `end_all` can run beside a show, an end or an `end_all` that waits
+//! for the shell. Each end has a number, and what began before the newest one changes nothing more;
+//! what it had asked for by then, it takes down itself. The lock guards only the state, never a
+//! call of the shell.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -33,27 +29,25 @@ use zeroize::Zeroizing;
 
 use crate::tray_rules::{Bar, Refusal, balloon_text};
 
-/// How long a show waits, in ms, before it tries once more what the shell refused. A shell can
-/// refuse for a moment, as when the computer wakes up.
+/// How long a show waits before it tries once more what the shell refused. A shell can refuse for a
+/// moment, as when the computer wakes up.
 const REFUSED_WAIT_MS: u32 = 500;
 
 /// A window's handle, as a number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Window(pub(crate) isize);
 
-/// What the icon is given. A text too long for its field is cut there.
+/// A text too long for its field is cut there.
 #[derive(Clone, Copy)]
 pub(crate) struct Notice<'a> {
     pub(crate) tip: &'a str,
     pub(crate) balloon: Balloon<'a>,
 }
 
-/// What a call does to the icon's balloon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Balloon<'a> {
     /// Leaves an earlier one as it is.
     Keep,
-    /// Takes it away.
     Empty,
     /// Raises one with this line, which is not empty.
     Raise(&'a str),
@@ -63,10 +57,8 @@ pub(crate) enum Balloon<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NoButton;
 
-/// The shell of this Windows. Each method may block for as long as the shell does not answer, and
-/// is called on a `framebind-plugin` thread or on `framebind-live-pace`.
+/// The shell of this Windows. Each method may block for as long as the shell does not answer.
 pub(crate) trait Tray: Send + Sync + 'static {
-    /// The app's visible top-level window.
     fn app_window(&self) -> Option<Window>;
     /// Whether `window` is still one of this process.
     fn is_ours(&self, window: Window) -> bool;
@@ -78,13 +70,11 @@ pub(crate) trait Tray: Send + Sync + 'static {
     fn change_icon(&self, window: Window, notice: &Notice<'_>) -> Result<(), Refusal>;
     /// `Ok` when the icon is there.
     fn find_icon(&self, window: Window) -> Result<(), Refusal>;
-    /// Waits for `ms` milliseconds.
     fn pause(&self, ms: u32);
     fn delete_icon(&self, window: Window) -> Result<(), Refusal>;
     fn set_bar(&self, window: Window, bar: Bar) -> Result<(), NoButton>;
 }
 
-/// A live update as it was shown last.
 struct Shown {
     /// Its place among those started.
     started: u64,
@@ -94,7 +84,6 @@ struct Shown {
 
 #[derive(Default)]
 struct State {
-    /// The number of ends so far.
     ends: u64,
     last_started: u64,
     shown: [Option<Shown>; MAX_LIVE_UPDATES],
@@ -109,7 +98,7 @@ struct State {
 }
 
 impl State {
-    /// Notes what `slot` shows from now on. A live update keeps its place among those started.
+    /// A live update keeps its place among those started.
     fn keep(&mut self, slot: usize, is_first: bool, content: &PostedContent<'_>) {
         let earlier = self.shown[slot].take().filter(|_| !is_first);
         let started = earlier.map_or_else(
@@ -131,7 +120,7 @@ impl State {
         shown.max_by_key(|shown| shown.started)
     }
 
-    /// The newest title, copied for a call that runs with the lock free.
+    /// Copied for a call that runs with the lock free.
     fn tip(&self) -> Option<Zeroizing<String>> {
         self.newest(|_| true).map(|shown| shown.title.clone())
     }
@@ -183,8 +172,7 @@ impl<T: Tray> TraySurface<T> {
         }
     }
 
-    /// No code of the shell's or of another crate's runs under the lock, so a poisoned state is
-    /// whole.
+    /// No code of the shell or of another crate runs under the lock, so a poisoned state is whole.
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -193,13 +181,13 @@ impl<T: Tray> TraySurface<T> {
         self.lock().ends == turn.0
     }
 
-    /// `LiveSurface::show`, without the late post, which this surface has no use for: what the
-    /// shell does after a wait for it ended goes with the live update's end.
+    /// `LiveSurface::show`, without the late post: what the shell does after a wait for it ended
+    /// goes with the live update's end.
     ///
     /// # Errors
     ///
-    /// `Busy` when the shell refused; a failure of the plugin when it did not answer, or an end came
-    /// meanwhile.
+    /// `Busy` when the shell refused; a failure of the plugin when it did not answer, or an end
+    /// came meanwhile.
     fn post(
         &self,
         slot: usize,
@@ -244,9 +232,9 @@ impl<T: Tray> TraySurface<T> {
         Ok(Outcome::Shown)
     }
 
-    /// The window whose icon a show uses, after an icon that has to go went: one with a balloon that
-    /// is over, or that `mode` does not allow, and one of a window that is gone. `None` when the app
-    /// shows no window.
+    /// The window whose icon a show uses, after an icon that has to go went: one with a balloon
+    /// that is over, or that `mode` does not allow, and one of a window that is gone. `None` when
+    /// the app shows no window.
     fn place(
         &self,
         turn: Turn,
@@ -255,7 +243,7 @@ impl<T: Tray> TraySurface<T> {
     ) -> Result<Option<Place>, PluginError> {
         let state = self.lock();
         let icon = state.icon;
-        // Without a balloon, the show's own tooltip takes the place of one that is over.
+        // Without a balloon, the show's own tooltip replaces one that is over.
         let must_go = (state.is_stale && state.has_raised())
             || (state.raised[slot] && balloon_text(mode, Some("a name")).is_none());
         drop(state);
@@ -276,8 +264,8 @@ impl<T: Tray> TraySurface<T> {
         }))
     }
 
-    /// Puts `notice` on the icon, and once more after `REFUSED_WAIT_MS` when the shell refuses: it
-    /// can refuse for a moment. After a call without an answer nothing more is asked.
+    /// Puts `notice` on the icon, and once more after `REFUSED_WAIT_MS` when the shell refuses.
+    /// After a call without an answer nothing more is asked.
     fn put_icon(&self, turn: Turn, place: &Place, notice: &Notice<'_>) -> Result<(), Refusal> {
         let mut is_up = place.is_up;
         let mut put = self.try_icon(turn, place.window, &mut is_up, notice);
@@ -324,7 +312,7 @@ impl<T: Tray> TraySurface<T> {
         self.tray.change_icon(window, notice)
     }
 
-    /// The app's name, empty where it is not known.
+    /// Empty where it is not known.
     fn name(&self) -> String {
         self.tray.app_name().unwrap_or_default()
     }
@@ -458,7 +446,7 @@ impl<T: Tray> TraySurface<T> {
     }
 
     /// Takes what is over off the icon. Where no balloon was raised and other live updates go on,
-    /// the title of one of them takes its place; else the icon is deleted, and added again for them.
+    /// the title of one of them replaces it; else the icon is deleted, and added again for them.
     fn renew_icon(&self, turn: Turn, window: Window) -> Result<(), Refusal> {
         let state = self.lock();
         let tip = state.tip().filter(|_| !state.has_raised());
@@ -528,7 +516,7 @@ impl<T: Tray> LiveSurface for TraySurface<T> {
     }
 
     /// A hidden live update raises no balloon, and the tooltip and the taskbar are on the user's
-    /// desktop, in whose place a locked session shows another.
+    /// desktop, which a locked session does not show.
     fn keeps_off_lock_screen(&self) -> bool {
         true
     }

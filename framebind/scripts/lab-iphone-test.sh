@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Tests lab-iphone.sh with no Xcode and no device: the arguments it refuses, the command it prints
-# for a zip it is given, the exit code of gcloud, and that neither what gcloud names nor the home
-# folder comes through. The stub gcloud prints fixtures/lab-iphone/gcloud-output.txt, made-up lines in
-# gcloud's form, then more forms of a project id and a path under the home folder.
-# The build itself is not tested here: it needs Xcode's runner template.
+# Tests lab-iphone.sh with a stub gcloud, whose output (fixtures/lab-iphone/gcloud-output.txt) holds
+# made-up names that must not come through. The build is not tested, since it needs Xcode's runner
+# template. No Xcode and no device.
 # Usage: scripts/lab-iphone-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 

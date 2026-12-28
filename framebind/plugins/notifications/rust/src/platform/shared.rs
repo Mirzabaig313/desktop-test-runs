@@ -1,13 +1,12 @@
 //! What the engine's calls, its hooks and its threads share, and what each call of the app does to
 //! the surface.
 //!
-//! One lock guards the state, and one condition variable tells of every change. The lock is held
-//! only to read or change the state: the surface's methods, a call's answer and the drop of
-//! either's values run with it free. The state holds no text.
+//! One lock guards the state. It is held only to read or change it: the surface's methods, a call's
+//! answer and the drops of both run with it free. The state holds no text.
 //!
-//! **One call at a time.** A call takes its turn ([`Turn`]) before it uses the surface, and so does
-//! the pace thread, but at the close. The calls come in the order the app made them, so a clear
-//! behind a show removes it, and a show behind a clear finds what was asked before it answered.
+//! A call takes its turn ([`Turn`]) before it uses the surface, and so does the pace thread, except
+//! at the close. The calls come in the order the app made them, so a clear behind a show removes
+//! it, and a show behind a clear finds what was asked before it answered.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -39,9 +38,7 @@ pub(super) struct State {
     pub(super) debts: Debts,
     /// The answers that wait for their interval, at most one for each id.
     pub(super) held: Vec<Held>,
-    /// A call has its turn.
     pub(super) has_turn: bool,
-    /// The pace thread removes.
     pub(super) is_pace_removing: bool,
     /// The pace thread runs, or is about to.
     pub(super) has_pace_thread: bool,
@@ -62,7 +59,6 @@ pub(super) struct Request {
     pub(super) payload: Zeroizing<Vec<u8>>,
 }
 
-/// What became of a [`Request`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Posted {
     Answered(PostAnswer),
@@ -70,13 +66,11 @@ pub(super) enum Posted {
 }
 
 impl State {
-    /// Whether the pace thread removes, or is about to.
     fn is_removing(&self) -> bool {
         self.is_pace_removing || self.debts.is_due()
     }
 }
 
-/// What the app reads of a surface's error.
 pub(super) fn to_plugin_error(error: SurfaceError) -> PluginError {
     match error {
         SurfaceError::Unavailable => PluginError::Missing,
@@ -98,8 +92,7 @@ impl<S: NoticeSurface> Shared<S> {
         }
     }
 
-    /// A poisoned lock is taken over: no code of a surface's or a host's runs under it, so the
-    /// state is whole.
+    /// A poisoned lock is taken over: no code of a surface or a host runs under it.
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -127,8 +120,8 @@ impl<S: NoticeSurface> Shared<S> {
     ///
     /// # Errors
     ///
-    /// What the first failure of the surface is to the app. The engine makes the removal again by
-    /// itself. `PluginError::HostGone` once closed; the pace thread then makes it.
+    /// The first failure of the surface, which the engine repeats by itself.
+    /// `PluginError::HostGone` once closed; the pace thread then makes the removal.
     pub(super) fn remove(self: &Arc<Self>, ids: &[NotificationId]) -> Result<(), PluginError> {
         // Before the turn, which the close takes away.
         self.lock().debts.begin_removal(ids);
@@ -141,7 +134,8 @@ impl<S: NoticeSurface> Shared<S> {
         self.settle(ids).map_err(to_plugin_error)
     }
 
-    /// The app removes `ids` in a call that never runs, since the host closed: the close makes it.
+    /// The app removes `ids` in a call that never runs, since the host closed. The close makes the
+    /// removal.
     pub(super) fn note_removal(&self, ids: &[NotificationId]) {
         self.lock().debts.begin_removal(ids);
     }
@@ -159,7 +153,7 @@ impl<S: NoticeSurface> Shared<S> {
         let Some(owed) = owed else { return Ok(()) };
         let scheduled = owed.scheduled();
         if is_closed && !scheduled.is_empty() {
-            // The one behind the scheduled ones says what became of it.
+            // The removal after the scheduled ones says what became of it.
             let _made_again = self.remove_shown(owed.shown());
         }
         let unscheduled = if scheduled.is_empty() {
@@ -191,9 +185,9 @@ impl<S: NoticeSurface> Shared<S> {
         self.on_surface(Work::Removal, move |surface, _| surface.remove_shown(&ids))
     }
 
-    /// Waits until nothing is owed for `id`, the second removals of it made too, so that no removal
-    /// is ahead of what comes next under it, and nothing older can come on top of that. It takes a
-    /// second at most, and the time that the removals take.
+    /// Waits until nothing is owed for `id`, its second removals included, so that no removal can
+    /// reach what comes next under it, and nothing older can come on top of that. It takes a second
+    /// at most, and the time that the removals take.
     ///
     /// # Errors
     ///
@@ -219,7 +213,6 @@ impl<S: NoticeSurface> Shared<S> {
         }
     }
 
-    /// What the system can do.
     pub(super) fn abilities(self: &Arc<Self>) -> Result<SystemAbilities, SurfaceError> {
         self.on_surface(Work::Other, |surface, _| Ok(surface.abilities()))
     }
@@ -257,7 +250,6 @@ impl<S: NoticeSurface> Shared<S> {
         Ok(Posted::Answered(answer))
     }
 
-    /// Has the surface post `request` on a thread of the engine's.
     fn hand_over(
         self: &Arc<Self>,
         request: Request,
@@ -269,7 +261,7 @@ impl<S: NoticeSurface> Shared<S> {
             return Err(PluginError::HostGone);
         }
         let Some(removals) = state.debts.begin_post(id, is_show) else {
-            // What that post shows could come on top of this one.
+            // What the earlier post shows could come on top of this one.
             return Ok(Err(SurfaceError::Failed));
         };
         drop(state);
@@ -300,8 +292,7 @@ impl<S: NoticeSurface> Shared<S> {
         Ok(answer)
     }
 
-    /// Drops the held answers, and has the pace thread make once more what is owed. Waits for
-    /// nothing.
+    /// Drops the held answers, and has the pace thread make once more what is owed. Does not wait.
     pub(super) fn begin_close(self: &Arc<Self>) {
         let mut state = self.lock();
         if state.is_closed {
@@ -318,7 +309,7 @@ impl<S: NoticeSurface> Shared<S> {
         self.wake_pace_thread();
     }
 
-    /// Waits for the removals that are owed, at most `MAX_CLOSE_REMOVAL_MS`; with none, not at all.
+    /// At most `MAX_CLOSE_REMOVAL_MS`; with none owed, not at all.
     pub(super) fn wait_for_removals(&self) {
         let mut state = self.lock();
         let end = state.clock.now() + Duration::from_millis(MAX_CLOSE_REMOVAL_MS.into());
@@ -382,7 +373,7 @@ impl<S> Clone for Post<S> {
 
 impl<S: NoticeSurface> Post<S> {
     /// Hands the surface its content, without what this system could show on a locked screen. A
-    /// show takes away first what its id has scheduled, which would come on top of it later.
+    /// show first removes what its id has scheduled, which would come on top of it later.
     fn make(
         &self,
         surface: &S,
@@ -408,7 +399,7 @@ impl<S: NoticeSurface> Post<S> {
         surface.schedule(self.id, after_ms, &notification, late)
     }
 
-    /// The system took it, or may have: it goes again when a removal of its id came meanwhile.
+    /// The system took it, or may have. It goes again when a removal of its id came meanwhile.
     fn has_landed(&self) {
         let has_to_go = self.shared.lock().debts.post_landed(self.id, self.removals);
         if has_to_go {
@@ -427,7 +418,7 @@ impl<S: NoticeSurface> Drop for AnsweredPost<'_, S> {
     }
 }
 
-/// The id of a post, which no other one is made under. The surface's call has a share, and its
+/// The id of a post, under which no other one is made. The surface's call has a share, and its
 /// [`LatePost`] another: the post is over with the later of the two.
 struct HeldId<S: NoticeSurface>(Post<S>);
 

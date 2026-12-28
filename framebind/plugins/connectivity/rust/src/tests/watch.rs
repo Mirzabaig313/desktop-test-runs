@@ -1,5 +1,3 @@
-//! The reactive form: `watch` follows the `CHANGED` events and is filled by one `STATE` call.
-
 use framebind_core::plugin::{Outgoing, PluginError};
 use framebind_core::{Signal, create_scope};
 use framebind_test::TestApp;
@@ -31,7 +29,6 @@ fn state_call(phone: &Phone) -> u64 {
     ids[0]
 }
 
-/// The platform half answers call `id` with `result`, and it is delivered.
 fn reply(phone: &mut Phone, id: u64, result: Result<Vec<u8>, PluginError>) {
     phone.app.app().plugin_bridge().reply(id, result);
     phone.deliver();

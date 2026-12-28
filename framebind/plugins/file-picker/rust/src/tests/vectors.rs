@@ -1,6 +1,5 @@
-//! Checks `plugins/file-picker/wire-vectors.txt` against this crate. The request is written by
-//! `wire::encode_request`; the replies are read by `wire::decode_reply`, and `reply_with` stands
-//! for the platform half, which writes them.
+//! Checks `plugins/file-picker/wire-vectors.txt` against this crate. `reply_with` stands for the
+//! platform half, which writes the replies.
 
 use framebind_core::plugin::{PluginError, Reader};
 use framebind_test::wire_vectors::{self, Vector, hex_field, sections, text_field};
@@ -10,27 +9,24 @@ use crate::{MAX_PICKED_FILE_BYTES, MAX_TYPES, PickError, PickOptions, wire};
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// The valid lines and the invalid lines of the file, in file order.
 pub(crate) fn vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     sections(VECTORS).expect("every vector line has three parts")
 }
 
-/// The bytes a hex field gives; `-` is none, and `{n}` repeats the byte before it.
+/// `-` is no byte, and `{n}` repeats the byte before it.
 pub(crate) fn bytes(hex: &str) -> Vec<u8> {
     hex_field(hex).unwrap_or_else(|e| panic!("{e}: {hex}"))
 }
 
-/// A text field's value; `-` is empty, and `{n}` repeats the character before it.
+/// `-` is empty, and `{n}` repeats the character before it.
 fn text(value: &str) -> String {
     text_field(value).unwrap_or_else(|e| panic!("{e}: {value}"))
 }
 
-/// The `key=value` pairs of a valid line's fields.
 fn pairs(fields: &str) -> Vec<(&str, &str)> {
     wire_vectors::pairs(fields).unwrap_or_else(|e| panic!("{e}: {fields}"))
 }
 
-/// The types a request line's fields name.
 pub(crate) fn types_of(fields: &str) -> Vec<String> {
     let pairs = pairs(fields);
     assert_eq!(pairs.len(), 1, "{fields}");
@@ -41,7 +37,7 @@ pub(crate) fn types_of(fields: &str) -> Vec<String> {
     }
 }
 
-/// What a reply line's fields describe: `None` for a closed picker, else name, type and bytes.
+/// `None` for a closed picker, else name, type and bytes.
 pub(crate) fn reply_of(fields: &str) -> Option<(String, String, Vec<u8>)> {
     let pairs = pairs(fields);
     if pairs == [("result", "closed")] {
@@ -53,7 +49,6 @@ pub(crate) fn reply_of(fields: &str) -> Option<(String, String, Vec<u8>)> {
     Some((text(pairs[1].1), text(pairs[2].1), bytes(pairs[3].1)))
 }
 
-/// What the platform half writes for what a reply line describes.
 fn encode_reply(reply: &Option<(String, String, Vec<u8>)>) -> Vec<u8> {
     match reply {
         None => closed_reply(),
@@ -91,7 +86,6 @@ fn the_request_lines_encode_their_types() {
     }
 }
 
-/// The types of a request message, read with the codec; its version must be 1.
 fn read_types(message: &[u8]) -> Vec<String> {
     let mut reader = Reader::new(message);
     assert_eq!(reader.u8().expect("a version"), 1);

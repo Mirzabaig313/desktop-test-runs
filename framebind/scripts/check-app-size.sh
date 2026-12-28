@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
-# Checks what an app built with the framework weighs: builds three arm64 Android libraries, the
-# gallery, a small app (a text and a button) and a mid app (a text field and a list as well), and
-# compares their sizes with the ones recorded in scripts/app-size-baseline.txt. An app that grew by
-# more than 50,000 bytes or 1%, whichever is more, fails, with the crates that grew most.
+# Checks what an app built with the framework weighs. Builds three arm64 Android libraries, the
+# gallery, a small app (a text and a button) and a mid app (a text field and a list), and compares
+# them with scripts/app-size-baseline.txt. An app that grew by more than 50,000 bytes or 1%,
+# whichever is more, fails, with the crates that grew most.
 #
 # Usage:
-#   scripts/check-app-size.sh                    check; exit 1 when an app grew past the limit
-#   scripts/check-app-size.sh --record <commit>  print a new record on standard output, <commit> being
-#                                                the one the measured tree starts from; redirect it to
-#                                                the file
+#   scripts/check-app-size.sh                    check
+#   scripts/check-app-size.sh --record <commit>  print a new record, for the baseline file; <commit>
+#                                                is the one the measured tree starts from
 #
-# It needs no NDK, no phone and no Mac: rustc's target aarch64-linux-android, the rust-lld of the
-# toolchain (scripts/app-size/link.sh) and `nm`. About four minutes from an empty target folder. The
-# apps are built with LLVM, as an app outside this repository is; the arm64 libraries of our own two
-# apps are built with forge and differ (docs/status.md, "Size of an app").
-# Exit codes: 0 passed, 1 an app grew too much or has no record, 2 a build or a tool failed, 64 bad arguments.
+# Needs the Rust target aarch64-linux-android and `nm`, but no NDK and no phone. The apps are built
+# with LLVM. A gallery built with forge has another size.
+# Exit codes: 0 passed, 1 an app grew too much or has no record, 2 a build or a tool failed, 64 bad
+# arguments.
 set -euo pipefail
 
 SLACK_BYTES=50000
@@ -50,8 +48,8 @@ library_of() {
   esac
 }
 
-# The two small apps as a Cargo workspace of their own below target/, with this workspace's lock, so
-# they take the same versions. Files that did not change keep their time, or Cargo builds again.
+# A Cargo workspace below target/ with this workspace's lock, so the apps take the same versions.
+# Files that did not change keep their time, or Cargo would build again.
 lay_out_apps() {
   local app folder
   mkdir -p "$work/apps" "$work/symbols"
@@ -59,8 +57,7 @@ lay_out_apps() {
     echo '[workspace]'
     echo 'resolver = "3"'
     echo 'members = ["small", "mid"]'
-    # The release profile of this workspace, its settings for single crates included: Cargo takes a
-    # profile from the workspace it builds only.
+    # Cargo takes a profile only from the workspace it builds, so the release profile is copied.
     awk '/^\[/ { inside = /^\[profile\.release[].]/ } inside' "$root/Cargo.toml"
   } >"$work/apps/Cargo.toml.new"
   replace_when_different "$work/apps/Cargo.toml.new" "$work/apps/Cargo.toml"
@@ -113,7 +110,7 @@ build() {
 }
 
 # "<crate> <bytes>" for each crate with 1,000 bytes of code or more, the biggest first. A symbol
-# counts for the first crate its mangled name holds: the one that defines the function.
+# counts for the first crate in its mangled name, the one that defines the function.
 crates_of() {
   "$nm" --print-size --defined-only "$1" | awk '
     function value(hex,   i, n) {
@@ -134,8 +131,8 @@ crates_of() {
   ' | sort -k2,2nr -k1,1
 }
 
-# The whole measurement in the record's own format. It runs in a command substitution, where bash
-# turns `set -e` off, so each step that can fail says so itself.
+# Prints the measurement in the record's format. It runs in a command substitution, where bash turns
+# `set -e` off, so each step that can fail says so itself.
 measure() {
   local app library symbols crates
   [ -x "$root/scripts/app-size/link.sh" ] || give_up "scripts/app-size/link.sh cannot be run (chmod +x)"
@@ -147,7 +144,7 @@ measure() {
     symbols="$work/symbols/$(library_of "$app").symbols"
     [ -s "$library" ] && [ -s "$symbols" ] || give_up "the build left no library of $app (delete $work and run again)"
     crates="$(crates_of "$symbols")" || give_up "nm could not read the symbols of $app"
-    # Every app holds core: a library without it was not linked as an app is, and its size says nothing.
+    # Every app holds core, so a library without it was not linked as an app is.
     [[ $'\n'"$crates" == *$'\n'"framebind_core "* ]] || give_up "the library of $app holds no code of framebind_core"
     echo "app $app $(wc -c <"$library" | tr -d ' ')"
     printf '%s\n' "$crates" | sed "s/^/crate $app /"

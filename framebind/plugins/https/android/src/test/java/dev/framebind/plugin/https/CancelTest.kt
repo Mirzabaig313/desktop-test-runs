@@ -14,11 +14,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The connect watchdog, a cancel from Rust and a detach: each ends the connection, and the call
- * is answered once (or not at all when Rust cancelled it). The watchdog's block and `onCancel`
- * run inside the fake's `connect()`, write and read, where the platform's calls block.
- */
 class CancelTest {
     private val base = TestRequest(connectMs = 7_000)
 
@@ -91,7 +86,7 @@ class CancelTest {
             open = { url -> FakeHttpsConnection(url, Script()).also { opened += it } },
         )
         val plugin = HttpsPlugin(VECTOR_HOSTS, connector)
-        // After shutdown the bridge's schedule hands back a future that is already cancelled.
+        // A shutting-down bridge returns a future that is already cancelled.
         val host = object : PluginHost by TestPluginHost() {
             override fun schedule(delayMs: Long, block: () -> Unit): Future<*> =
                 FutureTask { block() }.apply { cancel(false) }
@@ -235,7 +230,7 @@ class CancelTest {
 
     @Test
     fun aFatalErrorIsRethrownAfterEveryDisconnect() {
-        // Each connection in turn throws the error, as the map's order is not promised.
+        // The map's order is not defined, so every connection throws in turn.
         for (errorFirst in listOf(true, false)) {
             val error = OutOfMemoryError("fake")
             val other = IllegalStateException("other")
@@ -246,11 +241,7 @@ class CancelTest {
         }
     }
 
-    /**
-     * Parks two calls in their read and detaches while each `disconnect()` throws the next of
-     * [throws], in the order the connections are disconnected; what `onDetach` threw (null for
-     * nothing) and each connection's disconnects, read before the calls end.
-     */
+    /** Returns what `onDetach` threw and each connection's disconnect count. */
     private fun detachWhileDisconnectsThrow(throws: List<Throwable>): Pair<Throwable?, List<Int>> {
         val inRead = CountDownLatch(2)
         val release = CountDownLatch(1)

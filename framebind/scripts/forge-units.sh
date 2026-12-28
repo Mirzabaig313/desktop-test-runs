@@ -1,30 +1,19 @@
 #!/usr/bin/env bash
-# Checks that every crate linked into a forge library was compiled by forge (spec
-# docs/specs/2026-12-14-forge-codegen.md, section 4.1, "The units log").
+# Checks that forge compiled every crate linked into a library or binary.
 #
-#   scripts/forge-units.sh check <log> <target> <package> <profile> [<workspace>]
+# Usage: scripts/forge-units.sh check <log> <target> <package> <profile> [<workspace>]
 #
-# <workspace> is the folder of <package>'s Cargo workspace, this one's without it.
-# <log> is $CARGO_TARGET_DIR/framebind-forge-units.log, written by forge-rustc.sh. <profile> is the
-# folder cargo writes the build to (release, debug for the dev profile, android-dev); only lines of
-# that target and that profile count, so the lines another profile's build wrote into the same
-# target folder do not stand in for this build's units. The crates
-# linked into <package>'s library for <target> come from
-# `cargo tree --target <target> -e normal,no-proc-macro --prefix none --format "{lib} {p}"`:
-# proc-macros and their host dependencies run on the build machine and are not linked. Each crate
-# needs a "forge <crate> <target> <metadata> <profile>" line for each version of it that is linked
-# (one -C metadata a version; a binary package, which has no {lib}, counts under its own name with
-# underscores, as rustc names its crate), or an "llvm <crate> <target> <metadata> <profile> listed" line and
-# an entry in llvm_units of scripts/forge/pin.txt. A forge line counts only when its sixth field,
-# the FORGE_OPT_DISABLE=<value> its unit was compiled with, holds heap2stack as one of its names:
-# the wrapper's flags marker refuses such a folder only when cargo compiles a unit in it, and a
-# warm build of a folder from before the flag compiles none. For the same reason a forge line
-# counts only when its seventh field is plugin_sha256=<plugin_sha256 of pin.txt>: cargo compiles
-# no unit again when only the plugin changes, so a warm folder another plugin built (or one
-# built before the field) fails here.
+# <log> is the framebind-forge-units.log that forge-rustc.sh writes. <profile> is the folder cargo
+# builds into (release, debug, android-dev). <workspace> is the folder of the package's Cargo
+# workspace (default: this one).
 #
-# Exit codes: 0 passed (one line: the count and the llvm_units in the library), 1 a crate is not
-# covered (one line each, then what to do), 2 cargo tree failed, 64 bad arguments.
+# `cargo tree` lists the crates, without proc-macros, which are not linked. Each needs a forge line
+# of this target and profile for every version linked, or an "llvm ... listed" line and an entry in
+# llvm_units of scripts/forge/pin.txt. A forge line counts only with heap2stack disabled and the
+# pin's plugin hash: cargo compiles nothing again in a warm folder, so the wrapper would not notice.
+#
+# Exit codes: 0 passed (one line), 1 a crate is not covered (one line each), 2 cargo tree failed, 64
+# bad arguments.
 set -euo pipefail
 
 # shellcheck source=forge-pin.sh
@@ -64,9 +53,8 @@ if ! (cd "$workspace" && cargo tree --locked --offline --target "$target" \
 fi
 [ -s "$tree_file" ] || units_fail "cargo tree lists no crate of $package for $target"
 
-# One line a crate of the tree: "ok <name> <versions>", "listed <name>", "missing <name>",
-# "unflagged <name>" (a forge line without heap2stack off, also beside a flagged version),
-# "otherplugin <name>" (a forge line of another plugin than the pin's, or of none) or
+# One line a crate: "ok <name> <versions>", "listed <name>", "missing <name>", "unflagged <name>"
+# (heap2stack not disabled in one of its lines), "otherplugin <name>" (not the pin's plugin) or
 # "short <name> <forge lines> <versions>".
 verdicts="$(awk -v target="$target" -v profile="$profile" -v listed=",$listed," \
   -v plugin="plugin_sha256=$plugin_hash" '

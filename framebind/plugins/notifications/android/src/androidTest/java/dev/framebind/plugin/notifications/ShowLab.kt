@@ -9,11 +9,9 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.random.Random
 
-/** The rows about what is on screen: each returns the numbers it read. */
 internal class ShowLab(private val phone: LabPhone) {
     private val everyId = 0 until NoticeRequests.MAX_NOTIFICATIONS
 
-    /** Show, replace, remove and clear, and what the system's list says after each. */
     fun show(): String {
         val first = phone.send(LabMessages.show(0, LabNotice("One")), waitMs = LabPhone.ANSWER_MS)
         check(first.single() == LabPhone.SHOWN) { "a show said ${first.single()}" }
@@ -33,7 +31,6 @@ internal class ShowLab(private val phone: LabPhone) {
         return "shown=${everyId.count()}"
     }
 
-    /** The importance and the lock screen's part of each mode, read back from the system. */
     fun look(): String {
         phone.show(0, LabNotice(TITLE, TEXT))
         phone.show(1, LabNotice(TITLE, TEXT, "quiet", "Quiet", 0, lock = 1, publicTitle = PUBLIC))
@@ -69,12 +66,11 @@ internal class ShowLab(private val phone: LabPhone) {
         check(notification.flags and flags == flags) { "$id has flags ${notification.flags}" }
         check(notification.title() == TITLE) { "$id has another title" }
         val public = notification.publicVersion
-        // Only the second one names a public title.
         check((public != null) == (id == 1)) { "$id: another public version" }
         if (public == null) return
         check(public.title() == PUBLIC) { "$id: the public version has another title" }
         val texts = public.extras.keySet().mapNotNull {
-            @Suppress("DEPRECATION") // Any type is looked at.
+            @Suppress("DEPRECATION")
             (public.extras.get(it) as? CharSequence)?.toString()
         }
         check(texts.none { it.contains(TITLE) || it.contains(TEXT) }) {
@@ -83,8 +79,8 @@ internal class ShowLab(private val phone: LabPhone) {
     }
 
     /**
-     * One that the user snoozed: a `clear` succeeds, and it does not come back at the snooze's
-     * end. The first one, with no `clear`, shows that a snooze does end here.
+     * A snoozed one that was cleared must not return. The first, not cleared, proves that the
+     * snooze does end.
      */
     fun snooze(): String {
         phone.show(5, LabNotice("Back"))
@@ -108,7 +104,6 @@ internal class ShowLab(private val phone: LabPhone) {
         return "back_ms=$backMs"
     }
 
-    /** Snoozes [id] as the user does in the shade; its key. */
     private fun snoozed(id: Int, forMs: Long): String {
         val key = phone.awaitHeld(id).key
         check(LabPhone.waitFor(LISTED_MS) { isListed(key) }) { "$id is not posted" }
@@ -120,14 +115,12 @@ internal class ShowLab(private val phone: LabPhone) {
         return key
     }
 
-    /** Whether the notification of [key] shows now; a snoozed one does not. */
     private fun isListed(key: String) =
         phone.countLines("cmd notification list") { it.trim() == key } > 0
 
     /**
-     * A show and a `clear` at once, then ten clears in 2 s and a show. The numbers say whether the
-     * client's throttle is on: `flag` is 1, 0 or -1 for not known, and the two others count the
-     * log's lines about what was dropped, by the client and by the service.
+     * `flag` says whether the client's throttle is on (1, 0 or -1 for unknown); the other two count
+     * dropped updates in the log.
      */
     fun clears(): String {
         for (round in 1..ROUNDS) {
@@ -155,10 +148,7 @@ internal class ShowLab(private val phone: LabPhone) {
         return "rounds=$ROUNDS clears_ms=$clearsMs flag=${throttleFlag()} ${shed()}"
     }
 
-    /**
-     * In every third [round] the post goes at once, and in the others it mostly waits at the gate:
-     * a `clear` has to overtake both.
-     */
+    /** Every third round posts at once; the others mostly wait at the gate. */
     private fun pauseForTheGate(round: Int) {
         if (round % 3 == 1) SystemClock.sleep(PostGate.MIN_GAP_MS)
     }
@@ -186,10 +176,7 @@ internal class ShowLab(private val phone: LabPhone) {
         return "client_shed=$client service_shed=$service"
     }
 
-    /**
-     * A post that is under way as the activity ends and starts again, against the `clear` of the
-     * new one. What the new one shows after it stays, and nothing older.
-     */
+    /** A post under way during an activity restart, against the new activity's `clear`. */
     fun late(): String {
         var late = 0
         for (round in 1..ROUNDS) {
@@ -214,17 +201,14 @@ internal class ShowLab(private val phone: LabPhone) {
         return "rounds=$ROUNDS late=$late"
     }
 
-    /** Shorter than a sleep can be. */
     private fun pause(micros: Long) {
         val end = SystemClock.elapsedRealtimeNanos() + micros * 1_000
         while (SystemClock.elapsedRealtimeNanos() < end) Thread.yield()
     }
 
     /**
-     * Four live updates that change every second beside a notification that changes too, each paced
-     * as its Rust half does. Android drops updates past 5 a second for the app, and the app's gate
-     * keeps them under that: a last text that is missing is a failure. The log's lines about what
-     * was dropped are counted.
+     * Four live updates and one notification changing every second. Android drops updates past 5 a
+     * second per app and the gate must prevent that.
      */
     fun live(): String {
         val pool = Executors.newFixedThreadPool(LIVE_COUNT + 1)
@@ -254,10 +238,8 @@ internal class ShowLab(private val phone: LabPhone) {
         return said
     }
 
-    /** Sends each show when the one before it was answered; how many were not posted. */
     private fun paced(ticks: Int, call: (Int) -> LabCall): Int = (1..ticks).count { tick ->
         val answer = phone.send(call(tick), waitMs = LabPhone.ANSWER_MS).single()
-        // A live update's first byte is its outcome, a notification's only byte too.
         !answer.startsWith(LabPhone.SHOWN)
     }
 
@@ -276,7 +258,6 @@ internal class ShowLab(private val phone: LabPhone) {
         private const val LONG_SNOOZE_MS = 600_000L
         private const val SNOOZE_SLACK_MS = 10_000L
 
-        /** The longest time from the late post's call to the activity's end, in microseconds. */
         private const val LATE_MICROS = 3_000L
         private const val LIVE_ID = 100
         private const val LIVE_COUNT = 4

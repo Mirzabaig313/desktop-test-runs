@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# Starts KWallet as the sign-in does (`checkPamModule` in its `main.cpp`, 6.13.0): the 56 bytes that
+# Starts KWallet as the sign-in does (`checkPamModule` in its `main.cpp`): the 56 bytes that
 # the sign-in makes of the password come through a pipe, and the environment through a socket that is
 # closed at once. The bytes are fixed: they are the key of a test's wallet.
 # Usage: kwallet-login.pl <socket path> <program>

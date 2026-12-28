@@ -1,6 +1,3 @@
-//! The kept theme choice: a second start shows what the first one chose, a start with no folder or on
-//! a lab screen keeps nothing and says so, and a damaged or a newer file does no harm.
-
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
@@ -15,7 +12,7 @@ use crate::{LabStart, ThemeMode, gallery, probe};
 
 const KEPT: &str = "Kept for the next start, in a plain file of this app";
 
-/// The app's folders under a temporary folder of the test's own, which goes with it.
+/// The app's folders below a temporary folder, which is removed at the end.
 struct Folders(PathBuf);
 
 impl Folders {
@@ -39,7 +36,7 @@ impl Folders {
         self.0.join("no_backup").join("framebind-settings")
     }
 
-    /// Waits until what the app changed is on the disk.
+    /// Waits until the changes are on the disk.
     fn saved(&self) {
         let settings = Settings::open_in(&self.settings_folder(), "gallery").expect("the file");
         settings.flush().expect("a save");
@@ -48,7 +45,7 @@ impl Folders {
     fn write_file(&self, bytes: &[u8]) {
         let folder = self.settings_folder();
         std::fs::create_dir_all(&folder).expect("the settings folder");
-        // The crate refuses a folder of another user's, not one with this mode.
+        // The settings crate refuses another user's folder, but not one with this mode.
         std::fs::write(folder.join("gallery.settings"), bytes).expect("a file");
     }
 
@@ -80,14 +77,13 @@ fn kept_line(app: &mut TestApp) -> &'static str {
     app.update(|| g.kept_theme.line())
 }
 
-/// The line once the save it speaks of has ended.
+/// The line once the save has ended.
 fn saved_line(app: &mut TestApp, woken: &Receiver<()>) -> String {
     wait_until_changed(app, woken, "Saving the choice", |app| {
         kept_line(app).to_owned()
     })
 }
 
-/// Chooses `name` with the home screen's control, as a screen reader does.
 fn choose(app: &mut TestApp, name: &str) {
     app.accessibility_click(&Finder::label(name).and_role(Role::RadioButton));
     app.settle();
@@ -160,7 +156,7 @@ fn a_damaged_file_is_started_again() {
 
 #[test]
 fn a_newer_versions_file_stays_as_it_is() {
-    // The version-two line of the settings crate's file vectors.
+    // The first bytes of a version 2 file.
     let newer = [0x46, 0x42, 0x53, 0x02, 0x00, 0x00];
     let folders = Folders::new("newer");
     folders.write_file(&newer);
@@ -193,7 +189,7 @@ fn a_failed_save_says_so_and_a_good_one_after_it() {
         kept_line(&mut app),
         "A choice is kept for the next start, in a plain file of this app"
     );
-    // A folder that holds something, in the file's place: no file can be renamed over it.
+    // A folder with something in it, where the file should go. No file can be renamed over it.
     let in_the_way = folders.settings_folder().join("gallery.settings");
     std::fs::create_dir_all(in_the_way.join("inside")).expect("a folder");
     let woken = wake_channel(&mut app);

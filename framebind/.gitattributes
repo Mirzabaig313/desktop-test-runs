@@ -1,21 +1,15 @@
-# Git changes no line end, on any system: a checkout holds the bytes that are stored, and tests and
-# scripts compare and hash many of them. Without this line Git for Windows writes CRLF into the
-# text files (`core.autocrlf`). It is the first rule, so the narrower ones below win.
+# Git changes no line end on any system: tests and scripts compare and hash the stored bytes, and
+# Git for Windows would write CRLF. Later, narrower rules win.
 * -text
 
-# The icon generator records hashes of these bytes (see scripts/gen-icons.ts): keep them LF on
-# every checkout, or `icons_rs_is_up_to_date` fails on a CRLF one.
+# scripts/gen-icons.ts records hashes of these bytes, which `icons_rs_is_up_to_date` checks.
 crates/framebind-widgets/assets/lucide/*.svg text eol=lf
 crates/framebind-widgets/src/icons/mod.rs text eol=lf
 scripts/gen-icons.ts text eol=lf
 
-# The Gradle wrapper keeps its bytes on every checkout: the Unix script with LF, so it runs after a
-# checkout on Windows, and the Windows script with its CRLF lines, stored and checked out as they
-# are (`-text`: with `text eol=crlf` Git would store the file with LF and show the repository's
-# own `gradlew.bat`, which holds CRLF, as changed). The wrapper's properties file is LF too, so
-# a checkout with `core.autocrlf` keeps it equal to the template's copy. The template of
-# `framebind create` embeds the files byte for byte (its tests compare them), so its folder is LF,
-# its batch file `-text` and its wrapper JAR binary; later lines win.
+# The Unix script needs LF to run and the Windows script keeps the CRLF it is stored with. `-text`
+# because `text eol=crlf` would store it with LF. The template of `framebind create` embeds these
+# files byte for byte.
 android/gradlew text eol=lf
 android/gradlew.bat -text
 android/gradle/wrapper/*.jar binary
@@ -24,14 +18,10 @@ crates/framebind-cli/src/create/templates/** text eol=lf
 crates/framebind-cli/src/create/templates/android/gradlew.bat -text
 crates/framebind-cli/src/create/templates/**/*.jar binary
 
-# The Apple app shell: the template of `framebind create` holds a byte-for-byte copy of it, and
-# a drift test compares the two, so both stay LF on a checkout with `core.autocrlf` (every file
-# of the shell is text).
+# The template of `framebind create` holds a byte-for-byte copy, which a test compares.
 apple/FramebindHost/** text eol=lf
 
-# The Direct3D 11 shaders' HLSL and manifest are compared with naga's output and hashed by
-# `every_hlsl_source_matches_its_manifest_hash`, so they stay LF on a checkout with
-# `core.autocrlf`; FXC's bytecode is binary.
+# Tests hash the HLSL and compare it with naga's output. FXC's bytecode is binary.
 crates/framebind-render/shaders/d3d/*.hlsl text eol=lf
 crates/framebind-render/shaders/d3d/manifest.txt text eol=lf
 crates/framebind-render/shaders/d3d/*.cso binary

@@ -1,7 +1,3 @@
-//! The home screen, the Glass tree: its order, that it reads and writes the one state the Soft
-//! tree does, that a layout switch builds it once, and rule 11 at rest and across a look or
-//! font change.
-
 use accesskit::Role;
 use framebind_core::{BackEvent, Rgba};
 
@@ -13,10 +9,9 @@ use super::{FRAME_NS, H, Phone, SCALE, node_box, phone, quads};
 use crate::build_counts::{Tree, count};
 use crate::{Layout, Page};
 
-/// A screen tall enough that the whole Glass home screen is in the accessibility tree.
+/// Tall enough that the whole home screen is in the accessibility tree.
 const TALL_H: u32 = 9000;
 
-/// The gallery in the Glass layout, with the default look's tokens, `h` px tall.
 fn glass_phone(h: u32) -> Phone {
     phone_in(Layout::Glass, h)
 }
@@ -59,9 +54,8 @@ fn glass_home_reads_in_the_mock_ups_order() {
     assert_eq!(set_size(&mut p, "Counter"), Some(2));
     assert_eq!(set_size(&mut p, "Appearance"), Some(3));
     assert_eq!(set_size(&mut p, "Pages"), Some(12), "a list of twelve");
-    // The Soft tree's subtitle with the counts is not the Glass tree's.
     assert!(
-        !all.iter().any(|(_, n)| n == "12 pages and 2 plugins"),
+        !all.iter().any(|(_, n)| n == "12 pages and 7 plugins"),
         "{all:?}"
     );
 }
@@ -70,7 +64,7 @@ fn glass_home_reads_in_the_mock_ups_order() {
 fn glass_home_title_scrolls_with_the_content() {
     let mut p = glass_phone(H);
     p.settle();
-    // The bottom edge: the scroll view clips the title's top once it scrolls under it.
+    // The scroll view clips the title's top, so the bottom edge is compared.
     let bottom = |b: [f32; 4]| b[1] + b[3];
     let at_rest = bottom(node_box(&mut p, Role::Heading, "Gallery"));
     let offset = p.g.home_offset;
@@ -108,7 +102,6 @@ fn glass_home_has_no_hero_or_recent() {
     let mut p = glass_phone(TALL_H);
     p.settle();
     let all = reads(&mut p);
-    // The hero photo and its "Open" button, and the Recent tiles: they need images.
     for left_out in [
         "Featured",
         "Widget gallery",
@@ -123,7 +116,7 @@ fn glass_home_has_no_hero_or_recent() {
             "{left_out} is not drawn: {all:?}"
         );
     }
-    // The page's own content is there, so the check above read a built page.
+    // Proves that the check above read a built page.
     assert!(all.iter().any(|(r, n)| *r == Role::List && n == "Counter"));
 }
 
@@ -137,13 +130,12 @@ fn layout_switch_keeps_the_shared_state() {
     let u = tree(&mut p.app);
     labelled_value(&u, "Every widget, drawn by Framebind");
     labelled_value(&u, "2");
-    // Each control used in the Glass tree shows in the Soft tree.
     tap_node(&mut p, Role::Button, "Add one");
     tap_node(&mut p, Role::RadioButton, "Dark");
     tap_node(&mut p, Role::Switch, "Reduce motion");
     set_layout(&mut p, Layout::Soft);
     let u = tree(&mut p.app);
-    labelled_value(&u, "12 pages and 2 plugins");
+    labelled_value(&u, "12 pages and 7 plugins");
     assert_eq!(
         labelled_value(&u, "3").live(),
         Some(accesskit::Live::Polite)
@@ -157,7 +149,6 @@ fn layout_switch_keeps_the_shared_state() {
     let id = one(&u, Role::Switch, "Reduce motion");
     let (_, node) = u.nodes.iter().find(|(i, _)| *i == id).expect("switch");
     assert_eq!(node.toggled(), Some(accesskit::Toggled::True));
-    // And back: a reset in the Soft tree shows in the Glass tree.
     tap_node(&mut p, Role::Button, "Reset");
     set_layout(&mut p, Layout::Glass);
     let u = tree(&mut p.app);

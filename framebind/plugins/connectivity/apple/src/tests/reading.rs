@@ -1,12 +1,9 @@
-//! The mapping of a path's values to the plugin's three.
-
 use framebind_plugin_connectivity::{Connectivity, NetworkKind};
 
 use crate::reading::{PathReading, SATISFIABLE, SATISFIED, UNSATISFIED, connectivity_of};
 
 const OFFLINE: Connectivity = Connectivity::new(false, false, NetworkKind::None);
 
-/// A usable path that uses, in turn, Wi-Fi, a cellular network and a wired one.
 fn online(wifi: bool, cellular: bool, wired: bool) -> PathReading {
     PathReading {
         status: SATISFIED,
@@ -28,7 +25,6 @@ fn a_usable_path_is_online() {
 
 #[test]
 fn an_unusable_path_is_offline() {
-    // The other values say nothing with no route: an app gets one offline state.
     for status in [UNSATISFIED, SATISFIABLE] {
         for set in [false, true] {
             let path = PathReading {
@@ -76,8 +72,8 @@ fn expensive_or_constrained_is_metered() {
 
 #[test]
 fn the_kind_is_the_first_interface_used() {
-    // As the Kotlin half's `summary`: Wi-Fi, then cellular, then wired. A path with none of them
-    // (a VPN's interface alone, or the loopback) is another kind.
+    // The order of the Kotlin half. A path with none of them, such as a VPN's interface alone, is
+    // another kind.
     let cases = [
         ((true, true, true), NetworkKind::Wifi),
         ((true, false, true), NetworkKind::Wifi),

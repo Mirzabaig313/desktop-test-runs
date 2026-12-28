@@ -1,18 +1,16 @@
-//! What the sources of the calls to Windows hold, word for word: no other system than Windows runs
-//! them, and what they must not do does not show in an answer.
+//! Checks of the source text of the calls to Windows. Only Windows runs them, and what they must
+//! not do does not show in an answer.
 
 const DPAPI: &str = include_str!("../win32/dpapi.rs");
 const FILES: &str = include_str!("../win32/files.rs");
 const PUT: &str = include_str!("../blob_files/mod.rs");
 
-/// The calls in `source`, without the comments.
 fn code(source: &str) -> String {
     let lines = source.lines().map(str::trim);
     let code: Vec<&str> = lines.filter(|line| !line.starts_with("//")).collect();
     code.join("\n")
 }
 
-/// The arguments of the one call of `function`.
 fn arguments(function: &str) -> String {
     let code = code(DPAPI);
     let calls: Vec<&str> = code.split(&format!("{function}(\n")).skip(1).collect();

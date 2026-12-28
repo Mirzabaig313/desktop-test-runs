@@ -1,17 +1,14 @@
-//! The file picker plugin's Rust half: the user chooses one file in the system's document picker,
-//! and the app gets its bytes, its display name and its type. A platform half answers on the same
-//! channel.
+//! The file picker plugin for Framebind apps: the user chooses one file in the system's document
+//! picker, and the app gets its bytes, its display name and its type. This crate is the Rust half.
+//! A platform half answers on the same channel.
 //!
-//! An app makes one [`FilePicker`] on the UI thread, inside the runtime, and calls
-//! [`FilePicker::pick`] from a worker thread with a [`CancelToken`]. The call parks the worker
-//! until the user picks a file or closes the picker, the token is cancelled, or the host goes
-//! away; a pick has no deadline, because the user may take any time. [`PickOptions`] names the
-//! types the picker offers, checked before anything is sent.
+//! Make one [`FilePicker`] on the UI thread and call [`FilePicker::pick`] from a worker thread. The
+//! call blocks that thread until the user picks a file or closes the picker, the [`CancelToken`] is
+//! cancelled, or the host goes away. A pick has no deadline, so give every pick a token and cancel
+//! it, for example on sign-out or when the app goes to the background.
 //!
-//! The platform half reads the whole file into one message, so a file is at most
-//! [`MAX_PICKED_FILE_BYTES`] (32 MiB); a larger one is [`PickError::TooLarge`]. Its reply is
-//! hostile input: it is read strictly, and a reply that does not decode is refused whole and
-//! wiped. A [`PickedFile`] wipes its name, type and bytes when it drops.
+//! A file is at most [`MAX_PICKED_FILE_BYTES`] (32 MiB). A larger one is [`PickError::TooLarge`]. A
+//! [`PickedFile`] wipes its name, type and bytes when it drops.
 //!
 //! ```no_run
 //! use std::thread;
@@ -41,23 +38,17 @@
 //! # Ok::<(), PickError>(())
 //! ```
 //!
-//! # Where no half is registered
+//! # The platform half
 //!
 //! On Android the platform half is the Kotlin class `FilePickerPlugin`, which the app's activity
-//! lists. On any other platform it is a half written in Rust over [`platform`], which the app
-//! registers with `AppConfig::platform_half`. With none registered, every host answers a call with
-//! `PluginError::Missing`, and so does a test with no fake platform half: a pick answers
-//! [`PickError::Unavailable`] at once.
-//!
-//! A pick has no deadline, so an app gives every pick a token it cancels, for example on sign-out
-//! or when the app goes to the background.
+//! lists. Elsewhere it is a half written in Rust over [`platform`], which the app registers with
+//! `AppConfig::platform_half`. With none registered, a pick answers [`PickError::Unavailable`] at
+//! once.
 //!
 //! # What leaves the app
 //!
-//! Nothing: the request carries the types only. The file's bytes, name and type cross from the
-//! platform half once, on a sensitive channel, and the Rust half never logs them; `Debug` prints
-//! lengths. The wire format is in `plugins/file-picker/wire-vectors.txt`, which this crate's
-//! tests read.
+//! Nothing. The request carries the types only. The file's bytes, name and type cross from the
+//! platform half once, on a sensitive channel, and are never logged.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
@@ -84,25 +75,22 @@ use std::time::Duration;
 
 use framebind_core::plugin::{BlockingChannel, CancelToken, Channel};
 
-/// The plugin's channel: `framebind.file_picker`, sensitive, with [`MAX_MESSAGE_BYTES`] as its
-/// limit; every platform half declares the same three (on Android `FilePickerPlugin`).
+/// The plugin's channel, `framebind.file_picker`, which is sensitive. A platform half declares the
+/// same name, `sensitive` flag and message limit.
 pub const CHANNEL: Channel =
     Channel::secret("framebind.file_picker").max_message(MAX_MESSAGE_BYTES);
 
-/// The wait of a pick: longer than any `Instant` can add, which the blocking call reads as no
-/// deadline, so only a reply, the token or the host's close ends it.
+/// Longer than any `Instant` can add, which the blocking call reads as no deadline.
 const NO_DEADLINE: Duration = Duration::MAX;
 
-/// The picker: a blocking channel to the plugin.
-///
-/// `Clone`, `Send` and `Sync`: a clone reaches the same plugin.
+/// The system's file picker. Clones reach the same plugin.
 #[derive(Clone)]
 pub struct FilePicker {
     channel: BlockingChannel,
 }
 
 impl FilePicker {
-    /// UI thread, inside the runtime: makes the blocking channel.
+    /// Creates a picker. Call it on the UI thread.
     ///
     /// # Panics
     ///
@@ -117,32 +105,25 @@ impl FilePicker {
         }
     }
 
-    /// Any thread but the UI thread: shows the system's picker with `options` and returns the
-    /// file the user picked, or `None` when the user closed the picker.
+    /// Shows the system's picker with `options` and returns the file the user picked, or `None`
+    /// when the user closed the picker. Call it on any thread but the UI thread.
     ///
-    /// It waits with no deadline: until the reply, until `cancel` is cancelled (the platform
-    /// half is then told to stop; a picker already on screen stays there until the user leaves
-    /// it, as on Android, unless the half can close it), or until the host goes away. The
-    /// platform half runs one pick at a time and answers a second [`PickError::Busy`]. On
-    /// Android a provider that stalls keeps the platform half busy until its read ends:
-    /// cancelling the token closes the file to end a stalled read, and asks the provider to stop
-    /// opening it, which a provider may ignore.
+    /// It blocks with no deadline: until the reply, until `cancel` is cancelled, or until the host
+    /// goes away. A cancel ends the call at once and tells the platform half to stop. A picker
+    /// already on screen stays there until the user leaves it, as on Android, unless the half can
+    /// close it.
     ///
-    /// So an app gives the pick a token it cancels, for example on sign-out or when the app goes
-    /// to the background. With no half registered every host answers `PluginError::Missing`, which
-    /// is [`PickError::Unavailable`] at once.
+    /// The platform half runs one pick at a time. It stays busy while a cancelled picker is still
+    /// on screen, and while a file provider stalls in a read that the half cannot end.
     ///
     /// # Errors
     ///
-    /// The [`PickError`] the channel or the platform half answers, as its variants' docs say:
-    /// `TooLarge` for a file over [`MAX_PICKED_FILE_BYTES`], `Unreadable` for a file that could
-    /// not be read or a reply that does not decode (wiped), `Busy`, `Cancelled`, `Closed` once
-    /// the host is gone, `Unavailable` with no platform half registered.
+    /// Any [`PickError`]. A second pick while one runs is [`PickError::Busy`], and with no platform
+    /// half registered every pick is [`PickError::Unavailable`].
     ///
     /// # Panics
     ///
-    /// In debug builds, when called on the UI thread, which never waits on another thread
-    /// (`BlockingChannel::call_with` asserts it).
+    /// In debug builds, when called on the UI thread.
     pub fn pick(
         &self,
         options: &PickOptions,
@@ -157,7 +138,6 @@ impl FilePicker {
     }
 }
 
-/// The channel's name; the picker holds nothing else.
 impl fmt::Debug for FilePicker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FilePicker")

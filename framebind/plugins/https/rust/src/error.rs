@@ -1,36 +1,30 @@
-//! The errors of the plugin. Each `Display` is a fixed sentence that never holds the value that
-//! was refused (guideline 43, rule 7).
-
 use std::fmt;
 
 use framebind_core::plugin::PluginError;
 
 use crate::wire::ErrorCode;
 
-/// Why a configuration is refused; its variants below.
+/// Why a configuration is refused. Its `Display` never holds the refused value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ConfigError {
     /// The allowed-host list is empty.
     NoHost,
-    /// The allowed-host list is over `MAX_ALLOWED_HOSTS`.
+    /// The allowed-host list is over [`MAX_ALLOWED_HOSTS`](crate::MAX_ALLOWED_HOSTS).
     TooManyHosts,
-    /// The allowed-host list holds an entry that is not `host` or `host:port`.
-    ///
-    /// That is an entry with a label outside 1 to 63 bytes of lower-case ASCII letters, digits
-    /// and `-` (with no `-` at either end), a host over 253 bytes (both bounds from RFC 1035), an
-    /// IP literal (a last label of digits only, or `0x` and hex digits only), a port outside 1 to
-    /// 65535 (a TCP port is 16 bits) or with a leading zero or a sign, or the same host and port
-    /// as an earlier entry (`host` and `host:443` are the same).
+    /// The allowed-host list holds an entry outside the grammar of
+    /// [`HttpsConfig::allowed_hosts`](crate::HttpsConfig::allowed_hosts), or the same host and port
+    /// twice (`host` and `host:443` are the same).
     BadHost,
-    /// `HttpsConfig::connect_timeout_ms` is 0 or over its cap, `MAX_CONNECT_TIMEOUT_MS`.
+    /// `HttpsConfig::connect_timeout_ms` is 0 or over
+    /// [`MAX_CONNECT_TIMEOUT_MS`](crate::MAX_CONNECT_TIMEOUT_MS).
     ConnectTimeout,
-    /// `HttpsConfig::deadline_ms` is 0 or over its cap, `MAX_DEADLINE_MS`.
+    /// `HttpsConfig::deadline_ms` is 0 or over [`MAX_DEADLINE_MS`](crate::MAX_DEADLINE_MS).
     Deadline,
-    /// `HttpsConfig::max_body_bytes` is 0 or over its cap, `MAX_BODY_BYTES`.
+    /// `HttpsConfig::max_body_bytes` is 0 or over [`MAX_BODY_BYTES`](crate::MAX_BODY_BYTES).
     BodyLimit,
-    /// A platform half's concurrency is outside 1 to `framebind_core::plugin::MAX_HALF_THREADS`
-    /// (8): the Apple half's `HttpsHalf::new` refuses it, as the Kotlin half's constructor does.
+    /// A platform half's concurrency is outside 1 to
+    /// [`MAX_CONCURRENCY`](crate::platform::MAX_CONCURRENCY).
     Concurrency,
 }
 
@@ -50,64 +44,51 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// Which part of a request was refused before any I/O; its variants below.
+/// Which part of a request was refused before any I/O. Its `Display` never holds the refused value.
 ///
-/// The checks run in this order and the first refusal wins: the URL (`Url`, `Host`, `Path`),
-/// the request headers, the kept header names, the body, the presence of `Content-Type`, the
-/// deadline.
+/// The checks run in this order, and the first refusal wins: the URL (`Url`, `Host`, `Path`), the
+/// request headers, the kept header names, the body, the presence of `Content-Type`, the deadline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RequestError {
-    /// The URL's form.
-    ///
-    /// That is a URL over `MAX_URL_BYTES`, one that does not start with `https://` in lower
-    /// case, one with a `#` anywhere (a fragment), or one with an `@` before its path (user
-    /// info).
+    /// The URL is over [`MAX_URL_BYTES`](crate::MAX_URL_BYTES), does not start with `https://` in
+    /// lower case, holds a `#` (a fragment), or holds an `@` before its path (user info).
     Url,
-    /// A host or port outside the allowed list.
+    /// The host and port are not in the allowed list, or are malformed.
     ///
-    /// The host is compared in lower case. A host that is not a DNS name of the allowed-host
-    /// grammar (an IP literal included), a malformed port, and a (host, port) pair that no
-    /// entry names (a URL with no port has port 443) are refused alike.
+    /// The host is compared in lower case. An IP literal is always refused. A URL with no port has
+    /// port 443.
     Host,
-    /// The path.
+    /// The path is refused.
     ///
-    /// The path and query run from the first `/` after the host to the end of the URL. It is
-    /// refused when the URL has none (the host is followed by nothing or by `?`), when it
-    /// starts with `//`, when it holds a space, any other whitespace or control character, a
-    /// `\` or a byte outside ASCII, or when a segment of the path (the part before any `?`) is
-    /// a dot segment: `.` or `..`, written plainly or with `%2e` for a dot in either case
-    /// (`%2e`, `%2E%2E`, `.%2e`, `%2E.`). A URL parser can resolve a dot segment, so the path
-    /// sent would differ from the path checked; a dot inside a segment (`/.well-known/`,
-    /// `/a..b/`) or in the query is accepted.
+    /// The path and query run from the first `/` after the host to the end of the URL. Refused are
+    /// a URL with no path, a path that starts with `//`, a space, any other whitespace or control
+    /// character, a `\`, a byte outside ASCII, and a dot segment: `.` or `..` before the query,
+    /// each dot also written `%2e`. A URL parser can resolve a dot segment, so the path sent would
+    /// differ from the path checked. A dot inside a segment (`/.well-known/`, `/a..b/`) or in the
+    /// query is accepted.
     Path,
-    /// A request header, or a body with no `Content-Type`.
+    /// A request header is refused, or a body, even an empty one, has no `Content-Type`.
     ///
-    /// A name that is not an HTTP token (RFC 9110), a value with a byte outside printable ASCII
-    /// and tab, a name given twice (ASCII case-insensitive), `Host`, `Content-Length`,
-    /// `Transfer-Encoding`, `Connection` or `Expect`, more than `MAX_HEADERS` headers or more than
-    /// `MAX_HEADER_BYTES` bytes of names and values together; or a body, an empty one
-    /// included, with no `Content-Type` header.
+    /// Refused are a name that is not an HTTP token (RFC 9110), a value with a byte outside
+    /// printable ASCII and tab, a name given twice (ignoring case), more than
+    /// [`MAX_HEADERS`](crate::MAX_HEADERS) headers or [`MAX_HEADER_BYTES`](crate::MAX_HEADER_BYTES)
+    /// bytes of names and values, and the names `Host`, `Content-Length`, `Transfer-Encoding`,
+    /// `Connection` and `Expect`.
     ///
-    /// `Expect` is refused because a server's 417 to it makes libcurl, the platform's stack on
-    /// Linux, send the request again with its body.
+    /// `Expect` is refused because libcurl, the platform's stack on Linux, answers a server's 417
+    /// to it by sending the request again with its body.
     Header,
-    /// A kept header name.
-    ///
-    /// A name that is not an HTTP token of at most `MAX_KEPT_NAME_BYTES`, a name given twice
-    /// (ASCII case-insensitive), or more than `MAX_KEPT_HEADERS` names.
+    /// A kept header name is refused: it is not an HTTP token of at most
+    /// [`MAX_KEPT_NAME_BYTES`](crate::MAX_KEPT_NAME_BYTES), it is given twice (ignoring case), or
+    /// there are more than [`MAX_KEPT_HEADERS`](crate::MAX_KEPT_HEADERS).
     KeptHeader,
-    /// A body over the cap or on a `GET`.
-    ///
-    /// The cap is `HttpsConfig::max_body_bytes`. Any body on a `GET` is refused, an empty one
-    /// included.
+    /// The body is over `HttpsConfig::max_body_bytes`, or there is one, even an empty one, on a
+    /// `GET`.
     Body,
-    /// A deadline of 0 or over its cap.
-    ///
-    /// The request's deadline in whole milliseconds (`Duration::as_millis`, which truncates)
-    /// is 0 or over `MAX_DEADLINE_MS`.
+    /// The request's deadline is under 1 ms or over [`MAX_DEADLINE_MS`](crate::MAX_DEADLINE_MS).
     Limits,
-    /// The platform half refused the request (code 6).
+    /// The platform half refused the request.
     PlatformHalf,
 }
 
@@ -128,79 +109,51 @@ impl fmt::Display for RequestError {
 
 impl std::error::Error for RequestError {}
 
-/// Why a request got no complete answer; its variants below.
-///
-/// What the channel or the platform half answers maps to one variant each: the platform half's
-/// error codes and the channel's `PluginError`s as the variants' docs say, any other code or
-/// error to `Io`.
+/// Why a request got no complete answer. Its `Display` never holds a part of the request or the
+/// reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum HttpsError {
-    /// The request was refused before any I/O, by this crate's checks or by the platform half;
-    /// nothing was sent.
-    ///
-    /// The platform half's refusal (code 6) is `RequestError::PlatformHalf`.
+    /// The request was refused before any I/O, by this crate's checks or by the platform half.
+    /// Nothing was sent.
     Refused(RequestError),
     /// DNS failed, the host refused the connection, or no route led to it.
     ///
-    /// The platform half's code 1. Any other failure of the platform's connect step that is not
-    /// a timeout or a TLS failure, a reset included, is `Io`: that step (on Android
-    /// `HttpsURLConnection.connect()`) can already have sent the request headers.
+    /// Any other failure of the connect step that is not a timeout or a TLS failure, a reset
+    /// included, is `Io`, as the platform can already have sent the request headers.
     Connect,
-    /// A queue on the way to the plugin was full; the call never reached it and nothing was
-    /// sent.
-    ///
-    /// The channel's `PluginError::Busy`.
+    /// A queue on the way to the plugin was full. Nothing was sent.
     Busy,
-    /// The connect bound or the deadline ran out; the request may have reached the server.
-    ///
-    /// The platform half's code 2, or the channel's `PluginError::TimedOut`.
+    /// The connect bound or the deadline ran out. The request may have reached the server.
     Timeout,
-    /// The TLS handshake failed, an untrusted certificate included.
-    ///
-    /// The platform half's code 3.
+    /// The TLS handshake failed, for example because of an untrusted certificate.
     Tls,
-    /// The platform's HTTP stack is set up to store cookies or responses (on Android, a
-    /// process-wide cookie handler or response cache), so the call was refused before any I/O.
-    ///
-    /// The platform half's code 7.
+    /// The platform's HTTP stack is set up to store cookies or responses, so the call was refused
+    /// before any I/O. On Android that is a process-wide cookie handler or response cache.
     PlatformStores,
-    /// The connection failed or was reset, during the connect step or after it, the response's
-    /// status is outside 100 to 599, a kept header value is over `MAX_KEPT_VALUE_BYTES` or
-    /// holds a byte outside printable ASCII and tab, or the platform half failed in another
-    /// way; the request may have reached the server.
+    /// The connection failed or was reset, or the platform half failed in another way. The request
+    /// may have reached the server.
     ///
-    /// The platform half's code 4, any code outside 1 to 7 (the bridge's -1 included), and any
-    /// `PluginError` the other variants do not name.
+    /// A response is also refused this way when its status is outside 100 to 599, or a kept header
+    /// value is over [`MAX_KEPT_VALUE_BYTES`](crate::MAX_KEPT_VALUE_BYTES) or holds a byte outside
+    /// printable ASCII and tab.
     Io,
-    /// The response body is over the cap; it is not truncated.
-    ///
-    /// The platform half's code 5, or the channel's `PluginError::TooLarge`.
+    /// The response body is over the cap. It is not truncated.
     TooLarge,
-    /// The reply does not decode; it is wiped.
+    /// The platform half's reply does not decode. It is wiped.
     Malformed,
     /// The halves disagree on a method or a message: they are of different versions.
-    ///
-    /// The channel's `PluginError::UnknownMethod` or `PluginError::BadMessage`.
     Mismatch,
-    /// The caller's token was cancelled; the request may have reached the server.
-    ///
-    /// The channel's `PluginError::Cancelled`.
+    /// The caller's token was cancelled. The request may have reached the server.
     Cancelled,
-    /// The host went away with the call pending or before it was sent.
-    ///
-    /// The channel's `PluginError::HostGone`.
+    /// The host went away before the call was sent or answered.
     Closed,
-    /// No platform half is registered on the channel: the app did not list one, or its
-    /// platform has none.
-    ///
-    /// The channel's `PluginError::Missing`.
+    /// No platform half is registered on the channel.
     Unavailable,
 }
 
 impl HttpsError {
-    /// What the channel answered in place of a reply, as an `HttpsError`. A platform half's
-    /// message is never read: it is the half's, and only the code decides.
+    /// The message of a platform half's error is never read. Only its code decides.
     pub(crate) fn from_plugin(error: PluginError) -> HttpsError {
         match error {
             PluginError::Plugin { code, .. } => HttpsError::from_code(code),
@@ -211,13 +164,11 @@ impl HttpsError {
             PluginError::HostGone => HttpsError::Closed,
             PluginError::Missing => HttpsError::Unavailable,
             PluginError::UnknownMethod | PluginError::BadMessage => HttpsError::Mismatch,
-            // `PluginError` is `#[non_exhaustive]`: an error added to it later is a failure
-            // this crate does not know.
+            // `PluginError` is `#[non_exhaustive]`.
             _ => HttpsError::Io,
         }
     }
 
-    /// A platform half's error code, read as its `ErrorCode`; any code outside 1 to 7 is `Io`.
     fn from_code(code: i32) -> HttpsError {
         let Some(code) = ErrorCode::from_code(code) else {
             return HttpsError::Io;

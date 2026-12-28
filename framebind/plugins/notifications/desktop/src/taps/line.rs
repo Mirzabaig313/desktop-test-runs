@@ -1,5 +1,5 @@
-//! One connection's work: the look whether the bus can start the app, the request for its name, and
-//! the calls that come then.
+//! One connection's work: whether the bus can start the app, the request for its name, and the
+//! calls that come then.
 //!
 //! All of it goes over one stream of messages. `zbus` stops reading the socket while a stream is
 //! full, so a call of its own beside this stream could wait for an answer that nobody reads.
@@ -19,19 +19,17 @@ use zbus::message::{Builder, Flags, Message, Type};
 use super::call::{AppCall, read_call};
 use super::{End, MAX_BUS_CALL_MS, MAX_STANDING_WAIT_MS, Shared, Standing, caught};
 
-/// The bus's own name, which is its interface too, and its object. The bus writes the sender of every
-/// message, so nobody else sends under that name.
+/// The bus's own name, which is its interface too. The bus writes the sender of every message, so
+/// nobody else sends under that name.
 pub(super) const BUS: &str = "org.freedesktop.DBus";
 pub(super) const BUS_PATH: &str = "/org/freedesktop/DBus";
 
-/// How many messages wait for the thread. With more the socket is not read, and the bus keeps them,
-/// up to its own limit for one connection. One is enough: the thread that reads the socket is the
-/// one that takes them.
+/// How many messages wait for the thread. With more the socket is not read, and the bus keeps them.
+/// One is enough: the thread that reads the socket is the one that takes them.
 pub(super) const MAX_QUEUED_CALLS: usize = 1;
 
-/// How soon after a tap the next one is told, in milliseconds. Of those that come sooner the newest
-/// is told when the time is over, so that a flood of calls reaches the app four times a second at
-/// most.
+/// How soon after a tap the next one is told. Of those that come sooner the newest is told when the
+/// time is over, so that a flood of calls reaches the app at most four times a second.
 pub(super) const MIN_TAP_INTERVAL_MS: u32 = 250;
 
 /// The answers of `RequestName`: the app has the name, waits for it behind another program, and has
@@ -40,7 +38,7 @@ const IS_OWNER: u32 = 1;
 const IS_IN_QUEUE: u32 = 2;
 const WAS_OWNER: u32 = 4;
 
-/// The error for every call that is refused, whatever is wrong with it.
+/// For every call that is refused, whatever is wrong with it.
 const REFUSED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 
 /// Whether the bus can start the app, over a connection of its own; `None` when it does not say.
@@ -68,14 +66,13 @@ pub(super) fn look(bus: &Bus, app_id: &str) -> Option<bool> {
     .flatten()
 }
 
-/// Whether the bus's list of names has `app_id`.
 fn holds(names: &Message, app_id: &str) -> Option<bool> {
     let body = names.body();
     let names = body.deserialize::<Vec<&str>>().ok()?;
     Some(names.contains(&app_id))
 }
 
-/// A connection for the app's calls, with a short queue.
+/// With a short queue.
 pub(super) async fn connect(bus: &Bus) -> Option<Connection> {
     let mut connection = connect_without_portal(bus).await?;
     const MAX_QUEUED: NonZeroUsize = NonZeroUsize::new(MAX_QUEUED_CALLS).expect("not 0");
@@ -83,7 +80,7 @@ pub(super) async fn connect(bus: &Bus) -> Option<Connection> {
     Some(connection)
 }
 
-/// The path of an app's object, as every desktop makes it from the id.
+/// As every desktop makes it from the id.
 pub(super) fn object_path(app_id: &str) -> String {
     format!("/{}", app_id.replace('.', "/").replace('-', "_"))
 }
@@ -128,8 +125,8 @@ struct Line<'a, 'sink> {
 }
 
 impl Line<'_, '_> {
-    /// Looks whether the bus can start the app, and asks for the app's name only then. With no
-    /// flags, so that nobody takes the name away, and one that is taken is waited for.
+    /// Asks for the app's name only when the bus can start the app. With no flags, so nobody takes
+    /// the name away, and one that is taken is waited for.
     async fn take_name(&mut self) -> Result<(), End> {
         let names = self
             .ask(bus_method("ListActivatableNames").build(&()))
@@ -174,8 +171,7 @@ impl Line<'_, '_> {
         Err(End::Lost)
     }
 
-    /// The next message, with the waiting tap told when its time comes; `None` once the connection
-    /// ended.
+    /// Also tells the waiting tap when its time comes. `None` once the connection ended.
     async fn next(&mut self) -> Option<Message> {
         loop {
             let Some(wait_ms) = self.relay.wait_ms() else {
@@ -200,8 +196,7 @@ impl Line<'_, '_> {
         }
     }
 
-    /// Whether the bus says that the app has its name now, as it does once the program before it in
-    /// the queue is gone.
+    /// The bus sends this once the program before the app in the queue is gone.
     fn is_name_acquired(&self, message: &Message) -> bool {
         let header = message.header();
         let member = header.member().map(|member| member.as_str());
@@ -237,14 +232,13 @@ impl Line<'_, '_> {
     }
 }
 
-/// The start of a call of the bus's own `method`.
 fn bus_method(method: &'static str) -> Builder<'static> {
     Message::method_call(BUS_PATH, method)
         .destination(BUS)
         .interface(BUS)
 }
 
-/// Whether the caller waits for an answer. The bus passes on none that nobody asked for.
+/// The bus passes on no answer that nobody asked for.
 pub(super) fn wants_answer(message: &Message) -> bool {
     let flags = message.primary_header().flags();
     !flags.contains(Flags::NO_REPLY_EXPECTED)
@@ -279,7 +273,7 @@ impl<'a> Relay<'a> {
         }
     }
 
-    /// How long the waiting tap still waits, in milliseconds; `None` with none.
+    /// How long the waiting tap still waits; `None` with none.
     fn wait_ms(&self) -> Option<u32> {
         self.waiting?;
         let interval = Duration::from_millis(MIN_TAP_INTERVAL_MS.into());
@@ -289,7 +283,6 @@ impl<'a> Relay<'a> {
         Some(u32::try_from(left.as_micros().div_ceil(1_000)).unwrap_or(u32::MAX))
     }
 
-    /// Tells the engine of the waiting tap now.
     pub(super) fn tell_waiting(&mut self) {
         if let Some((id, place)) = self.waiting.take() {
             self.told_at = Some(Instant::now());

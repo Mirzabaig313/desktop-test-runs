@@ -1,6 +1,3 @@
-//! What reaches the session: each request vector as sent, and nothing of a request the half
-//! refuses, checked before any connection and before the session is opened.
-
 use framebind_core::plugin::PluginError;
 use framebind_plugin_https::platform::ErrorCode;
 
@@ -9,7 +6,6 @@ use super::{GET, POST, Running, VECTOR_HOSTS, Wire, half_over, vector, vector_ha
 use crate::DEFAULT_CONCURRENCY;
 use crate::engine::{StartError, TaskEnd};
 
-/// The code of a refused request.
 const REFUSED: i32 = 6;
 
 /// What the session gets for one request vector, written from the vector's comment.
@@ -133,7 +129,7 @@ fn a_vector_request_reaches_the_session_as_sent() {
     );
 }
 
-/// One request per check the half makes, each of which it refuses; with every unsent vector.
+/// One request per check the half makes, and every unsent vector.
 fn refused_requests() -> Vec<(String, Vec<u8>)> {
     let mut refused: Vec<(String, Vec<u8>)> = vector_names("unsent-")
         .into_iter()

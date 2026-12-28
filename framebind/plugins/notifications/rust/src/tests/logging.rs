@@ -1,5 +1,4 @@
-//! No source file of the crate prints or logs: a notification's texts and the messages that carry
-//! them never reach a console or a log (rule 7).
+//! No source file prints or logs: a notification's texts never reach a log.
 
 use std::path::Path;
 

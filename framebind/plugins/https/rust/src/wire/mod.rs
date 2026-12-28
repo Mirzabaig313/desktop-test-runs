@@ -1,6 +1,5 @@
 //! The messages between this crate and a platform half, in the layouts of
-//! `plugins/https/wire-vectors.txt`: the request this crate writes, here, and the reply it reads,
-//! in `decode`, with the error codes a platform half answers in place of a reply.
+//! `plugins/https/wire-vectors.txt`.
 
 use framebind_core::plugin::{PluginError, Writer};
 
@@ -13,44 +12,39 @@ mod decode;
 pub(crate) use decode::decode_bytes;
 pub(crate) use decode::{MAX_STATUS, MIN_STATUS, decode_reply};
 
-/// The one method of the channel: send a request and answer with the reply. A platform half
-/// answers any other method as unknown. Kotlin twin `HttpsPlugin.SEND`.
+/// The one method of the channel: send a request and answer with the reply. A platform half answers
+/// any other method as unknown.
 pub const SEND: u32 = 0;
 
-/// The version byte that starts every message; a message of another version is refused.
+/// The first byte of every message. Another version is refused.
 pub(crate) const VERSION: u8 = 1;
 
-/// The error codes a platform half answers a SEND with in place of a reply, the same for every
-/// half and listed in `plugins/https/wire-vectors.txt`. `HttpsError` reads each as the variant
-/// its doc names; the bridge's own code, -1, and any other code are `HttpsError::Io`. Kotlin
-/// twin `HttpsErrorCode`.
+/// The error codes a platform half answers a [`SEND`] with in place of a reply. The app reads each
+/// as the [`HttpsError`](crate::HttpsError) of the same name, and any other code as
+/// `HttpsError::Io`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
     /// Code 1: DNS failed, the host refused the connection, or no route led to it.
-    /// `HttpsError::Connect`.
     Connect,
-    /// Code 2: the connect bound or the deadline ran out. `HttpsError::Timeout`.
+    /// Code 2: the connect bound or the deadline ran out.
     Timeout,
-    /// Code 3: the TLS handshake failed, an untrusted certificate included. `HttpsError::Tls`.
+    /// Code 3: the TLS handshake failed, for example because of an untrusted certificate.
     Tls,
-    /// Code 4: the connection failed or was reset, during the connect step or after it, the
-    /// response's status is outside 100 to 599, a kept header value is over
-    /// `MAX_KEPT_VALUE_BYTES` or holds a byte outside printable ASCII and tab, or the half
-    /// failed in another way. `HttpsError::Io`.
+    /// Code 4: the connection failed or was reset, during the connect step or after it, or the half
+    /// failed in another way. Also for a status outside 100 to 599 and a refused kept header value.
     Io,
-    /// Code 5: the response body is over the request's body cap. `HttpsError::TooLarge`.
+    /// Code 5: the response body is over the request's body cap.
     TooLarge,
-    /// Code 6: the half refused the request before any I/O.
-    /// `HttpsError::Refused(RequestError::PlatformHalf)`.
+    /// Code 6: the half refused the request before any I/O. The app reads
+    /// [`RequestError::PlatformHalf`](crate::RequestError::PlatformHalf).
     Refused,
     /// Code 7: the platform's HTTP stack is set up to store cookies or responses.
-    /// `HttpsError::PlatformStores`.
     PlatformStores,
 }
 
 impl ErrorCode {
-    /// The number on the wire, 1 to 7.
+    /// The number in the message, 1 to 7.
     pub fn code(self) -> i32 {
         match self {
             ErrorCode::Connect => 1,
@@ -63,8 +57,8 @@ impl ErrorCode {
         }
     }
 
-    /// The fixed English sentence the half answers with the code; it never holds a URL, a
-    /// header or a body, and the Rust half never reads it.
+    /// The fixed English sentence the half answers with the code. It never holds a URL, a header or
+    /// a body, and the Rust half never reads it.
     pub fn message(self) -> &'static str {
         match self {
             ErrorCode::Connect => "connect failed",
@@ -77,7 +71,6 @@ impl ErrorCode {
         }
     }
 
-    /// The code numbered `code`, or `None` for a number outside 1 to 7.
     pub(crate) fn from_code(code: i32) -> Option<ErrorCode> {
         [
             ErrorCode::Connect,
@@ -93,7 +86,6 @@ impl ErrorCode {
     }
 }
 
-/// What a half answers a call with in place of a reply: the code and its fixed sentence.
 impl From<ErrorCode> for PluginError {
     fn from(code: ErrorCode) -> PluginError {
         PluginError::Plugin {
@@ -103,15 +95,12 @@ impl From<ErrorCode> for PluginError {
     }
 }
 
-// The body cap goes on the wire as a `u32`.
+// The body cap is a `u32` in the message.
 const _: () = assert!(MAX_BODY_BYTES <= u32::MAX as usize);
 
-/// The request of a SEND, as a platform half reads it. The writer is sensitive and unfinished,
-/// so it wipes itself when it drops or grows. Its caller finishes it straight into the payload
-/// of a `SEND` call on the sensitive channel, which wipes the bytes once delivered, so no other
-/// copy of the encoded request exists.
-///
-/// Header values are written from their own bytes, never copied into a new `String`.
+/// Encodes a SEND request. The writer wipes itself when it drops or grows. Finish it straight into
+/// the payload of a `SEND` call on the sensitive channel, which wipes the bytes once delivered, so
+/// that no other copy of the encoded request exists.
 pub(crate) fn encode(request: &Checked<'_>) -> Writer {
     let mut w = Writer::sensitive();
     w.u8(VERSION)
@@ -139,7 +128,6 @@ pub(crate) fn encode(request: &Checked<'_>) -> Writer {
     w
 }
 
-/// The method's byte on the wire.
 fn method_byte(method: Method) -> u8 {
     match method {
         Method::Get => 0,
@@ -150,7 +138,6 @@ fn method_byte(method: Method) -> u8 {
     }
 }
 
-/// The method of a wire byte, or `None` for a byte above 4.
 pub(crate) fn method_of_byte(byte: u8) -> Option<Method> {
     [
         Method::Get,
@@ -163,7 +150,6 @@ pub(crate) fn method_of_byte(byte: u8) -> Option<Method> {
     .find(|method| method_byte(*method) == byte)
 }
 
-/// A list's count on the wire.
 fn count(len: usize) -> u32 {
     u32::try_from(len)
         .expect("at most MAX_HEADERS or MAX_KEPT_HEADERS, checked by the request's check")

@@ -16,14 +16,12 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** An end whose `cancel` throws or hangs: no notification is forgotten while it can be there. */
 class LiveUpdateEndsTest {
     private companion object {
         /** A hang guard only. */
         const val GUARD_S = 10L
     }
 
-    /** A rig with the live updates 1 to [count] on screen. */
     private fun rig(count: Long = 3): Rig {
         val rig = Rig().attach()
         for (id in 1..count) rig.show(id)
@@ -37,7 +35,6 @@ class LiveUpdateEndsTest {
 
     private fun Rig.endAll() = call(LiveWire.END_ALL)
 
-    /** The `cancel` of [ids] throws from now on. */
     private fun Rig.failCancelsOf(vararg ids: Int) {
         notifications.duringCancel = { if (it in ids) throw SecurityException("no") }
     }
@@ -96,7 +93,6 @@ class LiveUpdateEndsTest {
         assertEquals(setOf(1), rig.held())
     }
 
-    /** Runs [end] on its own thread, which hangs in its first `cancel`, and detaches beside it. */
     private fun detachBesideAHung(end: Rig.() -> PluginCall): Rig {
         val rig = rig()
         val isHung = CountDownLatch(1)
@@ -140,7 +136,6 @@ class LiveUpdateEndsTest {
         rig.end(2)
         val fifth = rig.show(5)
         assertEquals(listOf<PluginAnswer>(PluginAnswer.BadMessage), rig.answersOf(fifth.id))
-        // Its timeout passed.
         rig.notifications.dismiss(2)
         rig.show(5)
         assertEquals(setOf(1, 3, 4, 5), rig.held())
@@ -152,12 +147,12 @@ class LiveUpdateEndsTest {
         rig.failCancelsOf(1, 2, 3, 4)
         assertThrows(SecurityException::class.java) { rig.plugin.onDetach() }
         rig.attach()
-        // A known id that Android does not hold would count as removed by the user.
+        // A posted id Android does not hold would count as dismissed.
         for (id in 1L..4L) rig.show(id)
         assertEquals(setOf(1, 2, 3, 4), rig.held())
     }
 
-    /** The system lists a cancelled one until its snooze ends: its slot is free all the same. */
+    /** A snoozed notification is still listed after its cancel. */
     @Test
     fun aSnoozedOneEnds() {
         val rig = rig(count = 4)
@@ -168,7 +163,7 @@ class LiveUpdateEndsTest {
         assertEquals(setOf(1, 3, 4, 5), rig.held())
     }
 
-    /** The client counts a cancel that threw as made, and drops the next through its manager. */
+    /** The client counts a throwing cancel as made and drops the next one. */
     @Test
     fun anEndAfterManyThatFailedReachesTheService() {
         for (lagMs in listOf(20L, 100)) {
@@ -249,7 +244,6 @@ class LiveUpdateEndsTest {
         assertTrue(rig.held().isEmpty())
     }
 
-    /** Both number their live updates from 1. */
     @Test
     fun anOldActivitysEndLeavesTheNewOnes() {
         val old = rig(count = 2)
@@ -272,7 +266,6 @@ class LiveUpdateEndsTest {
         val post = { plan: NotificationPlan ->
             { _: Long -> rig.notifications.post(1, plan).let { true } }
         }
-        // The old activity ends during its post.
         val isOver = {
             if (rig.notifications.posts.isNotEmpty() && other == null) {
                 val newer = thread(name = "newer") {
@@ -302,14 +295,13 @@ class LiveUpdateEndsTest {
         assertTrue("one that holds leaves none", rig.timer.delays.isEmpty())
     }
 
-    /** Random orders over both API levels; after the last end nothing is left. */
     @Test
     fun nothingIsLeftInAnyOrder() {
         for (isThrottled in listOf(false, true)) for (lagMs in listOf(2L, 20, 100)) {
             for (kind in 0..3) for (seed in 1L..300) {
                 val name = "throttled=$isThrottled lag=$lagMs kind=$kind seed=$seed"
                 val phone = FakeNotifications(FakeNotificationService(isThrottled, lagMs))
-                // In the last two a post waits at the gate while the rest goes on.
+                // In the last two a post waits at the gate meanwhile.
                 val rig = Rig(notifications = phone, isGateInline = kind < 2)
                 oneOrder(name, rig, kind % 2 == 1, Random(seed))
             }
@@ -374,7 +366,7 @@ class LiveUpdateEndsTest {
         assertEquals(setOf(5), rig.held())
     }
 
-    /** The show takes the failed end's place, so its id is in play again and no slot is free. */
+    /** The show reuses the failed end's id. */
     @Test
     fun aShowAfterAFailedEndIsKeptInMind() {
         val rig = rig(count = 4)

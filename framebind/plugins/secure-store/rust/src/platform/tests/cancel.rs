@@ -1,11 +1,8 @@
-//! `UnlockCancel` by itself: when its hook runs, and when it drops unrun.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::platform::UnlockCancel;
 
-/// A hook that counts its runs.
 fn counting(runs: &Arc<AtomicUsize>) -> impl FnOnce() + Send + 'static {
     let runs = Arc::clone(runs);
     move || {

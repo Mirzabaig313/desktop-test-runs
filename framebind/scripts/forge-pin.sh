@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# Checks, or installs, the forge release our arm64 Android, Apple and Linux builds load as their
-# rustc codegen backend, against scripts/forge/pin.txt and, on Linux, the machine's
-# pin-linux-<machine>.txt beside it (spec docs/specs/2026-12-14-forge-codegen.md, section 3.3).
-# The forge home is $FORGE_HOME, else ~/.forge. A command named forge on PATH can be another
-# program, so this script runs none.
+# Checks or installs the pinned release of forge, the rustc codegen backend of the arm64 Android,
+# Apple and Linux builds. The pins are scripts/forge/pin.txt and, on Linux, pin-linux-<machine>.txt.
 #
-#   scripts/forge-pin.sh check     the installed plugin is the pinned one, before every forge build
-#   scripts/forge-pin.sh install   downloads, verifies and installs the pinned release, on a machine
-#                                  without forge; it runs no rustup and changes no PATH or profile
+#   scripts/forge-pin.sh check     the installed plugin is the pinned one
+#   scripts/forge-pin.sh install   downloads, verifies and installs the pinned release; runs no
+#                                  rustup and changes no PATH or profile
 #
+# forge is in $FORGE_HOME, else ~/.forge. A command named forge on PATH can be another program, so
+# none is run. Other scripts source this file for the pin's values and the forge triples.
 # Exit codes: 0 passed, 2 a check failed (one line names it), 64 bad arguments.
-# forge-rustc.sh and forge-units.sh source this file for the pin's values and the forge triples.
 set -euo pipefail
 
 forge_scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,14 +16,13 @@ forge_framebind_dir="$(cd "$forge_scripts_dir/.." && pwd)"
 forge_pin_file="$forge_scripts_dir/forge/pin.txt"
 forge_signers_file="$forge_scripts_dir/forge/allowed_signers"
 forge_release_url=https://github.com/0xtlt/forge/releases/download
-# The triples whose target units forge compiles; every other target stays on LLVM.
+# The targets forge compiles. Every other target is built with LLVM.
 forge_triples="aarch64-linux-android aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-ios-macabi aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu"
-# The build machine, "<system> <machine>": "Darwin arm64", "Linux aarch64", "Linux x86_64".
+# "Darwin arm64", "Linux aarch64" or "Linux x86_64".
 forge_machine="$(uname -sm)"
 
-# Prints the file that holds key $1: the machine's own on Linux for the values that differ between
-# build machines, codegen among them, pin.txt for every other key and on a Mac. A Linux machine
-# without a file has no value for those, never the Mac's.
+# The file that holds key $1. On Linux the values that differ between machines, codegen among them,
+# are in the machine's own file. A Linux machine without one has no value for them, never the Mac's.
 machine_pin_file() {
   case "$forge_machine:$1" in
     "Linux "*:asset | "Linux "*:asset_sha256 | "Linux "*:plugin | "Linux "*:plugin_sha256 | "Linux "*:rustc_driver | \
@@ -36,7 +33,7 @@ machine_pin_file() {
   esac
 }
 
-# Prints the value of key $2 in pin file $1; fails when no line holds the key.
+# The value of key $2 in pin file $1. Fails when no line holds the key.
 pin_value_in() {
   [ -f "$1" ] || return 1
   awk -v k="$2" '
@@ -45,10 +42,9 @@ pin_value_in() {
     END { exit !found }' "$1"
 }
 
-# Prints the pin's value of key $1 on this machine; fails when no line holds the key.
+# The pin's value of key $1 on this machine. Fails when no line holds the key.
 pin_value() { pin_value_in "$(machine_pin_file "$1")" "$1"; }
 
-# Succeeds when $1 is one of the forge triples.
 is_forge_triple() {
   case " $forge_triples " in
     *" $1 "*) [ -n "$1" ] ;;
@@ -56,14 +52,13 @@ is_forge_triple() {
   esac
 }
 
-# forge's heap2stack pass (0.2.0 to 0.2.2) moves a small, fixed-size heap block that does not
-# escape to the stack and deletes its free, so ZeroOnFree never wipes it. Every forge build turns
-# it off through forge's FORGE_OPT_DISABLE, a comma-separated list of pass names.
+# forge's heap2stack pass moves small heap blocks to the stack and deletes their free, so a secret
+# in one would never be wiped. Every forge build turns the pass off through FORGE_OPT_DISABLE, a
+# comma-separated list of pass names.
 forge_flags_file=framebind-forge-flags
 
-# Prints FORGE_OPT_DISABLE value $1 (the caller's, or empty) with heap2stack in it, appended
-# unless it is already one of the list's names. Fails on a value with a character other than
-# a-z, 0-9, _ and the comma: the value goes into the units log and the flags marker.
+# Prints the FORGE_OPT_DISABLE value $1 with heap2stack in it. Fails on a character other than a-z,
+# 0-9, _ and the comma, since the value goes into the units log and the flags marker.
 forge_opt_disable() {
   # bash 3.2 lets capitals through [a-z] in a UTF-8 locale.
   local LC_ALL=C
@@ -77,10 +72,9 @@ forge_opt_disable() {
   esac
 }
 
-# Unsets every variable this shell inherited whose name starts with $1, except the names in the
-# rest of the arguments, and prints nothing. Fails, still printing nothing, when such a name is
-# not a shell identifier: bash 3.2 lists it (__FORGE_A.B) among the exported ones, cannot unset
-# it and passes it on, so the caller stops with a fixed line of its own that names no variable.
+# Unsets every exported variable whose name starts with $1, except the other arguments. Prints
+# nothing and fails on a name that is no shell identifier (__FORGE_A.B): bash 3.2 lists it, cannot
+# unset it and passes it on. The caller then stops without naming the variable.
 forge_unset_inherited() {
   local prefix="$1" name failed=0
   shift
@@ -97,24 +91,20 @@ forge_unset_inherited() {
   return "$failed"
 }
 
-# forge reads the variables whose names start with __FORGE_ as its internal switches: with
-# __FORGE_LLVM_CODEGEN=1, its plugin (0.2.1, 0.2.2) hands the whole crate to LLVM without a word,
-# and the units log still says forge. The forge command sets them only for the rustc it starts;
-# no build of ours passes one.
+# Variables that start with __FORGE_ are forge's internal switches. __FORGE_LLVM_CODEGEN=1 silently
+# hands the whole crate to LLVM while the units log still says forge.
 forge_unset_internal() { forge_unset_inherited __FORGE_; }
 
-# Nor does a build of ours pass forge's other settings, all named FORGE_*: many change the code
-# forge writes with no error (FORGE_OPT, FORGE_LTO, 0.2.2's FORGE_NO_FAST_O0), and no marker or
-# log of ours records them. $@ names the ones the caller of this function reads itself.
+# Many of forge's own settings (FORGE_OPT, FORGE_LTO) silently change the code it writes, and no log
+# records them. $@ names the ones the caller reads itself.
 forge_unset_knobs() { forge_unset_inherited FORGE_ "$@"; }
 
-# The lines the callers of forge_unset_internal and forge_unset_knobs stop with.
+# The message for a variable that cannot be unset.
 forge_unset_refusal() {
   printf 'an inherited variable whose name starts with %s cannot be unset: remove it' "$1"
 }
 
-# Prints the pin's plugin_sha256 when it is 64 lowercase hexadecimal digits, the form shasum
-# prints; fails otherwise. The value goes into the flags marker and the units log.
+# The pin's plugin_sha256, or a failure when it is not 64 lowercase hexadecimal digits.
 forge_pinned_plugin_hash() {
   local hash LC_ALL=C
   hash="$(pin_value plugin_sha256)" || return 1
@@ -125,8 +115,8 @@ forge_pinned_plugin_hash() {
   printf '%s' "$hash"
 }
 
-# Prints "same" when target folder $1's flags marker holds line $2, "other" when it holds
-# anything else, "none" when it has none, "unreadable" when it cannot be read.
+# Compares the flags marker of target folder $1 with line $2: "same", "other", "none" (no marker) or
+# "unreadable".
 forge_flags_state() {
   local marker="$1/$forge_flags_file" got
   if [ ! -f "$marker" ]; then
@@ -140,24 +130,25 @@ forge_flags_state() {
   if [ "$got" = "$2" ]; then echo same; else echo other; fi
 }
 
-# Prints why target folder $1's readable flags marker differs from the line
-# "FORGE_OPT_DISABLE=$2 plugin_sha256=<hash>": "plugin" when it holds the same flags with another
-# plugin hash or none (a folder marked before the hash was recorded), "flags" otherwise.
+# Why the marker of target folder $1 differs from "FORGE_OPT_DISABLE=$2 plugin_sha256=<hash>":
+# "plugin" for the same flags with another hash or none, else "flags".
 forge_marker_difference() {
   local got
   got="$(<"$1/$forge_flags_file")"
   if [ "${got%% *}" = "FORGE_OPT_DISABLE=$2" ]; then echo plugin; else echo flags; fi
 }
 
-# Ties target folder $1 to the flags line $2 through its marker: cargo rebuilds no unit for a
-# changed environment variable that the compiler does not record. Returns 0 when the marker
-# holds $2, or when the folder has no marker and command "$3 $1" finds no forge output in it, in
-# which case the marker is made. Returns 1 when the marker holds other flags, 2 when the folder
-# holds forge output and no marker, 3 when the marker cannot be written (a folder that is not
-# writable, a full disk, a file system without hard links), 4 when it cannot be read. Parallel
-# first calls are safe: the marker appears whole or not at all (a hard link of a written file), a
-# call that loses the race reads the winner's, and a caller writes forge output only after this
-# returns 0, so output seen with no marker is re-read once before 2.
+# Ties target folder $1 to the flags line $2 through a marker file, since cargo rebuilds nothing
+# when only an environment variable changes. The command "$3 $1" tells whether the folder holds
+# forge output. Returns
+#   0  the marker holds $2, or the folder had neither marker nor forge output and is now marked
+#   1  the marker holds other flags
+#   2  forge output and no marker
+#   3  the marker cannot be written
+#   4  the marker cannot be read
+# Parallel first calls are safe: the marker is a hard link of a finished file, so it appears whole
+# or not at all, and the loser reads the winner's. A caller writes forge output only after a 0, so
+# output without a marker is looked at once more before 2.
 forge_flags_tie() {
   local dir="$1" line="$2" held="$3" state part
   state="$(forge_flags_state "$dir" "$line")"
@@ -182,13 +173,12 @@ forge_flags_tie() {
   [ "$state" = same ] || return 1
 }
 
-# Succeeds when folder $1 holds any file: forge-test-host.sh's target folder is written by
-# forge alone.
+# Whether folder $1 holds any file. Only forge writes to forge-test-host.sh's target folder.
 forge_folder_has_files() {
   [ -d "$1" ] && [ -n "$(ls -A "$1")" ]
 }
 
-# Prints llvm_units of pin.txt without spaces: crate names separated by commas, or nothing.
+# The crates of llvm_units in pin.txt, separated by commas.
 llvm_units() {
   local units
   units="$(pin_value llvm_units)" || return 1
@@ -200,7 +190,7 @@ pin_fail() {
   exit 2
 }
 
-# Prints the value of key $1, refusing an absent or empty one.
+# The value of key $1. Stops the script when it is absent or empty.
 pin_required() {
   local value file
   file="$(machine_pin_file "$1")"
@@ -218,7 +208,7 @@ forge_home() {
   esac
 }
 
-# Prints file $1's SHA-256, with sha256sum where there is no shasum (Debian's slim image).
+# The SHA-256 of file $1. Debian's slim image has no shasum.
 sha256_of() {
   if command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$1" | awk '{ print $1 }'
@@ -227,14 +217,13 @@ sha256_of() {
   fi
 }
 
-# Prints the string value of key $1 in the one-key-a-line JSON file $2.
+# The string value of key $1 in the JSON file $2, which has one key a line.
 json_string() {
   sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$2" | head -1
 }
 
-# Refuses path $1 ($2 names it) unless the user or root owns it and neither its group nor others
-# can write it: the rule forge applies before it loads its plugin (forge's docs/security.md),
-# which a plugin loaded straight into rustc does not get.
+# Refuses path $1 (called $2) unless the user or root owns it and no one else can write it. forge
+# applies the same rule before it loads its plugin, but rustc does not.
 check_safe() {
   local owner_mode uid mode
   if stat -c '%u' / >/dev/null 2>&1; then
@@ -252,7 +241,7 @@ check_safe() {
   fi
 }
 
-# The plugin file $1 and every folder from it up to / pass check_safe.
+# The plugin file $1 and every folder above it pass check_safe.
 check_plugin_path() {
   local dir
   [ ! -L "$1" ] || pin_fail "the plugin is a symbolic link: $1"
@@ -298,7 +287,7 @@ cmd_check() {
   [ "$(sha256_of "$plugin")" = "$(pin_required plugin_sha256)" ] ||
     pin_fail "the plugin's SHA-256 is not the pin's plugin_sha256"
   check_manifest "$home/manifest.json"
-  # forge setup writes the plugin's rustc -vV beside it; forge reads it to match the toolchain.
+  # `forge setup` writes the plugin's rustc -vV here, and forge matches the toolchain by it.
   marker="${plugin%.*}.rustc-version"
   [ -f "$marker" ] || pin_fail "no marker of the plugin's rustc beside the plugin"
   if ! grep -qx "release: $(pin_required rustc)" "$marker" ||
@@ -309,19 +298,18 @@ cmd_check() {
   echo "forge-pin: forge $(pin_required version) checked: $plugin"
 }
 
-# Downloads file $2 of release $1 into folder $3: HTTPS only, redirects included, an HTTP error
-# fails. forge-update.sh calls it for a version the pin does not name yet.
+# Downloads file $2 of release $1 into folder $3, over HTTPS only.
 download_version() {
   curl --fail --proto =https --proto-redir =https --location --silent --show-error \
     -o "$3/$2" "$forge_release_url/v$1/$2" 2>/dev/null ||
     pin_fail "the download of $2 failed"
 }
 
-# Downloads release file $1 of the pinned version into folder $2.
+# Downloads file $1 of the pinned release into folder $2.
 download() { download_version "$(pin_required version)" "$1" "$2"; }
 
-# File $2 in folder $1 is signed by the pinned key: $2.sig beside it verifies with the key of
-# allowed_signers whose fingerprint is the pin's signer_fingerprint, and with no other.
+# Checks the signature $2.sig of file $2 in folder $1 against the key in allowed_signers whose
+# fingerprint is the pin's.
 check_signature() {
   local signer key_line
   signer="$(pin_required signer)"
@@ -333,8 +321,7 @@ check_signature() {
   printf '%s\n' "$key_line" >"$1/signer.pub"
   [ "$(ssh-keygen -l -f "$1/signer.pub" 2>/dev/null | awk '{ print $2 }')" = "$(pin_required signer_fingerprint)" ] ||
     pin_fail "the signer key's fingerprint is not the pin's signer_fingerprint"
-  # Only the key whose fingerprint was just checked may sign: a second line for the same signer
-  # in allowed_signers, with another key, must not verify.
+  # Only that key may sign: allowed_signers could hold a second key for the same signer.
   printf '%s namespaces="file" %s\n' "$signer" "$key_line" >"$1/signer.allowed"
   ssh-keygen -Y verify -f "$1/signer.allowed" -I "$signer" -n file \
     -s "$1/$2.sig" <"$1/$2" >/dev/null 2>&1 ||
@@ -348,8 +335,7 @@ check_sums() {
   check_signature "$1" SHA256SUMS.txt
 }
 
-# Prints the folder of the extracted release in $1 that holds manifest.json: $1 itself, or its one
-# top folder.
+# The folder with manifest.json: $1 itself or its one top folder.
 release_root() {
   local entries
   if [ -f "$1/manifest.json" ]; then
@@ -365,8 +351,8 @@ release_root() {
   pin_fail "the asset holds no manifest.json"
 }
 
-# Copies the extracted release in folder $1 into forge home $2 (the installer's layout) and
-# writes the marker forge setup writes: the plugin's toolchain as rustc -vV prints it.
+# Copies the release in folder $1 into forge home $2 and writes the marker that `forge setup`
+# writes.
 install_release() {
   local plugin
   plugin="$(pin_required plugin)"

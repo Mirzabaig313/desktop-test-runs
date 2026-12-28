@@ -1,4 +1,4 @@
-//! The shared checks of a half: a good half passes them, and each kind of fault fails them.
+//! `check_half` passes a good half and fails each kind of fault.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,13 +10,10 @@ use super::fake::{Entry, Store, lock};
 use crate::platform::testing::{Bench, FakeSystem, Planted, check_half};
 use crate::platform::{ErrorCode, SecureStoreEngine};
 
-/// What is wrong with a half.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fault {
     Nothing,
-    /// The wrapper drops `cancel`.
     NoCancel,
-    /// The wrapper drops `close`.
     NoClose,
     /// Each half takes turns with itself alone.
     TurnsApart,
@@ -28,7 +25,6 @@ enum Fault {
     KeepsNewer,
 }
 
-/// A half as a platform crate writes it: it hands everything on to its engine.
 struct Wrapper {
     engine: SecureStoreEngine<FakeKeeper>,
     fault: Fault,

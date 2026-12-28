@@ -34,15 +34,6 @@ const SHADERS: [&str; 16] = [
     "glass",
 ];
 
-/// The shaders that need `clamp.wgsl` after `common.wgsl`. Only these, since naga writes unused
-/// functions into the output.
-const WITH_CLAMP: [&str; 4] = [
-    "shadow_clamped",
-    "quad_clamped",
-    "glyph_clamped",
-    "color_glyph_clamped",
-];
-
 /// The blur shaders. They draw no instances and use `blur_common.wgsl` in place of `common.wgsl`.
 const BLUR_SHADERS: [&str; 3] = ["blur_shrink", "blur_down", "blur_up"];
 
@@ -97,7 +88,7 @@ fn main() {
     let prelude_of = |name: &str| {
         let mut prelude = common.clone();
         for (with, text) in [
-            (&WITH_CLAMP[..], &clamp),
+            (&compose::WITH_CLAMP[..], &clamp),
             (&compose::WITH_ROUNDED_RECT[..], &rounded_rect),
         ] {
             if with.contains(&name) {

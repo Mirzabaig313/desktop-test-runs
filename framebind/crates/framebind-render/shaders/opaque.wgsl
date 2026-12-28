@@ -1,16 +1,16 @@
-// The flat opaque rectangle (stage 2): the interior of an opaque quad, whole pixels, one colour.
-// build.rs prepends common.wgsl only. The fragment stage returns the fill as it is: no clip test
-// (the packer cut the rectangle to the snapped clip), no coverage, no `discard`, no depth write,
-// so the pipeline keeps the early depth test and the blend can be off.
-// The vertex stage writes the depth of the rectangle's paint-order number, `sequence_depth` in
-// src/pack/opaque.rs, so later primitives test against it. Without a depth attachment the
-// depth is not used.
+// The interior of an opaque quad: whole pixels, one colour. build.rs prepends common.wgsl only. No
+// clip test (the packer cut the rectangle to the snapped clip), no coverage, no `discard` and no
+// depth write by the fragment stage, so the pipeline keeps the early depth test and can have
+// blending off.
+// The vertex stage writes the depth of the rectangle's paint-order number (`sequence_depth` in
+// src/pack/opaque/mod.rs), so later primitives test against it. Without a depth attachment it is
+// not used.
 // The CPU replica in `src/testing/reference/shaders.rs` copies both stages (`opaque_vs_main`,
-// `opaque_fs_main`); a snapshot test in `src/testing/reference/tests/opaque_shader.rs` fails
-// when they change.
+// `opaque_fs_main`). A snapshot test in `src/testing/reference/tests/opaque_shader.rs` fails when
+// they change.
 
-// Per-instance attributes; same order and sizes as `OpaqueInstance` (32 bytes: the rectangle as
-// four u16, the fill as four f32, the number as one u32, 4 bytes of padding not read).
+// Same order and sizes as `OpaqueInstance`, 32 bytes: the rectangle as four u16, the fill as four
+// f32, the number as one u32, then 4 bytes of padding, not read.
 struct OpaqueInput {
     @location(0) rect: vec4<u32>,
     @location(1) fill: vec4<f32>,

@@ -1,12 +1,10 @@
-//! The replies as a call reads them: one outside the layout is `Unavailable`, and never "no
-//! secret".
+//! A reply outside the layout is `Unavailable`, and never "no secret".
 
 use framebind_core::plugin::CancelToken;
 
 use super::{answering, get_bytes, store_with, wait_for};
 use crate::{MAX_SECRET_BYTES, SecureStore, SecureStoreError};
 
-/// What each call that answers with a value makes of `reply`.
 fn values(reply: &[u8]) -> [Result<(), SecureStoreError>; 3] {
     let (_app, _native, store) = store_with(answering(reply.to_vec()));
     wait_for(&store, |store: &SecureStore| {
@@ -19,7 +17,6 @@ fn values(reply: &[u8]) -> [Result<(), SecureStoreError>; 3] {
     })
 }
 
-/// What each call that answers with nothing makes of `reply`.
 fn empties(reply: &[u8]) -> [Result<(), SecureStoreError>; 3] {
     let (_app, _native, store) = store_with(answering(reply.to_vec()));
     wait_for(&store, |store: &SecureStore| {
@@ -36,7 +33,7 @@ const REFUSED: Result<(), SecureStoreError> = Err(SecureStoreError::Unavailable)
 
 #[test]
 fn another_version_is_unavailable_and_never_none() {
-    // As version 1, the first says "no secret" and "was not there".
+    // With version 1 the first would say "no secret" and "was not there".
     for version in [0, 2, 255] {
         assert_eq!(values(&[version, 0])[..2], [REFUSED; 2]);
         assert_eq!(values(&[version, 1, 1])[2], REFUSED);

@@ -1,5 +1,4 @@
-//! The bytes of a secret's file: the fixed vector, each damage, and what a newer app wrote. The
-//! stand-in encrypts here; Windows' own encryption is in `win32`'s tests.
+//! The stand-in encrypts here. The tests of Windows' own encryption are in `win32`.
 
 use std::sync::Mutex;
 
@@ -12,24 +11,20 @@ use zeroize::Zeroizing;
 use super::stand_in::StandIn;
 use super::{Kind, MAX_BLOB_FILE_BYTES, Owner, Protector, basic, codes, open, seal};
 
-/// The digest that the fixed vector is worked out with.
 #[path = "../../../../../../crates/framebind-render/tests/d3d_shaders/sha256.rs"]
 mod sha256;
 
 pub(crate) const VECTORS: &str = include_str!("../../../blob-vectors.txt");
 
-/// Whose secret the vectors hold.
 pub(crate) const OWNER: Owner<'static> = Owner {
     app: "com.example.app",
     name: "token",
 };
 
-/// The secret in the vectors.
 pub(crate) fn vector_secret() -> Vec<u8> {
     (0..16).collect()
 }
 
-/// The bytes of the fixed line `name`.
 pub(crate) fn fixed(name: &str) -> Vec<u8> {
     let start = format!("{name} => ");
     let mut lines = VECTORS.lines().filter_map(|line| line.strip_prefix(&start));
@@ -38,7 +33,7 @@ pub(crate) fn fixed(name: &str) -> Vec<u8> {
     hex_bytes(hex).expect("hex")
 }
 
-/// The files of the vectors: the name, the bytes, and the error of a refused one.
+/// The name, the bytes, and the error of a refused one.
 fn files() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
     let (_, files) = VECTORS.split_once("\n# files\n").expect("the section");
     let lines = files
@@ -58,7 +53,6 @@ fn secret(bytes: &[u8]) -> Secret {
     Secret::new(bytes.to_vec().into())
 }
 
-/// A file of `bytes` for [`OWNER`].
 fn sealed(bytes: &[u8]) -> Vec<u8> {
     seal(&StandIn, OWNER, &secret(bytes)).expect("it is sealed")
 }
@@ -104,7 +98,6 @@ fn the_fixed_vector_is_written_and_read() {
     let given = protector.0.lock().expect("nothing panicked").clone();
     assert_eq!(given, [(fixed("plain"), fixed("entropy"))]);
 
-    // The file from the words of the format: 01, 01, the length, and what the encryption gave.
     let body = StandIn
         .protect(&fixed("plain"), &fixed("entropy"))
         .expect("sealed");
@@ -433,7 +426,6 @@ impl Protector for Failing {
     }
 }
 
-/// The stand-in with no digest.
 struct NoDigest;
 
 impl Protector for NoDigest {

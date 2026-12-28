@@ -1,5 +1,3 @@
-//! What a notification holds, and what each answer of the center's means.
-
 use framebind_notice_center::{
     Authorization, Names, NoticeError, NoticeOwner, Removal as Answer, ShowAnswer,
 };

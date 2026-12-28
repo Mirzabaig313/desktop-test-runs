@@ -1,9 +1,6 @@
-// Tests of the GPU energy per push-and-pop cycle section of scripts/lab-energy-cpu-report.ts (probe
-// 11), on runs written here with known numbers. Run: bun test scripts/lab-energy-cycle.test.ts
-//
-// An arm's window is 40 s and `flings=10` (its meta file counts the 10 cycles it sent); the GPU group
-// reads `gpu + 10` mW (railSet), and the floor given is 2 mW, so an arm's energy per cycle is
-// (gpu + 10 - 2) x 40 / 10 = (gpu + 8) x 4 mJ.
+// Tests of lab-energy-cycle-report.ts on runs written here. An arm's window is 40 s with 10 cycles,
+// the GPU group reads `gpu + 10` mW (railSet) and the floor is 2 mW, so an arm's energy per cycle
+// is (gpu + 10 - 2) x 40 / 10 = (gpu + 8) x 4 mJ.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +17,10 @@ const comp = "dev.framebind.composetwin";
 
 type ArmSpec = { label: string; gpuMw: number; kind?: string; flings?: number | null; presented?: number };
 
-/** Writes a run of arms: meta, rails and the two snapshots, and SurfaceFlinger's frame counts where `presented` is set. */
+/**
+ * Writes the arms' meta files, rails and snapshots, and SurfaceFlinger's counts where `presented`
+ * is set.
+ */
 function run(name: string, specs: ArmSpec[]): string {
   const folder = join(dir, name);
   mkdirSync(folder, { recursive: true });
@@ -42,7 +42,7 @@ function run(name: string, specs: ArmSpec[]): string {
 
 const arms = (gpus: number[], label: string, kind = "transition", presented?: number): ArmSpec[] =>
   gpus.map((gpuMw) => ({ label, gpuMw, kind, presented }));
-// Energies per cycle: 12, 13, 14 mW read 80, 84, 88 mJ; 17, 18, 19 read 100, 104, 108 mJ; 11 reads 76.
+// 12, 13, 14 mW read 80, 84, 88 mJ; 17, 18, 19 read 100, 104, 108 mJ; 11 reads 76.
 const report = (folder: string, floor: number | null = 2) => {
   const loaded = loadArms(folder);
   return formatCpuReport(loaded, loadCpuArms(loaded), 6, null, floor);
@@ -51,9 +51,9 @@ const section = (text: string) => text.slice(text.indexOf("GPU energy per push-a
 const line = (text: string, start: string) => section(text).find((l) => l.trimStart().startsWith(start)) ?? "";
 
 describe("the GPU energy per push-and-pop cycle", () => {
-  // Gallery 80, 84, 88: mean 84, sample sd 4, standard error 4 / sqrt 3 = 2.309. Twin 76, 88, 88: mean 84,
-  // sd sqrt(48) = 6.928, standard error 4.000. Ratio 1.000; its error is
-  // 1 x sqrt((2.309 / 84)^2 + (4 / 84)^2) = 0.05499, the interval 1 +- 1.96 x 0.05499 = 0.892 to 1.108.
+  // Gallery 80, 84, 88: mean 84, sample sd 4, standard error 4 / sqrt 3 = 2.309. Twin 76, 88, 88:
+  // mean 84, sd sqrt(48) = 6.928, standard error 4.000. Ratio 1.000; its error is 1 x sqrt((2.309 /
+  // 84)^2 + (4 / 84)^2) = 0.05499, the interval 1 +- 1.96 x 0.05499 = 0.892 to 1.108.
   const level = run("level", [...arms([12, 13, 14], "Gtransition", "transition", 400), ...arms([11, 14, 14], "Ctransition", "transition", 480)]);
 
   test("prints n, median, mean, standard error and range per label", () => {
@@ -78,7 +78,8 @@ describe("the GPU energy per push-and-pop cycle", () => {
     expect(text).toContain("verdict: behind (the interval lies above 1)");
   });
 
-  // The same arms swapped: ratio 84 / 104 = 0.8077, error 0.8077 x 0.03534 = 0.02854, interval 0.752 to 0.864.
+  // The same arms swapped: ratio 84 / 104 = 0.8077, error 0.8077 x 0.03534 = 0.02854, interval
+  // 0.752 to 0.864.
   test("an interval below 1 reads ahead", () => {
     const text = report(run("ahead", [...arms([12, 13, 14], "Gtransition"), ...arms([17, 18, 19], "Ctransition")]));
     expect(text).toContain("ratio of the means x0.808, 95% interval 0.752 to 0.864");
@@ -86,7 +87,7 @@ describe("the GPU energy per push-and-pop cycle", () => {
   });
 
   test("divides by the cycles the arm recorded", () => {
-    // 20 cycles in the same 40 s window: half the energy of a 10-cycle arm (84 mJ -> 42 mJ).
+    // 20 cycles in the same window: half the energy of a 10-cycle arm.
     const text = report(run("cycles", [{ label: "Gtransition", gpuMw: 13, flings: 20 }, { label: "Ctransition", gpuMw: 13, flings: 20 }]));
     expect(line(text, "Gtransition n=")).toContain("median 42.000 mJ");
   });

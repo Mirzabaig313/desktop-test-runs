@@ -1,6 +1,6 @@
-//! A write that ends while its connection is being made leaves nothing that the next write is
-//! wrongly refused for. WinHTTP can finish such a connection on its own and keep it in the pool of
-//! its session, where it is new to nobody and reported to nobody.
+//! A write that ends while its connection is being made leaves nothing for which the next write is
+//! wrongly refused. WinHTTP can finish such a connection on its own and keep it in the pool of its
+//! session, without a report to anyone.
 //!
 //! Before Windows 10 2004 the sessions of a process share one pool, so there a later write can be
 //! refused, and says so with an error.
@@ -28,18 +28,17 @@ const LOOK: Duration = Duration::from_millis(50);
 /// The first build whose sessions have pools of their own.
 const FIRST_WITH_OWN_POOLS: u32 = 19_041;
 
-/// A port that leads to a server, some of whose handshakes wait [`DELAY`]. It ends with its threads
-/// when it drops, and has to drop before the server does.
+/// A port that leads to a server, some of whose handshakes wait [`DELAY`]. It has to drop before
+/// the server does.
 struct SlowPort {
     port: u16,
     ways: Arc<Ways>,
     threads: Vec<(SocketAddr, JoinHandle<()>)>,
 }
 
-/// What the port's threads share.
 struct Ways {
     server: u16,
-    /// How many connections to come are slow.
+    /// How many of the next connections are slow.
     slow: AtomicU64,
     is_over: AtomicBool,
 }
@@ -68,7 +67,7 @@ impl SlowPort {
         }
     }
 
-    /// The next connection's handshake waits.
+    /// Makes the next connection's handshake wait.
     fn slow_one(&self) {
         self.ways.slow.store(1, Ordering::SeqCst);
     }
@@ -90,7 +89,7 @@ impl Ways {
         self.is_over.load(Ordering::SeqCst)
     }
 
-    /// Hands what `listener` takes on to the server, until the port closes; then waits for its
+    /// Forwards what `listener` accepts to the server until the port closes, then waits for its
     /// connections' threads.
     fn hand_on(&self, listener: &TcpListener) {
         thread::scope(|scope| {
@@ -114,7 +113,7 @@ impl Ways {
         });
     }
 
-    /// Hands on both ways between `client` and a connection to the server.
+    /// Forwards both ways between `client` and a connection to the server.
     fn join(&self, client: &TcpStream) {
         let Ok(server) = TcpStream::connect(("127.0.0.1", self.server)) else {
             return;
@@ -125,7 +124,7 @@ impl Ways {
         });
     }
 
-    /// Hands on what comes from `from` until one of the two ends or the port closes.
+    /// Forwards what comes from `from` until one of the two ends or the port closes.
     fn pass(&self, mut from: &TcpStream, mut to: &TcpStream) {
         from.set_read_timeout(Some(LOOK)).expect("a time over 0");
         let mut buffer = [0; 16 * 1024];
@@ -188,7 +187,7 @@ fn a_write_after_one_that_ended_while_it_connected_goes_out() {
     let port = slow.port;
     let half = HttpsHalf::new(&[&format!("localhost:{port}")], 2).expect("an entry");
     let half = Arc::new(half);
-    // The server's own port has no place in this half, so the log comes through the slow one.
+    // The half does not allow the server's own port, so the log comes through the slow one.
     assert_eq!(status(&half, &Wire::get(port, "/ok")), Some(200));
     let shares_connections = build() < FIRST_WITH_OWN_POOLS;
     let (mut sent, mut times) = (BTreeMap::new(), [Vec::new(), Vec::new()]);

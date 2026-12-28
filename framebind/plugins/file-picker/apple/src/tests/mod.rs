@@ -1,6 +1,3 @@
-//! The half with a fake picker, under the driver that runs a half as a host does; and the kinds
-//! of the types, the half's constants and the crate's no-logging scan.
-
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,10 +12,9 @@ mod pick;
 mod presenter;
 mod types;
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hung test.
 pub(crate) const LONG: Duration = Duration::from_secs(10);
 
-/// A picker's reply, read field by field.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Reply {
     pub(crate) name: String,
@@ -26,7 +22,6 @@ pub(crate) struct Reply {
     pub(crate) bytes: Vec<u8>,
 }
 
-/// A request for `types`.
 pub(crate) fn request(types: &[&str]) -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(1);
@@ -37,7 +32,7 @@ pub(crate) fn request(types: &[&str]) -> Vec<u8> {
     w.finish()
 }
 
-/// The file of a reply; `None` for a closed picker.
+/// `None` for a closed picker.
 pub(crate) fn file_of(reply: &[u8]) -> Option<Reply> {
     let mut r = Reader::new(reply);
     assert_eq!(r.u8().ok(), Some(1), "the wire's version");
@@ -58,12 +53,11 @@ pub(crate) fn file_of(reply: &[u8]) -> Option<Reply> {
     })
 }
 
-/// The answer that carries `code`.
 pub(crate) fn coded(code: ErrorCode) -> Result<Vec<u8>, PluginError> {
     Err(code.into())
 }
 
-/// Locks a test's mutex; a panic of another test thread does not hide this one's result.
+/// A panic of another test thread does not hide this one's result.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

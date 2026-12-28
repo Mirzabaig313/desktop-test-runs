@@ -18,10 +18,8 @@ mod refused_clear;
 mod taps;
 pub(crate) mod vectors;
 
-/// What a show, a schedule, a remove or a clear came to.
 type Outcome = Result<(), NotificationError>;
 
-/// A call that reached the platform half.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Sent {
     id: u64,
@@ -43,7 +41,6 @@ impl Phone {
         Phone { app, native }
     }
 
-    /// A platform half that answers every call with `answer(method)`.
     fn answering(
         answer: impl Fn(u32) -> Result<Vec<u8>, PluginError> + Send + Sync + 'static,
     ) -> Phone {
@@ -58,17 +55,14 @@ impl Phone {
         self.app.update(f)
     }
 
-    /// Delivers what waits for the UI thread until nothing is left.
     fn deliver(&mut self) {
         self.app.deliver_plugins();
     }
 
-    /// Everything the platform half received since the last take.
     fn received(&self) -> Vec<Outgoing> {
         self.native.take()
     }
 
-    /// The calls it received since the last take, oldest first.
     fn calls(&self) -> Vec<Sent> {
         sent_calls(&self.received())
             .into_iter()
@@ -81,13 +75,11 @@ impl Phone {
             .collect()
     }
 
-    /// The platform half answers the call `id`, and the answer is delivered.
     fn reply(&mut self, id: u64, result: Result<Vec<u8>, PluginError>) {
         self.app.app().plugin_bridge().reply(id, result);
         self.deliver();
     }
 
-    /// Shows `notification` under `number`, and returns where its outcome goes.
     fn show(&mut self, number: u32, notification: Notification) -> Heard {
         let heard = Heard::default();
         let on_result = heard.listener();
@@ -96,7 +88,6 @@ impl Phone {
     }
 }
 
-/// The outcomes a callback got, in order.
 #[derive(Clone, Default)]
 struct Heard(Rc<RefCell<Vec<Outcome>>>);
 
@@ -106,7 +97,6 @@ impl Heard {
         move |outcome| heard.borrow_mut().push(outcome)
     }
 
-    /// What came since the last take.
     fn take(&self) -> Vec<Outcome> {
         self.0.take()
     }

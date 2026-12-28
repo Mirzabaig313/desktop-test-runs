@@ -1,14 +1,14 @@
 //! The desktop gallery's start and its memory at rest, with and without the HTTPS half, under a
-//! Wayland compositor. The two programs are built before, with the same flags, and named in
-//! `FRAMEBIND_GALLERY_PLAIN` and `FRAMEBIND_GALLERY_HTTPS`; the second has the feature `lab-https`,
-//! which registers the half and changes nothing else.
+//! Wayland compositor. Build the two programs with the same flags and name them in
+//! `FRAMEBIND_GALLERY_PLAIN` and `FRAMEBIND_GALLERY_HTTPS`. The second has the feature `lab-https`,
+//! which only registers the half.
 //!
-//! `WAYLAND_DEBUG` has libwayland write each message, the renderer's too, on both sides alike. A frame
-//! is handed over when the surface is committed with a buffer. It is presented when the compositor
-//! answers that commit's frame callback, which only the compositor's own log shows: a program writes
-//! an event when it reads it, and the renderer reads that answer before its second frame, which an app
-//! at rest never draws. So the compositor runs with `WAYLAND_DEBUG=server`, and
-//! `FRAMEBIND_COMPOSITOR_LOG` names its log. Both logs carry the machine's one clock.
+//! `WAYLAND_DEBUG` has libwayland write each message, on both sides alike. A frame is handed over
+//! when the surface is committed with a buffer, and presented when the compositor answers that
+//! commit's frame callback. Only the compositor's own log shows that answer in time: the renderer
+//! reads it before its second frame, which an app at rest never draws. So run the compositor with
+//! `WAYLAND_DEBUG=server` and name its log in `FRAMEBIND_COMPOSITOR_LOG`. Both logs carry the
+//! machine's one clock.
 
 use std::collections::VecDeque;
 use std::env;
@@ -28,9 +28,8 @@ const COUNT: &str = "FRAMEBIND_DIRECT_STARTS";
 const WARM_UP: usize = 2;
 /// The longest wait for a first frame, and then for the compositor's answer to it.
 const MAX_WAIT: Duration = Duration::from_secs(20);
-/// The lines a failure shows.
 const SHOWN: usize = 30;
-/// How long after its first frame the app is at rest: its start's work is over well before.
+/// How long after its first frame the app is at rest.
 const REST: Duration = Duration::from_secs(3);
 
 /// One start's numbers, in the order of [`MEASURES`].
@@ -45,15 +44,13 @@ const MEASURES: [&str; 5] = [
 
 /// The first frame as the program's log shows it.
 struct Commit {
-    /// Ms since the program's start.
     at: f64,
-    /// The log's own time of the commit, in ms.
     stamp: f64,
     /// The callback the commit asks for, as `wl_callback#<id>`.
     callback: String,
 }
 
-/// The time in front of a log's line, in ms; `None` for a line that is no message.
+/// The time in front of a log's line, in ms. `None` for a line that is no message.
 fn stamp(line: &str) -> Option<f64> {
     let (stamp, _) = line.strip_prefix('[')?.split_once(']')?;
     stamp.trim().parse().ok()
@@ -111,8 +108,8 @@ fn first_commit(lines: &Receiver<(f64, String)>) -> Commit {
     }
 }
 
-/// Waits until the compositor's log from byte `from` on shows its answer to `commit`; the ms between
-/// the two.
+/// Waits until the compositor's log from byte `from` on shows its answer to `commit`, and returns
+/// the ms between the two.
 fn answered_after(log: &str, from: usize, commit: &Commit) -> f64 {
     let end = Instant::now() + MAX_WAIT;
     let done = format!("{}.done(", commit.callback);
@@ -150,7 +147,7 @@ fn start(program: &str, log: &str) -> (Start, bool) {
     let mut program = Program(child);
     let output = program.0.stderr.take().expect("piped above");
     let (line_to, lines) = mpsc::channel();
-    // It reads to the end, or the program waits for room in the pipe.
+    // Reads to the end, as the program would wait for room in a full pipe.
     thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             let _ = line_to.send((begun.elapsed().as_secs_f64() * 1e3, line));

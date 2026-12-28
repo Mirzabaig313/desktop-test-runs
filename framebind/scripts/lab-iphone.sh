@@ -1,25 +1,22 @@
 #!/usr/bin/env bash
-# The release gallery on Firebase Test Lab iPhones (lab tooling, never shipped).
-# It puts the gallery that `build-apple.sh ipa --release` made beside a UI test
-# (apple/Gallery/lab/GalleryLab.swift) in a copy of Xcode's XCTRunner.app, built with swiftc and no
-# Xcode project, signs all of it ad hoc, writes the .xctestrun file, zips them, and prints the
-# `gcloud firebase test ios run` command. With --run it runs that command: one device run per
-# --device.
+# Runs the release gallery on iPhones in Firebase Test Lab. It puts the gallery that `build-apple.sh
+# ipa --release` made beside a UI test (apple/Gallery/lab/GalleryLab.swift) in a copy of Xcode's
+# XCTRunner.app, signs all of it ad hoc, zips it and prints the `gcloud firebase test ios run`
+# command, or runs it with --run.
 # Usage: lab-iphone.sh [--run] [--zip <file>] [--only <test>]... [--timeout <minutes>m]
 #                      [--device model=<id>,version=<ios>]...
-#   --run        runs the printed command. It needs a gcloud signed in to a Firebase project; the
-#                script reads and prints neither, and masks the addresses, bucket, project and
-#                account in what gcloud prints. gcloud's own output is kept in gcloud.log in the
-#                build folder, which git ignores.
-#   --zip        uses this zip, built on another Mac, and builds nothing.
-#   --timeout    ends the run after this long (15m); Test Lab allows 45m on an iPhone.
-#   --only       runs only this test (test2Glass); may be repeated. It is written into the zip.
-#   --device     replaces the default device; may be repeated.
-# LAB_IPHONE_HOME_IS_NOBODY=1 lets a built file hold a path under the home folder, which else ends the
-# build: only for a rented Mac, whose user name names no person.
-# Everything is built in target/apple/gallery-lab/, which each build empties first.
-# DEVELOPER_DIR is the environment's, else Xcode-beta's; the selected Xcode is not changed.
-# Exit: 0 done, 1 a build step or a check failed, 2 bad arguments, else gcloud's own exit code.
+#   --run      runs the command, one device run for each --device. gcloud has to be signed in to a
+#              Firebase project. Names of the project, bucket and account are masked in the output;
+#              the full output is in gcloud.log in the build folder.
+#   --zip      uses this zip and builds nothing
+#   --only     runs only this test (test2Glass); may be repeated. It is written into the zip.
+#   --timeout  ends the run after this long (default 15m; Test Lab allows 45m on an iPhone)
+#   --device   replaces the default device; may be repeated
+#
+# Needs Xcode; DEVELOPER_DIR names it (default: Xcode-beta). Builds in target/apple/gallery-lab/,
+# which each build empties first. A built file that holds a path under the home folder ends the
+# build, unless LAB_IPHONE_HOME_IS_NOBODY=1 says that the user name there names no person.
+# Exit codes: 0 done, 1 a build step or a check failed, 2 bad arguments, else gcloud's own.
 set -euo pipefail
 
 usage() {
@@ -83,7 +80,7 @@ test_bundle="$runner/PlugIns/GalleryLab.xctest"
 xctestrun="$out_dir/GalleryLab.xctestrun"
 archive="${zip_given:-$out_dir/gallery-lab.zip}"
 
-# Runs a tool quietly; shows its output and stops when it fails.
+# Runs a tool quietly. Shows its output and stops when it fails.
 run_tool() {
   if ! "$@" >"$out_dir/tool.log" 2>&1; then
     echo "error: ${1##*/} failed:" >&2
@@ -92,11 +89,10 @@ run_tool() {
   fi
 }
 
-# Xcode's runner template with its placeholders filled in, and the test bundle. As in an unsigned
-# Xcode build, the runner is arm64 only and packs no XCTest framework: it loads the ones Test Lab's
-# own Xcode puts on the phone. swiftc runs in the framework's folder on relative paths, so that no
-# path of the building Mac is compiled in. The shell's FontDiscovery.swift is compiled in too: the
-# test asks CoreText what the shell asks.
+# Xcode's runner template with its placeholders filled in, and the test bundle. Like an unsigned
+# Xcode build it is arm64 only and packs no XCTest framework: Test Lab's Xcode puts its own on the
+# phone. Relative paths keep this Mac's folders out of the build. The shell's FontDiscovery.swift is
+# compiled in, so that the test asks CoreText what the shell asks.
 build_runner() {
   local platform template key sdk
   platform="$(xcrun --sdk iphoneos --show-sdk-platform-path)" || exit 1
@@ -123,9 +119,8 @@ build_runner() {
     apple/FramebindHost/Sources/FramebindHost/Common/FontDiscovery.swift)
 }
 
-# Ad hoc: Test Lab signs everything again with its own certificate. From the inside out, since a
-# bundle's signature covers what is in it. The entitlements are the ones of Xcode's runner template
-# (get-task-allow), on the bundles that run as a process.
+# From the inside out, since a bundle's signature covers what is in it. Test Lab signs everything
+# again. The entitlements are those of Xcode's runner template (get-task-allow).
 sign_products() {
   local item entitled=(--force --sign - --entitlements "$lab_dir/entitlements.plist")
   for item in "$app"/PlugIns/*.appex; do
@@ -139,8 +134,8 @@ sign_products() {
   done
 }
 
-# Format version 1, the form Xcode 27 writes for a scheme with no test plan. xcodebuild puts its own
-# folders in for __TESTROOT__ (the folder of this file) and __TESTHOST__ (the runner).
+# Format version 1, which Xcode 27 writes for a scheme with no test plan. xcodebuild fills in
+# __TESTROOT__ (this file's folder) and __TESTHOST__ (the runner).
 write_xctestrun() {
   local chosen="" test
   for test in ${only[@]+"${only[@]}"}; do chosen+="<string>GalleryLab/$test</string>"; done
@@ -190,8 +185,8 @@ build() {
   build_runner
   sign_products
   write_xctestrun
-  # The zip goes to another company's machine: a path of this Mac would carry its user's name. The
-  # Rust library holds such paths (the panic places of the crates it is built from).
+  # The zip goes to another company's machine, and the Rust library holds source paths, which can
+  # name this Mac's user.
   if [ "${LAB_IPHONE_HOME_IS_NOBODY:-0}" != 1 ] && command grep -r -q -F -e "$HOME" "$products" "$xctestrun"; then
     echo "error: a built file holds a path under the home folder" >&2
     exit 1
@@ -199,8 +194,8 @@ build() {
   (cd "$out_dir" && run_tool zip -q -r -X "$archive" "Release-iphoneos" GalleryLab.xctestrun)
 }
 
-# What gcloud prints names the project, its bucket and the account: in the addresses, and, for an
-# error, in the sentence. A path under the home folder names the user.
+# gcloud names the project, its bucket and the account in addresses and in error messages. A path
+# under the home folder names the user.
 mask() {
   sed -E -e "s#$HOME#~#g" -e 's#(https?|gs)://[^] )]*#<address>#g' -e 's/test-lab-[A-Za-z0-9_-]+/<bucket>/g' \
     -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<account>/g' \
@@ -220,7 +215,7 @@ for device in "${devices[@]}"; do cmd+=(--device "$device"); done
 cmd+=(--timeout "$timeout" --results-dir "framebind-gallery-${LAB_IPHONE_STAMP:-$(date +%Y-%m-%d-%H%M%S)}")
 line="$(printf '%q ' "${cmd[@]}")"
 line="${line//\\,/,}"
-# Unquoted, the shell reads ~ as the home folder again, so the command still runs.
+# Unquoted, the shell reads ~ as the home folder again, so the printed command still runs.
 tilde='~'
 line="${line//"$HOME"/$tilde}"
 echo "${line% }"

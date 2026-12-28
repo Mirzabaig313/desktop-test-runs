@@ -1,15 +1,14 @@
-// Shared by the six depth-writing vertex variants of pass B only (stage 2): build.rs prepends this
-// file, after common.wgsl (and clamp.wgsl, for the variants of a clamped shader), to the variant's
-// base shader and its own `*_depth.wgsl` wrapper. It is a file of its own, not part of
-// common.wgsl, because naga writes an unused function into the SPIR-V words of every shader that
-// includes it, which would change every other shader's words.
+// Prepended to the depth variants (`DEPTH_VARIANTS` in compose.rs, and the picture ones), which set
+// the depth of each instance so that the depth test can reject it behind an opaque interior that
+// comes later in paint order. Kept out of common.wgsl because naga writes unused functions into the
+// SPIR-V of every shader that includes them.
 
-// The clip-space depth of paint-order number `sequence`: `sequence_depth` in src/pack/opaque.rs,
-// the same operations in the same order, so a later number is nearer. The depth test is LESS
-// against a buffer cleared to 1.0, and the interiors of pass A wrote their numbers' depths with
-// the same formula (`opaque.wgsl`), so a primitive passes only where its number is later than the
-// interior's. The CPU replica in `src/testing/reference/shaders.rs` copies it (`sequence_z`); a
-// snapshot test in `src/testing/reference/tests/depth_shader.rs` fails when it changes.
+// The clip-space depth of paint-order number `sequence`. A later number is nearer. It is
+// `sequence_depth` of src/pack/opaque/mod.rs, the same operations in the same order, and
+// `opaque.wgsl` writes the same formula. The test is LESS against a buffer cleared to 1.0, so a
+// primitive passes only where its number is later than the interior's.
+// The CPU replica in `src/testing/reference/shaders.rs` copies it (`sequence_z`). A snapshot test
+// in `src/testing/reference/tests/depth_shader.rs` fails when it changes.
 fn sequence_z(sequence: u32) -> f32 {
     return 1.0 - 2.0 * f32(sequence) / 65535.0;
 }

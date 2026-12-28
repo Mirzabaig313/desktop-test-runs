@@ -1,14 +1,12 @@
 //! The plugin's [`NetworkSource`] over Windows' connectivity hint: one read per `state` call, and
-//! two registrations while the engine watches, one for the hint and one for the IP routes. The
-//! hint's callback comes when the level or the cost changes; the kind follows the interface of the
-//! default route, which can change with neither (a cable into a laptop on Wi-Fi).
+//! two registrations while the engine watches, for the hint and for the IP routes. The hint's
+//! callback comes when the level or the cost changes. The kind can change with neither, as when a
+//! cable goes into a laptop on Wi-Fi.
 //!
 //! Windows runs the callbacks on threads of its own, two at once too. Each reads the hint and the
-//! interface anew and reports them under the watch's turn lock, so the newest report is the newest
-//! reading, whichever callback comes last; the engine drops a state equal to the last one. `stop`
-//! waits for a running callback ([`Registration`]), so it takes neither that lock nor any that a
-//! callback waits for. The slot of the registrations has a lock of its own, which no callback
-//! takes, and the two are never held together.
+//! interface anew and reports them under a turn lock, so the newest report is the newest reading.
+//! `stop` waits for a running callback, so it must never take the turn lock or any lock a callback
+//! waits for. The slot of the registrations has a lock of its own, which no callback takes.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -18,37 +16,34 @@ use framebind_plugin_connectivity::platform::{NetworkSource, OnChange};
 
 use crate::hint_rules::{ConnectivityHint, connectivity_of};
 
-/// What the platform calls at each change, from any thread, two at once too.
+/// Called at each change, from any thread, two at once too.
 pub(crate) type OnSystemChange = Arc<dyn Fn() + Send + Sync>;
 
-/// A registration for changes. Dropping it ends it and waits for the callback that runs: none
-/// runs or comes after the drop. It is not dropped inside a callback.
+/// A registration for changes. Dropping it ends it and waits for a running callback: none runs or
+/// comes after the drop. It must not be dropped inside a callback.
 pub(crate) trait Registration: Send {}
 
-/// The system's calls.
 pub(crate) trait Hints: Send + Sync {
-    /// The hint now; `None` when the system has none or its call fails.
+    /// `None` when the system has no hint or its call fails.
     fn hint(&self) -> Option<ConnectivityHint>;
 
-    /// The type of the interface that carries the default route; `None` with no such route.
     fn interface_type(&self) -> Option<u32>;
 
-    /// Calls `on_change` once at the start and then at each change of the hint; `None` when the
-    /// system refuses. The first call can come before this returns.
+    /// Calls `on_change` once at the start and then at each change of the hint. The first call can
+    /// come before this returns. `None` when the system refuses.
     fn register_hint(&self, on_change: OnSystemChange) -> Option<Box<dyn Registration>>;
 
-    /// Calls `on_change` at each change of an IP route, with none at the start; `None` when the
-    /// system refuses, or has no hint. A call can come before this returns.
+    /// Calls `on_change` at each change of an IP route, with none at the start. A call can come
+    /// before this returns. `None` when the system refuses, or has no hint.
     fn register_routes(&self, on_change: OnSystemChange) -> Option<Box<dyn Registration>>;
 }
 
-/// The registrations of a watch, for the routes and for the hint. Dropped, it ends both.
+/// For the routes and for the hint.
 type Registrations = [Box<dyn Registration>; 2];
 
-/// The device's network over [`Hints`]. Dropped with a start in effect, it ends its registrations.
+/// The device's network over [`Hints`]. Dropping it ends its registrations.
 pub(crate) struct HintSource {
     hints: Arc<dyn Hints>,
-    /// The watch's registrations, from `start` to `stop`.
     registrations: Mutex<Option<Registrations>>,
     /// Told when a callback is about to wait for the turn of another.
     #[cfg(test)]
@@ -56,7 +51,6 @@ pub(crate) struct HintSource {
 }
 
 impl HintSource {
-    /// A source over `hints`. It calls nothing.
     pub(crate) fn new(hints: Arc<dyn Hints>) -> HintSource {
         HintSource {
             hints,
@@ -66,7 +60,7 @@ impl HintSource {
         }
     }
 
-    /// A poisoned lock is taken over: it guards a move of the slot's value only.
+    /// A poisoned lock is taken over: only a move of the slot's value runs under it.
     fn registrations(&self) -> MutexGuard<'_, Option<Registrations>> {
         self.registrations
             .lock()
@@ -74,7 +68,6 @@ impl HintSource {
     }
 }
 
-/// The state the system gives now; `None` for "not known".
 fn read(hints: &dyn Hints) -> Option<Connectivity> {
     connectivity_of(hints.hint()?, || hints.interface_type())
 }
@@ -96,8 +89,8 @@ impl NetworkSource for HintSource {
             {
                 let _ = waiting.send(());
             }
-            // Held over the report, as the engine asks of a source with two callbacks at once. It
-            // guards no value, so one poisoned by a panic in the report is taken over.
+            // Held over the report, as `NetworkSource::start` asks of a source with two callbacks
+            // at once. It guards no value, so one poisoned by a panic in the report is taken over.
             let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
             on_change(read(&*hints));
         });

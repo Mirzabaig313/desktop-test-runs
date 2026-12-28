@@ -14,17 +14,12 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 
 /**
- * The keyboard's line to the focused field, which lives in Rust. It implements
- * [InputConnection] directly rather than extending `BaseInputConnection`, so there is no hidden
- * `Editable` holding a copy of the text (a password among it): every edit goes to
- * [RustBridge.nativeImeEdit] and every query to [RustBridge.nativeImeText].
+ * Connects the keyboard to the focused field, which lives in Rust. It does not extend
+ * `BaseInputConnection`, which would keep a copy of the text, passwords included. UI thread only.
  *
- * `afterCall` runs after each call with whether a frame is wanted; it schedules the frame and
- * drains the requests the call queued. `isCurrent` says whether this is still the connection
- * [view] last handed out. Calls come on the UI thread ([getHandler] is null).
- *
- * Rust edits whichever field has the focus now, so a connection that was closed (focus moved
- * and input restarted) does nothing at all: it must not act on the next field.
+ * [afterCall] runs after each call, with whether a frame is wanted. [isCurrent] tells whether this
+ * is still the connection that [view] handed out last. Once closed it does nothing, since Rust
+ * would edit the field that has the focus now.
  */
 class RustInputConnection(
     private val view: View,
@@ -32,14 +27,13 @@ class RustInputConnection(
     private val afterCall: (Boolean) -> Unit,
     private val isCurrent: (RustInputConnection) -> Boolean,
 ) : InputConnection {
-    /** Open `beginBatchEdit`s, for [endBatchEdit]'s answer; Rust keeps its own count. */
+    /** Open `beginBatchEdit`s, for [endBatchEdit]'s answer. */
     private var batch = 0
     private var closed = false
-    /** Key codes whose press Rust did not take, so their release goes on too. */
+    /** Keys whose press Rust did not take, so that their release is passed on too. */
     private val passedKeys = mutableSetOf<Int>()
     /**
-     * Hands a key on along the platform's normal path for a keyboard's key (through the view
-     * root, so Back reaches the back dispatcher). Creating it needs no editor of its own.
+     * Passes a key on as a keyboard's key usually goes, so that Back reaches the back dispatcher.
      */
     private val passOn by lazy { BaseInputConnection(view, false) }
 
@@ -70,7 +64,7 @@ class RustInputConnection(
         return TextUtils.getCapsMode(before, before.length, reqModes)
     }
 
-    /** No extracted text: the field asks for no extract UI, and its text stays in Rust. */
+    /** Null, since the text stays in Rust. */
     override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? = null
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
@@ -124,11 +118,9 @@ class RustInputConnection(
     }
 
     /**
-     * Presses go to Rust as soft keys (a soft Up or Down stays in the field), with their
-     * repeats marked. One it does not take (Back, Escape), and that key's release, go on to
-     * the platform marked `FLAG_SOFT_KEYBOARD`, which [HostActivity.onKeyDown] then leaves alone,
-     * so Rust never sees the same key twice. A dead key goes to Rust as it came (its
-     * `COMBINING_ACCENT` kept), which composes it with the next key.
+     * Rust gets each press as a soft key. One that it does not take (Back, Escape) goes on to the
+     * platform with its release, marked `FLAG_SOFT_KEYBOARD` so that [HostActivity.onKeyDown] does
+     * not offer it to Rust again.
      */
     override fun sendKeyEvent(event: KeyEvent): Boolean {
         val h = host()
@@ -166,9 +158,8 @@ class RustInputConnection(
     override fun getHandler(): Handler? = null
 
     /**
-     * Finishes composing, as `BaseInputConnection` does, but only while this is still the view's
-     * connection: after a restart the old one is closed once the new one exists, and the
-     * focused field is then another one.
+     * Finishes composing, but not after a restart: Android closes the old connection only once the
+     * new one exists, and another field may then have the focus.
      */
     override fun closeConnection() {
         if (closed) return
@@ -185,7 +176,7 @@ class RustInputConnection(
     ): Boolean = false
 
     companion object {
-        /** `nativeImeEdit` op codes; `framebind-android`'s `ime::OP_*` match them. */
+        /** The `op` of `nativeImeEdit`. Equal to `ime::OP_*` in Rust. */
         const val OP_COMMIT = 0
         const val OP_COMPOSE = 1
         const val OP_COMPOSE_REGION = 2
@@ -195,11 +186,11 @@ class RustInputConnection(
         const val OP_SET_SELECTION = 6
         const val OP_BEGIN_BATCH = 7
         const val OP_END_BATCH = 8
-        /** `a` is the `EditorInfo.IME_ACTION_*`. */
+        /** `a` is one of `EditorInfo.IME_ACTION_*`. */
         const val OP_ACTION = 9
-        /** `a` is a `MENU_*` value. */
+        /** `a` is one of `MENU_*`. */
         const val OP_MENU = 10
-        /** A new connection: finish composing and close any batch the old one left open. */
+        /** A new connection: ends the composing text and any batch that the old one left open. */
         const val OP_RESET = 11
 
         const val MENU_CUT = 0
@@ -207,7 +198,7 @@ class RustInputConnection(
         const val MENU_PASTE = 2
         const val MENU_SELECT_ALL = 3
 
-        /** `nativeImeText` queries; `ime::TEXT_*` match them. */
+        /** The `which` of `nativeImeText`. Equal to `ime::TEXT_*` in Rust. */
         const val TEXT_BEFORE = 0
         const val TEXT_AFTER = 1
         const val TEXT_SELECTED = 2

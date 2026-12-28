@@ -1,8 +1,8 @@
-//! How long the look through this Windows' registry takes, which every pick with a type does
-//! before its dialog comes. It is a program of its own, so its first number is of a process that
-//! has not read the registry before, and it holds the crate's own sources, since the filter is not
-//! public. Run it on a Windows machine, in a release build:
-//! `cargo test --release -p framebind-plugin-file-picker-desktop --test filter_time -- --ignored --nocapture`.
+//! Measures the look through this Windows' registry that every pick with a type does before its
+//! dialog comes. A program of its own, so that its first number is of a process that has not read
+//! the registry before. It compiles the crate's own sources, as the filter is not public. Run it in
+//! a release build: `cargo test --release -p framebind-plugin-file-picker-desktop --test
+//! filter_time -- --ignored --nocapture`.
 #![cfg(target_os = "windows")]
 
 use std::time::Instant;
@@ -32,7 +32,6 @@ impl Classes for Registry {
     }
 }
 
-/// It asserts no time: over 100 ms for the first, the half has to keep its last filter.
 #[test]
 #[ignore = "measures this machine's registry"]
 fn the_time_of_a_filter() {

@@ -1,5 +1,4 @@
-//! The chips' card: a row that chooses one of four, and one chip in each state the design
-//! draws.
+//! The chips: a row that chooses one of four, and one chip in each state.
 
 use framebind_core::{View, signal};
 use framebind_widgets::{SPACE, caption, card, chip, chip_row, icons, row};
@@ -9,11 +8,8 @@ use crate::card_header;
 #[cfg(test)]
 mod tests;
 
-/// The names of the filter chips, as the List page shows them.
 const FILTERS: [&str; 4] = ["All", "Today", "Starred", "Archived"];
 
-/// The card: a row of four chips the reader can choose from, then a chip at rest, chosen, with
-/// an icon and disabled. A pressed chip shows while a finger is on one.
 pub(super) fn chip_card() -> impl View {
     let choice = signal(0_usize);
     let off = signal(false);

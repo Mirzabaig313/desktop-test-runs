@@ -1,7 +1,4 @@
-//! What the system the app runs on can do with a notification.
-
-/// What the system can do, as [`abilities`](crate::abilities) answers it. A field that is false
-/// names something the app cannot rely on here.
+/// What the system can do with a notification, as [`abilities`](crate::abilities) answers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Abilities {
@@ -12,21 +9,20 @@ pub struct Abilities {
     /// [`schedule`](crate::schedule) can answer
     /// [`NotOnThisSystem`](crate::NotificationError::NotOnThisSystem).
     pub schedules_while_closed: bool,
-    /// A tap reaches [`on_tap`](crate::on_tap). Where this is false a tap can open the app, and
-    /// the app is not told which notification it was.
+    /// A tap reaches [`on_tap`](crate::on_tap). Where this is false a tap can open the app, but the
+    /// app is not told which notification it was.
     pub tells_place_of_tap: bool,
-    /// A show that the user's settings keep from showing answers
+    /// A show that the user's settings suppress answers
     /// [`NotificationsOff`](crate::NotificationError::NotificationsOff) or
-    /// [`ChannelOff`](crate::NotificationError::ChannelOff). Where this is false such a show
-    /// answers `Ok`.
+    /// [`ChannelOff`](crate::NotificationError::ChannelOff). Where this is false it answers `Ok`.
     pub reports_when_off: bool,
-    /// The system has a dialog that asks the user, which
-    /// [`request_access`](crate::request_access) can open.
+    /// The system has a dialog that asks the user, which [`request_access`](crate::request_access)
+    /// can open.
     pub asks_permission: bool,
 }
 
 impl Abilities {
-    /// A system that can do none of it. A platform half sets the fields that hold.
+    /// Nothing. A platform half sets the fields that hold.
     pub const fn none() -> Abilities {
         Abilities {
             hides_on_lock_screen: false,

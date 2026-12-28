@@ -1,60 +1,45 @@
-// Reader for probe 12 of scripts/lab-energy.sh, the Live Updates measure (design
-// 2026-12-03-live-updates-plugin.md section 12), for one round: one trace holding one Start tap and
-// one Advance tap of an app. Probe 10 showed what a user build's trace holds: binder transactions
-// with the process list, the notification service's own AIDL slice in system_server, and
-// scheduling; not input events, and not the app's own client-side AIDL slice. So each tap's time is
-// a marker the test process writes right before it injects the tap, and the post's time is the
-// start of system_server's `enqueueNotificationWithTag` server slice. Per update, five readings,
-// each a value or the reason it is missing (never 0):
-//  1. latencyMs: marker to the start of the app's post slice (the trace's clock, ns / 1e6);
-//     clockLatencyMs is the same from the test's own `elapsedRealtimeNanos` stamp (`tapNs`, taken
-//     just before the marker, on the clock the trace uses: refused when a bundle names another ftrace
-//     clock), a separate reading; when the marker is
-//     missing the stamp also starts the CPU and call windows (`anchor` says which one a reading
-//     used) and latencyMs stays missing;
-//  2. cpuMs: CPU time of the app's threads (sched_switch, with the process list and the
-//     `task_newtask` events for threads made in the trace) from the marker to 1 s after the post;
-//     missing when the trace holds no sched_switch event, lost events, none of the app's threads,
-//     a CPU with no event before the window starts, or ends before the window does;
-//  3. serviceCalls: the app's calls into the notification service in that window: calls to
-//     system_server whose handling thread ran an `INotificationManager` server slice, so the
-//     accessibility connection's and other services' traffic is left out; enqueueCalls is the part
-//     that ran the `enqueueNotificationWithTag` slice.
-// A call is tied to the app by the reply: the handling thread closes its slice and then writes a
-// binder reply whose `to_proc` is the app's pid (seen in the Test Lab Pixel's trace of probe 10). A
-// post answered to another process is not the app's. Perfetto field numbers as in
-// lab-energy-sources.ts (FtraceEvent: timestamp 1, pid 2, print 3, binder_transaction 50,
-// task_newtask 235).
+// Reads one round of the live-update probe: a trace with one Start tap and one Advance tap. A user
+// build's trace holds no input events and no client-side AIDL slice of the app. So the test writes
+// a marker right before it injects a tap, and the time of the post is the start of system_server's
+// `enqueueNotificationWithTag` slice. Each reading is a value or the reason it is missing, never 0:
+//   latencyMs       marker to post
+//   clockLatencyMs  the same from the test's own `elapsedRealtimeNanos` stamp, on the trace's
+//                   clock. Without a marker the stamp also starts the two windows below.
+//   cpuMs           CPU time of the app's threads from the tap to 1 s after the post
+//   serviceCalls    the app's calls into the notification service in that window
+//   enqueueCalls    those that ran the `enqueueNotificationWithTag` slice
+// A call belongs to the app when the handling thread closes its slice and then writes a binder
+// reply whose `to_proc` is the app's pid. Perfetto's field numbers are in lab-energy-sources.ts.
 import { bytesOf, clustersOf, parseSched, pidsNamed, threadUsage, type SchedTrace } from "./lab-energy-cpu.ts";
 import { firstNumber, firstText, median, readFields } from "./lab-energy-report.ts";
 import { tgidsWithNewTasks, type NewTask } from "./lab-energy-sources.ts";
 
-/** The slice names the test writes right before it injects a tap (`ProbeTwelve.kt` has the same two). */
+/** `ProbeTwelve.kt` has the same two names. */
 export const MARKER_START = "fb_tap_start";
 export const MARKER_ADVANCE = "fb_tap_advance";
 
 const SERVICE = "system_server";
 const SERVICE_SLICES = "AIDL::java::INotificationManager::";
 const POST_METHOD = "enqueueNotificationWithTag";
-/** The window of CPU time and calls ends this long after the post. */
+/** The windows end this long after the post. */
 const AFTER_POST_NS = 1e9;
-/** An Advance counts only when it is tapped at least this long after the last post (design section 12). */
+/** An Advance counts only when it is tapped at least this long after the last post. */
 const QUIET_BEFORE_ADVANCE_NS = 2e9;
 const NS_PER_MS = 1e6;
-/** FtraceEventBundle: cpu = 1, lost_events = 3, ftrace_clock = 5 (omitted for the boot clock, per lab-energy-cpu.ts). */
+/** FtraceEventBundle. ftrace_clock is omitted for the boot clock. */
 const BUNDLE_CPU_FIELD = 1;
 const BUNDLE_LOST_EVENTS_FIELD = 3;
 const BUNDLE_CLOCK_FIELD = 5;
-/** TaskNewtaskFtraceEvent.clone_flags. */
+/** Of TaskNewtaskFtraceEvent. */
 const CLONE_FLAGS_FIELD = 3;
 
 export type Measure = { value: number } | { missing: string };
 
-/** What a tap's time came from: its marker in the trace, or the test's own clock stamp when the marker is missing. */
+/** What a tap's time came from. */
 export type Anchor = "marker" | "clock stamp";
 
 export type UpdateReading = {
-  /** Null when neither the marker nor a stamp gave the tap's time. */
+  /** Null when neither gave the tap's time. */
   anchor: Anchor | null;
   latencyMs: Measure;
   clockLatencyMs: Measure;
@@ -72,10 +57,10 @@ export type RoundOptions = {
 
 type Print = { ts: number; tid: number; buf: string };
 type Reply = { ts: number; tid: number; toProc: number };
-/** What the ftrace bundles say about the trace: the CPUs they cover, lost events, and a clock other than boot. */
+/** The CPUs the bundles cover, lost events, and a clock other than boot. */
 type Bundles = { cpus: Set<number>; lostEvents: boolean; nonBootClock: boolean };
 type Collected = { prints: Print[]; replies: Reply[]; newTasks: NewTask[]; bundles: Bundles };
-/** An app call into system_server that a handling thread answered: its slice's name and begin. */
+/** An app call that a system_server thread answered: its slice's name and begin. */
 type AppCall = { ts: number; name: string };
 type Markers = { start: number | null; advance: number | null };
 
@@ -115,9 +100,8 @@ function collectFtrace(trace: Uint8Array): Collected {
 type OpenSlice = { name: string; ts: number; tgid: number };
 
 /**
- * Walks the slices and replies in time order. Returns the markers (the first of each name) and the
- * app's calls into system_server: a reply to the app that follows a top-level slice the same thread
- * closed in system_server, once per slice.
+ * The first marker of each name, and the app's calls into system_server: a reply to the app after
+ * a top-level slice that the same thread closed, once per slice.
  */
 function walkTimeline(collected: Collected, appPids: Set<number>, servicePids: Set<number>): { markers: Markers; calls: AppCall[] } {
   const markers: Markers = { start: null, advance: null };
@@ -162,18 +146,18 @@ type Round = {
   markers: Markers;
   calls: AppCall[];
   servicePids: Set<number>;
-  /** The app's CPU time inside a window in ms, or why it is unknown. */
+  /** In ms, or why it is unknown. */
   cpuOfApp: (startNs: number, endNs: number) => Measure;
-  /** Why the test's clock stamp cannot be compared with the trace's times; null when it can. */
+  /** Why the clock stamp cannot be compared with the trace's times, or null. */
   stampRefusal: string | null;
 };
 
-/** The first post by the app at or after `from` and before `before`, or null. */
+/** The app's first post at or after `from` and before `before`, or null. */
 function postIn(round: Round, from: number, before: number): AppCall | null {
   return round.calls.find((c) => c.name.includes(POST_METHOD) && c.ts >= from && c.ts < before) ?? null;
 }
 
-/** Why the Advance cannot count: it was tapped under 2 s after the app's last post. Null when it can. */
+/** Why the Advance does not count, or null. */
 function tooSoonAfterPost(round: Round, advanceAt: number): string | null {
   const earlier = round.calls.filter((c) => c.name.includes(POST_METHOD) && c.ts < advanceAt);
   if (earlier.length === 0) return null;
@@ -192,9 +176,8 @@ function windowReadings(round: Round, from: number, post: AppCall): Pick<UpdateR
 }
 
 /**
- * One update. `markerAt` is the marker's time in the trace, `tapNs` the test's clock stamp (the same
- * clock). The marker gives `latencyMs`; when it is missing the stamp gives `clockLatencyMs` and
- * starts the CPU and call windows, so a run whose markers did not arrive still reads measures 3 and 4.
+ * Reads one update. `markerAt` is the marker's time and `tapNs` the clock stamp, which stands in
+ * for a missing marker in the CPU and call windows.
  */
 function readUpdate(round: Round, markerAt: number | null, before: number, tapNs: number | undefined, quiet: string | null): UpdateReading {
   if (round.servicePids.size === 0) return allMissing(`${SERVICE} is not in the process list`);
@@ -215,7 +198,6 @@ function readUpdate(round: Round, markerAt: number | null, before: number, tapNs
   };
 }
 
-/** The first sched_switch time of each CPU, from the trace's events. */
 function firstSwitchOfEachCpu(sched: SchedTrace): Map<number, number> {
   const first = new Map<number, number>();
   for (const event of sched.events) {
@@ -225,10 +207,9 @@ function firstSwitchOfEachCpu(sched: SchedTrace): Map<number, number> {
 }
 
 /**
- * The CPU time of the app's threads inside a window, in ms. It is unknown, not 0, when the trace
- * holds no sched_switch event, lost events, none of the app's threads (the process list does not
- * name them), a CPU with no event before the window starts (what it ran then is not known), or
- * ends before the window does. A thread whose tid is an app pid is the app's main thread.
+ * The CPU time of the app's threads inside a window. It is unknown, not 0, when the trace holds
+ * no sched_switch event, lost events, none of the app's threads or a CPU with no event before the
+ * window, or ends before the window does.
  */
 function appCpu(trace: Uint8Array, collected: Collected, appPids: Set<number>): (startNs: number, endNs: number) => Measure {
   const sched = parseSched(trace);
@@ -252,7 +233,7 @@ function appCpu(trace: Uint8Array, collected: Collected, appPids: Set<number>): 
   };
 }
 
-/** The readings of one round's trace for the app `appName` (its process is found by command line). */
+/** Finds the process of `appName` by its command line. */
 export function readLiveRound(trace: Uint8Array, appName: string, options: RoundOptions = {}): RoundReading {
   const sched = parseSched(trace);
   const appPids = new Set([...pidsNamed(sched, appName), ...(options.appPids ?? [])]);
@@ -273,8 +254,8 @@ export function readLiveRound(trace: Uint8Array, appName: string, options: Round
 }
 
 /**
- * The p-th percentile (0 to 1) of ascending values, interpolated between the two nearest ranks at
- * position p * (n - 1) (the method NumPy calls linear), so the median of 4 values is the mean of the middle two.
+ * The p-th percentile (0 to 1) of ascending values, interpolated at position p * (n - 1), which
+ * NumPy calls linear.
  */
 export function percentile(ascending: number[], p: number): number {
   const at = p * (ascending.length - 1);
@@ -285,7 +266,7 @@ export function percentile(ascending: number[], p: number): number {
 
 export type Summary = { n: number; median: number; p90: number; min: number; max: number };
 
-/** The median, the 90th percentile and the range of the values; null when there are none. */
+/** Null when there are no values. */
 export function summarize(values: number[]): Summary | null {
   if (values.length === 0) return null;
   const ascending = [...values].sort((a, b) => a - b);

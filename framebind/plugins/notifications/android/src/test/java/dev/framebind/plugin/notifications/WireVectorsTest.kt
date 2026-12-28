@@ -11,11 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Every line of `plugins/notifications/wire-vectors.txt`, the contract of every half. A valid
- * request is written by the reference [RequestWriter] and read back by [NoticeRequests]; a reply
- * and an event are written by [NoticeWire]; an invalid request is refused for the reason its line
- * names, and the plugin answers it as a bad message and does nothing. The Kotlin half reads no
- * reply and no event, so their invalid lines are counted and skipped.
+ * The vectors the Rust tests read too. Kotlin reads no reply or event, so their invalid lines are
+ * only counted.
  */
 class WireVectorsTest {
     private val sections = WireVectors.sections()
@@ -91,7 +88,6 @@ class WireVectorsTest {
         else -> ByteArray(0)
     }
 
-    /** What the reader under test made of [bytes], written again. */
     private fun rewrite(method: String, bytes: ByteArray): ByteArray = when (method) {
         "show" -> NoticeRequests.readShow(bytes)
             .let { RequestWriter.show(it.id.toLong(), it.notice) }
@@ -107,7 +103,7 @@ class WireVectorsTest {
                 "done" -> NoticeWire.OUTCOME_DONE
                 "notifications-off" -> NoticeWire.OUTCOME_NOTIFICATIONS_OFF
                 "channel-off" -> NoticeWire.OUTCOME_CHANNEL_OFF
-                // Android schedules, so its half never says so.
+                // Android can schedule, so it never answers this.
                 "not-on-this-system" -> 3
                 else -> error("unknown outcome")
             },
@@ -135,7 +131,6 @@ class WireVectorsTest {
     }
 
     private companion object {
-        /** The numbers of the file's header, not of the code. */
         val METHODS = mapOf(
             "show" to 1, "schedule" to 2, "remove" to 3, "clear" to 4, "access" to 5,
             "request-access" to 6, "open-settings" to 7, "abilities" to 8,

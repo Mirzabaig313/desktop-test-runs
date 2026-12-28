@@ -1,13 +1,13 @@
-//! The SEND request the tests put on the channel, written field by field in the order of
-//! `plugins/https/wire-vectors.txt`, and the reply read back in the same layout.
+//! The SEND request the tests put on the channel, and the reply read back, both in the layout of
+//! `plugins/https/wire-vectors.txt`.
 
 use framebind_core::plugin::Writer;
 
-/// The method bytes of the wire.
 const GET: u8 = 0;
 const POST: u8 = 1;
 
-/// One SEND request to `localhost`, or another name, on the test's port.
+/// One SEND request to the test's port, to `localhost` unless [`at_host`](Self::at_host) names
+/// another host.
 pub struct Wire {
     host: &'static str,
     port: u32,
@@ -22,7 +22,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    /// A `GET` of `path`, a 10 s deadline, the largest body cap.
+    /// A `GET` with a deadline of 10 s and the largest body cap.
     pub fn get(port: u16, path: &str) -> Wire {
         Wire {
             host: "localhost",
@@ -38,7 +38,6 @@ impl Wire {
         }
     }
 
-    /// A `POST` of `body` to `path`, with a `Content-Type`.
     pub fn post(port: u16, path: &str, body: Vec<u8>) -> Wire {
         let mut wire = Wire::get(port, path);
         wire.method = POST;
@@ -70,14 +69,13 @@ impl Wire {
         self
     }
 
-    /// The same request to the name `host`.
     #[cfg(not(target_os = "windows"))]
     pub fn at_host(mut self, host: &'static str) -> Wire {
         self.host = host;
         self
     }
 
-    /// The same request with no body, by the wire's method byte.
+    /// `method` is the method's byte in the message.
     pub fn method(mut self, method: u8) -> Wire {
         self.method = method;
         self
@@ -114,7 +112,6 @@ impl Wire {
     }
 }
 
-/// A reply: the status, each kept value in the request's order, the body.
 #[derive(Debug)]
 pub struct Reply {
     pub status: u32,
@@ -123,8 +120,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    /// Reads `bytes` as the half wrote them; a test's reply is well formed, so a short one
-    /// panics.
+    /// Panics on a reply that is not well formed.
     pub fn decode(bytes: &[u8]) -> Reply {
         let mut at = 0;
         assert_eq!(bytes[at], 1, "the reply's version");

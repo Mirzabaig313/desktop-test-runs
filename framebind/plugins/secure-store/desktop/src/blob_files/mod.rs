@@ -1,28 +1,22 @@
-//! The files of an app's secrets on Windows, one for each secret:
-//! `<local app data>\<folder>\secure-store\s-<name>.blob`. What is in a file is for
-//! [`blob`](crate::blob) to say.
+//! The files of an app's secrets on Windows:
+//! `<local app data>\<folder>\secure-store\s-<name>.blob`. [`blob`](crate::blob) says what is in
+//! one.
 //!
-//! **A put** writes `s-<name>.<process id>-<count>.tmp`, made with "must not exist" and shared with
-//! nobody, syncs it, looks once more whether a newer version of the app wrote the secret's file,
-//! and renames the new file over it. So a process that ends at any point leaves the old file or the
-//! new one whole, and at most one temporary file. The name of a temporary file is new each time: a
-//! file that was left stops no later put, and two processes never write into one.
+//! **A put** writes a new temporary file `s-<name>.<process id>-<count>.tmp`, shared with nobody,
+//! syncs it, checks once more whether a newer version of the app wrote the secret's file, and
+//! renames the new file over it. So a process that ends at any point leaves the old file or the new
+//! one whole, and at most one temporary file. On Windows the file is renamed through its own open
+//! handle ([`own_file`]).
 //!
-//! **The new file stays open from its making to its last name** ([`own_file`]). On Windows it is
-//! renamed through that handle, which is a write-through one, so NTFS has the rename on the disk
-//! before the put answers, where the disk obeys.
+//! **The first call of a run** removes the temporary files of puts that did not end. It opens each
+//! one shared with nobody and deletes it through that handle, so a file that another process is
+//! about to rename is not touched. A delete does the same for the temporary files of its secret.
 //!
-//! **The first call of a run** removes temporary files that no process holds open: those of a put
-//! that did not end. It opens each one shared with nobody and deletes it through that handle, so a
-//! file that another process is about to rename is not touched. A file with this process's own id
-//! is left alone. A delete does the same for the temporary files of its secret.
-//!
-//! **A file that another program holds,** as a virus scanner or an indexer does for a moment, is
-//! tried again. One call waits [`MAX_HELD_WAITS`] times in all, whatever it waits for. Then it is
-//! `Io`, and what is held is as it was.
+//! **A file that another program holds,** such as a virus scanner, is tried again,
+//! [`MAX_HELD_WAITS`] times in one call. Then the call is `Io`, and what is held is as it was.
 //!
 //! **"Nothing there" is said only when it is certain:** the file is not found, and each folder on
-//! the way is one that can be read or is certainly not there itself.
+//! the way can be read or is certainly not there itself.
 
 use std::cell::Cell;
 use std::fs::{self, DirEntry, File};
@@ -47,24 +41,21 @@ mod own_file;
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// The folder of the secrets, in the app's own.
 const FOLDER: &str = "secure-store";
 
 /// How often one put writes its file: again when its folder, or on another system than Windows the
 /// file, was gone.
 const MAX_WRITES: usize = 2;
 
-/// How many names one put tries for its temporary file. A name is taken only when something was put
-/// there.
+/// A name is taken only when something else put a file there.
 const MAX_TEMPORARY_NAMES: usize = 16;
 
 /// How often one call waits for files that another program holds, all its steps together.
 const MAX_HELD_WAITS: u32 = 40;
 
-/// How long it waits each time, in milliseconds.
 const HELD_WAIT_MS: u32 = 50;
 
-/// How many calls on the files the engine makes for a put: what is there, how many, and the put.
+/// What the engine asks of the files for a put: what is there, how many, and the put.
 const CALLS_OF_A_PUT: u32 = 3;
 
 // The app waits for a put, waits and work together, for `CALL_DEADLINE_MS`.
@@ -78,34 +69,27 @@ const MAX_SWEPT_ENTRIES: usize = 1_024;
 /// that is deleted and still open, `ERROR_SHARING_VIOLATION` and `ERROR_LOCK_VIOLATION`.
 const HELD: [i32; 3] = [5, 32, 33];
 
-/// The count in the next temporary file's name, one for the process.
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 /// Gives the folder that the app's own lies in, or the answer when there is none now.
 pub(crate) type FindBase = Box<dyn Fn() -> Result<PathBuf, ErrorCode> + Send + Sync>;
 
-/// A point of a call on the files. In a test the process can end there, or the step can fail.
+/// A point of a call on the files, where a test can end the process or fail the step. `Base`,
+/// `Open`, `List`, `MakeFolder`, `Rename`, `Remove` and `RemoveLeft` come before their step, the
+/// others after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
-    /// The folder that the app's own lies in is about to be looked for.
     Base,
-    /// The secret's file is about to be opened to read.
     Open,
-    /// The folder is about to be listed.
     List,
-    /// The folder is about to be made.
     MakeFolder,
-    /// The temporary file is there and empty.
     Created,
-    /// It has its bytes, not synced.
     Written,
-    /// It is synced.
     Synced,
-    /// It is about to be renamed; again for each try.
+    /// Again for each try.
     Rename,
-    /// The new file has the secret's name.
     Renamed,
-    /// The file of a secret is about to be removed; again for each try.
+    /// Again for each try.
     Remove,
     /// The same for a temporary file, in a clear or a delete.
     RemoveLeft,
@@ -114,19 +98,16 @@ pub(crate) enum Step {
 #[cfg(test)]
 type Hook = std::sync::Arc<dyn Fn(Step) -> io::Result<()> + Send + Sync>;
 
-/// The files of one app. It has no `Debug`: its paths are never printed.
+/// It has no `Debug`: its paths are never printed.
 pub(crate) struct BlobFiles {
     find_base: FindBase,
-    /// The app's folder in the base.
     app_folder: String,
     has_swept: Mutex<bool>,
-    /// Waits for a file that is held.
     pause: Box<dyn Fn(Duration) + Send + Sync>,
     #[cfg(test)]
     hook: Mutex<Option<Hook>>,
 }
 
-/// Why a step stopped.
 enum Stop {
     Failed(io::Error),
     Answer(ErrorCode),
@@ -148,7 +129,6 @@ impl From<Stop> for ErrorCode {
 }
 
 impl BlobFiles {
-    /// The files of `app` in the folder that `find_base` gives. It touches no disk.
     pub(crate) fn new(app: &AppId, find_base: FindBase) -> BlobFiles {
         BlobFiles {
             find_base,
@@ -160,7 +140,6 @@ impl BlobFiles {
         }
     }
 
-    /// Whether the folder that the app's own lies in is there now.
     pub(crate) fn check_base(&self) -> Result<(), ErrorCode> {
         self.reach(Step::Base).map_err(|_| ErrorCode::Io)?;
         let base = (self.find_base)()?;
@@ -170,7 +149,7 @@ impl BlobFiles {
         }
     }
 
-    /// The kind of the file of `name`; `None` when there is none. It reads no more than the kind.
+    /// Reads no more than the kind.
     pub(crate) fn kind(&self, name: &str) -> Result<Option<Kind>, ErrorCode> {
         let folder = self.folder()?;
         let Some((_, start)) = self.open(&folder, name)? else {
@@ -179,8 +158,7 @@ impl BlobFiles {
         Kind::of(&start).map(Some)
     }
 
-    /// The whole file of `name`; `None` when there is none. `check` is asked about its kind before
-    /// more than that is read.
+    /// `check` is asked about the kind before more than that is read.
     pub(crate) fn read(
         &self,
         name: &str,
@@ -203,7 +181,7 @@ impl BlobFiles {
         Ok(Some(bytes))
     }
 
-    /// How many secrets are kept, those of an unknown version too.
+    /// Those of an unknown version count too.
     pub(crate) fn count(&self) -> Result<usize, ErrorCode> {
         let folder = self.folder()?;
         let mut count = 0;
@@ -228,8 +206,8 @@ impl BlobFiles {
             .map_err(ErrorCode::from)
     }
 
-    /// Removes the file of `name`, and what a put of it left whose process is gone; whether the
-    /// file was there.
+    /// Removes the file of `name`, and what a put of it left whose process is gone. Returns whether
+    /// the file was there.
     pub(crate) fn delete(&self, name: &str) -> Result<bool, ErrorCode> {
         let folder = self.folder()?;
         let removed = match self.remove(&folder, &folder.path.join(names::secret_file(name))) {
@@ -245,8 +223,8 @@ impl BlobFiles {
         left.map(|()| was_there)
     }
 
-    /// Removes the temporary files for the secret `name` by the rule of the [`sweep`]: none of this
-    /// process, and none that is held, which is one that another process is writing.
+    /// Removes the temporary files for the secret `name` by the rule of [`sweep`]: none of this
+    /// process, and none that is held, which another process is writing.
     fn delete_left(&self, folder: &Folder, name: &str) -> Result<(), ErrorCode> {
         for entry in self.entries(folder)?.into_iter().flatten() {
             let entry = entry.map_err(|_| ErrorCode::Io)?;
@@ -268,7 +246,7 @@ impl BlobFiles {
     }
 
     /// Removes the file of every secret, and what puts left. It goes on past a file that cannot be
-    /// removed, and says so at the end: also past a temporary one, which holds a secret too.
+    /// removed, a temporary one included, and says so at the end.
     pub(crate) fn clear(&self) -> Result<(), ErrorCode> {
         let folder = self.folder()?;
         let mut cleared = Ok(());
@@ -321,7 +299,7 @@ impl BlobFiles {
     }
 
     /// The file of `name`, with the bytes that say its kind already read from it: fewer when it is
-    /// shorter. `None` when there is none.
+    /// shorter.
     fn open(&self, folder: &Folder, name: &str) -> Result<Option<(File, Vec<u8>)>, ErrorCode> {
         let path = folder.path.join(names::secret_file(name));
         let opened = self.patiently(folder, || {
@@ -349,7 +327,7 @@ impl BlobFiles {
         Ok(Some((file, start)))
     }
 
-    /// The entries of the folder; `None` when it is not there.
+    /// `None` when the folder is not there.
     fn entries(&self, folder: &Folder) -> Result<Option<fs::ReadDir>, ErrorCode> {
         let listed = self.patiently(folder, || {
             self.reach(Step::List)?;
@@ -373,8 +351,8 @@ impl BlobFiles {
         self.reach(Step::Written)?;
         own.file().sync_all()?;
         self.reach(Step::Synced)?;
-        // A newer version of the app can have stored since the engine looked. Its secret would be
-        // lost to this older one.
+        // A newer version of the app can have stored since the engine looked. This older one must
+        // not replace its secret.
         let there = self.open(folder, name).and_then(|there| match there {
             Some((_, start)) => Kind::of(&start).map(drop),
             None => Ok(()),
@@ -408,7 +386,6 @@ impl BlobFiles {
         Err(taken)
     }
 
-    /// Removes the file of a secret.
     fn remove(&self, folder: &Folder, path: &Path) -> io::Result<()> {
         self.patiently(folder, || {
             self.reach(Step::Remove)?;
@@ -458,20 +435,18 @@ impl BlobFiles {
     }
 }
 
-/// Where the files of an app are, for one call.
 struct Folder {
-    /// The folder of the user's local app data.
+    /// The user's local app data.
     base: PathBuf,
-    /// The app's own in it.
+    /// The app's own folder in `base`.
     app: PathBuf,
-    /// The secrets' in that.
+    /// The folder of the secrets in `app`.
     path: PathBuf,
     /// How often the call may still wait for a file that is held.
     waits_left: Cell<u32>,
 }
 
 impl Folder {
-    /// Takes one wait off what the call has left.
     fn may_wait(&self) -> bool {
         let left = self.waits_left.get();
         self.waits_left.set(left.saturating_sub(1));
@@ -505,8 +480,8 @@ fn is_held(error: &io::Error) -> bool {
         .is_some_and(|code| HELD.contains(&code))
 }
 
-/// Removes the temporary files in `folder` that no process holds open, but for this process's own;
-/// whether it could look. One that stays stops no put.
+/// Removes the temporary files in `folder` that no process holds open, but for this process's own.
+/// Returns whether it could look. A file that stays stops no put.
 fn sweep(folder: &Path) -> bool {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,

@@ -1,5 +1,3 @@
-//! The windows of the service: which call runs one, and how each ends.
-
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -19,7 +17,6 @@ use crate::service::line::{BUS, Failure};
 use crate::service::prompt::Watched;
 use crate::service::stop::Stop;
 
-/// Lets a prompt run for a short time.
 const SHORT_PROMPT: Bounds = Bounds {
     prompt_ms: SHORT_MS,
     ..PATIENT
@@ -114,7 +111,7 @@ fn unlock_of_an_open_keyring_shows_nothing() {
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn what_stays_locked_is_said_by_unlock() {
     let mut ring = locked(Ring::gnome());
-    // The keyring locks itself again behind the window.
+    // The keyring locks itself again after the window.
     ring.behind("Prompt", |ring| ring.lock_all(true));
     let (_bus, _keyring, keeper) = served(ring);
     assert_eq!(
@@ -279,7 +276,7 @@ fn an_item_without_a_secret_is_none() {
     assert_eq!(put(&keeper, "token", b"new"), Err(ErrorCode::Refused));
     assert_eq!(keyring.with(|ring| ring.secrets()), [b""]);
     assert_eq!(get(&keeper, "token"), Ok(None));
-    // The engine asks this behind a "none", and takes another answer for a lost one.
+    // The engine asks this after a "none", and takes another answer for a lost secret.
     assert_eq!(keeper.look("token"), Ok(Kept::Nothing));
     keyring.with(|ring| ring.prompting = Prompting::Accepted);
     assert_eq!(put(&keeper, "token", b"new"), Ok(()));
@@ -321,7 +318,7 @@ fn only_the_services_own_word_ends_a_prompt() {
     assert_eq!(ends(&left(BUS, OWNER, ":1.9")), None);
 }
 
-/// Runs an `unlock` over `ring` whose cancel comes behind the call that `stop_at` names.
+/// The cancel comes after the call that `stop_at` names.
 fn unlock_stopped(mut ring: Ring, stop_at: Option<&'static str>) -> (FakeKeyring, TestBus) {
     let stop = Arc::new(Stop::default());
     match stop_at {

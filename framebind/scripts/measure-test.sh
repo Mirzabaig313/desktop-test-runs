@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the parsers of measure.sh against sample dumpsys output. Needs no device and no adb.
+# Tests the parsers of measure.sh on sample dumpsys output. Needs no device and no adb.
 # Usage: scripts/measure-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
@@ -14,7 +14,6 @@ check() {
     failed=1
   fi
 }
-# Runs a status check: "yes" when the command succeeds, "no" when it fails.
 status() {
   if "$@"; then echo yes; else echo no; fi
 }
@@ -59,21 +58,20 @@ check size "$(parse_size <<<$'Physical size: 1080x2400\r\nOverride size: 720x160
 check list-tab-stops "$LIST_TAB_STOPS" 5
 check list-keys "$(list_keys)" "KEYCODE_TAB KEYCODE_TAB KEYCODE_TAB KEYCODE_TAB KEYCODE_TAB KEYCODE_ENTER"
 check frames "$(count_frames <<<$'x frames=120 ui\ny\nz frames=3\n')" 2
-# The settled reading (back on the gallery's Home page): its SUMMARY fields.
 check settled-fields "$(settled_fields "$meminfo" 85983232)" \
   "pss_settled_kb=104512 gpu_settled_bytes=85983232 gpu_settled_mib=82.0"
 check settled-fields-no-gpu "$(settled_fields "$meminfo" "")" \
   "pss_settled_kb=104512 gpu_settled_bytes=none gpu_settled_mib=none"
 
-# Large input after the match, fed through a pipe as dumpsys output is: a parser that stopped
-# reading at its first match would SIGPIPE the writer, and pipefail would fail the pipeline.
+# Large input after the match: a parser that stops at its first match would end the writer with
+# SIGPIPE, and pipefail would fail the pipeline.
 filler="$(awk 'BEGIN { for (i = 0; i < 40000; i++) print "  filler line " i " xxxxxxxxxx" }')"
 if [ "${#filler}" -lt 1048576 ]; then
   echo "FAIL filler is only ${#filler} bytes"
   failed=1
 fi
 big() { printf '%s\n%s\n' "$1" "$filler"; }
-# Feeds big "$1" through a pipe into the command $2..; the pipeline's status is its status.
+# Pipes "$1" into the command $2... and returns the pipeline's status.
 big_into() {
   local input="$1"
   shift
@@ -90,9 +88,7 @@ check large-focus-is "$(status big_into "$window_app" focus_is dev.framebind.gal
 check large-mtrack "$(piped "$meminfo" parse_mtrack "GL mtrack")" "41216 status=0"
 check large-gpu "$(piped "$gpumem" parse_gpu_mem 4321)" "85983232 status=0"
 
-# The frame_stats property: measure.sh sets it to 1 so a release build logs its frames= lines,
-# keeps the value it found, and puts it back when it ends (an empty value with `setprop NAME ''`;
-# a bare "" passes no value at all). A fake adb keeps the phone's value in a file.
+# The frame-statistics property, with a fake adb that keeps the phone's value in a file.
 fs_dir="$(mktemp -d "${TMPDIR:-/tmp}/measure-test.XXXXXX")"
 trap 'rm -rf "$fs_dir"' EXIT
 adb() {
@@ -122,7 +118,6 @@ fs_reset
 enable_frame_stats
 restore_frame_stats
 check frame-stats-restored-zero "$FRAME_STATS_SET|$(fs_phone)" "0|0"
-# The exit handler restores it and stops the app; one that never set it leaves the property alone.
 : >"$fs_dir/prop"
 fs_reset
 pkg="dev.framebind.gallery"
@@ -139,8 +134,7 @@ fs_reset
 enable_frame_stats
 check frame-stats-exit-stuck "$( (adb() { if [ "$*" = "shell getprop debug.framebind.frame_stats" ]; then echo 1; fi; }; measure_cleanup 2>&1) | command grep -c 'NOT restored.*adb shell "setprop debug.framebind.frame_stats '"''"'"')" 1
 check frame-stats-no-unexpected-calls "$(wc -l <"$fs_dir/unexpected" | tr -d ' ')" 0
-# A phone on wireless debugging found by mDNS has a space in its serial; `adb devices` puts a tab
-# before the state, so the serial is read up to the tab. An unauthorized or offline one is no device.
+# A serial found by mDNS has a space in it. An unauthorized or offline device is none.
 devices_out=$'List of devices attached\nadb-R5 (2)._adb-tls-connect._tcp\tdevice\nA1\tunauthorized\nB2\toffline\nC3\tdevice\n\n'
 check attached-devices "$( (adb() { if [ "$*" = devices ]; then printf '%s' "$devices_out"; fi; }; attached_devices) | tr '\n' '|')" \
   "adb-R5 (2)._adb-tls-connect._tcp|C3|"

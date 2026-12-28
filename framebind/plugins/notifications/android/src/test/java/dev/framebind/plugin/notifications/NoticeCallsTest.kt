@@ -9,7 +9,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The calls: what a show posts and when it is answered, access, the settings, the abilities. */
 class NoticeCallsTest {
     private val post = "android.permission.POST_NOTIFICATIONS"
 

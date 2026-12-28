@@ -1,15 +1,13 @@
 //! The app's class, as the two COM objects that Windows calls for a tap: the class object
-//! (`IClassFactory`), which makes an object, and that one (`INotificationActivationCallback`), which
-//! is called with the toast's launch text.
+//! (`IClassFactory`), which makes an object, and that one (`INotificationActivationCallback`),
+//! which is called with the toast's launch text.
 //!
-//! The objects are written out by hand, as those of `framebind-windows` are: a block that starts with
-//! the address of its method table and counts its references; the last `Release` frees it. Each holds
-//! the [`TapDoor`] and nothing else.
+//! Each object is a block that starts with the address of its method table and counts its
+//! references; the last `Release` frees it. It holds only the [`TapDoor`].
 //!
 //! COM calls every method on threads of its own, several at once, and any program of the user can
-//! make it do so. No panic leaves a method ([`guarded`]). [`activate`] reads the launch text up to a
-//! limit, hands it to the door and is over. The app id and the input that come with a call are not
-//! read.
+//! make it do so. No panic leaves a method ([`guarded`]). [`activate`] reads the launch text up to
+//! a limit and hands it to the door. The app id and the input that come with a call are not read.
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -45,7 +43,8 @@ pub(super) fn serve(class: ClassId, door: Arc<dyn TapDoor>) -> Result<ServedClas
     keep_com()?;
     let factory = new_factory(door);
     let class = GUID::from_u128(class.number());
-    // SAFETY: `class` is this frame's and `factory` a held object; COM takes a reference of its own.
+    // SAFETY: `class` is this frame's and `factory` a held object; COM takes a reference of its
+    // own.
     let number = unsafe {
         CoRegisterClassObject(
             &raw const class,
@@ -57,17 +56,15 @@ pub(super) fn serve(class: ClassId, door: Arc<dyn TapDoor>) -> Result<ServedClas
     Ok(ServedClass(number))
 }
 
-/// Takes the class back. An object that another program holds stays, and its calls find a closed
-/// door.
+/// An object that another program holds stays, and its calls find a closed door.
 pub(super) fn revoke(served: ServedClass) {
-    // SAFETY: the number is one that `serve` got, revoked once. A failure leaves the class until the
-    // process ends, with a closed door.
+    // SAFETY: the number is one that `serve` got, revoked once. A failure leaves the class until
+    // the process ends, with a closed door.
     let _ = unsafe { CoRevokeClassObject(served.0) };
 }
 
-/// A method table of one of the two objects.
+/// The method table of one of the two objects.
 trait Methods: Sized + 'static {
-    /// What the table is of.
     type Interface: Interface;
 }
 
@@ -143,8 +140,8 @@ unsafe fn object<'a, M: Methods>(this: *mut c_void) -> &'a Object<M> {
 
 /// # Safety
 ///
-/// COM's: `this` is a held object of the table `M`, `iid` is null or may be read, and `found` is null
-/// or may be written.
+/// COM's: `this` is a held object of the table `M`, `iid` is null or may be read, and `found` is
+/// null or may be written.
 unsafe extern "system" fn query_interface<M: Methods>(
     this: *mut c_void,
     iid: *const GUID,
@@ -154,8 +151,8 @@ unsafe extern "system" fn query_interface<M: Methods>(
         if iid.is_null() || found.is_null() {
             return E_POINTER;
         }
-        // SAFETY: neither is null, so the one may be read and the other written (the caller's duty).
-        // The interface given out is this object's only one, with a reference of its own.
+        // SAFETY: neither is null, so the one may be read and the other written (the caller's
+        // duty). The interface given out is this object's only one, with a reference of its own.
         unsafe {
             if ![M::Interface::IID, IUnknown::IID].contains(&*iid) {
                 found.write(ptr::null_mut());
@@ -204,8 +201,8 @@ unsafe extern "system" fn release<M: Methods>(this: *mut c_void) -> u32 {
 ///
 /// # Safety
 ///
-/// COM's: `this` is a held class object, `iid` is null or may be read, and `found` is null or may be
-/// written.
+/// COM's: `this` is a held class object, `iid` is null or may be read, and `found` is null or may
+/// be written.
 unsafe extern "system" fn create_instance(
     this: *mut c_void,
     outer: *mut c_void,
@@ -241,7 +238,7 @@ unsafe extern "system" fn lock_server(_this: *mut c_void, _lock: BOOL) -> HRESUL
     S_OK
 }
 
-/// The tap. A launch text that is none, or that nobody here wrote, has succeeded too: the window
+/// The tap. A launch text that is none, or that this crate did not write, succeeds too: the window
 /// comes, and there is nothing to try again.
 ///
 /// # Safety
@@ -268,8 +265,8 @@ unsafe extern "system" fn activate(
     })
 }
 
-/// The units of `text` without its NUL. Of one that is too long for a launch text, one unit more than
-/// that has, by which it is refused; the rest is not read.
+/// The units of `text` without its NUL. Of a text that is too long, one unit more than a launch
+/// text has, by which it is refused; the rest is not read.
 ///
 /// # Safety
 ///

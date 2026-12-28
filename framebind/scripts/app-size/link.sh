@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The linker of scripts/check-app-size.sh: links an arm64 Android library with the Rust toolchain's
-# own rust-lld, on a machine without an NDK. rustc calls it with the arguments of `ld.lld`.
+# rust-lld, on a machine without an NDK. rustc calls it with the arguments of `ld.lld`.
 #
-# The system libraries are left out and undefined symbols are allowed, so the library does not run:
-# it is for its size alone. It lacks the NDK's unwinder, about 13 KB. The rest is linked as an NDK
-# build links it (unused sections dropped, 16 KB pages, packed relative relocations).
+# It leaves out the system libraries and allows undefined symbols, so the library does not run and
+# serves only to measure its size. The NDK's unwinder (about 13 KB) is missing. The other options
+# are those of an NDK build.
 #
-# Links twice: the library as asked, and a copy with its symbols, $APP_SIZE_SYMBOLS/<name>.symbols,
-# from which the check reads what each crate holds. RUST_LLD names the rust-lld to run.
+# Links twice: the library as asked, and a copy with its symbols, $APP_SIZE_SYMBOLS/<name>.symbols.
+# RUST_LLD names the rust-lld to run.
 set -euo pipefail
 
 arguments=("$@")

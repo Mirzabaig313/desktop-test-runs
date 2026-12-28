@@ -1,11 +1,9 @@
-//! The test-only trust, behind `cfg(framebind_lab)`: for one host and port the
-//! server's trust is evaluated with one given certificate as its only root, the host-name check
-//! kept; every other server gets the system's evaluation. The system's trust store is never
-//! changed.
+//! The test-only trust, behind `cfg(framebind_lab)`. For one host and port the server's trust is
+//! evaluated with one given certificate as its only root, and the host-name check stays. The
+//! system's trust store is never changed.
 //!
-//! `objc2-foundation` binds neither `serverTrust` nor the Security calls, so this module
-//! declares the four Security functions it calls and sends `serverTrust` and
-//! `credentialForTrust:` itself.
+//! `objc2-foundation` binds neither `serverTrust` nor the Security calls, so they are declared
+//! here.
 
 use std::ffi::c_void;
 use std::fmt;
@@ -20,7 +18,6 @@ use objc2_foundation::{
     NSArray, NSData, NSURLCredential, NSURLProtectionSpace, NSURLSessionAuthChallengeDisposition,
 };
 
-/// `errSecSuccess`.
 const SEC_SUCCESS: i32 = 0;
 
 /// The Security framework's trust object (`SecTrustRef` points at one), opaque.
@@ -29,34 +26,34 @@ struct SecTrust {
     _opaque: [u8; 0],
 }
 
-// SAFETY: `SecTrustRef` is `struct __SecTrust *`, whose Objective-C encoding is
-// `^{__SecTrust=}`: a pointer to this struct encodes as that.
+// SAFETY: `SecTrustRef` is `struct __SecTrust *`, whose Objective-C encoding is `^{__SecTrust=}`: a
+// pointer to this struct encodes as that.
 unsafe impl RefEncode for SecTrust {
     const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__SecTrust", &[]));
 }
 
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
-    /// `SecCertificateCreateWithData`: a certificate (+1) from DER data, or null.
+    /// Returns a certificate from DER data, which the caller releases, or null.
     fn SecCertificateCreateWithData(allocator: *const c_void, data: *const c_void) -> *mut c_void;
-    /// `SecTrustSetAnchorCertificates`: the roots the evaluation of `trust` uses.
+    /// Sets the roots the evaluation of `trust` uses.
     fn SecTrustSetAnchorCertificates(trust: *mut SecTrust, anchors: *const c_void) -> i32;
-    /// `SecTrustSetAnchorCertificatesOnly`: with true, those roots alone.
+    /// With true, the evaluation uses those roots alone.
     fn SecTrustSetAnchorCertificatesOnly(trust: *mut SecTrust, only: u8) -> i32;
-    /// `SecTrustEvaluateWithError`: whether `trust` is trusted; the error is optional.
+    /// Whether `trust` is trusted. The error is optional.
     fn SecTrustEvaluateWithError(trust: *mut SecTrust, error: *mut *mut c_void) -> bool;
 }
 
 /// One server and the certificate the half trusts for it. `Debug` shows neither.
 pub(crate) struct LabAnchor {
-    /// The host and port, or `None` for a `host_port` outside the allowed hosts' grammar, since no
-    /// request reaches such a server.
+    /// `None` for a `host_port` outside the allowed hosts' grammar, as no request reaches such a
+    /// server.
     server: Option<AllowedHosts>,
     der: &'static [u8],
 }
 
 impl LabAnchor {
-    /// The anchor `der` for `host_port`: `host` or `host:port`, port 443 when none is named.
+    /// `host_port` is `host` or `host:port`, port 443 when none is named.
     pub(crate) fn new(host_port: &str, der: &'static [u8]) -> LabAnchor {
         LabAnchor {
             server: AllowedHosts::new(&[host_port]).ok(),
@@ -64,11 +61,13 @@ impl LabAnchor {
         }
     }
 
-    /// The answer to a server-trust challenge in `space`: the system's handling for every other
-    /// server, and for an anchor the system cannot read. For its server, `UseCredential` when
-    /// the trust evaluates with the anchor as its only root; else the system's handling. The
-    /// system then refuses the server's certificate (code 3 in the tests); whether its handling
-    /// evaluates the trust with the anchor set here or with the system's roots is not known.
+    /// The answer to a server-trust challenge in `space`: `UseCredential` when it is for this
+    /// anchor's server and the trust evaluates with the anchor as its only root, else the system's
+    /// handling.
+    ///
+    /// For a server whose trust does not evaluate, the system's handling refuses the certificate in
+    /// the tests. Whether it evaluates the trust with the anchor set here or with the system's
+    /// roots is not known.
     pub(crate) fn answer(
         &self,
         space: &NSURLProtectionSpace,
@@ -94,27 +93,25 @@ impl LabAnchor {
         }
     }
 
-    /// Whether the anchor is for the server `host` on `port`: both must match.
     pub(crate) fn names(&self, host: &str, port: u32) -> bool {
         self.server
             .as_ref()
             .is_some_and(|server| server.allows(host, port))
     }
 
-    /// The credential for the server's trust in `space` when it evaluates with the anchor as
-    /// its only root; `None` when the space has no trust, the anchor does not read, the
-    /// evaluation fails or the platform gives no credential.
+    /// `None` when the space has no trust, the anchor does not read, the evaluation fails or the
+    /// platform gives no credential.
     fn credential(&self, space: &NSURLProtectionSpace) -> Option<Retained<NSURLCredential>> {
-        // SAFETY: `serverTrust` takes nothing and returns a `SecTrustRef` the space owns (or
-        // null), valid while `space` lives, which outlives every use below.
+        // SAFETY: `serverTrust` takes nothing and returns null or a `SecTrustRef` that the space
+        // owns. `space` outlives every use below.
         let trust: *mut SecTrust = unsafe { msg_send![space, serverTrust] };
         if trust.is_null() {
             return None;
         }
         let anchors = self.anchors()?;
-        // SAFETY: `trust` is the space's live trust object (above), and `anchors` an array of
-        // one certificate, which the calls retain as they need; `NSArray` is toll-free bridged
-        // to `CFArray`. The evaluation's error is not asked for (null is allowed).
+        // SAFETY: `trust` is the space's live trust object, and `anchors` an array of one
+        // certificate, which the calls retain as they need. `NSArray` is toll-free bridged to
+        // `CFArray`. A null error pointer is allowed.
         let trusted = unsafe {
             SecTrustSetAnchorCertificates(trust, Retained::as_ptr(&anchors).cast()) == SEC_SUCCESS
                 && SecTrustSetAnchorCertificatesOnly(trust, 1) == SEC_SUCCESS
@@ -123,21 +120,20 @@ impl LabAnchor {
         if !trusted {
             return None;
         }
-        // SAFETY: `credentialForTrust:` takes a `SecTrustRef`, the live one above, and returns
-        // a credential, autoreleased, or nil; `msg_send!` retains a credential.
+        // SAFETY: `credentialForTrust:` takes a `SecTrustRef`, the live one above, and returns an
+        // autoreleased credential or nil, which `msg_send!` retains.
         unsafe { msg_send![NSURLCredential::class(), credentialForTrust: trust] }
     }
 
-    /// The anchor as an array of one certificate, or `None` when the bytes do not read as one.
+    /// An array of one certificate, or `None` when the bytes do not read as one.
     fn anchors(&self) -> Option<Retained<NSArray<AnyObject>>> {
         let data = NSData::with_bytes(self.der);
-        // SAFETY: the data is a live `NSData`, toll-free bridged to `CFData`, and a null
-        // allocator is the default one. The certificate comes back retained once, or null.
+        // SAFETY: the data is a live `NSData`, toll-free bridged to `CFData`, and a null allocator
+        // is the default one. The certificate comes back retained once, or null.
         let certificate =
             unsafe { SecCertificateCreateWithData(ptr::null(), Retained::as_ptr(&data).cast()) };
-        // SAFETY: a non-null `SecCertificateRef` is a Core Foundation object, which is an
-        // Objective-C object on Apple systems, retained once by its create call above:
-        // `Retained` takes over that one reference and releases it once.
+        // SAFETY: a non-null `SecCertificateRef` is an Objective-C object on Apple systems,
+        // retained once by its create call. `Retained` takes over that one reference.
         let certificate = unsafe { Retained::from_raw(certificate.cast::<AnyObject>()) }?;
         Some(NSArray::from_retained_slice(&[certificate]))
     }

@@ -1,10 +1,10 @@
-// Rounded rectangle with optional border. Output is premultiplied.
-// build.rs prepends `rounded_rect.wgsl` (corner_radius, rounded_rect_distance) after common.wgsl.
-// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main, fs_main and those two; a
-// snapshot test in `src/testing/reference/tests/` fails when these change.
+// Rounded rectangle with optional border. Output is premultiplied. build.rs prepends
+// `rounded_rect.wgsl`.
+// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main, fs_main and the two
+// functions of `rounded_rect.wgsl`. Snapshot tests in `src/testing/reference/tests/` fail when they
+// change.
 
-// Per-instance attributes; same order and sizes as `QuadInstance` (the
-// trailing `_pad` is not read).
+// Same order and sizes as `QuadInstance`. The trailing `_pad` is not read.
 struct QuadInput {
     @location(0) bounds: vec4<f32>,
     @location(1) radii: vec4<f32>,
@@ -50,7 +50,7 @@ fn fs_main(in: QuadVarying) -> @location(0) vec4<f32> {
     let d = rounded_rect_distance(in.local, in.half_size, corner_radius(in.local, in.radii));
     // Analytic 1-pixel antialiasing: distances are in physical pixels.
     let outer = clamp(0.5 - d, 0.0, 1.0);
-    // The border is the band between d and d + border_width; inside it is fill.
+    // The border is the band between d and d + border_width, and inside it is fill.
     let inner = clamp(0.5 - (d + in.border_width), 0.0, 1.0);
     // Coverage-weighted, so a zero-width border adds no fringe at the edge.
     return in.fill * inner + in.border * (outer - inner);

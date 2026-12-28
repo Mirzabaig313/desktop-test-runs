@@ -1,44 +1,38 @@
-//! The values of the scene set's glass, all of them: what each material is in each theme. A value
-//! that a capture of the system's glass replaces is changed here, and one run of the golden file
-//! (`UPDATE_SCENE_SET=1`) moves every scene.
+//! The glass of the scenes. The numbers are a model fitted to Apple's glass on macOS 27.3 with the
+//! system's slider in the middle, in dp. The gallery does not depend on the look package, so it
+//! holds a copy of its `glass_model` rows.
 //!
-//! The glass is the model fitted to Apple's glass on macOS 27.3 at the slider's middle anchor (0.5),
-//! the rows the Glass look's `glass_model` holds, in dp; the tints and the fallback are the look
-//! design's (`docs/specs/2026-12-08-apple-look-design.md`, section 8.7). The gallery does not
-//! depend on the look package, so the scenes hold the numbers themselves.
+//! A change here moves the golden hashes of the glass scenes (`UPDATE_SCENE_SET=1`).
 
 use framebind_core::{
     GLASS_LARGE_DP, GLASS_SMALL_DP, GlassModel, GlassRim, GlassStyle, Rgba, ShadowStyle,
 };
 
-/// What a glass surface of the scenes is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Material {
-    /// The standard glass: blurred, tinted, bent at the rim and lit.
+    /// Blurred, tinted, bent at the rim and lit.
     Regular,
-    /// The most see-through: a light blur, so what lies under it can be read.
+    /// A light blur, through which text can be read.
     Clear,
-    /// The blur and the tint of the regular glass, with no lens and no light at the rim.
+    /// Regular's blur and tint, without its lens and rim light.
     Blur,
-    /// What the system's Reduce Transparency asks for: a wide blur under a heavy tint.
+    /// A wide blur under a heavy tint, for the system's Reduce Transparency.
     ReducedTransparency,
 }
 
-/// How thick a surface is drawn: a larger one blurs more and shows less.
+/// A larger surface blurs more and shows less.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tier {
     /// A bar or a floating control.
     Bar,
-    /// A sheet.
     Sheet,
 }
 
-/// `alpha` (0 to 1) as the byte of a colour.
+/// `alpha` (0 to 1) as a colour's byte.
 const fn alpha(alpha: f32) -> u8 {
     (alpha * 255.0 + 0.5) as u8
 }
 
-/// `light` or `dark`, as the theme is.
 fn of<T>(dark: bool, light: T, dark_value: T) -> T {
     if dark { dark_value } else { light }
 }
@@ -48,27 +42,25 @@ pub(crate) fn fallback(dark: bool) -> Rgba {
     of(dark, Rgba(246, 246, 248, 255), Rgba(38, 38, 40, 255))
 }
 
-/// The edge line, inside the surface: its width in dp and its colour. The look draws a line outside
-/// the edge in its place (`GlassStyle::with_outline`), which the scenes' solid twins, made of an
-/// element's own shadow, fill and border, cannot.
+/// The width in dp and the colour of the line inside the edge. The look uses
+/// `GlassStyle::with_outline`, which the solid version of a pane could not copy with an element's
+/// border.
 fn border(dark: bool) -> (f32, Rgba) {
     (0.5, Rgba(0, 0, 0, alpha(of(dark, 0.07, 0.28))))
 }
 
-/// The fitted model's shadow: how far down, its sigma in dp, and black's alpha under a large
-/// surface.
+/// The offset down and the sigma in dp, and black's alpha under a large surface.
 fn model_shadow(dark: bool) -> (f32, f32, f32) {
     (6.0, 16.0, of(dark, 0.28, 0.41))
 }
 
-/// `style` with the model's shadow ([`model_shadow`]).
 fn with_model_shadow(style: GlassStyle, dark: bool) -> GlassStyle {
     let (dy_dp, sigma_dp, alpha_large) = model_shadow(dark);
     style.with_shadow(dy_dp, sigma_dp, alpha_large)
 }
 
-/// The shadow `glass` casts under a surface `height` dp tall, its shorter side, as an element's
-/// own shadow: what the solid twin of a glass surface casts.
+/// The shadow of `glass` as an element's own shadow, for the solid version of a surface `height` dp
+/// tall.
 pub(crate) fn solid_shadow(glass: &GlassStyle, height: f32) -> Option<ShadowStyle> {
     let shadow = glass.shadow?;
     let size = (height - GLASS_SMALL_DP) / (GLASS_LARGE_DP - GLASS_SMALL_DP);
@@ -76,7 +68,6 @@ pub(crate) fn solid_shadow(glass: &GlassStyle, height: f32) -> Option<ShadowStyl
     Some(ShadowStyle::new(shadow.dy_dp, shadow.sigma_dp, black))
 }
 
-/// `material` of `tier` in the light or dark theme.
 pub(crate) fn style(material: Material, tier: Tier, dark: bool) -> GlassStyle {
     match material {
         Material::Regular => regular(tier, dark),
@@ -89,12 +80,12 @@ pub(crate) fn style(material: Material, tier: Tier, dark: bool) -> GlassStyle {
     }
 }
 
-/// Regular's lens: a band of 0.34 and a curve of 0.22 of the shorter side, at most 40 and 18.5 dp.
+/// The lens's band and curve, each as a share of the shorter side and its limit in dp.
 const REGULAR_LENS: [(f32, f32); 2] = [(0.34, 40.0), (0.22, 18.5)];
-/// Clear's lens: 0.46 and 0.32 of the shorter side, at most 43.5 and 17.5 dp.
+/// The lens's band and curve, each as a share of the shorter side and its limit in dp.
 const CLEAR_LENS: [(f32, f32); 2] = [(0.46, 43.5), (0.32, 17.5)];
 
-/// Regular's rows at the slider's middle, small then large.
+/// Regular's rows, small then large.
 fn regular_rows(dark: bool) -> [GlassModel; 2] {
     if dark {
         let rim = |c: [f32; 4]| GlassRim::new([c[0], c[2]], [c[1], c[3]], 0.5, 3.0, 8.0, 0.1);
@@ -139,7 +130,7 @@ fn regular_rows(dark: bool) -> [GlassModel; 2] {
     }
 }
 
-/// Clear's rows at the slider's middle, small then large: the same in both themes.
+/// Clear's rows, small then large. They are the same in both themes.
 fn clear_rows() -> [GlassModel; 2] {
     let model = |c: [f32; 4]| {
         let rim = GlassRim::new([c[0], c[2]], [c[1], c[3]], 0.5, 3.0, 8.0, 0.1);
@@ -159,7 +150,7 @@ fn clear_rows() -> [GlassModel; 2] {
     ]
 }
 
-/// `model` with no lens and no rim light: Blur's form of Regular.
+/// `model` without its lens and rim light.
 fn flat(model: GlassModel) -> GlassModel {
     let mut m = model.with_lens((0.0, 0.0), (0.0, 0.0));
     m.rim.line = [0.0; 2];
@@ -167,7 +158,7 @@ fn flat(model: GlassModel) -> GlassModel {
     m
 }
 
-/// The fitted Regular glass with 8.7's tints, which reach no pixel; a sheet's tint is heavier.
+/// The tint is not drawn. A look reads it.
 fn regular(tier: Tier, dark: bool) -> GlassStyle {
     let bar = tier == Tier::Bar;
     let tint = match (bar, dark) {
@@ -184,7 +175,7 @@ fn regular(tier: Tier, dark: bool) -> GlassStyle {
     with_model_shadow(style, dark)
 }
 
-/// The fitted Clear glass, with no shadow and no border; 8.7's tint.
+/// Clear glass has no shadow and no border.
 fn clear(dark: bool) -> GlassStyle {
     let tint = of(
         dark,
@@ -195,8 +186,7 @@ fn clear(dark: bool) -> GlassStyle {
     GlassStyle::new(tint, fallback(dark)).with_model(small, large)
 }
 
-/// Reduce Transparency: Regular's most tinted rows blurred by 34 dp with no sharp read, under a
-/// nearly opaque tint.
+/// Regular's most tinted rows with a 34 dp blur, under a nearly opaque tint.
 fn reduced(dark: bool) -> GlassStyle {
     let tint = of(
         dark,

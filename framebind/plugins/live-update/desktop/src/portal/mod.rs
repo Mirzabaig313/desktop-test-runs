@@ -1,18 +1,14 @@
 //! The plugin's [`LiveSurface`] on Linux, over the desktop portal's
-//! `org.freedesktop.portal.Notification` on the session bus, through `zbus`.
+//! `org.freedesktop.portal.Notification`. `framebind_portal`'s module `notification` makes the
+//! calls, and waits for at most
+//! [`MAX_NOTIFY_CALL_MS`](framebind_portal::notification::MAX_NOTIFY_CALL_MS) in each.
 //!
-//! `framebind_portal`'s module `notification` makes the calls, and waits for at most
-//! [`MAX_NOTIFY_CALL_MS`](framebind_portal::notification::MAX_NOTIFY_CALL_MS) in each. What is here
-//! is what a live update shows, and what an answer of the portal's means to the engine. A removal
-//! proves nothing about the screen, so it is [`Removal::Asked`], and the engine makes it twice.
+//! A removal proves nothing about the screen, so it is [`Removal::Asked`], and the engine makes it
+//! twice.
 //!
 //! **A post that its show gave up on** can land later. The thread `framebind-live-late` waits for
-//! its answer and tells the engine. It is made for that alone, one for each slot at most, and ends
-//! with the answer, the connection or the half's close. Meanwhile the slot sends no other post, and
-//! its removal, which would come too soon, has failed.
-//!
-//! **Who the app is.** The portal keeps notifications by app id and name, so `framebind-portal`
-//! tells it the app's id before each call here.
+//! its answer and tells the engine, one for each slot at most. Meanwhile the slot sends no other
+//! post, and its removal has failed.
 
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -35,20 +31,17 @@ use crate::portal_notice::notice;
 #[cfg(test)]
 mod tests;
 
-/// The thread that waits for the answer of a post that its show gave up on.
 const LATE_THREAD: &str = "framebind-live-late";
 
-/// The start of the names of the plugin's notifications. Another one would no longer reach what an
-/// earlier version of the app left on screen.
+/// Another one would not reach what an earlier version of the app left on screen.
 const NAME_PREFIX: &str = "framebind-live-update";
 
-/// The portal's notifications as the plugin's live statuses.
 pub(crate) struct PortalSurface {
     notices: Arc<Notices<MAX_LIVE_UPDATES>>,
 }
 
 impl PortalSurface {
-    /// A surface over the session bus. It connects to nothing.
+    /// Connects to nothing.
     pub(crate) fn new() -> PortalSurface {
         PortalSurface::over(Notices::new(
             NAME_PREFIX,
@@ -63,18 +56,15 @@ impl PortalSurface {
         }
     }
 
-    /// What the half calls as it closes: a show under way posts nothing more, and the connection
-    /// ends with the last removal.
+    /// A show under way posts nothing more, and the connection ends with the last removal.
     pub(crate) fn on_close(&self) -> OnClose {
         let notices = Arc::clone(&self.notices);
         Box::new(move || notices.close())
     }
 
-    /// Has the portal remove what `slots` hold.
     fn remove(&self, slots: Range<usize>) -> Result<Removal, PluginError> {
         match self.notices.remove(slots) {
-            // The engine keeps the time and asks again by slots, so the value is not handed back:
-            // the removal it asks for then is the second one all the same.
+            // The engine keeps the time and asks again by slots, so the value is not handed back.
             RemovalAnswer::Asked(_) | RemovalAnswer::Done => Ok(Removal::Asked),
             RemovalAnswer::NothingToRemove => Ok(Removal::Done),
             _ => Err(failed()),
@@ -139,8 +129,9 @@ impl LiveSurface for PortalSurface {
 }
 
 /// Waits for the answer of a post on a thread of its own, and tells the engine when it landed, or
-/// may have: the portal or the connection went first. When the system starts no thread, or the half
-/// closes, nothing tells it: the removals that the failed show has the engine make are the last.
+/// may have because the portal or the connection went first. When the system starts no thread, or
+/// the half closes, nothing tells it: the removals that the failed show has the engine make are the
+/// last.
 fn wait_for_late(answer: Box<LateAnswer<MAX_LIVE_UPDATES>>, late: LatePost) {
     let body = move || {
         if answer.wait() {
@@ -153,7 +144,6 @@ fn wait_for_late(answer: Box<LateAnswer<MAX_LIVE_UPDATES>>, late: LatePost) {
         .spawn(move || caught(body));
 }
 
-/// Runs `body`, and drops the payload of a panic in it (guideline 53).
 fn caught<T>(body: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(value) => Some(value),

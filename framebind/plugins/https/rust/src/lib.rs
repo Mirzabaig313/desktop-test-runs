@@ -1,48 +1,21 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
-//! The HTTPS plugin: an app sends a request from a worker thread with a cancel token and gets
-//! back a status, the response headers it asked for and a body, over the platform's own HTTPS
-//! stack. This is the Rust half of the plugin; a platform half (on Android the Kotlin class
-//! `HttpsPlugin`) is on the same channel.
+//! An HTTPS client for Framebind apps, over the platform's own HTTPS stack. This crate is the
+//! plugin's Rust half. A platform half (on Android the Kotlin class `HttpsPlugin`) answers on the
+//! same channel.
 //!
-//! An app makes one [`Https`] from an [`HttpsConfig`] on the UI thread, inside the runtime:
-//! [`Https::new`] checks the hosts the app allows and the limits it sets against the
-//! framework's caps, the constants at the crate root, and refuses a bad configuration with a
-//! [`ConfigError`].
+//! Make one [`Https`] from an [`HttpsConfig`] on the UI thread. It names the hosts the app allows
+//! and the limits it sets, and a bad configuration is a [`ConfigError`]. Then call [`Https::send`]
+//! from a worker thread with a [`Request`] and a
+//! [`CancelToken`](framebind_core::plugin::CancelToken), which a session cancels on sign-out or
+//! lock.
 //!
-//! A [`Request`] carries a [`Method`], a full `https://` URL, headers, the response headers to
-//! keep, an optional body and an optional deadline. Before any I/O it passes strict checks
-//! against the configuration: the URL's form, its host and port against the allowed list, its
-//! path (with no `.` or `..` segment, see [`RequestError::Path`]), the headers, the kept names,
-//! the body and the deadline; a refused request is a [`RequestError`] and nothing of it is
-//! encoded.
-//!
-//! A [`Response`] carries any status, the kept headers and the body. The platform half's reply
-//! is hostile input: it is read strictly, and a reply that does not decode is refused whole and
-//! wiped. Every way a request gets no complete answer is one [`HttpsError`].
-//!
-//! [`Https::send`] is the one call that sends: from any thread but the UI thread, with a
-//! [`CancelToken`](framebind_core::plugin::CancelToken) that a session cancels on sign-out or
-//! lock. It checks the request, sends it and returns the [`Response`] or the error.
-//!
-//! The [`platform`] module is the other side of the channel, for a platform half written in
-//! Rust: the request reader, its check, the reply writer and the error codes. An app does not
-//! use it.
-//!
-//! The platform half sends the request over the platform's stack, which adds to it and reads
-//! settings of the whole process. On Android the platform adds a `User-Agent` with the device's
-//! model and build when the request names none, so an app that cares sets its own; it adds
-//! `Accept-Encoding: gzip` when the request names none and decompresses the body, which hides
-//! `Content-Encoding` and `Content-Length` from the kept headers; and on a `POST`, `PUT`, `PATCH`
-//! or `DELETE` with no body it sends `Content-Length: 0` and, unless the request names one,
-//! `Content-Type: application/x-www-form-urlencoded`. The device's proxy settings apply, and TLS
-//! stays end to end to the host. The platform copies its process-wide TLS defaults
-//! (`HttpsURLConnection.setDefaultSSLSocketFactory`, `setDefaultHostnameVerifier`) into each
-//! connection, so they decide the plugin's trust, and an installed process-wide
-//! `java.net.Authenticator` can answer a 401 with a second request that carries an
-//! `Authorization` header. An app keeps all three unset (any code in its process can set them, a
-//! third-party SDK included); the plugin does not detect them.
+//! Before any I/O the request is checked against the configuration: the URL's form, its host and
+//! port, its path, the headers, the kept header names, the body and the deadline. A refused request
+//! is a [`RequestError`], and nothing of it is sent. A [`Response`] carries any status, the headers
+//! the request asked to keep, and the body. Every way a request gets no complete answer is an
+//! [`HttpsError`].
 //!
 //! ```no_run
 //! use std::thread;
@@ -77,6 +50,26 @@
 //! session.cancel();
 //! # Ok::<(), ConfigError>(())
 //! ```
+//!
+//! # What the platform adds on Android
+//!
+//! The platform's stack adds headers and reads settings of the whole process:
+//!
+//! - With no `User-Agent` in the request it sends one with the device's model and build. Set your
+//!   own if that matters.
+//! - With no `Accept-Encoding` it asks for gzip and decompresses the body, which hides
+//!   `Content-Encoding` and `Content-Length` from the kept headers.
+//! - On a `POST`, `PUT`, `PATCH` or `DELETE` with no body it sends `Content-Length: 0` and, unless
+//!   the request names one, `Content-Type: application/x-www-form-urlencoded`.
+//! - The device's proxy settings apply. TLS stays end to end to the host.
+//! - The process-wide TLS defaults (`HttpsURLConnection.setDefaultSSLSocketFactory`,
+//!   `setDefaultHostnameVerifier`) decide the plugin's trust, and an installed
+//!   `java.net.Authenticator` can answer a 401 with a second request that carries an
+//!   `Authorization` header. Any code in the process can set them, a third-party SDK included. The
+//!   plugin does not detect them, so an app must keep all three unset.
+//!
+//! The docs of the Apple and desktop halves say what their platforms add. The [`platform`] module
+//! is for a platform half written in Rust. An app does not use it.
 
 mod client;
 mod config;
@@ -109,13 +102,11 @@ use framebind_core::plugin::{BlockingChannel, Channel};
 
 use config::CheckedConfig;
 
-/// The plugin's channel: `framebind.https`, sensitive, with `MAX_MESSAGE_BYTES` as its limit;
-/// every platform half declares the same three (on Android `HttpsPlugin`).
+/// The plugin's channel, `framebind.https`, which is sensitive. A platform half declares the same
+/// name, `sensitive` flag and message limit.
 pub const CHANNEL: Channel = Channel::secret("framebind.https").max_message(MAX_MESSAGE_BYTES);
 
-/// The client: a blocking channel to the plugin and the checked configuration.
-///
-/// `Clone`, `Send` and `Sync`: a clone shares the configuration and reaches the same plugin.
+/// The HTTPS client. Clones share the configuration and reach the same plugin.
 #[derive(Clone)]
 pub struct Https {
     channel: BlockingChannel,
@@ -123,19 +114,17 @@ pub struct Https {
 }
 
 impl Https {
-    /// UI thread, inside the runtime: checks the configuration and makes the blocking channel.
-    ///
-    /// The channel is made first, so a call outside the runtime panics whatever the
-    /// configuration holds.
+    /// Checks `config` and creates the client. Call it on the UI thread.
     ///
     /// # Errors
     ///
-    /// The [`ConfigError`] of the first part of `config` that is refused: the host list (empty,
-    /// over `MAX_ALLOWED_HOSTS`, or with a bad or repeated entry), then each limit.
+    /// The [`ConfigError`] of the first part of `config` that is refused: the host list, then each
+    /// limit.
     ///
     /// # Panics
     ///
-    /// Outside [`Runtime::enter`](framebind_core::Runtime::enter).
+    /// Outside [`Runtime::enter`](framebind_core::Runtime::enter), whatever the configuration
+    /// holds.
     pub fn new(config: HttpsConfig) -> Result<Https, ConfigError> {
         let channel = CHANNEL.blocking();
         let config = config::check(config)?;
@@ -146,7 +135,7 @@ impl Https {
     }
 }
 
-/// The channel's name and the number of allowed hosts; never a host, a port or a limit.
+/// Never shows a host, a port or a limit.
 impl fmt::Debug for Https {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Https")

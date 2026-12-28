@@ -1,15 +1,9 @@
-//! The sidebar form, for every `Compact` window (a desktop's): the sidebar of the home screen and the
-//! pages, and the selected page beside it. A window too narrow for both hides the sidebar, keeps the
-//! page as it is and shows the sidebar over it when asked, which is the `sidebar` widget's own rule.
-//! The tab form is every other window's (`tab_form`).
+//! The gallery in a `Compact` window: a sidebar of Home and the pages beside the selected page. The
+//! `sidebar` widget hides itself in a narrow window.
 //!
-//! The content is one keyed child per selection, a navigator of its own whose root is the page, so
-//! one navigator is alive at a time: opening a row drops the pages pushed on the one left. A page
-//! pushed from inside a page (the Lab page's S1 frame, a screen of the Lists page) goes over that
-//! root and has a Back button. At a root, Back is the platform's: the sidebar keeps no history.
-//!
-//! The sidebar's button sits in a bar of its own above the page, not in the page's bar, so it stays
-//! where it is, with the keyboard focus, while pages come and go.
+//! Each selection is a new navigator, so opening a row drops the pages pushed on the last one. The
+//! sidebar's button has a bar of its own above the page, so it keeps its place and the focus while
+//! pages change.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -27,16 +21,12 @@ use crate::{Gallery, Page, counted_home, home};
 #[cfg(test)]
 use crate::PROBE;
 
-/// The sidebar row of the page shown and its navigator, written when the page is built: a tap on
-/// that row takes the page back to its root.
+/// The selected row and its navigator. A tap on that row goes back to its root.
 type Shown = Rc<Cell<Option<(usize, Navigator)>>>;
 
-/// The name of the button that hides and shows the sidebar.
 const SIDEBAR_BUTTON: &str = "Sidebar";
 
-/// The sidebar form, for a column that fills the window. What the safe area keeps clear is drawn in
-/// the colour the sidebar's content panel stands on, as part of the window: the window's chrome under
-/// a raised panel, and the page's own under a flat one.
+/// The safe area is drawn in the colour that the sidebar's content panel stands on.
 pub(crate) fn build(
     cx: &mut BuildCx,
     state: impl Fn(Navigator) -> Gallery + Copy + 'static,
@@ -75,7 +65,6 @@ pub(crate) fn build(
     root
 }
 
-/// The bar with the sidebar's button over the page of the row selected.
 fn content(
     state: impl Fn(Navigator) -> Gallery + Copy + 'static,
     navigation: Navigation,
@@ -90,7 +79,7 @@ fn content(
         let (column, source) = (cx.element(), theme_source(cx));
         cx.set_children(column, &[bar, pages]);
         fill_column(cx, column);
-        // The colour of every page, so the bar and the page under it are one.
+        // The pages' background, so that the bar and the page look like one.
         cx.bind_visual(column, move || {
             Visual::default().background(source.get().colors.background)
         });
@@ -98,7 +87,6 @@ fn content(
     }
 }
 
-/// One keyed child per selection: a new navigator whose root is the selected page.
 fn pages(
     cx: &mut BuildCx,
     state: impl Fn(Navigator) -> Gallery + Copy + 'static,
@@ -121,7 +109,7 @@ fn pages(
     pages
 }
 
-/// The page of row `selected`; the home screen for the first one, and past the last.
+/// The page of row `selected`, where row 0 is the home screen.
 fn root_page(g: Gallery, selected: usize) -> Box<dyn View> {
     match selected
         .checked_sub(1)
@@ -132,7 +120,6 @@ fn root_page(g: Gallery, selected: usize) -> Box<dyn View> {
     }
 }
 
-/// Makes `e` a column that fills what its parent leaves it.
 fn fill_column(cx: &mut BuildCx, e: ElementId) {
     cx.bind_layout(e, || LayoutStyle {
         direction: Direction::Column,

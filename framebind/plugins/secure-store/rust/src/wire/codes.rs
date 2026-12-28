@@ -1,13 +1,11 @@
-//! The error codes of a platform half.
-
 use framebind_core::plugin::PluginError;
 
 use crate::error::SecureStoreError;
 
-/// What a platform half answers a call with in place of a reply. The numbers are listed in
-/// `plugins/secure-store/wire-vectors.txt` and are the same for every half.
-/// [`SecureStoreError`] has a variant of the same name for each, whose doc says what it means to an
-/// app. An app reads any other number as [`SecureStoreError::Unavailable`].
+/// What a platform half answers a call with in place of a reply.
+///
+/// [`SecureStoreError`] has a variant of the same name for each. An app reads any other number as
+/// [`SecureStoreError::Unavailable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
@@ -91,13 +89,11 @@ impl ErrorCode {
         }
     }
 
-    /// The fixed sentence that goes with the code: the `Display` of the [`SecureStoreError`] of the
-    /// same name. The app's side does not read it.
+    /// The fixed sentence that goes with the code. The app's side does not read it.
     pub fn message(self) -> &'static str {
         SecureStoreError::from(self).sentence()
     }
 
-    /// `None` for a number that is no code.
     pub(crate) fn from_number(number: i32) -> Option<ErrorCode> {
         ErrorCode::ALL
             .into_iter()
@@ -105,7 +101,6 @@ impl ErrorCode {
     }
 }
 
-/// What a platform half answers a call with: the code and its sentence.
 impl From<ErrorCode> for PluginError {
     fn from(code: ErrorCode) -> PluginError {
         PluginError::Plugin {

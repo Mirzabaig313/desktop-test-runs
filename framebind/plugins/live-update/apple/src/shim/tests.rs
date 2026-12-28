@@ -1,5 +1,6 @@
-//! The calls into the Swift functions, over functions of the test's own: what the pointers give, and
-//! what a completion does that comes once, twice, late, at the same time as another, or for no call.
+//! The calls into the Swift functions, over functions of the test's own: what the pointers give,
+//! and what a completion does that comes once, twice, late, at the same time as another, or for no
+//! call.
 
 use std::cell::RefCell;
 use std::mem::{offset_of, size_of};
@@ -139,7 +140,6 @@ fn complete((call, completion): (u64, Completion), answer: i32) {
     completed.join().expect("no panic leaves the completion");
 }
 
-/// Shows a live update, and counts what its completion runs.
 fn counted_show() -> (Arc<AtomicUsize>, (u64, Completion)) {
     let runs = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&runs);

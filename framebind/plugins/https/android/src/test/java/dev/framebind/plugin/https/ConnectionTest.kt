@@ -21,14 +21,9 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * An accepted request through the real connector over a fake `HttpsURLConnection`: the settings
- * it makes, the reply it builds from the response, and the codes it answers for each failure.
- */
 class ConnectionTest {
     private val base = TestRequest()
 
-    /** The base request with a body cap of 1,024 bytes. */
     private val capped = base.copy(bodyCap = 1_024)
 
     @Test
@@ -103,7 +98,7 @@ class ConnectionTest {
             forbidden.filter { it.containsMatchIn(code) }.map { "${file.name}: ${it.pattern}" }
         }
         assertEquals(emptyList<String>(), found)
-        // The check sees a call in code, so it can fail.
+        // Proves that the check can fail.
         val probe = MainSources.stripComments("c.sslSocketFactory = f // HostnameVerifier")
         assertTrue(forbidden[0].containsMatchIn(probe))
         assertFalse(forbidden[1].containsMatchIn(probe))

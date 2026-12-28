@@ -1,5 +1,3 @@
-//! What each failure of a call is to the app, and the sentences of the errors.
-
 use framebind_core::plugin::PluginError;
 use framebind_test::TestApp;
 

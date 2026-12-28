@@ -40,6 +40,8 @@ mod image_decoder;
 #[cfg(target_vendor = "apple")]
 mod ime;
 #[cfg(target_vendor = "apple")]
+mod keyboard;
+#[cfg(target_vendor = "apple")]
 mod keys;
 #[cfg(all(target_vendor = "apple", any(test, feature = "lab")))]
 mod lab;

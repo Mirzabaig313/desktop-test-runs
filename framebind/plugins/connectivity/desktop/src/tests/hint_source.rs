@@ -1,6 +1,3 @@
-//! Windows' source over a system the test drives: its answers through the engine, two callbacks at
-//! once, and a stop while one runs.
-
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -15,7 +12,7 @@ use framebind_test::wire_vectors::{hex_field, pairs, sections};
 use crate::hint_rules::ConnectivityHint;
 use crate::hint_source::{HintSource, Hints, OnSystemChange, Registration};
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(10);
 
 const ONLINE: ConnectivityHint = ConnectivityHint {
@@ -35,7 +32,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Runs `work` on a thread of its own; the receiver gives whether it ended without a panic.
+/// Runs `work` on another thread. The receiver tells whether it ended without a panic.
 fn run(work: impl FnOnce() + Send + 'static) -> Receiver<bool> {
     let (ended_to, ended) = mpsc::channel();
     thread::spawn(move || {
@@ -45,7 +42,6 @@ fn run(work: impl FnOnce() + Send + 'static) -> Receiver<bool> {
     ended
 }
 
-/// Whether the work of [`run`] ended without a panic. A wait that never ends fails the test.
 fn ended(work: &Receiver<bool>) -> bool {
     work.recv_timeout(LONG).expect("the work ends in time")
 }
@@ -60,25 +56,19 @@ struct Gate {
 struct FakeState {
     /// `None` on a system without the functions.
     hint: Option<ConnectivityHint>,
-    /// Of the default route's interface.
     interface_type: Option<u32>,
-    /// The callbacks of the hint's registrations, and those of the routes'.
+    /// Of the hint's registrations, and of the routes'.
     callbacks: Vec<OnSystemChange>,
     route_callbacks: Vec<OnSystemChange>,
-    /// Each registration asked for, in order.
     asked: Vec<&'static str>,
-    /// The one the system refuses.
     refused: Option<&'static str>,
-    /// The callbacks that run now.
     running: usize,
-    /// The registrations whose cancel began, and those whose cancel returned.
     cancels_begun: usize,
     cancels_done: usize,
     /// Parks the next read after it took the hint.
     gate: Option<Gate>,
 }
 
-/// A Windows the test drives.
 #[derive(Default)]
 struct FakeHints {
     state: Mutex<FakeState>,
@@ -86,7 +76,6 @@ struct FakeHints {
 }
 
 impl FakeHints {
-    /// A Windows at `hint` whose Wi-Fi carries the default route.
     fn at(hint: Option<ConnectivityHint>) -> Arc<FakeHints> {
         let hints = FakeHints::default();
         let mut state = lock(&hints.state);
@@ -110,7 +99,6 @@ impl FakeHints {
         self.run_callback(callback);
     }
 
-    /// Runs the routes' first callback on this thread.
     fn call_back_route(&self) {
         let callback = Arc::clone(&lock(&self.state).route_callbacks[0]);
         self.run_callback(callback);
@@ -174,7 +162,6 @@ impl Hints for FakeEnd {
 }
 
 impl FakeEnd {
-    /// A registration for `what`; `None` on a system without the functions or that refuses it.
     fn ask(&self, what: &'static str) -> Option<Box<dyn Registration>> {
         let mut state = lock(&self.0.state);
         state.asked.push(what);
@@ -200,7 +187,6 @@ impl Drop for FakeRegistration {
     }
 }
 
-/// A driver of the engine over `hints`, as `ConnectivityHalf` holds it on Windows.
 fn driver(hints: &Arc<FakeHints>) -> HalfDriver {
     let source = HintSource::new(FakeHints::end_of(hints));
     HalfDriver::new(Arc::new(ConnectivityEngine::new(source)))
@@ -208,7 +194,6 @@ fn driver(hints: &Arc<FakeHints>) -> HalfDriver {
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// The hint and the interface's type that read as the state of a vector's fields.
 fn hint_of(fields: &str) -> (ConnectivityHint, Option<u32>) {
     let pairs = pairs(fields).expect("a vector's fields are pairs");
     let value = |key: &str| {
@@ -318,7 +303,6 @@ fn a_dropped_source_ends_its_registration() {
     assert_eq!(lock(&hints.state).cancels_done, 2);
 }
 
-/// Parks the next read of `hints`: what tells that it is there, and what releases it.
 fn park_next_read(hints: &FakeHints) -> (Receiver<()>, Sender<()>) {
     let (entered_to, entered) = mpsc::channel();
     let (release_to, release) = mpsc::channel();
@@ -343,7 +327,8 @@ fn of_two_callbacks_the_newest_reading_is_last() {
         }))
         .expect("the fake registers");
     lock(&reports).clear();
-    // The hint's callback read the online hint and stopped before its report; the routes' comes.
+    // The hint's callback read the online hint and stopped before its report. Then the routes'
+    // comes.
     let (entered, release) = park_next_read(&hints);
     let first = Arc::clone(&hints);
     let first = run(move || first.call_back());
@@ -356,7 +341,7 @@ fn of_two_callbacks_the_newest_reading_is_last() {
         second.call_back_route();
         let _ = at_the_second.send(());
     });
-    // The second waits for its turn; without one it has reported by now.
+    // The second waits for its turn. Without the lock it has reported by now.
     second_is
         .recv_timeout(LONG)
         .expect("the second callback runs");

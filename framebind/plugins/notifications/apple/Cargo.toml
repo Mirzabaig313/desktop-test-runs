@@ -3,20 +3,18 @@ name = "framebind-plugin-notifications-apple"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
-# only the crates that inherit it.
+# No `publish` key: the workspace's `publish = false` binds only the crates that inherit it.
 license.workspace = true
 description = "The notifications plugin's platform half for Apple systems, for Framebind apps."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "notifications", "ios", "macos", "plugin"]
 categories = ["gui", "os::macos-apis"]
-# Left out of the package: tests that read files outside this crate. They run in the
-# repository.
+# Tests that read files outside this crate.
 exclude = ["tests/"]
 
-# The system frameworks an Apple app links for this crate, by way of `framebind-notice-center`: a
-# static library's own link line does not reach the app's `swiftc` link.
+# An app links these itself, for `framebind-notice-center`: a static library's own link line does
+# not reach the app's `swiftc` link.
 [package.metadata.framebind.apple]
 frameworks = ["UserNotifications"]
 
@@ -26,8 +24,6 @@ framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-notice-center = { path = "../../../crates/framebind-notice-center", version = "=0.1.0" }
 framebind-plugin-notifications = { path = "../rust", version = "=0.1.0" }
 
-# `framebind-test` gives the tests the driver that runs a half as a host does and
-# `plugin::assert_no_logging`.
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }
 
@@ -49,15 +45,14 @@ objc2-foundation = { workspace = true, features = [
     "NSString",
 ] }
 
-# Real notifications in a small Mac app, which `tests/notices/run.sh` puts in a bundle and starts
-# for a person: run without its bundle it prints that it skipped.
+# Real notifications in a small Mac app, for a person to look at. `tests/notices/run.sh` puts it in
+# a bundle; without one it does nothing.
 [[test]]
 name = "notices"
 path = "tests/notices/main.rs"
 harness = false
 
-# The Rust side of the app that reads the system's lists, which `tests/system/run.sh` builds as a
-# static library and runs: empty off Apple.
+# The Rust side of the app that `tests/system/run.sh` builds as a static library. Empty off Apple.
 [[example]]
 name = "system"
 path = "tests/system/lib.rs"

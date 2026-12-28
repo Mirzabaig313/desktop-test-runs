@@ -8,7 +8,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What the plugin posts for each content, at each API level, as plain values. */
 class NotificationPlanTest {
     private fun plan(c: LiveContent, platformLevel: Int = 36) =
         NotificationPlan.of(c, platformLevel)

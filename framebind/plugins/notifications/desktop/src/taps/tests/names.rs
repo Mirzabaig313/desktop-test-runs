@@ -1,5 +1,3 @@
-//! Who has the app's name on the bus, and what a call there reaches.
-
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
@@ -18,7 +16,6 @@ fn app_name() -> WellKnownName<'static> {
     WellKnownName::try_from(APP_ID).expect("a name")
 }
 
-/// Sends a tap whose caller asks for no answer.
 fn send_tap(desktop: &Peer, id: u32, place: u32) {
     let call = Message::method_call(object_path(APP_ID), "ActivateAction")
         .destination(APP_ID)
@@ -109,7 +106,7 @@ fn nobody_takes_the_name_away() {
     assert_eq!(log.wait_next(), told(1, 2));
 }
 
-/// The bus alone says who has a name. Another program can send a signal of the same form.
+/// Only the bus says who has a name. Another program can send a signal of the same form.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_false_word_about_the_name_counts_for_nothing() {
@@ -261,7 +258,6 @@ fn a_token_is_there_when_the_tap_is_told() {
     assert_eq!(found.as_deref(), Some("a-token"));
 }
 
-/// Who has the app's name on the bus of `desktop`.
 fn owner(desktop: &Peer) -> Option<OwnedUniqueName> {
     desktop.run(async {
         let bus = DBusProxy::new(desktop.connection()).await?;
@@ -269,7 +265,6 @@ fn owner(desktop: &Peer) -> Option<OwnedUniqueName> {
     })
 }
 
-/// The same, once somebody has it.
 fn wait_owner(desktop: &Peer) -> OwnedUniqueName {
     let begun = Instant::now();
     loop {

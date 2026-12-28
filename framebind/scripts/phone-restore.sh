@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
-# Puts the attached phone back to the state the measuring scripts found it in, and prints what
-# it reads back. Run it after every phone session, and after any session that was cut off:
-# compare.sh restores what it changed only when it reaches its own end. With more than one
-# device attached, ANDROID_SERIAL=<serial> in front of the command selects the phone.
+# Puts back what a measuring run changed on the attached phone and prints what it reads back.
+# compare.sh restores the phone only when it reaches its own end, so run this after one that was cut
+# off. With more than one device attached, ANDROID_SERIAL=<serial> selects the phone.
 #
-# It changes only what compare.sh, measure.sh or a session's operator may have changed:
-# - "stay awake while plugged in" off (`svc power stayon`); pass --stay-awake <value> to restore
-#   a value other than 0 that was recorded before the session;
-# - SurfaceFlinger timestats off and cleared;
-# - the battery service's real state (`dumpsys battery reset`);
-# - the frame-statistics switch `debug.framebind.frame_stats` to 0;
-# - the renderer property `debug.framebind.renderer` to empty (compare.sh sets it to report=0 or
-#   report=1 for the gallery and clears it on exit; a run that was killed leaves it);
-# - the gallery and the three comparison apps stopped (with --uninstall: removed).
+# Usage: phone-restore.sh [--stay-awake <value>] [--uninstall]
+#
+# - "stay awake while plugged in" goes off, or back to --stay-awake <value>
+# - SurfaceFlinger timestats off and cleared
+# - the battery service back to its real state (`dumpsys battery reset`)
+# - debug.framebind.frame_stats to 0, debug.framebind.renderer to empty
+# - the gallery and the three comparison apps stopped, with --uninstall removed
 set -euo pipefail
 
 stay_awake=0
@@ -42,7 +39,7 @@ else
   adb shell settings put global stay_on_while_plugged_in "$stay_awake"
 fi
 
-# Read back, so the operator sees the state and not only the commands.
+# Read back: a write the phone refused shows here.
 failed=0
 got="$(adb shell settings get global stay_on_while_plugged_in | tr -d '\r')"
 echo "stay_awake=$got"

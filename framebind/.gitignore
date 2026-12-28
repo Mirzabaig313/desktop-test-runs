@@ -16,7 +16,7 @@ benchmarks/android-views/local.properties
 fuzz/target/
 fuzz/corpus/
 fuzz/artifacts/
-# Build output and machine files at any depth
+# At any depth.
 build/
 .gradle/
 .kotlin/

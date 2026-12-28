@@ -8,14 +8,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Posts that wait at the app's gate, what overtakes them, and a phone with no room for more. */
 class GateTest {
     private fun phone(maxShown: Int = 50, isOld: Boolean = false): FakePhone {
         val app = FakeNotifyingApp(countsWhenPosted = isOld, maxShown = maxShown)
         return FakePhone(FakeNotificationService(app = app))
     }
 
-    /** A rig whose next post waits. */
     private fun busy(phone: FakePhone = phone()): Rig =
         Rig(phone, isGateInline = false).attach().apply { gate.fill() }
 
@@ -158,7 +156,6 @@ class GateTest {
         rig.assertFailed(rig.show(3), "IllegalStateException")
     }
 
-    /** Android 11 has 25 of an app, whoever posted them. */
     @Test
     fun withoutRoomAShowFailsAndSaysSo() {
         val rig = Rig(phone(maxShown = 25)).attach()

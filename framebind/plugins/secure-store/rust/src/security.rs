@@ -5,7 +5,7 @@
 #[non_exhaustive]
 pub enum Readers {
     /// This app alone, and on Apple systems the apps that its developer put into the same group.
-    /// It never means "not root".
+    /// Root can still read it.
     ThisApp,
     /// Any program that the user runs, without a question.
     AnyProgramOfTheUser,
@@ -44,7 +44,7 @@ pub struct StoreSecurity {
 }
 
 impl StoreSecurity {
-    /// The answer of a platform half.
+    /// For the answer of a platform half.
     pub const fn new(readers: Readers, key: KeyHolder) -> StoreSecurity {
         StoreSecurity { readers, key }
     }
@@ -53,7 +53,7 @@ impl StoreSecurity {
 impl Readers {
     const ALL: [Readers; 2] = [Readers::ThisApp, Readers::AnyProgramOfTheUser];
 
-    /// The number on the wire; 0 is never one.
+    /// 0 is never a number on the wire.
     pub(crate) const fn number(self) -> u8 {
         match self {
             Readers::ThisApp => 1,
@@ -80,7 +80,7 @@ impl KeyHolder {
         KeyHolder::NotMade,
     ];
 
-    /// The number on the wire; 0 is never one.
+    /// 0 is never a number on the wire.
     pub(crate) const fn number(self) -> u8 {
         match self {
             KeyHolder::StrongBox => 1,

@@ -1,11 +1,8 @@
-# The forge release our arm64 Android, Apple and Linux builds load, checked by scripts/forge-pin.sh
-# before every forge build (spec docs/specs/2026-12-14-forge-codegen.md, section 3.2).
-# One key=value a line. codegen=llvm switches every build back to LLVM. llvm_units is a
-# comma-separated list of crates built on LLVM inside a forge build, by rustc's crate name
-# (underscores, as in --crate-name: read_fonts, not read-fonts); each entry needs a
-# comment line above this one with its reason and a line in D-PROC-18.
-# asset, asset_sha256, plugin, plugin_sha256 and rustc_driver are a Mac's; a Linux build machine
-# reads those five from pin-linux-aarch64.txt or pin-linux-x86_64.txt, and the rest here.
+# The forge release of the arm64 Android, Apple and Linux builds, checked by scripts/forge-pin.sh.
+# One key=value a line. codegen=llvm switches every build to LLVM. llvm_units lists crates that a
+# forge build compiles with LLVM, separated by commas and by rustc's name (read_fonts, not
+# read-fonts); say above this line why each one is there. A Linux machine reads asset, asset_sha256,
+# plugin, plugin_sha256, rustc_driver and codegen from pin-linux-<machine>.txt, and the rest here.
 version=0.2.4
 commit=8df6d5b6ec4eaeced5cf2ca24384caf62c3503e9
 asset=forge-v0.2.4-aarch64-apple-darwin.tar.gz

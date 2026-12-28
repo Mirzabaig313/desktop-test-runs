@@ -1,6 +1,3 @@
-//! The request reader and the reply writer against the vectors, the capped read, and the engine
-//! over a fake picker, run by the driver as a host runs a half.
-
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
@@ -15,10 +12,8 @@ mod engine;
 mod reply;
 mod request;
 
-/// A hang guard only: every wait ends by the event it waits for.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// What a platform half answers with `code`.
 fn answered(code: ErrorCode) -> PluginError {
     PluginError::Plugin {
         code: code.code(),
@@ -26,8 +21,7 @@ fn answered(code: ErrorCode) -> PluginError {
     }
 }
 
-/// A pick made by hand, offering any file, on the host's `flag` of its cancel; its answer arrives
-/// on the receiver.
+/// A pick made by hand, offering any file, on the host's `flag` of its cancel.
 fn call_by_hand(
     id: u64,
     flag: &Arc<AtomicBool>,
@@ -47,7 +41,7 @@ fn call_by_hand(
 
 #[test]
 fn each_error_code_has_its_sentence() {
-    // The Kotlin half's `FilePickerErrorCode` has the same numbers and sentences.
+    // The Kotlin half has the same numbers and sentences.
     let codes = [
         (ErrorCode::TooLarge, 1, "the file is over its cap"),
         (ErrorCode::Unreadable, 2, "the file could not be read"),

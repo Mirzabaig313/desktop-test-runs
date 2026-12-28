@@ -5,21 +5,15 @@ import dev.framebind.host.plugin.PluginAnswer
 import dev.framebind.host.plugin.PluginTesting
 import org.junit.Assert.assertEquals
 
-/** The allowed hosts of the vectors' default configuration. */
 internal val VECTOR_HOSTS = setOf("api.example.com", "api.example.com:8443")
 
-/** The answer of a refused request: code 6 and its fixed message. */
 internal val REFUSED = PluginAnswer.Error(6, "request refused")
 
-/** The answer of a request the fake connector took: an empty reply. */
 internal val TAKEN = PluginAnswer.Reply(ByteArray(0))
 
 /**
- * A SEND request as the test states it, written by [encode] from the header of
- * `wire-vectors.txt`, not from the code under test. The defaults are a GET of
- * `https://api.example.com/` with the vectors' default limits, which the plugin accepts; a
- * refusal test changes one field. [rawHost] replaces the host's UTF-8 bytes, and [trailing] is
- * written after the body.
+ * Written from the header of `wire-vectors.txt`, not from the code under test. [rawHost] replaces
+ * the host's bytes, [trailing] follows the body.
  */
 internal data class TestRequest(
     val version: Int = 1,
@@ -36,7 +30,6 @@ internal data class TestRequest(
     val body: ByteArray? = null,
     val trailing: ByteArray = ByteArray(0),
 ) {
-    /** The request's bytes on the wire. */
     fun encode(): ByteArray {
         val w = MessageWriter().u8(version)
         w.bytes(rawHost ?: host.toByteArray(Charsets.UTF_8))
@@ -50,7 +43,6 @@ internal data class TestRequest(
         return w.finish() + trailing
     }
 
-    /** A POST of [bytes] with a `Content-Type`, which the plugin accepts. */
     fun posting(bytes: ByteArray) = copy(
         method = 1,
         headers = headers + ("Content-Type" to "application/json"),
@@ -58,17 +50,14 @@ internal data class TestRequest(
     )
 }
 
-/** What one call did: its answer and the connector it had. */
 internal class Outcome(val answer: PluginAnswer?, val connector: FakeConnector)
 
-/** Sends [request] to a plugin allowing [hosts], with a fake connector. */
 internal fun send(request: TestRequest, hosts: Set<String> = VECTOR_HOSTS): Outcome {
     val connector = FakeConnector()
     val answer = answerOf(HttpsPlugin(hosts, connector), request.encode())
     return Outcome(answer, connector)
 }
 
-/** Runs one call of [method] with [payload] on [plugin], as the bridge does; its answer. */
 internal fun answerOf(
     plugin: HttpsPlugin,
     payload: ByteArray,
@@ -80,10 +69,7 @@ internal fun answerOf(
     return answer
 }
 
-/**
- * Runs one call of [method] with [payload] on [plugin]; whether the payload was all zero when the
- * call was answered, which comes before the bridge's own wipe of it.
- */
+/** Checked at the answer, before the bridge's own wipe. */
 internal fun payloadWipedAtAnswer(
     plugin: HttpsPlugin,
     payload: ByteArray,
@@ -97,14 +83,12 @@ internal fun payloadWipedAtAnswer(
     return wiped ?: error("the call was not answered")
 }
 
-/** Asserts that [request] is answered code 6 and never reaches the connector. */
 internal fun assertRefused(case: String, request: TestRequest, hosts: Set<String> = VECTOR_HOSTS) {
     val outcome = send(request, hosts)
     assertEquals(case, REFUSED, outcome.answer)
     assertEquals(case, 0, outcome.connector.asked)
 }
 
-/** Asserts that [request] reaches the connector once. */
 internal fun assertTaken(case: String, request: TestRequest, hosts: Set<String> = VECTOR_HOSTS) {
     val outcome = send(request, hosts)
     assertEquals(case, TAKEN, outcome.answer)

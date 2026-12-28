@@ -1,5 +1,4 @@
-//! The step thread's loop and its sends, with no clock: a zero period makes `recv_timeout`
-//! answer at once, which stands for a period that ran out.
+//! The step thread's loop without a clock: with a zero period `recv_timeout` answers at once.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
@@ -11,8 +10,7 @@ use framebind_core::{Runtime, UI_CHANNEL_CAPACITY, create_scope, ui_channel};
 use super::seam::HANG_GUARD;
 use super::{Command, MAX_QUEUED_COMMANDS, StepEvent, guarded, run_steps, send_step};
 
-/// A panic payload whose own drop panics: with a `Bomb` inside, the payload that drop panics
-/// with panics on drop in turn.
+/// A payload that panics when dropped, with a payload that does the same.
 struct Bomb {
     inner: Option<Box<Bomb>>,
 }
@@ -41,7 +39,7 @@ fn a_period_that_runs_out_is_a_step() {
     let looping = thread::spawn(move || {
         run_steps(&queue, Duration::ZERO, || made.send(()).is_ok());
     });
-    // A bounded wait: a loop that makes no step on a timeout never answers.
+    // A bounded wait, since a loop that makes no step never answers.
     let mut received = 0;
     while received < 3 && steps.recv_timeout(HANG_GUARD).is_ok() {
         received += 1;
@@ -100,8 +98,7 @@ fn a_panic_in_the_thread_stays_in_it() {
 
 #[test]
 fn a_payload_that_panics_on_drop_is_leaked() {
-    // The payload's drop panics with a second payload whose drop panics too: dropping that one
-    // would unwind out of `guarded`.
+    // Dropping the second payload as well would unwind out of `guarded`.
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         guarded(|| std::panic::panic_any(Bomb::nested()))
     }));

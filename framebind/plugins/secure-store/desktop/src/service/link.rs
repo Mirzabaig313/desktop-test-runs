@@ -1,22 +1,17 @@
 //! The one connection of the process, and its session with the service.
 //!
-//! **One for all halves.** An app can have a second half while the first one's keeper still runs,
-//! and a service can unlock an item for one connection alone. So the halves of a process share the
-//! connection, as their engines share their turns: [`Link::of_the_process`] is a `static`. The last
-//! half that closes ends it, or the last call that still uses it then.
+//! An app can have a second half while the first one's keeper still runs, and a service can unlock
+//! an item for one connection alone. So the halves of a process share the connection. The last half
+//! that closes ends it, or the last call that still uses it then. The drop closes the socket
+//! without waiting, so a hook of a half may do it.
 //!
-//! **At rest nobody reads it.** No thread runs the connection between two calls. It has asked the
-//! bus for no signal, so only what another program sends to it by its address can wait there, and
-//! the late answer of a call that timed out, which holds no secret (one that asked for a secret ends
-//! the connection, `items`): the next call reads both and drops them. The bus keeps
-//! a connection that does not read; one that it dropped all the same is found by the next call,
-//! which makes another one.
+//! No thread reads the connection between two calls. It has asked the bus for no signal, so only
+//! what another program sends to its address can wait there, and the late answer of a call that
+//! timed out. The next call reads and drops both. Such an answer holds no secret: a call that asked
+//! for one ends the connection when it times out ([`items`](super::items)).
 //!
-//! **Its end.** The drop closes the socket and waits for nothing, so a hook of a half may do it.
-//!
-//! **It keeps no secret.** A message that came is in one block, which is freed with the message
-//! (`framebind-portal`'s `socket`); `zbus`'s own socket would keep the last ones for as long as the
-//! connection.
+//! A message that came is in one block, which is freed with the message (`framebind-portal`'s
+//! `socket`). `zbus`'s own socket would keep the last ones for as long as the connection.
 //!
 //! One lock guards the state. No call and no drop of a connection runs under it.
 
@@ -30,20 +25,17 @@ use super::items::{SERVICE, SERVICE_PATH};
 use super::line::{Failure, Line, read, request};
 use crate::service_rules::MAX_SEARCH_MATCHES;
 
-/// The service's name on the bus.
 pub(super) const SERVICE_NAME: &str = "org.freedesktop.secrets";
 
-/// The transfer that sends a secret as it is, over the user's own socket to the bus.
+/// The transfer that sends a secret unencrypted, over the user's own socket to the bus.
 const PLAIN: &str = "plain";
 
-/// The most items that are remembered for each of the two things there are to remember of one: as
-/// many as a search gives.
+/// For each of the two lists of a [`LinkState`]: as many as a search gives.
 const MAX_NOTED_ITEMS: usize = MAX_SEARCH_MATCHES;
 
 /// The link that the halves of this process share, while one of them or of their calls lives.
 static LINK: Mutex<Weak<Link>> = Mutex::new(Weak::new());
 
-/// The connection, which is made when a call needs it.
 pub(super) struct Link {
     bus: Bus,
     state: Mutex<LinkState>,
@@ -89,7 +81,6 @@ impl Link {
         }
     }
 
-    /// The link to the user's session bus.
     pub(super) fn of_the_process() -> Arc<Link> {
         Link::shared(&LINK, Bus::Session)
     }
@@ -114,8 +105,8 @@ impl Link {
         }
     }
 
-    /// The session, made when there is none or when another program has the service's name now,
-    /// with one call's use of its connection.
+    /// The session, with one call's use of its connection. It is made when there is none, or when
+    /// another program has the service's name now.
     pub(super) async fn session(
         self: &Arc<Self>,
         step_ms: u32,
@@ -206,7 +197,6 @@ impl Link {
     }
 }
 
-/// One half's part in the link.
 pub(super) struct Share {
     link: Arc<Link>,
     is_closed: AtomicBool,
@@ -217,7 +207,7 @@ impl Share {
         &self.link
     }
 
-    /// The half closes. The second time it does nothing.
+    /// The second time it does nothing.
     pub(super) fn close(&self) {
         if self.is_closed.swap(true, Ordering::SeqCst) {
             return;
@@ -268,8 +258,7 @@ async fn service_owner(line: &mut Line) -> Result<String, Failure> {
         return Ok(owner);
     }
     match line.start_service(SERVICE_NAME).await {
-        // The bus knows no such service, or could not start it.
-        // The same when it did not come up in time.
+        // The bus knows no such service, could not start it, or it did not come up in time.
         Err(Failure::Gone | Failure::TimedOut) => return Err(Failure::Unavailable),
         started => started?,
     }

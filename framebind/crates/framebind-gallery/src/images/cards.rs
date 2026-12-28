@@ -1,5 +1,4 @@
-//! The Images page's cards below the thumbnails: two pictures bundled in the library, a picture
-//! with soft transparent edges over colour, avatars with photos, and illustrations.
+//! The Images page's cards for bundled pictures, transparent edges, avatars and illustrations.
 
 use framebind_core::{Image, ImageFit, View};
 use framebind_widgets::{
@@ -9,28 +8,25 @@ use framebind_widgets::{
 use super::photos::{self, PUPPY_LABEL};
 use crate::card_header;
 
-/// The two pictures in the library: a JPEG and a PNG with transparency, read with no asset
-/// reader.
+/// Pictures compiled into the library, a JPEG and a PNG with transparency.
 const BUNDLED: [(&[u8], &str); 2] = [
     (
         include_bytes!("../../../../android/gallery/src/main/assets/images/majorca-sunset.jpg"),
         "Majorca at sunset, from above",
     ),
-    // The hostile card's fixture, so the library holds the file once.
+    // Shared with the hostile card, so the file is in the library once.
     (super::hostile::FIXTURE, "Carnival mask"),
 ];
 
-/// The avatars: initials and the photo each shows.
 const AVATARS: [(&str, &str); 3] = [
     ("MP", "Macaw parrot"),
     ("HS", "Head of a stallion"),
     ("MD", "Mallard duck"),
 ];
 
-/// The illustrations' side, in dp.
 const ILLUSTRATION_DP: f32 = 64.0;
 
-/// A square picture from `image`, or an empty square when there is none.
+/// A square picture, or an empty square when there is none.
 fn square(source: Option<Image>, label: &'static str) -> Box<dyn View> {
     match source {
         Some(picture) => Box::new(image(picture).radius(RADIUS.m).label(label)),
@@ -38,7 +34,6 @@ fn square(source: Option<Image>, label: &'static str) -> Box<dyn View> {
     }
 }
 
-/// The two pictures bundled in the library (`Image::from_static`).
 pub(super) fn bundled() -> impl View {
     let pictures: Vec<Box<dyn View>> = BUNDLED
         .iter()
@@ -50,8 +45,7 @@ pub(super) fn bundled() -> impl View {
     ))
 }
 
-/// The puppy's photo, whose edges fade to transparent, over a strong colour and over the
-/// surface: where the colour form of the picture shows at partial alpha.
+/// A photo whose edges fade to transparent, over a strong colour and over a quiet one.
 pub(super) fn transparent_edges(photos: &[Option<Image>]) -> impl View + use<> {
     let puppy = photos::index_of(PUPPY_LABEL).and_then(|i| photos[i].clone());
     let over = |fill: ColorRole| -> Box<dyn View> {
@@ -78,7 +72,7 @@ pub(super) fn transparent_edges(photos: &[Option<Image>]) -> impl View + use<> {
     ))
 }
 
-/// Avatars with photos; each shows its initials until its photo is shown.
+/// Each avatar shows its initials until its photo is there.
 pub(super) fn avatars(photos: &[Option<Image>]) -> impl View + use<> {
     let avatars: Vec<Box<dyn View>> = AVATARS
         .iter()
@@ -96,9 +90,8 @@ pub(super) fn avatars(photos: &[Option<Image>]) -> impl View + use<> {
     ))
 }
 
-/// Illustrations of several colours, each made of icon outlines. Each layer takes a role meant
-/// for icons and text on a surface, which reads on the card in both modes; the tile roles are
-/// fills, which a look may draw as the card's quiet fill.
+/// Icon outlines in layers. The colours are roles for icons and text, which stay readable on a card
+/// in light and dark.
 pub(crate) fn illustrations() -> impl View {
     card((
         card_header("Illustrations", "icons in layers"),

@@ -1,6 +1,3 @@
-//! The close: what is still owed goes before the app is gone, and nothing is waited for longer than
-//! the app has.
-
 use std::time::Instant;
 
 use framebind_plugin_notifications::platform::testing::late_post;
@@ -14,19 +11,16 @@ use super::*;
 /// back at the close.
 const SLOW: Duration = Duration::from_millis(150);
 
-/// How often a check is made whose limit is one of time, and how often it holds at least. Others use
-/// the machine too, and one of the five may be held up.
+/// How often a timing check is made. One of the tries may fail, since others use the machine too.
 const TRIES: usize = 5;
 const MIN_HELD: usize = 4;
 
-/// Checks that `holds`, which tells what it saw, is true in all of the tries but one.
 fn assert_holds_mostly<T: std::fmt::Debug>(mut holds: impl FnMut() -> (bool, T)) {
     let tries: Vec<(bool, T)> = (0..TRIES).map(|_| holds()).collect();
     let held = tries.iter().filter(|(holds, _)| *holds).count();
     assert!(held >= MIN_HELD, "{held} of {TRIES}: {tries:?}");
 }
 
-/// The exit code of an app that came to its end.
 const QUIT: i32 = 77;
 
 const QUITTING_APP: &str = "portal::tests::close::an_app_that_clears_and_quits_leaves_nothing";
@@ -42,9 +36,8 @@ fn quit_behind_a_clear() -> ! {
     std::process::exit(QUIT)
 }
 
-/// The proof that the hold of a removal at a close fits into the engine's wait: the process is gone
-/// right after it, and what it did not send by then is never sent. The real half, with its own
-/// times.
+/// The hold of a removal at a close has to fit into the engine's wait: the process is gone right
+/// after it, and what it did not send by then is never sent. The real half, with its own times.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn an_app_that_clears_and_quits_leaves_nothing() {
@@ -67,7 +60,6 @@ fn an_app_that_clears_and_quits_leaves_nothing() {
     });
 }
 
-/// How old the post of notification 1 was at each of its removals.
 fn removal_ages(portal: &FakePortal) -> Vec<Duration> {
     portal.with(|desk| {
         let posted_at = desk.added[0].at;

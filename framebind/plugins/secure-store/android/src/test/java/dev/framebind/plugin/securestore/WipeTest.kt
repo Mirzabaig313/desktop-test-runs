@@ -11,15 +11,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 
-/**
- * Every array of ours that held a secret is zero-filled once a call is over, however it ended: the
- * payload, the copy that a put's thread works on (which is what the cipher is given), what the
- * cipher gave a get, and the reply made of it, which the host zero-fills when it takes it.
- */
+/** Every array of ours that held a secret is zero-filled after the call, however it ended. */
 class WipeTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    /** A turn that is never given back hangs the next call: a hang guard for that. */
     @get:Rule val hangGuard: Timeout = Timeout.seconds(3 * HANG_S)
 
     private val system by lazy { FakeSystem(temporary.root) }
@@ -29,7 +24,7 @@ class WipeTest {
         for (one in made) assertTrue("$what: the payload", isZeroFilled(one.call.payload))
         assertTrue("$what: a copy", system.copies.all(::isZeroFilled))
         assertTrue("$what: the cipher's", system.ciphers.secrets.all(::isZeroFilled))
-        // The host wipes a reply that was handed on right after the test has its answer.
+        // The host wipes a reply just after the test has its answer.
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_S)
         while (!system.replies.all(::isZeroFilled)) {
             assertTrue("$what: a reply", System.nanoTime() < end)
@@ -92,13 +87,13 @@ class WipeTest {
         assertEquals(0, system.copies.size)
     }
 
-    /** The bridge zero-fills the payload of a cancelled call while its put still works. */
+    /** The bridge zero-fills a cancelled call's payload while its put still works. */
     @Test
     fun aCancelledPutNeverSealsZeros() {
         plugin.ask(put("token", SECRET))
         system.steps.reset()
         plugin.ask(put("token", SECRET))
-        // The cancel comes with the rename: too late, so the new secret is there, and is whole.
+        // Too late to cancel at the rename: the new secret is there.
         val rename = system.steps.seen.indexOf("rename")
         system.steps.hold(rename)
         val made = plugin.makeBeside(put("token", OTHER), system.steps)
@@ -111,7 +106,7 @@ class WipeTest {
         assertWiped("cancelled", made)
     }
 
-    /** Nothing was answered or cancelled then, so the bridge has not wiped the payload yet. */
+    /** Nothing was answered or cancelled, so the bridge has not wiped the payload. */
     @Test
     fun aDetachedPutsPayloadIsZeroFilled() {
         system.steps.hold(0)
@@ -157,7 +152,6 @@ class WipeTest {
         assertWiped("detached", made)
     }
 
-    /** What the store reads is zero-filled also when its reply could not be made. */
     @Test
     fun theStoreGivesOutOneArray() {
         plugin.ask(put("token", SECRET))

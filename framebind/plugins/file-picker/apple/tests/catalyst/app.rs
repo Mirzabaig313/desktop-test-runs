@@ -1,5 +1,5 @@
-//! The app: one window with a column of buttons, declared by hand from UIKit's headers where
-//! `objc2-ui-kit`'s features of this crate do not reach.
+//! A window with a column of buttons, declared by hand where `objc2-ui-kit`'s features of this
+//! crate do not reach.
 
 use std::cell::RefCell;
 
@@ -17,9 +17,9 @@ use objc2_ui_kit::{
 use crate::picks::{BUTTONS, press};
 use crate::rect::Rect;
 
-/// `UIButtonTypeSystem` (`UIKit/UIButton.h:23`).
+/// `UIButtonTypeSystem`.
 const BUTTON_SYSTEM: isize = 1;
-/// `UIControlEventTouchUpInside` (`UIKit/UIControl.h:23`).
+/// `UIControlEventTouchUpInside`.
 const TOUCH_UP_INSIDE: usize = 1 << 6;
 
 define_class!(
@@ -55,7 +55,7 @@ define_class!(
 
         #[unsafe(method(press:))]
         fn press(&self, button: &AnyObject) {
-            // SAFETY: the getter of `UIKit/UIView.h`'s `NSInteger` `tag`, set below.
+            // SAFETY: the getter of `UIView`'s `NSInteger` `tag`, set below.
             let index: isize = unsafe { msg_send![button, tag] };
             press(usize::try_from(index).unwrap_or(usize::MAX));
         }
@@ -64,7 +64,7 @@ define_class!(
     // SAFETY: nothing more is asked of a subclass of `NSObject`.
     unsafe impl NSObjectProtocol for SceneDelegate {}
 
-    // SAFETY: the method's arguments are those of `UIKit/UIScene.h:67`.
+    // SAFETY: the method's arguments are those `UIKit/UIScene.h` declares.
     unsafe impl UISceneDelegate for SceneDelegate {
         #[unsafe(method(scene:willConnectToSession:options:))]
         fn connect(&self, scene: &AnyObject, _session: &AnyObject, _options: &AnyObject) {
@@ -78,12 +78,10 @@ define_class!(
     unsafe impl UIWindowSceneDelegate for SceneDelegate {}
 );
 
-/// Whether this program runs from its app bundle.
 pub fn has_bundle() -> bool {
     NSBundle::mainBundle().bundleIdentifier().is_some()
 }
 
-/// Runs the app until the person quits it.
 pub fn run() {
     let mtm = MainThreadMarker::new().expect("main runs on the main thread");
     // `Info.plist` names the class, so it is registered before UIKit looks for it.
@@ -93,15 +91,13 @@ pub fn run() {
     UIApplication::main(None, Some(&delegate), mtm);
 }
 
-/// A window with the buttons, whose taps go to `target`.
 fn window_on(scene: &AnyObject, target: &SceneDelegate) -> Retained<UIWindow> {
     let mtm = target.mtm();
     let page = UIViewController::new(mtm);
     let view = page.view().expect("a controller loads its view");
-    // SAFETY: on the main thread, as the marker shows, with the arguments of `UIButton.h:57,119`,
-    // `UIControl.h:103`, `UIView.h`'s `tag`, `frame`, `addSubview:` and `backgroundColor`,
-    // `UIColor.h`'s `systemBackgroundColor` and `UIWindow.h:25`. The target lives as long as the
-    // scene, whose window holds the buttons.
+    // SAFETY: on the main thread, as the marker shows. Each message has the arguments its header
+    // declares (`UIButton.h`, `UIControl.h`, `UIView.h`, `UIColor.h`, `UIWindow.h`). The target
+    // lives as long as the scene, whose window holds the buttons.
     unsafe {
         let color: Retained<AnyObject> = msg_send![class!(UIColor), systemBackgroundColor];
         let () = msg_send![&view, setBackgroundColor: &*color];

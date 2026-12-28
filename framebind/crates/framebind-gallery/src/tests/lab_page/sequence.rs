@@ -1,6 +1,4 @@
-//! The S6 sequence on the lab page: 30 turns of S6's ten spinner steps, one step at each of the
-//! spinner's own deadlines, and the one line of numbers it keeps when it ends. The reports the
-//! host sends are made by the tests, so every number in the line is known.
+//! The S6 sequence and the numbers it keeps, with reports that the tests make.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,25 +11,22 @@ use crate::lab::sequence::{SequenceResult, new_sequence};
 use crate::scene_set::SceneId;
 use crate::tests::{FRAME_NS, H, Phone, SCALE, W, painter};
 
-/// The lab page's button for the sequence.
 const BUTTON: &str = "Run S6 × 30";
-/// S6's ten spinner steps, thirty times.
 const STEPS: u32 = 300;
-/// More vsyncs than the sequence takes: 300 steps of 125 ms are 37.5 s.
+/// More vsyncs than 300 steps of 125 ms take.
 const VSYNC_LIMIT: u32 = 2_400;
-/// The frames the app draws before the first counted step: the one that builds the scene and
-/// starts the sequence, whose first call finds the spinner's grid.
+/// The frame that builds the scene, in which the counter finds the spinner's grid.
 const SETUP_FRAMES: u32 = 1;
 
-/// The numbers the finished run kept, as the line they make, or `None` while it runs.
+/// The kept line, or `None` while the run goes on.
 fn kept(p: &mut Phone) -> Option<String> {
     let lab = p.g.lab;
     let result = p.app.update(|| lab.sequence.get_untracked());
     result.map(|r| r.to_string())
 }
 
-/// Taps the button, then draws vsyncs until the run has kept its numbers; how many frames were
-/// drawn. `each` runs after each frame drawn, with its number from 1.
+/// Taps the button and draws until the run has kept its numbers. Returns how many frames were
+/// drawn; `each` runs after every one.
 fn run_sequence(p: &mut Phone, mut each: impl FnMut(&mut Phone, u32)) -> u32 {
     press(p, BUTTON);
     let mut drawn = 0;
@@ -47,8 +42,7 @@ fn run_sequence(p: &mut Phone, mut each: impl FnMut(&mut Phone, u32)) -> u32 {
     panic!("the sequence never ended");
 }
 
-/// A report with a GPU time and the pixels a partial redraw covered, `None` for a stage that
-/// is off.
+/// `None` stands for a stage that is off.
 fn report(gpu_ns: Option<u64>, damage_pixels: Option<u64>) -> FrameReport {
     let mut r = full_report();
     r.gpu_ns = gpu_ns;
@@ -56,7 +50,7 @@ fn report(gpu_ns: Option<u64>, damage_pixels: Option<u64>) -> FrameReport {
     r
 }
 
-/// Sends `reports` one at a time, one every `every` frames drawn from the frame `first`.
+/// Sends one of `reports` every `every` frames, from the frame `first`.
 fn feed(reports: Vec<FrameReport>, first: u32, every: u32) -> impl FnMut(&mut Phone, u32) {
     move |p, drawn| {
         if drawn < first || !(drawn - first).is_multiple_of(every) {
@@ -68,7 +62,7 @@ fn feed(reports: Vec<FrameReport>, first: u32, every: u32) -> impl FnMut(&mut Ph
     }
 }
 
-/// Nine reports, out of order, with GPU times of 10 to 90 µs and a tenth of that in pixels.
+/// Out of order, with GPU times of 10 to 90 µs.
 fn nine_reports() -> Vec<FrameReport> {
     [50, 10, 90, 30, 70, 20, 80, 40, 60]
         .into_iter()
@@ -80,8 +74,6 @@ fn nine_reports() -> Vec<FrameReport> {
 fn the_spinner_run_draws_three_hundred_steps() {
     let mut p = lab();
     let drawn = run_sequence(&mut p, feed(nine_reports(), 40, 20));
-    // One frame for each step, each at the spinner's own deadline, and the frames before the
-    // first step.
     assert_eq!(drawn, SETUP_FRAMES + STEPS, "a frame for each step");
     let kept = kept(&mut p).expect("the run ended");
     assert!(kept.contains(" frames=300 "), "{kept}");
@@ -91,8 +83,7 @@ fn the_spinner_run_draws_three_hundred_steps() {
 fn the_spinner_run_rests_afterwards() {
     let mut p = lab();
     run_sequence(&mut p, |_, _| {});
-    // The scene's own spinner keeps its timer; the run adds nothing: no frame a vsync later,
-    // and a second of vsyncs draws the spinner's 8 steps and no more.
+    // Only the scene's own spinner is left: 8 steps a second.
     assert_at_rest(&mut p, "after the run", true);
     let drawn = (0..60).filter(|_| p.frame().is_some()).count();
     assert!(
@@ -101,8 +92,7 @@ fn the_spinner_run_rests_afterwards() {
     );
 }
 
-/// An app that holds the sequence's counter and nothing else: no spinner, no scene, so any frame
-/// it asks for or deadline it keeps is the counter's.
+/// The counter alone, without a spinner or a scene, so every frame and deadline is its own.
 struct Counter {
     app: App,
     now: i64,
@@ -116,7 +106,7 @@ impl Counter {
         let mut app = App::new(painter(), move || {
             move |cx: &mut BuildCx| -> ElementId {
                 let env = cx.env();
-                // The app takes frame reports only while it shows the statistics line.
+                // The app takes reports only while it shows the statistics line.
                 env.show_frame_stats.set(true);
                 let report = env.frame_report;
                 new_sequence(report, move |r| put.set(Some(r))).start();
@@ -127,13 +117,13 @@ impl Counter {
         Counter { app, now: 0, kept }
     }
 
-    /// One vsync later: whether the frame was drawn, and if so whether it wants another.
+    /// One vsync later: `None` if no frame was drawn, or whether it wants another.
     fn frame(&mut self) -> Option<bool> {
         self.now += FRAME_NS;
         self.app.frame(self.now).map(|f| f.wants_next)
     }
 
-    /// Frames until the counter has kept its numbers; the last frame's `wants_next`.
+    /// Runs until the counter has kept its numbers.
     fn run_to_end(&mut self) -> bool {
         let mut wants_next = true;
         for _ in 0..VSYNC_LIMIT {
@@ -160,10 +150,8 @@ fn the_counter_alone_rests_when_it_ends() {
 #[test]
 fn steady_steps_make_no_heap_operations() {
     let mut c = Counter::new();
-    // The setup frame and the first step are not steady: the first builds the app, and the
-    // first call finds the grid. Every step after them up to the 289th is counted, each with a
-    // report that differs from the last, so each takes a sample and the list of samples fills
-    // past every size a growing list would pass.
+    // The first steps set things up. Every later one has a new report, so the list of samples fills
+    // far enough to show if it grew.
     let (first_counted, last_counted) = (SETUP_FRAMES + 1, 290);
     let mut drawn = 0;
     for n in 1..=VSYNC_LIMIT {
@@ -186,11 +174,10 @@ fn steady_steps_make_no_heap_operations() {
 fn the_line_has_fixed_keys_and_numbers_only() {
     let mut p = lab();
     run_sequence(&mut p, feed(nine_reports(), 40, 20));
-    // The median and the 90th percentile of the nine GPU times, and the nine damages added.
+    // The median, the 90th percentile and the sum of the damages.
     let expected =
         "sequence scene=6 frames=300 gpu_median_ns=50000 p90_ns=90000 damage_pixels=45000";
     assert_eq!(kept(&mut p).as_deref(), Some(expected));
-    // The page keeps it, where a person reads it after Back.
     leave(&mut p, SceneId::SmallChange, 0);
     assert_eq!(
         line_holding(&super::tree(&mut p.app), "sequence scene=6"),
@@ -246,10 +233,8 @@ fn a_run_with_no_report_has_dashes() {
 
 #[test]
 fn reports_before_the_lag_are_not_samples() {
-    // A report sent before the run, and one sent in each of its first frames, cover frames of
-    // the page before the run: only a report seen after the second step counts. A report sent
-    // after frame `d` is seen at step `d`, so those of frames 3 to 12 count. The frame numbers
-    // are fixed: they pin the lag at 2 steps.
+    // Reports from before the run arrive until its second step, so only later ones count. A report
+    // sent after frame `d` is seen at step `d`. The numbers pin the lag at 2 steps.
     let mut p = lab();
     p.app.set_frame_report(report(Some(9_000), Some(9)));
     let early: Vec<FrameReport> = (1..=12).map(|n| report(Some(n * 1_000), Some(n))).collect();
@@ -262,7 +247,6 @@ fn reports_before_the_lag_are_not_samples() {
 
 #[test]
 fn the_sequence_runs_the_scene_it_names() {
-    // The line says scene 6 and 300 frames: S6 and ten spinner steps, thirty times.
     let name = SceneId::SmallChange.name();
     assert!(name.starts_with("S6 "), "{name}");
     let steps = SceneId::SmallChange
@@ -321,7 +305,7 @@ fn leaving_mid_sequence_keeps_and_logs_nothing() {
         "nothing logged"
     );
     assert_at_rest(&mut p, "after leaving mid-run", false);
-    // A vsync-paced frame is never drawn for the run once it is gone.
+    // Nothing draws for the run once it is gone.
     p.now += 60 * FRAME_NS;
     assert!(p.app.frame(p.now).is_none());
 }
@@ -333,6 +317,6 @@ fn the_sequence_button_is_named_and_big_enough() {
     let id = super::one(&u, super::Role::Button, BUTTON);
     let (_, node) = u.nodes.iter().find(|(i, _)| *i == id).expect("node");
     let b = node.bounds().expect("bounds");
-    // 44 dp drawn (the control height), 48 dp tapped through the hit outset.
+    // Drawn 44 dp high and tapped at 48 dp through the hit outset.
     assert!(b.width() >= 47.99 && b.height() >= 43.99, "{b:?} dp");
 }

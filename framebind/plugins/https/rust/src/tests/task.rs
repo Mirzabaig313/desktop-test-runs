@@ -1,6 +1,3 @@
-//! `platform::accept`, the step from a call's payload to the task a half hands its platform's
-//! client: each request line's task, the code of a refused one, and the wipes.
-
 use framebind_test::free_spy::watch;
 
 use super::platform::{Fields, lines_starting, stated, to, vector_hosts, with_headers, write};
@@ -8,10 +5,9 @@ use super::vectors::{REQUEST_PREFIX, UNSENT_PREFIX, from_hex};
 use crate::Method;
 use crate::platform::{Accepted, ErrorCode, accept};
 
-/// The marker text of the wipe tests; a `'static` literal, so the test holds no heap copy of it.
+/// A literal, so the test holds no heap copy of it.
 const MARKER: &str = "framebind-https-task-secret";
 
-/// The method's name on an HTTP request line.
 fn name_of(method: Method) -> &'static str {
     match method {
         Method::Get => "GET",

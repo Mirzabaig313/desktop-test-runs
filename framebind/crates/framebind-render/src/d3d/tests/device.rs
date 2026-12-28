@@ -16,8 +16,10 @@ use super::{DEVICE_REMOVED, DEVICE_RESET, fail_next_finish, refuse_picture_creat
 use crate::alloc_count::heap_ops;
 use crate::backend::{PictureUpload, RenderError, TextureSlot, TextureUpload};
 use crate::color::Rgba;
+use crate::draw_plan::FrameLayout;
 use crate::geometry::Size;
 use crate::picture_plan::WARN_PICTURE_CREATE_FAILED;
+use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 use crate::scene::{ColorGlyph, Glyph, Line, Picture, Quad, Scene, Shadow};
 use crate::test_support::rect;
 use crate::testing::reference::{ReferenceAtlases, compare_rgba, render};
@@ -29,7 +31,11 @@ const SURFACE: Size = Size { w: 64, h: 64 };
 const CLEAR: Rgba = Rgba(10, 20, 30, 255);
 
 fn warp() -> Renderer<Offscreen> {
-    open_offscreen(SURFACE, D3dDevice::Warp).unwrap_or_else(|e| panic!("WARP opens: {e}"))
+    warp_with(&RendererConfig::new())
+}
+
+fn warp_with(config: &RendererConfig) -> Renderer<Offscreen> {
+    open_offscreen(SURFACE, D3dDevice::Warp, config).unwrap_or_else(|e| panic!("WARP opens: {e}"))
 }
 
 /// One of each kind, with a glyph at its size and one scaled. The glass surface is its fallback
@@ -83,6 +89,35 @@ fn every_kind_scene() -> Scene {
     });
     scene.push_glass(crate::test_support::glass_at(rect(44.0, 4.0, 16.0, 12.0)));
     scene
+}
+
+/// Every kind, then an opaque card over the left half that hides part of what came before.
+fn covered_scene() -> Scene {
+    let mut scene = every_kind_scene();
+    scene.push_quad(Quad {
+        bounds: rect(0.0, 10.0, 30.0, 40.0),
+        radii: [0.0; 4],
+        fill: Rgba(30, 90, 160, 255),
+        border_width: 0.0,
+        border: Rgba(0, 0, 0, 0),
+    });
+    scene
+}
+
+/// The stage choices with the layout each draws in: the default, depth turned off by the lab,
+/// the opaque path off, and every stage off.
+fn stage_choices() -> [(RendererConfig, FrameLayout); 4] {
+    let off = StageChoice::Off;
+    let default = RendererConfig::new();
+    let runs = default.with_depth(false).with_lab_override(true);
+    let clamped_only = default.with_stage(RendererStage::OpaquePath, off);
+    let position_only = clamped_only.with_stage(RendererStage::ClampedClip, off);
+    [
+        (default, FrameLayout::Depth),
+        (runs, FrameLayout::Runs),
+        (clamped_only, FrameLayout::Plain),
+        (position_only, FrameLayout::Plain),
+    ]
 }
 
 /// Both atlases filled, and a picture in slot 5.
@@ -153,6 +188,40 @@ fn warp_draws_every_kind_as_the_reference_does() {
     );
     // Not the clear alone.
     assert_ne!(drawn, draw(&mut warp(), &Scene::default(), Vec::new()));
+}
+
+#[test]
+fn warp_draws_each_stage_choice_as_the_reference_does() {
+    let scene = covered_scene();
+    let mut atlases = ReferenceAtlases::new();
+    atlases.apply(&uploads());
+    let reference = render(&scene, CLEAR, SURFACE, &atlases).image;
+    for (config, layout) in stage_choices() {
+        let mut renderer = warp_with(&config);
+        let drawn = draw(&mut renderer, &scene, uploads());
+        assert_eq!(renderer.parts.layout, layout, "{config:?}");
+        let difference = compare_rgba(&reference.pixels, &drawn, SURFACE.w);
+        assert!(
+            difference.max_channel_delta <= MAX_CHANNEL_DELTA,
+            "{layout:?}: {difference:?}"
+        );
+    }
+}
+
+#[test]
+fn the_report_prices_the_opaque_path_as_drawn() {
+    let scene = covered_scene();
+    for (config, layout) in stage_choices() {
+        let mut renderer = warp_with(&config);
+        renderer.parts.timing.set_on(true);
+        draw(&mut renderer, &scene, uploads());
+        let cost = renderer.frame_report(Some(&scene)).expect("a report").cost;
+        let split = layout != FrameLayout::Plain;
+        assert_eq!(cost.opaque_flat.instances > 0, split, "{layout:?}");
+        // Runs keep every primitive drawn: only depth hides one.
+        let hides = layout == FrameLayout::Depth;
+        assert_eq!(cost.hidden.instances > 0, hides, "{layout:?}");
+    }
 }
 
 #[test]

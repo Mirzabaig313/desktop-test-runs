@@ -1,7 +1,3 @@
-//! The half's constants, its answers where it has no store, and what holds for the crate's sources.
-//! The keyring has its tests in `service`, the files on Windows theirs in `blob`, `blob_files`,
-//! `blob_keeper` and `win32`.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::{PlatformHalf, PluginError};
@@ -17,7 +13,7 @@ mod logging;
 pub(crate) mod notes;
 mod sources;
 
-/// Lets a test see a block that is freed with a secret in it.
+/// Sees a block that is freed with a secret in it.
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
@@ -46,7 +42,6 @@ fn debug_shows_no_app_id() {
     assert!(!shown.to_lowercase().contains("example"), "{shown}");
 }
 
-/// Checks that every call to `half` is answered `Missing`.
 fn assert_unavailable(half: SecureStoreHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     for method in [PUT, CLEAR, SECURITY, UNLOCK, UNLOCK + 1] {

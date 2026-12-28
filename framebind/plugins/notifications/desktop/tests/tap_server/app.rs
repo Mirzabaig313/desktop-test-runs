@@ -33,7 +33,8 @@ pub enum Kind {
     StartedForATap,
 }
 
-/// The notes of all the copies, beside the program: one that Windows starts has another environment.
+/// The notes of all the copies, beside the program: one that Windows starts has another
+/// environment.
 pub fn folder() -> PathBuf {
     let program = std::env::current_exe().expect("a program");
     program.with_file_name("framebind-tap-notes")
@@ -90,12 +91,10 @@ pub fn run(kind: Kind) {
     note(&format!("end {pid}"));
 }
 
-/// Ends every app that runs.
 pub fn end_all() {
     fs::write(folder().join("close"), "").expect("a file");
 }
 
-/// A silent notification with the id 1, as the app's half writes it.
 fn show_message() -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(1).u32(1).str("default").none().u8(0);

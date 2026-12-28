@@ -1,6 +1,5 @@
-//! The parts of the picker that need no screen, on this Mac: the uniform types, the ends a system
-//! callback tells, and the coordinated read of real files. The picker itself is opened by hand
-//! (`tests/panel/main.rs`).
+//! The parts of the picker that need no screen. `tests/panel/main.rs` opens the picker itself, for
+//! a person.
 
 use objc2::rc::Retained;
 use objc2::{AnyThread, msg_send};
@@ -18,7 +17,6 @@ pub(crate) mod system;
 #[path = "appkit.rs"]
 mod system;
 
-/// A shown picker's answer, and the wait it ends.
 fn shown_answer() -> (ShownAnswer, OutcomeWait) {
     let (wait, answer, _refusal) = new_pick();
     (ShownAnswer { pick: 0, answer }, wait)
@@ -32,7 +30,6 @@ fn is_failed(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Failed(_))
 }
 
-/// The identifiers of the uniform types offered for `types`.
 fn identifiers(types: &[&str]) -> Vec<String> {
     let types: Vec<String> = types.iter().map(|text| (*text).to_owned()).collect();
     offered(&types)
@@ -87,8 +84,8 @@ fn a_text_with_no_utf8_form_is_none() {
         Some(&"résumé".to_owned())
     );
     let half_pair = [0xd800_u16];
-    // SAFETY: `initWithCharacters:length:` copies that many UTF-16 units
-    // (`Foundation/NSString.h:945`).
+    // SAFETY: `initWithCharacters:length:` copies that many UTF-16 units, and `half_pair` holds
+    // one.
     let broken: Retained<NSString> = unsafe {
         msg_send![NSString::alloc(), initWithCharacters: half_pair.as_ptr(), length: 1_usize]
     };

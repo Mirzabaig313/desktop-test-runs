@@ -1,22 +1,12 @@
 //! The plugin's [`NoticeSurface`] on Apple systems, over the app's notification center.
-//!
 //! `framebind-notice-center` makes the calls, waits for at most [`MAX_NOTICE_WAIT_MS`] in each, or
 //! [`MAX_DUE_SHOW_WAIT_MS`] in a show at the due time of what it replaces, and knows when a
-//! notification is gone. What is here is what a notification holds, and what an answer means to the
-//! engine.
+//! notification is gone.
 //!
-//! **What is gone.** The system lists what waits for its time and what is on screen. A scheduled
-//! one whose time comes is in neither list for a moment. The engine removes what is scheduled
-//! first, and what is on screen after it; for such a one the second removal finds nothing, and is
-//! answered [`Removal::Asked`]. So the engine makes both once more a second later, when it is on
-//! screen. With the app in front it never gets there: the center's delegate was told of the first
-//! removal, and shows nothing that was scheduled before it.
-//!
-//! **A show at the due time of its id's scheduled one** is ordered by the notice center, which waits
-//! for the old one, for at most a second from its time, so the newer text stays.
-//!
-//! **A post that its show gave up on** can land later. The system's completion then tells the
-//! engine, which removes it when a clear or a remove came meanwhile.
+//! A scheduled notification whose time comes is for a moment in neither of the system's lists, the
+//! scheduled ones and those on screen. A removal of what is on screen is then answered
+//! [`Removal::Asked`], and the engine makes both removals once more a second later. With the app in
+//! front it never gets on screen: the center's delegate knows of the removal and refuses it.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -30,11 +20,11 @@ use framebind_plugin_notifications::{NotificationId, PermissionState};
 
 use crate::notice::{NotificationsOwner, access, error, notice_of, post_answer, removal, slot};
 
-/// What is left of the engine's time at the least, in milliseconds, after a removal and a show that
-/// both took as long as they may.
+/// What is left of the engine's time at the least, after a removal and a show that both took as
+/// long as they may.
 const SPARE_MS: u32 = 500;
 
-// A show takes what its id has scheduled away first, in the same call of the engine's.
+// A show first removes what its id has scheduled, in the same call of the engine's.
 const _: () = assert!(MAX_NOTICE_WAIT_MS + MAX_DUE_SHOW_WAIT_MS + SPARE_MS <= MAX_SURFACE_CALL_MS);
 
 pub(crate) struct AppleSurface {
@@ -42,9 +32,9 @@ pub(crate) struct AppleSurface {
 }
 
 impl AppleSurface {
-    /// A surface over `notices`, whose `owner` tells `taps` of each tap from now on. It has the
-    /// center's delegate set where the app has none: at once on the main thread, so that the tap
-    /// which starts the app is heard when the half is made there before the launch ends.
+    /// `owner` tells `taps` of each tap from now on. The center's delegate is set where the app has
+    /// none: at once on the main thread, so that the half hears of the tap which starts the app
+    /// when it is made there before the launch ends.
     pub(crate) fn new(
         notices: Notices,
         owner: &Arc<NotificationsOwner>,

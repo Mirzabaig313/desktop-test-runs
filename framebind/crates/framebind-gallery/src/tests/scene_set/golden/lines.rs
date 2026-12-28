@@ -6,24 +6,20 @@
 //! modelled <triple> | <scene> | <frame> | <config> | <stage> | ns=<value> [glass=unweighted]
 //! ```
 //!
-//! An `image` or `modelled` line has the same fields in every file, so a diff of the file shows
-//! one changed number on one line; the fields in brackets are on the lines of the frames with a glass
-//! surface only. A `cost` line has the six totals and then one pair per class
-//! the frame has, so a class that appears or goes adds or removes a pair. Lines starting with
-//! `#` and blank lines are comments.
+//! The fields in brackets are only there for a frame with a glass surface. A `cost` line has the six
+//! totals and then a pair for each class that the frame has. Blank lines and lines starting with
+//! `#` are comments.
 
 use std::collections::BTreeMap;
 
-/// What a line holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
-    /// The hash, size and hidden count of one reference image.
+    /// The hash, size and hidden count of an image.
     Image,
-    /// The exact cost of one frame at one configuration (the same in both themes).
+    /// The exact cost of a frame, which is the same in both themes.
     Cost,
-    /// The cost of one frame at one configuration in ns under one renderer setting (a stage),
-    /// as the Poco's weights model it (the same in both themes). It is a line of its own so that
-    /// a new weight changes these lines and no `cost` line.
+    /// The cost of a frame in ns under one renderer setting. On a line of its own, so that a new
+    /// weight changes no `cost` line.
     Modelled,
 }
 
@@ -36,8 +32,8 @@ impl Kind {
         }
     }
 
-    /// How many `|`-separated parts the key has: scene, frame, configuration and, for an
-    /// image, the theme, for a modelled cost, the stage.
+    /// The number of `
+    /// `-separated parts in the key.
     fn key_parts(self) -> usize {
         match self {
             Kind::Image | Kind::Modelled => 4,
@@ -46,12 +42,12 @@ impl Kind {
     }
 }
 
-/// One line of the golden file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Line {
     pub(super) kind: Kind,
     pub(super) triple: String,
-    /// The scene, frame, configuration and theme, joined by ` | `.
+    /// The parts of the key, joined by `
+    /// `.
     pub(super) key: String,
     /// `name=value` pairs, in the order they are written.
     pub(super) fields: Vec<(String, String)>,
@@ -98,7 +94,6 @@ impl Line {
         )
     }
 
-    /// The value of the field `name`.
     pub(super) fn field(&self, name: &str) -> Option<&str> {
         let found = self.fields.iter().find(|(n, _)| n == name);
         found.map(|(_, v)| v.as_str())
@@ -149,7 +144,7 @@ fn parse_fields(text: &str) -> Result<Vec<(String, String)>, String> {
     Ok(fields)
 }
 
-/// The text printed above the lines of a rewritten file.
+/// The comment at the top of the file.
 const HEADER: &str = "\
 # Golden numbers of the CPU reference renderer on the renderer's scene set (docs/guides/testing.md).
 # An `image` line is the FNV-1a 64 hash of the RGBA bytes of one frame at one configuration in
@@ -166,7 +161,7 @@ const HEADER: &str = "\
 # Rewrite with: UPDATE_SCENE_SET=1 cargo test -p framebind-gallery scene_set
 ";
 
-/// The message of a file with nothing for this target.
+/// The message when the file has no lines for this target.
 fn update_message(triple: &str) -> String {
     format!(
         "no golden lines for target {triple}: run `UPDATE_SCENE_SET=1 cargo test -p \
@@ -175,14 +170,13 @@ fn update_message(triple: &str) -> String {
     )
 }
 
-/// The golden file, read.
 #[derive(Debug, Default)]
 pub(super) struct Golden {
     lines: Vec<Line>,
 }
 
 impl Golden {
-    /// Reads the file's text; a line it cannot read, or a key a target has twice, is refused.
+    /// Refuses a line it cannot read and a key that a target has twice.
     pub(super) fn parse(text: &str) -> Result<Golden, String> {
         let mut lines: Vec<Line> = Vec::new();
         for (number, text) in text.lines().enumerate() {
@@ -200,8 +194,7 @@ impl Golden {
         Ok(Golden { lines })
     }
 
-    /// The lines of `kind` for `triple`, by key. A file with none for the triple is an error
-    /// that says how to make them.
+    /// The lines of `kind` for `triple`, or an error that says how to make them.
     pub(super) fn for_triple(
         &self,
         kind: Kind,
@@ -219,8 +212,8 @@ impl Golden {
         Ok(found)
     }
 
-    /// The file's text with this file's lines for `triple` replaced by `new`: the other
-    /// targets' lines stay, in their order, and the targets are written in name order.
+    /// The file's text with the lines for `triple` replaced by `new`. The targets are sorted by
+    /// name.
     pub(super) fn merged(&self, triple: &str, new: Vec<Line>) -> String {
         let mut by_triple: BTreeMap<&str, Vec<&Line>> = BTreeMap::new();
         for line in self.lines.iter().filter(|l| l.triple != triple) {
@@ -241,10 +234,8 @@ impl Golden {
     }
 }
 
-/// The target triple this build runs on, as `rustc -vV` prints its host for the targets the
-/// framework's tests run on (the tests cannot read Cargo's `TARGET`). On a target it does not
-/// name exactly (Android, the iOS simulator, 32-bit ARM), the name it gives matches no line of
-/// the file, so the tests fail with the message to make the lines and never pass silently.
+/// The target triple of this build. A target without a name here matches no line in the file, so
+/// the tests fail and never pass silently.
 pub(super) fn host_triple() -> String {
     let vendor = if cfg!(target_vendor = "apple") {
         "apple"

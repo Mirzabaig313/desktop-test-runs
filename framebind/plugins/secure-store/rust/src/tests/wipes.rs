@@ -1,5 +1,4 @@
-//! The app's side leaves no copy of a secret: the request it sent, a reply that is read, refused or
-//! late, and a call that panics.
+//! The app's side leaves no copy of a secret behind.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -12,7 +11,7 @@ use crate::{CHANNEL, SecureStore, SecureStoreError};
 
 const MARKER: &str = "marker of a sent secret";
 
-/// An answer of the platform half that is handed over once, in its own buffer.
+/// Hands its own buffer over once, so the test makes no copy of it.
 fn answering_once(reply: Vec<u8>) -> impl FnOnce(&framebind_core::plugin::TestNative) {
     let reply = Mutex::new(Some(reply));
     move |native| {
@@ -51,7 +50,6 @@ fn a_put_that_is_not_sent_is_wiped() {
     assert_eq!(native.take(), []);
 }
 
-/// What a get makes of `reply`, and the blocks it freed holding the marker; the secret drops in it.
 fn freed_by_get(reply: Vec<u8>) -> (Result<Option<usize>, SecureStoreError>, u32) {
     let (_app, _native, store) = store_with(answering_once(reply));
     wait_for(&store, |store: &SecureStore| {

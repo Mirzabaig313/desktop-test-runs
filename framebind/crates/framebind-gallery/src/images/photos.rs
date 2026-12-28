@@ -1,34 +1,28 @@
-//! The Images page's 36 photos: CC0 files from Wikimedia Commons in the gallery app's assets
-//! (`android/gallery/src/main/assets/images/`), with the source page, licence and encoding of
-//! each in `SOURCES.txt` beside them. JPEG, PNG (four with transparency), HEIF and WebP, so the
-//! page shows every format the platform decoders read. Each photo has the label a screen reader
-//! reads for it.
+//! The Images page's 36 photos: CC0 files from Wikimedia Commons in
+//! `android/gallery/src/main/assets/images/`, with their sources and licences in `SOURCES.txt`
+//! beside them. They cover JPEG, PNG, HEIF and WebP.
 //!
-//! The desktop hosts' decoder does not read HEIF, so on Linux and Windows the four HEIF photos are
-//! asked for as JPEG ([`file_on`]). Those copies are in `crates/framebind-gallery-desktop/assets/images/`,
-//! which no phone and no Apple app carries.
+//! The desktop decoder does not read HEIF, so Linux and Windows ask for JPEG copies ([`file_on`]).
+//! Those are in `crates/framebind-gallery-desktop/assets/images/`.
 
 use std::borrow::Cow;
 
 use framebind_core::Image;
 
-/// Whether this system's pictures can be HEIF: on every one but Linux and Windows.
+/// False on Linux and Windows.
 pub(crate) const READS_HEIF: bool = !cfg!(any(target_os = "linux", target_os = "windows"));
 
-/// The photos' folder in the app's assets.
 pub(crate) const FOLDER: &str = "images";
 
-/// How many thumbnails a row holds.
 pub(crate) const PER_ROW: usize = 3;
 
-/// One photo: its file in [`FOLDER`] and what it shows.
+/// A file in [`FOLDER`], and the label a screen reader reads for it.
 pub(crate) struct Photo {
     pub(crate) file: &'static str,
     pub(crate) label: &'static str,
 }
 
-/// The photos in the order the thumbnails show them, rows of [`PER_ROW`]. The formats are mixed
-/// along the rows, so a fling meets each of them.
+/// In the order the page shows them.
 pub(crate) const PHOTOS: [Photo; 36] = [
     photo("antique-clock.webp", "Antique clock"),
     photo(
@@ -71,18 +65,17 @@ pub(crate) const PHOTOS: [Photo; 36] = [
     photo("puppy.png", PUPPY_LABEL),
 ];
 
-/// The hero's photo, the page's first picture: its label is what `compare.sh` looks for to know
-/// the page is on screen.
+/// The page's first picture. `scripts/compare.sh` looks for this label.
 pub(crate) const HERO_LABEL: &str = "Mountain by a lake";
 
-/// The photo with soft transparent edges, which the transparent-edges card shows over colour.
+/// The photo with soft transparent edges.
 pub(crate) const PUPPY_LABEL: &str = "Jack Russell puppy";
 
 const fn photo(file: &'static str, label: &'static str) -> Photo {
     Photo { file, label }
 }
 
-/// The file that a system which reads HEIF or not (`reads_heif`) shows for the photo `file`.
+/// The file to show for the photo `file`: a JPEG in place of a HEIF where that cannot be read.
 pub(crate) fn file_on(file: &'static str, reads_heif: bool) -> Cow<'static, str> {
     match file.strip_suffix(".heic") {
         Some(name) if !reads_heif => Cow::Owned(format!("{name}.jpg")),
@@ -90,14 +83,11 @@ pub(crate) fn file_on(file: &'static str, reads_heif: bool) -> Cow<'static, str>
     }
 }
 
-/// The asset path of `file`.
 pub(crate) fn path(file: &str) -> String {
     format!("{FOLDER}/{file}")
 }
 
-/// One image for each photo, in [`PHOTOS`]' order, made once for the page so a row built again
-/// after a fling shares the pictures already decoded. A path the asset rules refuse is `None`
-/// (none is; the tests check each).
+/// One image for each of [`PHOTOS`]. A path that the asset rules refuse is `None`.
 pub(crate) fn images() -> Vec<Option<Image>> {
     PHOTOS
         .iter()
@@ -105,7 +95,6 @@ pub(crate) fn images() -> Vec<Option<Image>> {
         .collect()
 }
 
-/// The place in [`PHOTOS`] of the photo labelled `label`.
 pub(crate) fn index_of(label: &str) -> Option<usize> {
     PHOTOS.iter().position(|p| p.label == label)
 }

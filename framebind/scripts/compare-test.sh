@@ -1,14 +1,9 @@
 #!/usr/bin/env bash
-# Tests compare.sh against output recorded on the test phone (scripts/fixtures/compare/) and
-# hand-made edge cases. Needs no device: `adb`, `sleep` and the script's clock (`now_s`) are
-# replaced by shell functions before compare.sh is sourced, so no call can reach a phone.
-# The recorded gfxinfo-twin.txt is trimmed (the frame-time lines and the counters only), so its lack
-# of GPU lines tells nothing about the phone; handmade-gfxinfo-gpu-twin.txt adds them from the
-# line format, from memory of the Android source.
-# Fixtures named handmade-* were written by hand (edge cases with no recording); the others
-# are recorded output with vendor names, tokens and the panel id replaced by placeholders.
-# window-list-<app>.txt is one 30 s List window: the baseline poll, 61 --latency polls, the ten
-# input records, /proc at both ends and the clock readings, one "### <name>" section each.
+# Tests compare.sh on output recorded on a phone (scripts/fixtures/compare/) and on fixtures written
+# by hand (handmade-*). `adb`, `sleep` and the script's clock are shell functions, so no call can
+# reach a phone. window-list-<app>.txt is one 30 s List window: the baseline poll, 61 --latency
+# polls, the ten inputs, /proc at both ends and the clock readings, one "### <name>" section each.
+# The recorded gfxinfo-twin.txt is trimmed, so its lack of GPU lines tells nothing.
 # Usage: scripts/compare-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
@@ -17,14 +12,13 @@ fx="$here/fixtures/compare"
 work="$(mktemp -d "${TMPDIR:-/tmp}/compare-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-# The lines of section $1 of file $2 (between "### $1" and the next "### ").
+# The lines of section $1 of file $2.
 section() {
   awk -v s="### $1" '$0 == s { p = 1; next } /^### / { p = 0 } p' "$2"
 }
 
-# --- The fake device -------------------------------------------------------------------------
-# Every call is logged. Unknown calls fail and are recorded as unexpected. State lives in files:
-# adb is called inside command substitutions.
+# The fake device logs every call and records an unknown one as unexpected. Its state is in files,
+# since adb is called inside command substitutions.
 : >"$work/log"
 : >"$work/unexpected"
 FAKE_FOCUS="app"        # app | dialog | shade | anr | crash | lock
@@ -47,16 +41,14 @@ FAKE_LAYERS="$fx/layers-gallery.txt"
 FAKE_LOGCAT="$fx/host-log-gallery.txt"   # the gallery's Framebind log lines
 FAKE_TWIN_LOGCAT="$fx/handmade-twin-log-images-compose.txt"   # the Compose twin's images= lines
 FAKE_GFXINFO="$fx/gfxinfo-twin.txt"
-# The return start (return:list): the output of `cat /proc/uptime; am start -W ...; cat /proc/uptime`
-# and the --latency poll that every poll after it gets ($work/returned marks that it ran).
+# The output of the return's start, and the --latency poll that every poll after it gets
+# ($work/returned marks that it ran).
 FAKE_RETURN="$fx/handmade-return-start-hot.txt"
 FAKE_RETURN_LATENCY="$fx/handmade-latency-return.txt"
 FAKE_LAYERS_RETURN=""   # the --list after the return, when the new surface has another layer id
-# The phone's debug.framebind.renderer lives in $work/renderer (adb runs in subshells).
 fake_set_renderer() {
   if [ "$1" = "''" ]; then : >"$work/renderer"; else printf '%s\n' "$1" >"$work/renderer"; fi
 }
-# The phone's debug.framebind.frame_stats lives in $work/frame_stats.
 fake_set_frame_stats() {
   if [ "$1" = "''" ]; then : >"$work/frame_stats"; else printf '%s\n' "$1" >"$work/frame_stats"; fi
 }
@@ -75,8 +67,8 @@ reset_fake() {
   setn dumpn 0
 }
 reset_fake
-# The UI dump the phone's file holds: FAKE_DUMP, or the next of FAKE_DUMP_SEQ (a dialog is another
-# window: its dump comes after the tap that opens it).
+# The UI dump on the phone: FAKE_DUMP, or the next of FAKE_DUMP_SEQ, since a dialog's dump comes
+# after the tap that opens it.
 fake_dump() {
   local n files
   if [ -z "$FAKE_DUMP_SEQ" ]; then command cat "$FAKE_DUMP"; return 0; fi
@@ -229,18 +221,18 @@ adb() {
       ;;
   esac
 }
-# batterystats: the before reading on the first call of a run, the after reading later.
+# batterystats: the before reading on a run's first call, the after reading later.
 fake_batterystats() {
   if [ "$(grep -c '^shell dumpsys batterystats' "$work/log")" -le 1 ]; then command cat "$FAKE_STATS_BEFORE"; else command cat "$FAKE_STATS_AFTER"; fi
 }
-# Waits are real but short. SLEEP_LOG, when set, names a file that gets each wait's length.
+# Waits are real but short. SLEEP_LOG names a file that gets each wait's length.
 SLEEP_LOG=""
 sleep() {
   if [ -n "$SLEEP_LOG" ]; then printf 'sleep %s\n' "$1" >>"$SLEEP_LOG"; fi
   command sleep 0.01
 }
-# The script's clock: a quarter second per call from the main shell; the input subshell (a
-# second level of subshell) only reads it, so its waits do not move time.
+# A quarter second per call from the main shell. The input subshell, a second level, only reads the
+# clock, so its waits do not move time.
 setn clock4 4000
 now_s() {
   local q
@@ -250,7 +242,7 @@ now_s() {
 }
 
 COMPARE_SOURCE_ONLY=1 source "$here/compare.sh"
-# compare.sh defines now_s; the fake replaces it again.
+# compare.sh defines now_s too, so the fake replaces it again.
 now_s() {
   local q
   q="$(getn clock4)"
@@ -270,32 +262,30 @@ check() {
 status() {
   if ("$@"); then echo yes; else echo no; fi
 }
-# Fields $2.. of the "k=v" line $1, as "k=v k=v".
+# Fields $2.. of the "k=v" line $1.
 pick() {
   local line="$1" k out=""
   shift
   for k in "$@"; do out="$out${out:+ }$k=$(kv "$k" <<<"$line")"; done
   printf '%s' "$out"
 }
-# Inputs sent without a focus check just before them in the same shell (the input subshell of a
-# window runs beside the polls, so its calls are told apart by their subshell level).
+# Inputs sent without a focus check just before them in the same shell. A window's input subshell
+# runs beside the polls, so its calls are told apart by their subshell level.
 unchecked_inputs() {
   awk -F '\t' '$2 ~ /input (tap|swipe|keyevent|text) / && prev[$1] != "shell dumpsys window" { n++ } { prev[$1] = $2 } END { print n + 0 }' "$work/tlog"
 }
-# The number of inputs sent, in the main log.
 inputs_sent() { grep -cE 'input (tap|swipe|keyevent|text) ' "$work/log" || true; }
-# Lines of the recorder's misc.txt that answer command $1 ("$ <command>" then its output).
+# The output of command $1 in the recorded misc.txt.
 section_misc() {
   awk -v c="\$ $1" '$0 == c { p = 1; next } /^\$ / { p = 0 } p && NF'
 }
 
 check source-sends-nothing "$(wc -l <"$work/log" | tr -d ' ')" 0
 
-# --- Layer picker (recorded --list of both apps) ----------------------------------------------
+# Layers.
 check layers-gallery "$(parse_layers dev.framebind.gallery <"$fx/layers-gallery.txt")" \
   "dev.framebind.gallery/dev.framebind.gallery.MainActivity#130608"
-# The twin's list holds a stale ActivityRecord and a hex-prefixed container from a previous
-# launch; neither starts with the package.
+# The twin's list holds a stale ActivityRecord and a hex-prefixed container of the previous launch.
 check layers-twin "$(parse_layers dev.framebind.nativetwin <"$fx/layers-twin.txt")" \
   "dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130622"
 check layers-twin-absent "$(parse_layers dev.framebind.nativetwin <"$fx/layers-gallery.txt")" ""
@@ -315,13 +305,11 @@ LAYER_OVERRIDE_GALLERY="it's"
 check layer-quote-refused "$(status app_layer gallery 2>/dev/null)" no
 LAYER_OVERRIDE_GALLERY=""
 
-# --- UI dump bounds (recorded home and List screens; hand-made edge cases) -------------------
+# UI dump bounds.
 check bounds-home-gallery "$(parse_bounds List <"$fx/ui-dump-home-gallery.xml")" "189 594"
-# The redesigned Home (handmade, derived from the gallery's layout at the Poco's size by the test
-# `list_row_centre_is_the_scripts_tap`, not recorded on the phone): the List row's centre.
-# The redesign's rows are named by their title, subtitle and value joined with ", " (AccessKit's
-# Android adapter reads a row's name from its children, as TalkBack reads a native list item):
-# a label matches a whole name or its first part, recorded on the Poco on 2026-12-11.
+# A row's name is its title, subtitle and value joined with ", ", and a label matches the whole or
+# the first part. The redesigned Home's dump is made from the gallery's layout by the test
+# `list_row_centre_is_the_scripts_tap`.
 check bounds-home-redesign "$(parse_bounds List <"$fx/ui-dump-home-redesign-gallery.xml")" "633 1804"
 check bounds-row-redesign "$(parse_bounds 'Row 3' <"$fx/ui-dump-list-redesign-gallery.xml")" "633 1228"
 check bounds-joined-not-prefix "$(parse_bounds 'Row 1' <"$fx/handmade-ui-dump-joined-labels.xml")" ""
@@ -341,9 +329,8 @@ check bounds-escaped "$(parse_bounds 'Fish & chips' <"$fx/handmade-ui-dump-twin.
 check bounds-hint "$(parse_bounds Email <"$fx/handmade-ui-dump-twin.xml")" "500 950"
 check bounds-second "$(parse_bounds Delete 2 <"$fx/handmade-ui-dump-gallery.xml")" "900 1672"
 check bounds-all "$(parse_bounds_all Delete <"$fx/handmade-ui-dump-gallery.xml" | tr '\n' ',')" "172 1072,900 1672,"
-# "hint:<label>" matches the hint only. On the Fields page (recorded 2026-11-19, release builds)
-# the Note card's title comes before the Note field in both apps, so a plain "Note" finds the
-# title; the field is the only node whose hint is "Note".
+# On the Fields page the Note card's title comes before the field, so a plain "Note" finds the
+# title. The field is the only node with the hint "Note".
 check bounds-fields-title-gallery "$(parse_bounds Note <"$fx/ui-dump-fields-gallery.xml")" "162 2464"
 check bounds-fields-title-twin "$(parse_bounds Note <"$fx/ui-dump-fields-twin.xml")" "161 2471"
 check bounds-fields-note-gallery "$(parse_bounds "$FIELDS_NOTE" <"$fx/ui-dump-fields-gallery.xml")" "633 2607"
@@ -354,7 +341,7 @@ check bounds-hint-only "$(parse_bounds hint:List <"$fx/handmade-ui-dump-gallery.
 check bounds-hint-only-hit "$(parse_bounds hint:Email <"$fx/handmade-ui-dump-twin.xml")" "500 950"
 check bounds-hint-all "$(parse_bounds_all hint:Note <"$fx/ui-dump-fields-twin.xml" | tr '\n' ',')" "634 2611,"
 
-# --- SurfaceFlinger --latency: the probe polls -----------------------------------------------
+# Frames from the --latency polls.
 lat1="$(command cat "$fx/latency-1.txt")"
 lat2="$(command cat "$fx/latency-2.txt")"
 lat3="$(command cat "$fx/latency-3.txt")"
@@ -364,8 +351,8 @@ check rows-lat1 "$(parse_latency <<<"$lat1" | wc -l | tr -d ' ')" 86
 check rows-lat2 "$(parse_latency <<<"$lat2" | wc -l | tr -d ' ')" 126
 check rows-lat3 "$(parse_latency <<<"$lat3" | wc -l | tr -d ' ')" 127
 check rows-no-pending "$(parse_latency <<<"$lat1" | grep -c 9223372036854775807 || true)" 0
-# lat1 and lat2 share 56 presented frames; the 57th common row is lat1's last frame, pending in
-# lat1 (INT64_MAX) and presented in lat2. It is counted once.
+# lat1 and lat2 share 56 presented frames. The 57th common row is pending in lat1 (INT64_MAX) and
+# presented in lat2, and counts once.
 check join-1-2 "$(join_latency <<<"$lat1"$'\n'"$lat2" | wc -l | tr -d ' ')" 156
 check join-2-3 "$(join_latency <<<"$lat2"$'\n'"$lat3" | wc -l | tr -d ' ')" 172
 check join-all "$(join_latency <<<"$lat1"$'\n'"$lat2"$'\n'"$lat3" | wc -l | tr -d ' ')" 202
@@ -374,30 +361,28 @@ check join-sorted "$(join_latency <<<"$lat3"$'\n'"$lat1" | sort -n -c && echo so
 check join-after-baseline "$(join_latency 307531532771176 <<<"$lat2"$'\n'"$lat3" | wc -l | tr -d ' ')" 116
 check join-window-edges "$(join_latency "" 307531100000000 307531200000000 <<<"$lat2" | wc -l | tr -d ' ')" 12
 check join-empty-poll "$(join_latency <<<$'16666667\n0\t0\t0\n0\t0\t0\n' | wc -l | tr -d ' ')" 0
-# Each frame carries the period of the first poll that saw it presented: lat3 says 16.67 ms but
-# its frames shared with lat2 were first seen at 8.33 ms.
+# lat3 says 16.67 ms, but its frames shared with lat2 were first seen at 8.33 ms.
 check join-period-first-poll "$(join_latency <<<"$lat2"$'\n'"$lat3" | awk '$2 == 16666667' | wc -l | tr -d ' ')" 46
 check join-period-shared "$(join_latency <<<"$lat2"$'\n'"$lat3" | grep -c '^307531540982330 8333333$')" 1
 check periods "$(latency_periods <<<"$lat1"$'\n'"$lat2"$'\n'"$lat3" | tr '\n' ' ')" "8333333 16666667 "
 check suspect-overlapping "$(latency_suspect <<<"$lat1"$'\n'"$lat2"$'\n'"$lat3")" 0
-# A poll of $2 presented frames from $1 on, and $3 unused rows (zeros, up to Android 16; Android 17
-# prints no row for an unused place).
+# A poll of $2 presented frames from $1 on, and $3 unused rows, which Android 17 does not print.
 ring() { awk -v t="$1" -v n="$2" -v z="$3" 'BEGIN { print 8333333; for (i = 0; i < n; i++) printf "%d\t%d\t%d\n", t + i, t + i, t + i; for (i = 0; i < z; i++) print "0\t0\t0" }'; }
 full_a="$(ring 1000 127 0)"$'\n'
 full_b="$(ring 3000 127 0)"
 part_b="$(ring 3000 126 1)"
 check suspect-gap "$(latency_suspect <<<"$full_a$full_b")" 1
 check suspect-not-full "$(latency_suspect <<<"$full_a$part_b")" 0
-# Android 17 after a pause: 101 frames since the last poll and no zeros, so nothing was overwritten.
+# Android 17 after a pause: 101 frames and no zeros, so nothing was overwritten.
 check suspect-no-zeros-not-full "$(latency_suspect <<<"$full_a$(ring 3000 101 0)")" 0
-# A full ring there showed 122 to 127 rows (2026-12-26).
+# A full ring there has 122 to 127 rows.
 check suspect-no-zeros-full "$(latency_suspect <<<"$full_a$(ring 3000 122 0)")" 1
-# Polls carry /proc/uptime before and after: the next poll starts 0.5 s after this one started.
+# The next poll starts 0.5 s after this one started.
 check poll-sleep "$(poll_sleep <<<$'601615.00 1\n8333333\n601615.08 1\n')" 0.42
 check poll-sleep-late "$(poll_sleep <<<$'601615.00 1\n8333333\n601615.70 1\n')" 0
 check poll-sleep-unknown "$(poll_sleep <<<"$lat3")" 0.5
 
-# --- Frame statistics: bursts, rest gaps, stalls, input-paced intervals (rulings C1, 2) -------
+# Frame statistics: bursts, rests, stalls and input-paced intervals.
 P=8333333
 G=250000000
 # $3 frames $2 ns apart from $1 ns, each with period $4 (default: $2).
@@ -438,66 +423,57 @@ times100="$(awk 'BEGIN { t = 1000000000; print t, 8333333; for (i = 1; i <= 100;
 check p99-100 "$(pick "$(present_stats "" <<<"$times100")" intervals avg_ms p99_ms max_ms)" \
   "intervals=100 avg_ms=50.50 p99_ms=99.00 max_ms=100.00"
 check missed-boundary "$(pick "$(present_stats "" <<<$'0 10000000\n15000000 10000000\n30000001 10000000\n')" missed)" "missed=1"
-# Without the input clock: gaps over G are rest gaps, checked against the bursts declared.
+# Without the input clock gaps over G are rests, checked against the bursts declared.
 check fallback-declared "$(pick "$(present_stats "" 3 <<<"$three")" rest_gaps gaps_unexplained)" "rest_gaps=2 gaps_unexplained=0"
 check fallback-unexplained "$(pick "$(present_stats "" 2 <<<"$three")" gaps_unexplained)" "gaps_unexplained=1"
 check clock-mode-no-unexplained "$(pick "$stats3" gaps_unexplained)" "gaps_unexplained=NA"
-# A burst after a rest of 1 s or more whose first intervals are slow: still misses, also counted
-# on their own row; after a shorter rest they are not.
+# A slow start of a burst after a rest of 1 s or more is still a miss, and has a row of its own.
 slow_after() { (frames_at 1000000000 $P 20; awk -v t="$((1000000000 + 19 * P + $1))" 'BEGIN { printf "%.0f 8333333\n", t; printf "%.0f 8333333\n", t + 16666667 }'; frames_at $((1000000000 + 19 * P + $1 + 16666667 + P)) $P 20) | sort -n; }
 check slow-at-start "$(pick "$(present_stats "990000000:1000000000 1300000000:1310000000 $((1000000000 + 19 * P + 1100000000)):$((1000000000 + 19 * P + 1100000000))" <<<"$(slow_after 1200000000)")" missed slow_at_burst_start rest_gaps)" \
   "missed=1 slow_at_burst_start=1 rest_gaps=1"
 check slow-after-short-rest "$(pick "$(present_stats "990000000:1000000000 $((1000000000 + 19 * P + 200000000)):$((1000000000 + 19 * P + 200000000))" <<<"$(slow_after 300000000)")" missed slow_at_burst_start)" \
   "missed=1 slow_at_burst_start=0"
 
-# --- The frames of each burst, push or pop, and their summary (page:transition, 2026-12-08) ----
-# present_stats writes one row per presented frame to a sixth argument's file, with the label of
-# its burst from a seventh ("push pop", alternating), and burst_summary reads that file. The
-# fixtures are written by hand: handmade-bursts-120hz.txt is six bursts 2.1 s apart at a period of
-# 8333333 ns (the polls' 120 Hz), with skipped refreshes (a 16666666 ns interval) at known places;
-# handmade-bursts-60hz.txt has a 60 Hz push (period 16666667, no interval over it) and a pop whose
-# first three frames carry the 60 Hz period and whose last three the 120 Hz one, with one
-# 16666666 ns interval under each. The *-frames.tsv files are the rows they must give.
+# The frame rows of each burst and their summary. handmade-bursts-120hz.txt is six bursts 2.1 s
+# apart with skipped refreshes at known places. handmade-bursts-60hz.txt has a 60 Hz push, and a pop
+# that goes from 60 to 120 Hz, with one 16666666 ns interval under each. The *-frames.tsv files are
+# the expected rows.
 bf120="$fx/handmade-bursts-120hz.txt"
 bf60="$fx/handmade-bursts-60hz.txt"
 bfile="$work/burst-frames.tsv"
 present_stats "" 6 0 0 "" "$bfile" "push pop" <"$bf120" >/dev/null
 check burst-frames-120hz "$(command cat "$bfile")" "$(command cat "$fx/handmade-bursts-120hz-frames.tsv")"
-# One skipped 120 Hz refresh counts, in each burst it falls in: pushes 1 and 5, pops 2 and 4 (twice);
-# each is among a burst's first 8 intervals after a rest of 2 s, so it is also a slow start.
-# The first interval is the one between a burst's first two frames: 8.33, 8.33 and 16.67 ms for
-# the pushes, 16.67, 16.67 and 8.33 ms for the pops (nearest rank: the median is the 2nd of 3,
-# the 90th percentile the 3rd).
+# Pushes 1 and 5 and pops 2 and 4 (twice) skip a refresh, all among a burst's first 8 intervals
+# after a rest of 2 s. The first intervals are 8.33, 8.33 and 16.67 ms for the pushes and 16.67,
+# 16.67 and 8.33 ms for the pops. By nearest rank the median is the 2nd of 3 and the 90th percentile
+# the 3rd.
 check burst-summary-120hz "$(burst_summary "$bfile" push pop)" \
   "push_bursts=3 push_first_interval_p50_ms=8.33 push_first_interval_p90_ms=16.67 push_long_intervals=2 push_slow_at_burst_start=2 pop_bursts=3 pop_first_interval_p50_ms=16.67 pop_first_interval_p90_ms=16.67 pop_long_intervals=3 pop_slow_at_burst_start=3"
-# The two phases' slow_at_burst_start add up to the statistics line's own count (no stall here).
+# The two phases add up to the statistics line's own count.
 check burst-slow-sums "$(( $(kv push_slow_at_burst_start <<<"$(burst_summary "$bfile" push pop)") + $(kv pop_slow_at_burst_start <<<"$(burst_summary "$bfile" push pop)") ))" "$(kv slow_at_burst_start <<<"$(present_stats "" 6 <"$bf120")")"
-# The same file when the clock places the inputs (a tap or a key 10 ms before each burst's first frame).
+# The clock places a tap or a key 10 ms before each burst's first frame.
 present_stats "3090000000:3090000000:key 5190000000:5190000000:tap 7290000000:7290000000:key 9390000000:9390000000:tap 11490000000:11490000000:key" 6 1 0 "" "$bfile" "push pop" <"$bf120" >/dev/null
 check burst-frames-120hz-clock "$(command cat "$bfile")" "$(command cat "$fx/handmade-bursts-120hz-frames.tsv")"
-# 60 Hz: intervals of one period are not long; the same interval under the 120 Hz period is.
+# At 60 Hz an interval of one period is not long. The same interval under the 120 Hz period is.
 present_stats "" 2 0 0 "" "$bfile" "push pop" <"$bf60" >/dev/null
 check burst-frames-60hz "$(command cat "$bfile")" "$(command cat "$fx/handmade-bursts-60hz-frames.tsv")"
 check burst-summary-60hz "$(burst_summary "$bfile" push pop)" \
   "push_bursts=1 push_first_interval_p50_ms=16.67 push_first_interval_p90_ms=16.67 push_long_intervals=0 push_slow_at_burst_start=0 pop_bursts=1 pop_first_interval_p50_ms=16.67 pop_first_interval_p90_ms=16.67 pop_long_intervals=1 pop_slow_at_burst_start=1"
-# The statistics line is the same with and without the file, and no file is written without it.
 rm -f "$bfile"
 check burst-stats-line-unchanged "$(present_stats "" 6 0 0 "" "" "" <"$bf120" | cksum) $([ ! -e "$bfile" ] && echo nofile)" \
   "$(present_stats "" 6 <"$bf120" | cksum) nofile"
 check burst-stats-line-with-file "$(present_stats "" 6 0 0 "" "$bfile" "push pop" <"$bf120" | cksum)" \
   "$(present_stats "" 6 <"$bf120" | cksum)"
-# A stall inside a burst (no input explains it) stays in that burst and counts as long; only a rest starts the next one.
+# A stall stays in its burst and counts as long. Only a rest starts the next one.
 stall_in_burst="$( (frames_at 1000000000 $P 3; frames_at $((1000000000 + 2 * P + 300000000)) $P 2; frames_at 3100000000 $P 3) | sort -n)"
 check burst-stall-stats "$(pick "$(present_stats "3090000000:3090000000:key" 2 1 0 "" "$bfile" "push pop" <<<"$stall_in_burst")" stalls rest_gaps)" "stalls=1 rest_gaps=1"
 check burst-stall-summary "$(burst_summary "$bfile" push pop)" \
   "push_bursts=1 push_first_interval_p50_ms=8.33 push_first_interval_p90_ms=8.33 push_long_intervals=1 push_slow_at_burst_start=0 pop_bursts=1 pop_first_interval_p50_ms=8.33 pop_first_interval_p90_ms=8.33 pop_long_intervals=0 pop_slow_at_burst_start=0"
-# No frames: a header, and a summary with no numbers.
 present_stats "" 0 0 0 "" "$bfile" "push pop" </dev/null >/dev/null
 check burst-no-frames "$(command cat "$bfile")|$(burst_summary "$bfile" push pop)" \
   "burst	phase	frame	present_ns	interval_ns	period_ns	long	slow_start|push_bursts=0 push_first_interval_p50_ms=NA push_first_interval_p90_ms=NA push_long_intervals=0 push_slow_at_burst_start=0 pop_bursts=0 pop_first_interval_p50_ms=NA pop_first_interval_p90_ms=NA pop_long_intervals=0 pop_slow_at_burst_start=0"
 rm -f "$bfile"
 
-# --- The input clock (recorded) ---------------------------------------------------------------
 wg="$fx/window-list-gallery.txt"
 wt="$fx/window-list-twin.txt"
 check clock-offset "$(parse_clock_offset < <(section clock-before "$wg"))" 289983602
@@ -508,7 +484,7 @@ check input-records "$(grep -c . <<<"$inputs_g")" 10
 check input-first "$(awk 'NR == 1 { printf "%.0f %.0f", $1 / 1e6, $2 / 1e6 }' <<<"$inputs_g")" "311631930 311632033"
 check input-old-events-skipped "$(parse_input_times 289983602 <<<$'### input tap 0\n601615.50 1\n601615.65 1\n  RecentQueue: length=2\n    MotionEvent(action=DOWN), age=5436ms\n    MotionEvent(action=UP), age=5436ms\n601615.69 1\n')" "NA tap"
 
-# --- The recorded List windows (one per app): the numbers of the controller's analysis -------
+# The recorded List windows, one per app.
 load_window() {
   A_BASE="$(section base "$1")"
   A_POLLS="$(awk '/^### poll/ { p = 1; next } /^### / { p = 0 } p' "$1")"
@@ -535,15 +511,14 @@ check twin-bursts "$(kv burst_frames <<<"$W_FRAMES")" "323,323,323,323,323,323,3
 check twin-rest-range "$(awk -v a="$(kv rest_ms_min <<<"$W_FRAMES")" -v b="$(kv rest_ms_max <<<"$W_FRAMES")" 'BEGIN { print (int(a + 0.5) == 257 && int(b + 0.5) == 331) ? "yes" : a " " b }')" yes
 check twin-render "$(pick "$W_FRAMES" render_hz median_ms)" "render_hz=120.7 median_ms=8.286"
 check twin-cpu "$W_TICKS $W_ELAPSED_CS $W_SUSPECT" "2611 3033 0"
-# The threshold alone would split the twin's 257-331 ms rests by chance; without the clock the
+# The threshold alone would split the twin's 257-331 ms rests by chance. Without the clock the
 # declared bursts guard them.
 A_OFFSET=""
 analyse_window
 check twin-no-clock "$(pick "$W_FRAMES" input_clock rest_gaps gaps_unexplained input_paced)" \
   "input_clock=0 rest_gaps=9 gaps_unexplained=0 input_paced=0"
 check twin-no-clock-misses "$(kv missed <<<"$W_FRAMES")" 48
-# The Motion window: taps, the panel resting at 60 Hz between bursts (ruling: slow intervals
-# at the start of a burst stay misses, counted again on their own row).
+# The Motion window: taps, with the panel resting at 60 Hz between bursts.
 wm="$fx/window-motion-gallery.txt"
 load_window "$wm"
 analyse_window
@@ -558,7 +533,7 @@ check motion-timestats "$(parse_timestats 'dev.framebind.gallery/dev.framebind.g
   "total=1006 dropped=0 records=2 rates=120/120,60/60"
 check motion-mismatch "$(frames_mismatch 1009 1006)" 0
 
-# --- Timestats (recorded; every record of the layer is summed) ------------------------------
+# Timestats: every record of the layer is summed.
 check timestats-gallery-list "$(parse_timestats 'dev.framebind.gallery/dev.framebind.gallery.MainActivity#130608' <"$fx/timestats-list-gallery.txt" | cut -d' ' -f1-4)" \
   "total=2021 dropped=0 records=1 rates=120/120"
 check timestats-twin-list "$(kv total < <(parse_timestats 'dev.framebind.nativetwin/dev.framebind.nativetwin.MainActivity#130622' <"$fx/timestats-list-twin.txt"))" 3238
@@ -580,7 +555,7 @@ check vote-30 "$(parse_layer_vote 'dev.framebind.gallery/dev.framebind.gallery.M
 check vote-none "$(parse_layer_vote 'dev.framebind.gallery/dev.framebind.gallery.MainActivity#129914' <"$fx/sf-dump.txt")" none
 check active-hz "$(parse_active_hz <"$fx/sf-dump-gallery.txt")" 120.00
 
-# --- CPU, start-up, memory, conditions (recorded unless stated) -----------------------------
+# CPU, start-up, memory and conditions.
 check ticks "$(parse_ticks < <(section proc1 "$wg"))" 1369
 check ticks-odd-name "$(parse_ticks <<<$'1.00 2\n25066 (framebind (ui)) S 1000 1000 0 0 -1 4194624 5000 0 10 0 1234 567 0 0')" 1801
 check uptime-cs "$(parse_uptime_cs < <(section proc0 "$wg"))" 60161537
@@ -618,36 +593,30 @@ check host-stats-none "$(parse_host_stats <<<"x")" "lines=0"
 check host-stats-short "$(parse_host_stats <<<$'a frames=120 ui_avg_us=1 ui_p99_us=5 render_avg_us=1 render_p99_us=5 atlas=1\nb frames=60 ui_avg_us=3 ui_p99_us=4 render_avg_us=3 render_p99_us=4 atlas=1')" \
   "lines=2 frames_min=60 ui_avg_us=2 ui_p99_us=5 render_avg_us=2 render_p99_us=5"
 check gfxinfo "$(parse_gfxinfo <"$fx/gfxinfo-twin.txt")" "p50=6 p90=7 p99=9"
-# GPU time per frame (2026-11-30). The twin's side: the "<N>th gpu percentile: <M>ms" lines of
-# gfxinfo (handmade sample: the recorded one holds none; the frame-time reader is unchanged by them).
+# The twins' GPU time comes from gfxinfo's "<N>th gpu percentile: <M>ms" lines.
 check gfxinfo-gpu "$(parse_gfxinfo_gpu <"$fx/handmade-gfxinfo-gpu-twin.txt")" "gpu_p50=2 gpu_p90=3 gpu_p99=6"
 check gfxinfo-gpu-none "$(parse_gfxinfo_gpu <"$fx/gfxinfo-twin.txt")" ""
 check gfxinfo-gpu-frame-times-unchanged "$(parse_gfxinfo <"$fx/handmade-gfxinfo-gpu-twin.txt")" "p50=6 p90=7 p99=9"
-# GPU lines before the frame-time lines (CRLF too): each reader takes only its own lines, so a
-# regex loosened to "<N>th .*percentile:" makes one of them read the other's number.
+# Each reader takes only its own lines, whichever come first, CRLF too.
 gpu_first=$'50th gpu percentile: 2ms\r\n90th gpu percentile: 3ms\r\n99th gpu percentile: 6ms\r\n50th percentile: 6ms\r\n90th percentile: 7ms\r\n95th percentile: 8ms\r\n99th percentile: 9ms\r\n'
 frames_first=$'50th percentile: 6ms\r\n90th percentile: 7ms\r\n99th percentile: 9ms\r\n50th gpu percentile: 2ms\r\n90th gpu percentile: 3ms\r\n99th gpu percentile: 6ms\r\n'
 check gfxinfo-gpu-lines-first "$(parse_gfxinfo <<<"$gpu_first") $(parse_gfxinfo_gpu <<<"$gpu_first")" "p50=6 p90=7 p99=9 gpu_p50=2 gpu_p90=3 gpu_p99=6"
 check gfxinfo-gpu-lines-last "$(parse_gfxinfo <<<"$frames_first") $(parse_gfxinfo_gpu <<<"$frames_first")" "p50=6 p90=7 p99=9 gpu_p50=2 gpu_p90=3 gpu_p99=6"
 check gfxinfo-gpu-crlf "$(parse_gfxinfo_gpu <<<$'50th gpu percentile: 12ms\r\n90th gpu percentile: 19ms\r\n99th gpu percentile: 30ms\r')" "gpu_p50=12 gpu_p90=19 gpu_p99=30"
-# The gallery's side: the `report` lines (ten with a GPU time, two with gpu_ns=--, which are
-# skipped); nearest-rank percentiles in ms.
+# The gallery's comes from its `report` lines: ten with a GPU time, two with gpu_ns=--.
 check report-gpu "$(parse_report_gpu <"$fx/handmade-host-log-report-gallery.txt")" "samples=10 gpu_p50=1.1 gpu_p90=2.5 gpu_p99=3.1"
 check report-gpu-none "$(parse_report_gpu <"$fx/host-log-gallery.txt")" "samples=0"
 check report-gpu-all-unknown "$(parse_report_gpu <<<$'I Framebind: report ui_ns=1 render_ns=2 gpu_ns=-- replay_median_ns=--')" "samples=0"
 check report-gpu-one "$(parse_report_gpu <<<$'I Framebind: report ui_ns=1 render_ns=2 gpu_ns=1500000 replay_median_ns=--')" "samples=1 gpu_p50=1.5 gpu_p90=1.5 gpu_p99=1.5"
-# The gallery's images= lines (2026-12-20): the first line of the handmade log is the one the host
-# test the_images_line_logs_with_frames printed (framebind-host); the others follow its format. A
-# `retention images=` line between them is not read.
+# The first line is one that framebind-host's test the_images_line_logs_with_frames printed. A
+# `retention images=` line is not read.
 check images-stats "$(parse_images_stats <"$fx/handmade-host-log-images-gallery.txt")" \
   "lines=3 decodes=30 decode_p50_us=3900 decode_p95_us=9100 bytes_held_max=1048576 evictions=2"
 check images-stats-none "$(parse_images_stats <"$fx/host-log-gallery.txt")" ""
 check images-stats-retention-only "$(parse_images_stats <<<$'I Framebind: retention images=3 usage=31 kept=1 differing=0')" ""
 check images-stats-crlf "$(parse_images_stats <<<$'images=2 decode_p50_us=5 decode_p95_us=7 bytes_held=64 evictions=1\r')" \
   "lines=1 decodes=2 decode_p50_us=5 decode_p95_us=7 bytes_held_max=64 evictions=1"
-# The Compose twin's images= lines (2026-12-23, the images plan's twin page): its Images page logs
-# the gallery's line field for field under the tag ComposeTwin (ImagesModel.kt), so the same
-# reader takes them. The handmade log follows the line ImagesModelTest pins.
+# The Compose twin logs the same line under the tag ComposeTwin. ImagesModelTest pins it.
 check images-stats-twin "$(parse_images_stats <"$fx/handmade-twin-log-images-compose.txt")" \
   "lines=3 decodes=40 decode_p50_us=4000 decode_p95_us=9500 bytes_held_max=6291456 evictions=3"
 check host-stats-images-unchanged "$(parse_host_stats <"$fx/handmade-host-log-images-gallery.txt")" \
@@ -657,9 +626,9 @@ check display-default "$(display_state "$(section_misc 'wm size' <<<"$misc")" "$
 check display-override "$(display_state $'Physical size: 1268x2756\nOverride size: 1080x2348' 'Physical density: 520')" "size=1080x2348 density=520 default=no"
 check font-recorded "$(section_misc 'settings get system font_scale' <<<"$misc")" 0.9
 
-# --- Focus (ruling I3): only the app's own windows ---------------------------------------------
+# Only the app's own windows count as focused.
 pkg="dev.framebind.nativetwin"
-# Whether focus_ok accepts the fake window list whose focus is $1 (FAKE_FOCUS).
+# Whether focus_ok accepts the focus $1.
 focus_with() {
   FAKE_FOCUS="$1"
   status focus_ok "$pkg" <<<"$(fake_window)"
@@ -673,7 +642,7 @@ check focus-shade "$(focus_with shade)" no
 FAKE_FOCUS="app"
 check focus-prefix "$(status focus_ok dev.framebind.native <<<"$(fake_window)")" no
 
-# --- The verdict rule (spec 7.2) and the summary -----------------------------------------------
+# The verdict and the summary.
 check level-in-spread "$(verdict 100 30 120 5 1)" level
 check level-at-spread "$(verdict 100 20 120 5 1)" level
 check level-in-floor "$(verdict 8.30 0 8.35 0 0.1)" level
@@ -727,13 +696,12 @@ few="$(printf '%s\n' "$hdr"; rows twin settled pss_kb 100000 101000; rows galler
 check summary-few-runs "$(srow pss_kb "$(summarise <<<"$few")" | awk -F' [|] ' '{ print $8 }')" "— (fewer than 3 runs a side) |"
 uneq="$(printf '%s\n' "$hdr"; rows twin settled pss_kb 100000 101000 100500 100700; rows gallery settled pss_kb 90000 90500 91000)"
 check summary-unequal "$(srow pss_kb "$(summarise <<<"$uneq")" | awk -F' [|] ' '{ print $8 }')" "— (unequal runs) |"
-# Two invocations (the same dirty commit and app version, as in this project) make two tables:
-# they are never merged, and an invalid run of one does not touch the other.
+# Two invocations are never merged, and an invalid run of one does not touch the other.
 two_inv="$(printf '%s\n' "$hdr"; rows twin settled pss_kb 1 2 3; rows gallery settled pss_kb 1 2 3; for i in 1 2 3; do row twin $i settled pss_kb 5 kb abc1234 1.0 inv2; row gallery $i settled pss_kb 5 kb abc1234 1.0 inv2; done; row gallery 3 settled invalid lost-frames text abc1234 1.0 inv2)"
 s_inv="$(summarise <<<"$two_inv")"
 check summary-invocations "$(grep -c '^### settled' <<<"$s_inv")" 2
 check summary-invocation-own-invalid "$(grep -F '| pss_kb |' <<<"$s_inv" | awk -F' [|] ' '{ print $7 }' | tr '\n' ',')" "3 / 3,2 / 2,"
-# A run marked invalid is left out entirely; a frames mismatch leaves out its frame rows.
+# An invalid run is left out entirely. A frames mismatch leaves out only its frame rows.
 inval="$(printf '%s\n' "$hdr"
   rows twin page:list present_avg_ms 8.3 8.3 8.3 8.3
   rows gallery page:list present_avg_ms 8.3 8.3 8.3 9.9
@@ -745,7 +713,7 @@ s_inval="$(summarise <<<"$inval")"
 check summary-invalid-run "$(srow cpu_ticks "$s_inval" | awk -F' [|] ' '{ print $7 }')" "3 / 3"
 check summary-mismatch-run "$(srow present_avg_ms "$s_inval" | awk -F' [|] ' '{ print $7 }')" "3 / 3"
 check summary-left-out "$(grep -c 'Pairs left out (a run invalid): 1\.' <<<"$s_inval")" 1
-# Rulings I1 and 3: different render rates and different frame counts.
+# Different render rates and different frame counts.
 rate="$(printf '%s\n' "$hdr"
   rows twin page:motion render_hz 60 60 60
   rows gallery page:motion render_hz 120 120 120
@@ -775,14 +743,14 @@ same_rate="$(printf '%s\n' "$hdr"
   rows twin page:list w2_cpu_ms_per_frame 1.000 1.000 1.000
   rows gallery page:list w2_cpu_ms_per_frame 0.980 0.980 0.980)"
 s_same="$(summarise <<<"$same_rate")"
-# Floor of cpu_ms_per_frame: 2 ticks of 10 ms over 2000 frames = 0.01 ms.
+# 2 ticks of 10 ms over 2000 frames = 0.01 ms.
 check summary-per-frame-floor "$(srow cpu_ms_per_frame "$s_same" | awk -F' [|] ' '{ print $8 }')" "level |"
 check summary-per-frame-beyond "$(srow w2_cpu_ms_per_frame "$s_same" | awk -F' [|] ' '{ print $8 }')" "ahead; pressed state differs |"
-# Ruling I4: the dialog layer; I6: frames judged at rest.
+# The dialog's layer is not polled, and frames are judged at rest.
 wid="$(printf '%s\n' "$hdr"; rows twin page:widgets present_avg_ms 8 8 8; rows gallery page:widgets present_avg_ms 9 9 9; rows twin rest frames 0 0 0; rows gallery rest frames 5 5 5)"
 s_wid="$(summarise <<<"$wid")"
 check summary-dialog-layer "$(srow present_avg_ms "$s_wid" | awk -F' [|] ' '{ print $8 }')" "design differs: dialog layer |"
-# page:refresh: the gallery's stepped spinner against an indicator that draws every frame.
+# The gallery's stepped spinner against an indicator that draws every frame.
 ref="$(printf '%s\n' "$hdr"
   rows compose page:refresh frames 1900 1900 1900; rows gallery page:refresh frames 700 700 700
   rows compose page:refresh present_avg_ms 8 8 8; rows gallery page:refresh present_avg_ms 30 30 30
@@ -800,11 +768,7 @@ check summary-mixed-judged "$(srow present_avg_ms "$(summarise <<<"${ref//page:r
 check summary-rest-frames "$(srow frames "$s_wid" | awk -F' [|] ' '{ print $8 }')" "behind |"
 plug="$(printf '%s\n' "$hdr"; rows twin page:plugins cpu_ticks 10 10 10; rows gallery page:plugins cpu_ticks 50 50 50)"
 check summary-plugins-note "$(srow cpu_ticks "$(summarise <<<"$plug")" | awk -F' [|] ' '{ print $8 }')" "behind; plugin channel against direct calls |"
-# GPU time per frame (page:list-gpu): HWUI's number (swap call to GPU fence, 1 ms buckets) and the
-# gallery's (GPU execution time between timestamps) measure different things, so every row reads
-# "design differs: measured differently", whatever the medians, and both numbers are shown. The
-# sample count and the frames are information. A side with no GPU rows (Flutter has no gfxinfo)
-# gets no verdict.
+# HWUI's GPU time and the gallery's measure different things, so no median gives a verdict.
 gpu_raw="$(printf '%s\n' "$hdr"
   rows twin page:list-gpu gpu_p50_ms 4 4 4
   rows gallery page:list-gpu gpu_p50_ms 1.5 1.5 1.5
@@ -827,16 +791,14 @@ check summary-gpu-few-runs "$(srow gpu_p50_ms "$(summarise <<<"$gpu_two_runs")" 
 check summary-gpu-note-only-here "$(grep -c -F 'measured differently on the two sides' <<<"$summary")" 0
 gpu_one_side="$(printf '%s\n' "$hdr"; rows gallery page:list-gpu gpu_p50_ms 1.5 1.5 1.5)"
 check summary-gpu-one-side "$(srow gpu_p50_ms "$(summarise <<<"$gpu_one_side")" | awk -F' [|] ' '{ print $8 }')" "— |"
-# Font scale and display size are recorded; a set whose two apps ran with different ones gets
-# no verdict, the same 0.9 on both is judged.
+# A set whose two apps ran at different font scales gets no verdict. The same 0.9 on both is judged.
 fonts_differ="$(printf '%s\n' "$hdr"; for i in 1 2 3; do row twin $i settled pss_kb 100000 kb abc1234 0.9; row gallery $i settled pss_kb 90000 kb abc1234 1.0; done)"
 check summary-conditions-differ "$(srow pss_kb "$(summarise <<<"$fonts_differ")" | awk -F' [|] ' '{ print $8 }')" "— (conditions differ between apps) |"
 fonts_same="$(printf '%s\n' "$hdr"; for i in 1 2 3; do row twin $i settled pss_kb 100000 kb abc1234 0.9; row gallery $i settled pss_kb 90000 kb abc1234 0.9; done)"
 s_fs="$(summarise <<<"$fonts_same")"
 check summary-conditions-same "$(srow pss_kb "$s_fs" | awk -F' [|] ' '{ print $8 }') $(grep -c -F 'font scale 0.9;' <<<"$s_fs")" "ahead; hardware acceleration differs | 1"
-# The OS build: rows with an os_build column ($1 for the twin, $2 for the gallery, read from
-# stdin in the 22-column form above). A set that ran on more than one OS build gets no verdict,
-# so a run on another OS (GrapheneOS against stock) is never judged against it.
+# Adds an os_build column to the rows on stdin, $1 for the twin and $2 for the gallery. A set that
+# ran on more than one OS build gets no verdict.
 with_os() {
   awk -F '\t' -v OFS='\t' -v twin="$1" -v gallery="$2" '
     NR == 1 { $22 = "os_build\t" $22; print; next }
@@ -849,8 +811,7 @@ s_os="$(summarise <<<"$os_same")"
 check summary-os-same "$(srow pss_kb "$s_os" | awk -F' [|] ' '{ print $8 }') $(grep -c -F 'OS build stock/a:16.' <<<"$s_os")" "ahead; hardware acceleration differs | 1"
 os_mixed_runs="$(with_os "stock/a:16" "stock/a:16" <<<"$fonts_same" | awk -F '\t' -v OFS='\t' 'NR > 1 && $4 == 3 { $22 = "stock/c:16" } { print }')"
 check summary-os-mixed-runs "$(srow pss_kb "$(summarise <<<"$os_mixed_runs")" | awk -F' [|] ' '{ print $8 }')" "— (OS builds differ) |"
-# A raw file is appended to only when its header is the current one: rows of a newer script
-# under an older header (no os_build column) would put each value under the wrong name.
+# Rows under an older header would put each value under the wrong name.
 printf 'date\tapp\tvariant\trun\tscenario\tmeasure\tvalue\tunit\t%s\n' "$COND_HEADER" >"$work/raw-current.tsv"
 printf '%s\n' "$hdr" >"$work/raw-old.tsv"
 : >"$work/raw-empty.tsv"
@@ -859,7 +820,7 @@ check raw-header-empty "$(status raw_header_ok "$work/raw-empty.tsv")" yes
 check raw-header-current "$(status raw_header_ok "$work/raw-current.tsv")" yes
 check raw-header-old "$(status raw_header_ok "$work/raw-old.tsv")" no
 
-# --- Device paths, with the fake device -------------------------------------------------------
+# The device steps, with the fake device.
 pkg="dev.framebind.gallery"
 CUR_APP=gallery
 CUR_LAYER="layer"
@@ -874,8 +835,8 @@ check open-page-tap "$(sed -n 6p "$work/log" | grep -oE 'then input tap [0-9]+ [
 check open-page-output-has-no-dump "$(open_page List 2>&1 | grep -c 'hierarchy' || true)" 0
 reset_fake
 check open-page-missing-label "$(status open_page Nowhere 2>/dev/null)" no
-# A row below the fold is looked for again after one fling up, and a label that is not there then
-# either is an error, with that one fling the only swipe sent.
+# A row below the fold is looked for again after one fling, and a label that is still missing is an
+# error.
 check open-page-scrolls-once "$(grep -c 'input swipe' "$work/log" || true)" 1
 check open-page-found-sends-no-swipe "$(reset_fake; open_page List >/dev/null; grep -c 'input swipe' "$work/log" || true)" 0
 FAKE_FOCUS="lock"
@@ -911,7 +872,7 @@ check anr-no-input "$(inputs_sent)" 0
 check anr-name-not-printed "$(status do_tap 10 20 2>&1 | grep -c 'Application' || true)" 0
 FAKE_FOCUS="app"
 
-# Quiet: no new and no pending frame for 2 s (four polls 0.5 s apart).
+# Quiet: no new and no pending frame for four polls 0.5 s apart.
 reset_fake
 FAKE_LATENCY="latency-1.txt latency-2.txt latency-3.txt"
 check quiet "$(status wait_quiet layer)" yes
@@ -919,7 +880,7 @@ check quiet-polls "$(grep -c -- '--latency' "$work/log")" 7
 check quiet-quoted "$(grep -m1 -- '--latency' "$work/log")" "shell cat /proc/uptime; dumpsys SurfaceFlinger --latency 'layer'; cat /proc/uptime"
 FAKE_LATENCY="latency-3.txt"
 
-# A frame window through the fake device: the gallery's recorded List window, end to end.
+# The gallery's recorded List window, end to end.
 gl="dev.framebind.gallery/dev.framebind.gallery.MainActivity#130608"
 reset_fake
 FAKE_WINDOW="$wg"
@@ -936,7 +897,6 @@ check window-timestats-after-last-poll "$(awk '/--latency/ { last = NR } /timest
 check window-baseline-after-proc0 "$(awk '/^shell cat \/proc\/uptime \/proc\// && !p { p = NR } /--latency/ && !l { l = NR } END { print (p < l) ? "yes" : "no" }' "$work/log")" yes
 FAKE_WINDOW=""
 
-# emit_window: the rows of that window.
 RAW="$work/raw.tsv"
 COND="conditions"
 VARIANT="debug"
@@ -951,7 +911,7 @@ W_SUSPECT=1
 emit_window gallery 1 page:list ""
 check emit-invalid "$(awk -F '\t' '$6 == "invalid" { print $7 }' "$RAW")" lost-frames
 
-# Whole scenarios through the fake device.
+# Whole scenarios.
 RAW="$work/raw.tsv"
 : >"$RAW"
 reset_fake
@@ -964,7 +924,7 @@ check settled-focus "$(unchecked_inputs)" 0
 check settled-dumps-removed "$(grep -c '^shell uiautomator dump' "$work/log") $(grep -c "^shell rm -f $UI_DUMP_PATH" "$work/log")" "1 1"
 check settled-rows "$(cut -f2,4,5,6,7 "$RAW" | tr '\t\n' ' ,')" \
   "gallery 1 settled pss_kb 100742,gallery 1 settled egl_mtrack_kb 23433,gallery 1 settled gl_mtrack_kb 13072,gallery 1 settled native_heap_kb 16835,gallery 1 settled java_heap_kb 12436,gallery 1 settled gpu_bytes 85372928,"
-# The app gone: the run fails rather than recording zeros.
+# The app is gone: the run fails and records no zeros.
 use_app twin
 check memory-no-process "$(status read_memory twin 1 settled 2>/dev/null)" no
 use_app gallery
@@ -974,7 +934,7 @@ scenario_launch gallery 2
 check launch-rows "$(cut -f6,7 "$RAW" | awk 'NR <= 3' | tr '\t\n' '=,')" "startup_total_ms=341,startup_wait_ms=343,pss_kb=100742,"
 check launch-no-input "$(inputs_sent)" 0
 
-# page:list end to end: the recorded window first, then a quiet second window.
+# page:list: the recorded window first, then a quiet second one.
 : >"$RAW"
 reset_fake
 setn clock4 8000
@@ -990,12 +950,7 @@ check page-list-rows "$(awk -F '\t' '$5 != "page:list" || $2 != "gallery"' "$RAW
 check page-list-no-invalid "$(grep -c 'invalid' "$RAW" || true)" 0
 FAKE_WINDOW=""
 
-# page:list-gpu (2026-11-30): GPU time per frame on the List flings. The gallery runs with the
-# frame report on (debug.framebind.renderer=report=1, set before its launch, cleared after the
-# scenario); the twin's run is the same input and reads gfxinfo's GPU percentiles. Only GPU rows
-# are recorded. Every other scenario of the gallery runs with the report off (report=0): the
-# gallery app turns the report on itself and its GPU timestamps cost the twins nothing, so the
-# CPU and frame rows of page:list are measured with it off.
+# page:list-gpu: the frame report is on for the gallery, and only GPU rows are recorded.
 gpu_saved_raw="$RAW"
 RAW="$work/gpu.tsv"
 gpu_rows() { awk -F '\t' '{ printf "%s=%s ", $6, $7 }' "$RAW"; }
@@ -1012,14 +967,13 @@ run_scenario page:list-gpu gallery 1
 check gpu-gallery-rows "$(gpu_rows)" "frames=2023 gpu_samples=10 gpu_p50_ms=1.1 gpu_p90_ms=2.5 gpu_p99_ms=3.1 "
 check gpu-gallery-scenario-name "$(awk -F '\t' '$5 != "page:list-gpu"' "$RAW" | wc -l | tr -d ' ')" 0
 check gpu-gallery-no-cpu-rows "$(grep -c 'cpu_\|present_' "$RAW" || true)" 0
-# One tap to open the List page, then the ten flings; every one after a focus check.
+# One tap to open the List page, then the ten flings.
 check gpu-gallery-input "$(inputs_sent) $(unchecked_inputs)" "11 0"
-# Set (report=1) before the launch, read after the window, cleared after it; each write read back.
+# Set before the launch, read after the window, cleared after it.
 check gpu-prop-order "$(awk '/^shell setprop debug.framebind.renderer report=1$/ { printf "set " } /^shell am start -W/ { printf "start " } /^logcat -d/ { printf "read " } /^shell setprop debug.framebind.renderer .{2}$/ { printf "clear " }' "$work/log")" "set start read clear "
 check gpu-prop-read-back "$(grep -c '^shell getprop debug.framebind.renderer$' "$work/log")" 2
 check gpu-prop-restored "$RENDERER_PROP_SET|$(command cat "$work/renderer")" "0|"
-# No report line in the window (frame_stats off, or a device with no GPU time): no GPU rows, a
-# warning, and the property is still cleared.
+# No report line in the window: no GPU rows, a warning, and the property is still cleared.
 : >"$RAW"
 reset_fake
 setn clock4 8000
@@ -1039,7 +993,7 @@ use_app twin
 run_scenario page:list-gpu twin 1
 check gpu-twin-rows "$(gpu_rows)" "frames=3234 gpu_p50_ms=2 gpu_p90_ms=3 gpu_p99_ms=6 "
 check gpu-twin-no-property "$(grep -c 'setprop\|getprop' "$work/log" || true)" 0
-# A gfxinfo with no GPU lines (the recorded sample is trimmed): no GPU rows and a warning.
+# A gfxinfo with no GPU lines: no GPU rows and a warning.
 : >"$RAW"
 reset_fake
 setn clock4 8000
@@ -1047,8 +1001,7 @@ FAKE_GFXINFO="$fx/gfxinfo-twin.txt"
 run_scenario page:list-gpu twin 1 2>"$work/warn"
 check gpu-twin-no-gpu-lines "$(gpu_rows) $(grep -c 'no GPU percentile line' "$work/warn")" "frames=3234  1"
 FAKE_WINDOW=""
-# The frame report is off in every other scenario of the gallery (report=0, set before the launch,
-# cleared after the scenario) and on only in page:list-gpu; the twin never gets the property.
+# The frame report is off in every other scenario of the gallery.
 check report-value "$(for s in launch settled rest background battery page:list page:gestures page:widgets-stepped page:list-gpu; do gallery_report_value "$s"; done | tr '\n' ' ')" \
   "report=0 report=0 report=0 report=0 report=0 report=0 report=0 report=0 report=1 "
 use_app gallery
@@ -1069,7 +1022,6 @@ check gallery-failed-scenario-clears "$fail_status|$(grep -c "setprop debug.fram
 # A property the phone does not take stops the scenario before the app starts.
 reset_fake
 check gallery-prop-not-taken "$( (adb() { printf '%s\n' "$*" >>"$work/log"; }; dispatch_scenario() { echo started >>"$work/log"; }; run_scenario launch gallery 1) 2>/dev/null; echo $?) $(grep -c started "$work/log" || true)" "1 0"
-# The twin gets no property in any scenario.
 reset_fake
 use_app twin
 run_scenario launch twin 1 2>/dev/null || true
@@ -1082,11 +1034,7 @@ LAYER_OVERRIDE_TWIN=""
 use_app gallery
 RAW="$gpu_saved_raw"
 
-# page:feed (2026-11-30): the card feed, the heavy-screen twin of page:list. The gallery opens on
-# its feed (S2) through the lab property (report=0,open=s2, within the 91-byte limit); Compose and
-# Flutter open on their Feed page through the intent extra `--es open feed`; the platform-views twin
-# has no feed. Before the flings the UI dump must hold "Card 1" (not "Card 10"). The flings are
-# battery-ab.sh's feed swipe: 60% to 40% of the height over 300 ms, up and down in turn.
+# page:feed. "Card 1" must show and "Card 10" does not count. The flings go up and down in turn.
 check page-feed "$(page_attrs feed)" "Feed 40 input_feed 10 0 1"
 check feed-report-value "$(gallery_report_value page:feed)" "report=0,open=s2"
 feed_value="$(gallery_report_value page:feed)"
@@ -1094,7 +1042,7 @@ check feed-value-within-limit "$([ "${#feed_value}" -le "$MAX_RENDERER_PROP_BYTE
 reset_fake
 check renderer-value-too-long "$(status set_renderer_report "$(printf 'a%.0s' $(seq 1 92))" 2>/dev/null) $(grep -c 'setprop' "$work/log" || true)" "no 0"
 check feed-scenario "$(scenario_list page:feed) $(scenario_list all | grep -c 'page:feed' || true)" "page:feed 0"
-# The platform-views twin has none of the heavy pages (feed, sheets, transition): one message.
+# The platform-views twin has none of the heavy pages.
 check feed-apps "$(APPS="gallery twin" status check_heavy_page_apps page:feed 2>"$work/refused") $(grep -c 'platform-views twin has no feed, sheets or transition page' "$work/refused") $(APPS="gallery compose" status check_heavy_page_apps page:feed) $(APPS="gallery flutter" status check_heavy_page_apps page:feed) $(APPS="gallery twin" status check_heavy_page_apps page:list)" "no 1 yes yes yes"
 check heavy-pages-views-twin "$(for s in page:sheets page:transition; do APPS="gallery twin" status check_heavy_page_apps "$s" 2>/dev/null; APPS="gallery compose" status check_heavy_page_apps "$s"; done | tr '\n' ' ')" "no yes no yes "
 check feed-third-app "$(for s in page:feed page:sheets page:transition; do APPS="gallery compose" status check_third_app "$s"; APPS="gallery flutter" status check_third_app "$s"; done | tr '\n' ' ')" "yes yes yes yes yes yes "
@@ -1102,14 +1050,12 @@ check heavy-pages-scenarios "$(for s in page:sheets page:transition; do scenario
 check page-sheets "$(page_attrs sheets)" "Sheets 40 input_sheets 20 0 0"
 check page-transition "$(page_attrs transition)" "Transition 40 input_transition 20 0 0"
 check sheets-report-value "$(gallery_report_value page:sheets) $(gallery_report_value page:transition)" "report=0,open=s3 report=0,open=s7"
-# page:sheets-island (2026-12-03): page:sheets with the island dialog. The gallery opens with
-# open=s9, the Compose twin with `--es open sheets-island`; the platform-views twin and the Flutter
-# twin have no such page; it is not part of `all`.
+# page:sheets-island runs against Compose only and is not part of `all`.
 check sheets-island-attrs "$(page_attrs sheets-island)" "Sheets 40 input_sheets 20 0 0"
 check sheets-island-report-value "$(gallery_report_value page:sheets-island) $(page_lab_key sheets-island) $(page_lab_key sheets)" "report=0,open=s9 s9 s3"
 check sheets-island-scenario "$(scenario_list page:sheets-island) $(scenario_list all | grep -c 'island' || true)" "page:sheets-island 0"
 check sheets-island-apps "$(APPS="gallery twin" status check_heavy_page_apps page:sheets-island 2>"$work/refused") $(grep -c 'platform-views twin has no feed, sheets or transition page' "$work/refused") $(APPS="gallery compose" status check_heavy_page_apps page:sheets-island) $(APPS="gallery compose" status check_third_app page:sheets-island) $(APPS="gallery flutter" status check_third_app page:sheets-island 2>"$work/refused") $(grep -c 'Flutter twin has no island dialog page' "$work/refused")" "no 1 yes yes no 1"
-# The feed check: "Card 1" exactly, in the dump taken before the window.
+# In the dump taken before the window.
 FAKE_DUMP="$fx/handmade-ui-dump-feed-gallery.xml"
 reset_fake
 check feed-shown "$(status check_shown feed "Card 1")" yes
@@ -1117,7 +1063,7 @@ FAKE_DUMP="$fx/ui-dump-home-gallery.xml"
 check feed-not-shown-home "$(status check_shown feed "Card 1" 2>"$work/refused") $(grep -c "the feed is not shown (no 'Card 1' in the UI dump)" "$work/refused")" "no 1"
 FAKE_DUMP="$fx/handmade-ui-dump-feed-scrolled-gallery.xml"
 check feed-not-shown-scrolled "$(status check_shown feed "Card 1" 2>/dev/null)" no
-# The gallery: property, launch, feed check, ten flings, one window and nothing else.
+# Property, launch, feed check, ten flings and one window.
 RAW="$work/feed.tsv"
 : >"$RAW"
 reset_fake
@@ -1159,9 +1105,7 @@ for t in compose flutter; do
   check "feed-$t-rows" "$(awk -F '\t' '$5 != "page:feed" || $2 != "'"$t"'"' "$RAW" | wc -l | tr -d ' ') $(grep -c 'w2_' "$RAW" || true)" "0 0"
 done
 
-# page:images (2026-12-19): the Images page. The gallery opens on it through open=images, the
-# Compose twin through `--es open images`; the platform-views and Flutter twins have none. The dump
-# must hold the hero's label; the window is ten of page:list's flings, forward and back in turn.
+# page:images runs against Compose only. The flings go forward and back in turn.
 check page-images "$(page_attrs images)" "Images 40 input_images 10 0 1"
 check images-report-value "$(gallery_report_value page:images) $(page_lab_key images)" "report=0,open=images images"
 check images-scenario "$(scenario_list page:images) $(scenario_list all | grep -c 'images' || true) $(default_runs page:images)" "page:images 0 5"
@@ -1173,7 +1117,6 @@ FAKE_DUMP="$fx/ui-dump-home-gallery.xml"
 check images-not-shown-home "$(status check_page_shown images 2>"$work/refused") $(grep -c "the Images page is not shown (no 'Mountain by a lake' in the UI dump)" "$work/refused")" "no 1"
 images_flings=""
 for _ in 1 2 3 4 5; do images_flings="${images_flings}input swipe 634 2067 634 689 100,input swipe 634 689 634 2067 100,"; done
-# The gallery: property, launch, page check, ten flings, one window.
 RAW="$work/images.tsv"
 : >"$RAW"
 reset_fake
@@ -1192,7 +1135,6 @@ reset_fake
 setn clock4 8000
 FAKE_DUMP="$fx/ui-dump-home-gallery.xml"
 check images-missing-stops "$(status run_scenario page:images gallery 1 2>/dev/null) $(grep -c 'input swipe' "$work/log" || true)|$(command cat "$work/renderer")" "no 0|"
-# The Compose twin: the intent extra, no property.
 FAKE_DUMP="$fx/handmade-ui-dump-images-gallery.xml"
 FAKE_WINDOW="$wt"
 CLOCK_OFFSET="$(parse_clock_offset < <(section clock-before "$wt"))"
@@ -1207,12 +1149,9 @@ check images-compose-log-read "$(grep -c '^logcat -d -T 11-16 02:11:34.000 -s Co
 check images-compose-rows "$(awk -F '\t' '$2 == "compose" && $6 ~ /^images_/ { printf "%s=%s ", $6, $7 }' "$RAW")" \
   "images_lines=3 images_decodes=40 images_evictions=3 images_decode_p50_us=4000 images_decode_p95_us=9500 images_bytes_held_max=6291456 "
 
-# page:mixed, page:refresh, page:grid and page:sections (2026-12-26): the Lists page's screens. The
-# gallery is opened by two labels, "Lists" on Home and the screen's row; the Compose twin through
-# `--es open <name>`; the platform-views and Flutter twins have none. The dump must hold the first
-# note, row, tile or header (for the grid also "Tile 9": the Lists page itself has a "Tile 1").
-# Mixed, grid and sections get page:list's ten flings; refresh ten pulls
-# from 30% to 70% of the height.
+# The Lists page's screens run against Compose only. The gallery is opened by two labels, "Lists" on
+# Home and the screen's row. The grid needs "Tile 9" too, since the Lists page itself has a "Tile
+# 1".
 lists_pages="mixed refresh grid sections"
 check lists-attrs "$(for p in $lists_pages; do page_attrs "$p"; done | tr '\n' ',')" \
   "Mixed 40 input_list 10 0 1,Refresh 40 input_refresh 10 1 0,Grid 40 input_list 10 0 1,Sections 40 input_list 10 0 1,"
@@ -1220,7 +1159,6 @@ check lists-row-labels "$(for p in $lists_pages list images; do lists_row_label 
 check lists-report-value "$(for p in $lists_pages; do gallery_report_value "page:$p"; page_lab_key "$p"; done | tr '\n' ' ')" "report=0 report=0 report=0 report=0 "
 check lists-scenarios "$(for p in $lists_pages; do scenario_list "page:$p"; default_runs "page:$p"; done | tr '\n' ' ')" "page:mixed 5 page:refresh 5 page:grid 5 page:sections 5 "
 check lists-not-in-all "$(scenario_list all | tr ' ' '\n' | grep -cE '^page:(mixed|refresh|grid|sections)$' || true)" 0
-# What the run sends for each page: the drags of the window.
 list_flings="$(for _ in 1 2 3 4 5 6 7 8 9 10; do printf 'input swipe 634 2067 634 689 100,'; done)"
 refresh_pulls="$(for _ in 1 2 3 4 5 6 7 8 9 10; do printf 'input swipe 634 826 634 1929 400,'; done)"
 d_home="$fx/handmade-ui-dump-home-lists-gallery.xml"
@@ -1231,10 +1169,10 @@ for p in $lists_pages; do
   check "$p-views-twin-refused" "$(APPS="gallery twin" status check_heavy_page_apps "page:$p" 2>"$work/refused") $(grep -c "platform-views twin has no Lists screens; page:$p runs against Compose" "$work/refused")" "no 1"
   check "$p-flutter-refused" "$(APPS="gallery flutter" status check_third_app "page:$p" 2>"$work/refused") $(grep -c "Flutter twin has no Lists screens; page:$p runs against Compose" "$work/refused")" "no 1"
   d_page="$fx/handmade-ui-dump-$p-gallery.xml"
-  # The row's middle on the Lists page, and what the ten inputs are.
+  # The row's middle on the Lists page.
   case "$p" in mixed) row_y=534 ;; refresh) row_y=758 ;; grid) row_y=982 ;; sections) row_y=1206 ;; esac
   if [ "$p" = refresh ]; then want_moves="$refresh_pulls"; else want_moves="$list_flings"; fi
-  # The gallery: no lab key, the two taps, the check, ten inputs, one window.
+  # No lab key, two taps, the check, ten inputs and one window.
   : >"$RAW"
   reset_fake
   setn clock4 8000
@@ -1268,11 +1206,9 @@ for p in $lists_pages; do
 done
 FAKE_DUMP_SEQ=""
 
-# page:glass and page:glass-gpu (2026-12-26): the List page under a glass capsule bar. The gallery
-# starts in the Soft look, so it is brought there as a user does it: the Lab tab, the Look control's
-# "Glass", the Home tab, the List row. The Compose twin starts on its page through `--es open glass`;
-# the platform-views and Flutter twins have none. "Earlier today" is a header of the Glass list alone,
-# so the check also shows that the look was changed.
+# page:glass and page:glass-gpu run against Compose only. The gallery starts in the Soft look, so
+# the script switches it to Glass on the Lab tab. "Earlier today" is a header of the Glass list
+# alone, so it shows that the look changed.
 check glass-attrs "$(page_attrs glass)" "Glass 40 input_list 10 0 1"
 check glass-report-values "$(gallery_report_value page:glass) $(gallery_report_value page:glass-gpu) [$(page_lab_key glass)]" "report=0 report=1 []"
 check glass-scenarios "$(scenario_list page:glass) $(default_runs page:glass) $(scenario_list page:glass-gpu) $(scenario_list all | tr ' ' '\n' | grep -c '^page:glass' || true)" "page:glass 5 page:glass-gpu 0"
@@ -1282,8 +1218,7 @@ for sc in page:glass page:glass-gpu; do
   check "$sc-flutter-refused" "$(APPS="gallery flutter" status check_third_app "$sc" 2>"$work/refused") $(grep -c "Flutter twin has no glass page; $sc runs against Compose" "$work/refused")" "no 1"
 done
 glass_log="$fx/handmade-host-log-report-glass-gallery.txt"
-# A frame's GPU time is the frame's own pass and the glass pass together, so a line counts only when
-# it holds both: 7 of the 12 lines. A log with no glass time (every other scenario) gives nothing.
+# A line counts only when it holds the frame's own GPU time and the glass pass's: 7 of the 12.
 check glass-gpu-parse "$(parse_report_glass_gpu <"$glass_log")" "samples=7 gpu_p50=1.6 gpu_p90=2.9 gpu_p99=2.9 glass_gpu_p50=0.4 glass_gpu_p90=0.9 glass_gpu_p99=0.9"
 check glass-gpu-parse-none "$(parse_report_glass_gpu <"$fx/handmade-host-log-report-gallery.txt")" "samples=0"
 check glass-gpu-leaves-list-gpu "$(parse_report_gpu <"$glass_log")" "$(parse_report_gpu <"$fx/handmade-host-log-report-gallery.txt")"
@@ -1308,13 +1243,13 @@ check glass-gallery-taps "$(grep -oE 'input tap [0-9]+ [0-9]+' "$work/log" | tr 
 check glass-gallery-moves "$(grep -oE 'input swipe [0-9 ]+[0-9]' "$work/log" | tr '\n' ',') $(unchecked_inputs)" "$list_flings 0"
 check glass-gallery-property "$(grep -c '^shell setprop debug.framebind.renderer report=0$' "$work/log") $RENDERER_PROP_SET|$(command cat "$work/renderer")" "1 0|"
 check glass-gallery-rows "$(awk -F '\t' '$6 == "frames" { print $7 }' "$RAW") $(awk -F '\t' '$5 != "page:glass"' "$RAW" | wc -l | tr -d ' ') $(grep -c "$(printf '\tpss_kb\t')" "$RAW" || true) $(grep -c "$(printf '\tgpu_bytes\t')" "$RAW" || true)" "2023 0 1 1"
-# The look did not change, or the page did not open: no swipe, and the property cleared.
-# (Not through `status`: the fake clock stands still in a second subshell, so a run that reached its
-# window would never end.)
+# The look did not change, or the page did not open: no swipe, and the property cleared. Not through
+# `status`: the fake clock stands still in a second subshell, so a run that reached its window would
+# never end.
 glass_ran=no
 if glass_gallery page:glass "$fx/ui-dump-list-redesign-gallery.xml" 2>"$work/refused"; then glass_ran=yes; fi
 check glass-missing-stops "$glass_ran $(grep -c 'glass page is not shown' "$work/refused") $(grep -c 'input swipe' "$work/log" || true)|$(command cat "$work/renderer")" "no 1 0|"
-# Glass that the renderer turned solid is not glass: the run records no row.
+# Glass that the renderer turned solid records no row.
 FAKE_LOGCAT="$fx/handmade-host-log-glass-off-gallery.txt"
 glass_ran=no
 if glass_gallery page:glass "$d_glass" 2>"$work/refused"; then glass_ran=yes; fi
@@ -1323,7 +1258,7 @@ FAKE_LOGCAT="$glass_log"
 glass_gallery page:glass-gpu "$d_glass"
 check glass-gpu-gallery-rows "$(awk -F '\t' '{ printf "%s=%s ", $6, $7 }' "$RAW")" "frames=2023 gpu_samples=7 gpu_p50_ms=1.6 gpu_p90_ms=2.9 gpu_p99_ms=2.9 glass_gpu_p50_ms=0.4 glass_gpu_p90_ms=0.9 glass_gpu_p99_ms=0.9 "
 check glass-gpu-gallery-property "$(grep -c '^shell setprop debug.framebind.renderer report=1$' "$work/log")" 1
-# The Compose twin: the extra, no tap, the same flings; gfxinfo's GPU percentiles in the GPU scenario.
+# The Compose twin: the extra, no tap, the same flings.
 glass_compose() {
   : >"$RAW"
   reset_fake
@@ -1347,16 +1282,14 @@ check glass-gpu-compose-launch "$(grep -c -- '--es open glass$' "$work/log")" 1
 FAKE_GFXINFO="$glass_gfxinfo_before"
 FAKE_LOGCAT="$fx/host-log-gallery.txt"
 FAKE_DUMP_SEQ=""
-# The summary: no verdict for GPU time, and the note names the glass pass.
+# No verdict for GPU time, and the note names the glass pass.
 s_glass_gpu="$(summarise <<<"$(printf '%s\n' "$hdr"
   rows compose page:glass-gpu gpu_p50_ms 4 4 4
   rows gallery page:glass-gpu gpu_p50_ms 1.5 1.5 1.5
   rows gallery page:glass-gpu glass_gpu_p50_ms 0.8 0.8 0.8)")"
 check glass-gpu-summary "$(srow gpu_p50_ms "$s_glass_gpu" | awk -F' [|] ' '{ print $8 }') $(srow glass_gpu_p50_ms "$s_glass_gpu" | awk -F' [|] ' '{ print $5 "/" $8 }') $(grep -c -F 'measured differently on the two sides, so it gets no verdict' <<<"$s_glass_gpu") $(grep -c -F 'the glass pass included' <<<"$s_glass_gpu")" "design differs: measured differently | 0.8/— | 1 1"
 
-# An A/B stage arm (2026-12-19), as battery-ab.sh's: `gallery:<key>=<value>` in --apps is the
-# gallery with that renderer switch added to its value in every scenario; the app column stays
-# `gallery`, each gallery run adds a renderer_stage row, and the raw file name ends in the switch.
+# `gallery:<key>=<value>` in --apps adds a renderer switch to the gallery's value in every scenario.
 check arm-parse "$(parse_apps gallery:picture_atlas=1,compose && echo "$APPS|$GALLERY_STAGE")" "gallery compose|picture_atlas=1"
 check arm-parse-srgb "$(parse_apps compose,gallery:picture_srgb=1 && echo "$APPS|$GALLERY_STAGE")" "compose gallery|picture_srgb=1"
 check arm-parse-plain "$(parse_apps gallery,twin && echo "$APPS|$GALLERY_STAGE")" "gallery twin|"
@@ -1380,8 +1313,7 @@ GALLERY_STAGE=picture_atlas=1
 run_scenario page:images gallery 1
 GALLERY_STAGE=""
 check arm-gallery-run "$(grep -c '^shell setprop debug.framebind.renderer report=0,open=images,picture_atlas=1$' "$work/log") $(awk -F '\t' '$6 == "renderer_stage" { print $2, $7 }' "$RAW")" "1 gallery picture_atlas=1"
-# A switch the gallery ignored (it logs warning=RendererProp after its start): the arm stops
-# before any input or row, with the property cleared.
+# The gallery ignored the switch: the run stops before any input or row, with the property cleared.
 : >"$RAW"
 reset_fake
 setn clock4 8000
@@ -1395,14 +1327,8 @@ GALLERY_STAGE=""
 check arm-plain-not-checked "$(status check_stage_applied "11-16 02:11:34.000")" yes
 FAKE_LOGCAT="$saved_logcat"
 
-# page:sheets and page:transition (2026-11-30): the other two heavy screens. The gallery opens on
-# them through the lab keys open=s3 and open=s7, the twins through `--es open sheets|transition`,
-# each twin launch right after `am force-stop` (the extra is read once, at activity start).
-# Sheets: "Done" must be on the screen; the dialog's "Close" is found in a second dump taken after
-# the tap that opens it (the dialog is another window); the window is ten cycles of Done, 2 s,
-# Close, 2 s. Transition: "Card 1" and an "Open" must show; a dry cycle (Open, Back) before the
-# window checks that Back returns to the feed; the window is ten cycles of the first "Open", 2 s,
-# Back, 2 s, and a dump after it checks the feed shows (no uiautomator runs inside the window).
+# page:sheets and page:transition. "Close" is found in a second dump, since the dialog is another
+# window. A dry cycle before the window and a dump after it check that Back returns to the feed.
 tap_log() { grep -oE 'input (tap [0-9]+ [0-9]+|keyevent KEYCODE_BACK)' "$work/log" | tr '\n' ','; }
 dumps_before_window() { awk '/timestats -clear/ { n = d } /uiautomator dump/ { d++ } END { print n + 0 }' "$work/log"; }
 d_sheet="$fx/handmade-ui-dump-sheets-gallery.xml"
@@ -1435,13 +1361,13 @@ check sheets-gallery-taps "$(tap_log)" "$sheets_taps"
 check sheets-gallery-dumps "$(grep -c '^shell uiautomator dump' "$work/log") $(dumps_before_window)" "3 3"
 check sheets-gallery-rows "$(awk -F '\t' '$5 != "page:sheets"' "$RAW" | wc -l | tr -d ' ') $(grep -c 'w2_' "$RAW" || true) $(awk -F '\t' '$6 == "frames"' "$RAW" | wc -l | tr -d ' ')" "0 0 1"
 check sheets-gallery-focus "$(unchecked_inputs)" 0
-# Done missing: stop before any input; the property is cleared.
+# "Done" is missing: the run stops before any input.
 : >"$RAW"
 reset_fake
 FAKE_DUMP_SEQ=""
 FAKE_DUMP="$fx/ui-dump-home-gallery.xml"
 check sheets-not-shown "$(status run_scenario page:sheets gallery 1 2>"$work/refused") $(grep -c "the sheets page is not shown (no 'Done' in the UI dump)" "$work/refused") $(inputs_sent)|$(command cat "$work/renderer")" "no 1 0|"
-# No Close in the dialog's dump: stop after the Done tap, before the window.
+# No "Close" in the dialog's dump: the run stops after the first tap.
 gallery_heavy page:sheets "$d_sheet $d_sheet $d_sheet" 2>"$work/refused" || true
 check sheets-no-close "$(grep -c "the dialog's Close button was not found" "$work/refused") $(inputs_sent) $(grep -c 'timestats -clear' "$work/log" || true)|$(command cat "$work/renderer")" "1 1 0|"
 gallery_heavy page:sheets-island "$d_sheet $d_sheet $d_dialog"
@@ -1450,7 +1376,7 @@ check sheets-island-gallery-taps "$(tap_log)" "$sheets_taps"
 check sheets-island-gallery-dumps "$(grep -c '^shell uiautomator dump' "$work/log") $(dumps_before_window)" "3 3"
 check sheets-island-gallery-rows "$(awk -F '\t' '$5 != "page:sheets-island"' "$RAW" | wc -l | tr -d ' ') $(awk -F '\t' '$6 == "frames"' "$RAW" | wc -l | tr -d ' ')" "0 1"
 check sheets-island-gallery-focus "$(unchecked_inputs)" 0
-# Done missing: stop before any input. No Close in the dry cycle's dump: stop before the window.
+# "Done" is missing: stop before any input. No "Close" in the dry cycle: stop before the window.
 : >"$RAW"
 reset_fake
 FAKE_DUMP_SEQ=""
@@ -1463,8 +1389,7 @@ check transition-gallery-launch "$(gallery_prop_order report=0,open=s7)" "set st
 check transition-gallery-taps "$(tap_log)" "$trans_taps"
 check transition-gallery-dumps "$(grep -c '^shell uiautomator dump' "$work/log") $(dumps_before_window)" "4 3"
 check transition-gallery-rows "$(awk -F '\t' '$5 != "page:transition"' "$RAW" | wc -l | tr -d ' ') $(awk -F '\t' '$6 == "frames"' "$RAW" | wc -l | tr -d ' ')" "0 1"
-# The window's frames and the summary line sit beside the raw file (the recorded List window has
-# ten bursts, so five of them are labelled push and five pop).
+# The recorded window has ten bursts, so five are labelled push and five pop.
 trans_frames="${RAW%.tsv}-frames-gallery-run1.tsv"
 check transition-frames-file "$(head -n 1 "$trans_frames" | tr '\t' ' ') $(awk -F '\t' 'NR > 1 && $3 == 1 { n[$2]++ } END { print n["push"], n["pop"] }' "$trans_frames") $(awk -F '\t' 'NR > 1' "$trans_frames" | wc -l | tr -d ' ')" \
   "burst phase frame present_ns interval_ns period_ns long slow_start 5 5 2023"
@@ -1479,20 +1404,20 @@ check transition-two-invocations "$(find "$(dirname "$RAW")" -name "$(basename "
   "20261208T100000-gallery-run1.tsv 20261208T110000-gallery-run1.tsv |gallery run 1 invocation=20261208T100000,gallery run 1 invocation=20261208T110000,"
 rm -f "${RAW%.tsv}"-frames-*-gallery-run1.tsv "${RAW%.tsv}-bursts.txt"
 INVOCATION=""
-# Back leaves the feed (the dry cycle's dump shows another page): stop before the window.
+# Back leaves the feed in the dry cycle: the run stops before the window.
 gallery_heavy page:transition "$d_trans $d_trans $d_text" 2>"$work/refused" || true
 check transition-back-fails "$(grep -c 'the feed is not shown' "$work/refused") $(tap_log) $(grep -c 'timestats -clear' "$work/log" || true)|$(command cat "$work/renderer")" "1 input tap 1040 490,input keyevent KEYCODE_BACK, 0|"
-# The last Back left the feed (the dump after the window): an error and no rows.
+# The last Back left the feed: an error and no rows.
 gallery_heavy page:transition "$d_trans $d_trans $d_trans $d_text" 2>"$work/refused" || true
 check transition-final-back-fails "$(grep -c 'the feed is not shown' "$work/refused") $(wc -l <"$RAW" | tr -d ' ')|$(command cat "$work/renderer")" "1 0|"
-# The run records no rows, so it keeps no frames file or summary line either.
+# Without rows there is no frames file or summary line either.
 check transition-final-back-no-files "$(find "$(dirname "$RAW")" \( -name "$(basename "${RAW%.tsv}")-frames-*" -o -name "$(basename "${RAW%.tsv}")-bursts.txt" \) | wc -l | tr -d ' ')" 0
 # The twins: the extra after a force-stop, no property.
 FAKE_WINDOW="$wt"
 CLOCK_OFFSET="$(parse_clock_offset < <(section clock-before "$wt"))"
 for t in compose flutter; do
   for p in sheets sheets-island transition; do
-    # The Flutter twin has no island dialog page (check_third_app refuses it).
+    # The Flutter twin has no island dialog.
     if [ "$p" = sheets-island ] && [ "$t" = flutter ]; then continue; fi
     : >"$RAW"
     reset_fake
@@ -1513,8 +1438,7 @@ FAKE_WINDOW=""
 use_app gallery
 RAW="$gpu_saved_raw"
 
-# page:https (2026-12-12): the HTTPS plugin against the Compose twin's direct call. Both apps
-# show the same run line; the gallery puts a text's words in its content description, Compose in
+# page:https. Both apps show the same run line, the gallery in its content description, Compose in
 # its text.
 d_https="$fx/handmade-ui-dump-https-gallery.xml"
 d_https_done="$fx/handmade-ui-dump-https-done-gallery.xml"
@@ -1533,10 +1457,8 @@ check https-report-value "$(gallery_report_value page:https) $(page_lab_key http
 check https-scenario "$(scenario_list page:https) $(scenario_list all | grep -c 'https' || true) $(default_runs page:https)" "page:https 0 10"
 check https-apps "$(APPS="gallery twin" status check_heavy_page_apps page:https 2>"$work/refused") $(grep -c 'platform-views twin has no HTTPS page' "$work/refused") $(APPS="gallery compose" status check_heavy_page_apps page:https) $(APPS="gallery compose" status check_third_app page:https) $(APPS="gallery flutter" status check_third_app page:https 2>"$work/refused") $(grep -c 'Flutter twin has no HTTPS page' "$work/refused")" "no 1 yes yes no 1"
 check https-judged "$(awk "$RULES_AWK"' BEGIN { print info("https_1mib_median_us"), info("https_1mib_pss_peak_kb"), info("https_32mib_min_us"), info("https_32mib_requests"), info("https_1mib_body_bytes") }') $(floor_for https_1mib_pss_peak_kb)" "0 0 1 1 1 1024"
-# A gallery run: the lab start, both buttons tapped, the rows of each size and the settled memory.
-# A finished run line wraps onto more lines and pushes the next button down (the gallery on the
-# phone, 2026-12-12: 70 px to 210 px), as the done dump does, so each tap reads its button from a
-# dump taken just before it.
+# A finished run line wraps and pushes the next button down, as in the done dump, so each tap reads
+# its button from a fresh dump.
 : >"$RAW"
 reset_fake
 : >"$work/renderer"
@@ -1551,15 +1473,14 @@ check https-gallery-rows "$(awk -F '\t' '$5 == "page:https" && $6 ~ /^https_/ { 
   "https_1mib_median_us=41000 us,https_1mib_min_us=38000 us,https_1mib_max_us=95000 us,https_1mib_requests=10 count,https_1mib_body_bytes=1048576 bytes,https_1mib_pss_peak_kb=$(parse_pss <"$fx/meminfo-gallery.txt") kb,https_32mib_median_us=812000 us,https_32mib_min_us=790000 us,https_32mib_max_us=1100000 us,https_32mib_requests=10 count,https_32mib_body_bytes=33554432 bytes,https_32mib_pss_peak_kb=$(parse_pss <"$fx/meminfo-gallery.txt") kb,"
 check https-gallery-settled "$(awk -F '\t' '$5 == "page:https" && $6 == "pss_kb"' "$RAW" | wc -l | tr -d ' ')" 1
 check https-gallery-focus "$(unchecked_inputs)" 0
-# PSS is sampled from right after the apps' own wait: after each tap the script waits that long,
-# and its next phone call is a meminfo read.
+# The script waits as long as the apps do after a tap, and its next phone call is a meminfo read.
 check https-gallery-sample-after-wait "$(awk '/input tap / { t = 2; next } t { sub(/^shell dumpsys meminfo dev.framebind.gallery$/, "meminfo"); print; t-- }' "$work/log" | tr '\n' ',')" "sleep 1.5,meminfo,sleep 1.5,meminfo,"
-# The wait is the one both apps make between a tap and the first timed request.
+# The wait of both apps between a tap and the first timed request.
 check https-start-wait "$(awk -v s="$HTTPS_START_WAIT_S" 'BEGIN { print s * 1000 }') $(sed -n 's/_//g; s/^pub(crate) const STARTWAITMS: u32 = \([0-9]*\);$/\1/p' "$here/../crates/framebind-gallery/src/plugins/https/lab.rs") $(sed -n 's/_//g; s/^ *const val STARTWAITMS = \([0-9]*\)L$/\1/p' "$here/../benchmarks/android-compose/app/src/main/java/dev/framebind/composetwin/HttpsModel.kt")" "1500 1500 1500"
-# A dump only after every third read: one result per size, so three reads each; the dumps are the
-# check of both labels before the first run, one before each tap and one result per size.
+# Three reads per size. The dumps are the check of both labels, one before each tap and one result
+# per size.
 check https-gallery-samples "$(grep -c '^shell dumpsys meminfo dev.framebind.gallery$' "$work/log") $(grep -c '^shell uiautomator dump' "$work/log")" "7 5"
-# The twin: the extra after a force-stop, no property; a failed run stops with its line and no rows.
+# A failed run stops with its line and no rows.
 : >"$RAW"
 reset_fake
 LAYER_OVERRIDE_COMPOSE="compose layer#1"
@@ -1567,7 +1488,6 @@ FAKE_DUMP_SEQ="$d_https_failed"
 use_app compose
 check https-twin-failed "$(status run_scenario page:https compose 1 2>"$work/refused") $(grep -c 'error: the 1mib run failed (https size=1mib failed=tls)' "$work/refused") $(wc -l <"$RAW" | tr -d ' ')" "no 1 0"
 check https-twin-launch "$(grep -c '^shell am start -W -n dev.framebind.composetwin/.MainActivity --es open https$' "$work/log") $(grep -c 'setprop' "$work/log" || true)" "1 0"
-# No result within the bound: the run stops.
 : >"$RAW"
 reset_fake
 FAKE_DUMP_SEQ="$d_https_twin"
@@ -1578,8 +1498,7 @@ FAKE_DUMP_SEQ=""
 LAYER_OVERRIDE_COMPOSE=""
 use_app gallery
 
-# The renderer property starts empty (the script refuses to start otherwise) and is restored on
-# every exit: a run cut off between the set and the clear is cleared by the exit clean-up.
+# A run cut off between the set and the clear is cleared by the exit clean-up.
 check uses-renderer-prop "$(APPS="gallery twin" status uses_renderer_prop page:list-gpu) $(APPS="gallery twin" status uses_renderer_prop page:list) $(APPS="gallery twin" status uses_renderer_prop "$(scenario_list all)") $(APPS="twin" status uses_renderer_prop page:list-gpu) $(APPS="gallery twin" status uses_renderer_prop size)" "yes yes yes no no"
 printf 'coordinates=1\n' >"$work/renderer"
 reset_fake
@@ -1587,8 +1506,8 @@ check renderer-prop-refused "$(status check_renderer_prop_free 2>"$work/refused"
 check renderer-prop-kept "$(command cat "$work/renderer")" "coordinates=1"
 : >"$work/renderer"
 check renderer-prop-empty-ok "$(status check_renderer_prop_free)" yes
-# The same refusal inside `run`, before anything on the phone is changed (fake APK files, so the
-# run gets as far as the device checks).
+# `run` refuses before anything on the phone changes. The APKs are fake, so that it gets as far as
+# the device checks.
 fake_fb="$work/fb"
 mkdir -p "$fake_fb/android/gallery/build/outputs/apk/release" "$fake_fb/benchmarks/android-views/app/build/outputs/apk/release"
 : >"$fake_fb/android/gallery/build/outputs/apk/release/gallery-release.apk"
@@ -1601,14 +1520,14 @@ refused_status=0
 (cmd_run page:list-gpu --variant release) >/dev/null 2>"$work/refused" || refused_status=$?
 framebind_dir="$real_framebind_dir"
 check run-refuses-dirty-renderer "$refused_status $(grep -c 'debug.framebind.renderer holds a value' "$work/refused") $(grep -c 'setprop\|install\|force-stop' "$work/log" || true)" "1 1 0"
-# The same for any other scenario of a run that includes the gallery (it sets report=0 in all).
+# Any scenario with the gallery sets the property.
 reset_fake
 framebind_dir="$fake_fb"
 refused_status=0
 (cmd_run launch --variant release) >/dev/null 2>"$work/refused" || refused_status=$?
 framebind_dir="$real_framebind_dir"
 check run-refuses-dirty-renderer-launch "$refused_status $(grep -c 'debug.framebind.renderer holds a value' "$work/refused") $(grep -c 'setprop\|install\|force-stop' "$work/log" || true)" "1 1 0"
-# page:feed with the platform-views twin (no feed page): refused before the device is touched.
+# Refused before the device is touched.
 reset_fake
 framebind_dir="$fake_fb"
 refused_status=0
@@ -1627,7 +1546,7 @@ check gpu-cleanup-log "$(tr '\n' '|' <"$work/log")" \
   "shell rm -f $UI_DUMP_PATH|shell setprop debug.framebind.renderer ''|shell getprop debug.framebind.renderer|shell am force-stop dev.framebind.gallery|shell am force-stop dev.framebind.nativetwin|"
 check gpu-cleanup-restored "$RENDERER_PROP_SET|$(command cat "$work/renderer")" "0|"
 check gpu-cleanup-says "$(grep -c 'renderer property cleared' "$work/restored")" 1
-# A property that will not clear is reported, with the command that clears it by hand.
+# A property that will not clear is reported with the command that clears it by hand.
 RENDERER_PROP_SET=1
 RUN_STARTED=1
 check gpu-cleanup-stuck "$( (adb() { if [ "$*" = "shell getprop debug.framebind.renderer" ]; then echo report=1; fi; }; cleanup 2>&1 >/dev/null) | grep -c "renderer property NOT cleared.*setprop debug.framebind.renderer ''")" 1
@@ -1635,9 +1554,7 @@ RENDERER_PROP_SET=0
 RUN_STARTED=0
 : >"$work/renderer"
 
-# The frame_stats property (debug.framebind.frame_stats): `run` sets it to 1 so a release build
-# logs its frames= lines, records the value it found first, and restores that value on every
-# exit, an empty one included (`setprop NAME ''`; a bare "" passes no value at all).
+# `run` sets debug.framebind.frame_stats to 1 and puts the value it found back on every exit.
 frame_stats_phone() { command cat "$work/frame_stats" 2>/dev/null | tr -d '\n'; }
 : >"$work/frame_stats"
 reset_fake
@@ -1651,13 +1568,13 @@ reset_fake
 enable_frame_stats
 restore_frame_stats
 check frame-stats-restored-zero "$FRAME_STATS_SET|$(frame_stats_phone)|$(grep -c '^shell setprop debug.framebind.frame_stats 0$' "$work/log")" "0|0|1"
-# A value the phone refuses to take back is reported, with the command that sets it by hand.
+# A value the phone does not take back is reported with the command that sets it by hand.
 : >"$work/frame_stats"
 reset_fake
 enable_frame_stats
 check frame-stats-stuck "$( (adb() { if [ "$*" = "shell getprop debug.framebind.frame_stats" ]; then echo 1; fi; }; restore_frame_stats 2>&1 >/dev/null) | grep -c 'still holds a value')" 1
 FRAME_STATS_SET=0
-# The exit clean-up restores it, and its "restored:" line names it.
+# The "restored:" line names it.
 : >"$work/frame_stats"
 reset_fake
 RUN_STARTED=1
@@ -1673,9 +1590,7 @@ reset_fake
 RUN_STARTED=1
 cleanup 2>/dev/null
 check frame-stats-cleanup-untouched "$(frame_stats_phone)|$(grep -c 'frame_stats' "$work/log" || true)" "1|0"
-# A property that does not come back is reported with the command that sets it by hand, typed on
-# the host: an empty value goes inside the remote command (`adb shell "setprop NAME ''"`), since
-# `adb shell setprop NAME ''` sends no value.
+# An empty value goes inside the remote command, since `adb shell setprop NAME ''` sends no value.
 stuck_cleanup() { # <value found first> -> the "restored:" line of a clean-up the phone refuses
   FRAME_STATS_SET=1
   FRAME_STATS_BEFORE="$1"
@@ -1696,8 +1611,7 @@ RUN_STARTED=0
 printf 'coordinates=1\n' >"$work/renderer"
 check renderer-refusal-command "$(check_renderer_prop_free 2>&1 | grep -c 'clear it first (adb shell "setprop debug.framebind.renderer '"''"'")')" 1
 : >"$work/renderer"
-# A run cut off after it set the property (here: in wait_cool, by exit) gives back what it found,
-# whatever the phone held before: nothing, or a value of the operator's.
+# A run cut off after it set the property gives back what it found, nothing or a value.
 cut_run() { # <value the phone holds before>
   if [ -z "$1" ]; then : >"$work/frame_stats"; else printf '%s\n' "$1" >"$work/frame_stats"; fi
   : >"$work/renderer"
@@ -1715,16 +1629,14 @@ rm -rf "$fake_fb/benchmarks/results"
 : >"$work/renderer"
 RUN_STARTED=0
 
-# The conditions of every run (spec 6.6) and the refusals (ruling 7).
 read_conditions
 check conditions-fields "$(awk -F '\t' '{ print NF + 1 }' <<<"$COND")" "$(awk -F '\t' '{ print NF }' <<<"$COND_HEADER")"
 check blank-cond-fields "$(awk -F '\t' '{ print NF + 1 }' <<<"$BLANK_COND")" "$(awk -F '\t' '{ print NF }' <<<"$COND_HEADER")"
 check conditions-values "$(cut -f1,5,6,7,9,10 <<<"$COND" | tr '\t' '|')" \
   "Phone|run-from-apk|0|level=77 powered=usb|1.0|size=1268x2756 density=520 default=yes"
 check conditions-ok "$(status check_conditions 2>/dev/null)" yes
-# The OS build (ro.build.fingerprint) is recorded with every row (grapheneos-research C15).
 check conditions-os-build "$(awk -F '\t' '{ print $NF }' <<<"$COND")" "$FAKE_FINGERPRINT"
-# Font scale and display size never refuse a run (the test phone runs at 0.9); they are recorded.
+# Font scale and display size never refuse a run.
 FAKE_FONT="0.9"
 FAKE_WM_SIZE=$'Physical size: 1268x2756\r\nOverride size: 1080x2348\r'
 check font-display-recorded "$(status check_conditions 2>/dev/null)" yes
@@ -1744,7 +1656,7 @@ FAKE_LOW_POWER=null
 check battery-saver-unreadable-refused "$(status check_conditions 2>/dev/null)" no
 FAKE_LOW_POWER=0
 
-# Thermal: status 0 starts at once; an unreadable status stops at once.
+# Thermal status 0 starts at once, an unreadable one stops at once.
 reset_fake
 check cool "$(status wait_cool)" yes
 FAKE_THERMAL=/dev/null
@@ -1753,7 +1665,7 @@ check thermal-unreadable "$(status wait_cool 2>/dev/null)" no
 check thermal-unreadable-once "$(grep -c thermalservice "$work/log")" 1
 FAKE_THERMAL="$fx/thermalservice.txt"
 
-# Battery: never a batterystats reset; after minus before (2026-11-21).
+# batterystats is never reset: the use is after minus before.
 check battery-diff "$(battery_mah_diff "1.29 0.79" "3.29 3.29")" "2 2.5"
 check battery-diff-no-before "$(battery_mah_diff "" "3.29 3.29")" "3.29 3.29"
 check battery-diff-cpu-na-before "$(battery_mah_diff "1 NA" "3 1")" "2 1"
@@ -1781,7 +1693,7 @@ check battery-rows "$(cut -f5,6,7 "$RAW" | tr '\t\n' ' ,')" "battery battery_mah
 check battery-order "$(grep -n 'battery unplug\|batterystats --charged\|am start\|battery reset' "$work/log" | cut -d: -f2 | awk '{ print $3 }' | tr '\n' ' ')" "battery batterystats start batterystats battery "
 check battery-plugged-back "$BATTERY_UNPLUGGED" 0
 check battery-no-powerstats "$(grep -c 'IPowerStats' "$work/log" || true) $(find "$work" -name '*powerstats*' | wc -l | tr -d ' ')" "0 0"
-# A phone with power sensors: both dumps saved raw beside the raw file, no row from them.
+# A phone with power sensors: both dumps are saved beside the raw file, and no row comes from them.
 FAKE_SERVICES=$'activity\r\n  android.hardware.power.stats.IPowerStats/default'
 raw_out="$work/r-battery.tsv"
 battery_run
@@ -1789,7 +1701,7 @@ check battery-powerstats-files "$(command cat "$work/r-battery-powerstats-galler
 check battery-powerstats-no-row "$(wc -l <"$RAW" | tr -d ' ')" 2
 unset raw_out
 FAKE_SERVICES="activity"
-# The statistics reset in between (a full charge): an error and no row.
+# The statistics were reset in between: an error and no row.
 FAKE_STATS_AFTER="$FAKE_STATS_BEFORE"
 FAKE_STATS_BEFORE="$fx/batterystats-gallery.txt"
 # In the main shell: the fake clock moves only for now_s called at subshell depth 1 or less.
@@ -1801,12 +1713,11 @@ FAKE_STATS_AFTER="$fx/batterystats-gallery.txt"
 RAW="$saved_raw"
 BATTERY_UNPLUGGED=0
 
-# Order alternates: A B, then B A.
 APPS="gallery twin"
 check order-odd "$(run_order 1)" "gallery twin"
 check order-even "$(run_order 2)" "twin gallery"
 
-# Clean-up on exit: what it restored, once; timestats left alone when it held data before.
+# The clean-up reports what it restored once, and leaves timestats alone when it held data before.
 reset_fake
 RUN_STARTED=1
 TIMESTATS_ON=1
@@ -1831,9 +1742,8 @@ check timestats-was-off "$(timestats_off <<<'') $(timestats_off <<<'statsStart =
 TIMESTATS_ON=0
 RUN_STARTED=0
 
-# --- Fix round 2 -----------------------------------------------------------------------------
-# K1: the input clock may be off by tens of ms. Each recorded window, with every input placed
-# 40 ms earlier or later, keeps its rest gaps, no stall and its input-paced count.
+# The input clock may be off by tens of ms. With every input 40 ms earlier or later each recorded
+# window keeps its rests, no stall and its input-paced count.
 for w in "$wg:46" "$wt:48" "$wm:0"; do
   f="${w%:*}"
   pc="${w##*:}"
@@ -1853,7 +1763,7 @@ W_SUSPECT=0
 emit_window gallery 1 page:list ""
 check clock-uncertain "$(awk -F '\t' '$6 == "invalid" { print $7 }' "$RAW") $(awk -F '\t' '$6 == "input_clock_err_ms" { print $7 }' "$RAW")" "clock-uncertain 70"
 
-# I-2: a late frame right after a touch during motion is a miss, a long one a stall; never a rest.
+# A late frame right after a touch during motion is a miss, a long one a stall, never a rest.
 t_last=$((1000000000 + 39 * P))
 burst="$(frames_at 1000000000 $P 40)"
 hitch="$(printf '%s\n' "$burst"; frames_at $((t_last + 40000000)) $P 20)"
@@ -1861,30 +1771,31 @@ check touch-hitch "$(pick "$(present_stats "$((t_last + 1000000)):$((t_last + 10
 freeze="$(printf '%s\n' "$burst"; frames_at $((t_last + 300000000)) $P 20)"
 check touch-freeze-tap "$(pick "$(present_stats "$((t_last + 1000000)):$((t_last + 1000000)):tap" <<<"$freeze")" stalls rest_gaps)" "stalls=1 rest_gaps=0"
 check touch-freeze-fling "$(pick "$(present_stats "$((t_last + 1000000)):$((t_last + 101000000)):move" <<<"$freeze")" stalls rest_gaps)" "stalls=1 rest_gaps=0"
-# A hold's release ends a rest (nothing draws while the finger stays still).
+# Nothing draws while the finger stays still, so a hold's release ends a rest.
 held="$(printf '%s\n' "$burst"; frames_at $((t_last + 900000000)) $P 20)"
 check hold-release-rest "$(pick "$(present_stats "$((t_last + 100000000)):$((t_last + 880000000)):hold" <<<"$held")" rest_gaps stalls)" "rest_gaps=1 stalls=0"
 
-# I-3: input paced only for two-refresh intervals inside a moving gesture's span (+/- 60 ms).
+# Input paced is only a two-refresh interval inside a move's span (+/- 60 ms).
 hold6="$(frames_at 1000000000 16666667 6 $P)"
 check hold-paces-nothing "$(pick "$(present_stats "990000000:2000000000:hold" <<<"$hold6")" input_paced missed hold_timed)" "input_paced=0 missed=0 hold_timed=5"
 three_ref="$(frames_at 1000000000 25000000 6 $P)"
 check paced-two-refreshes-only "$(pick "$(present_stats "990000000:1200000000:move" <<<"$three_ref")" input_paced missed)" "input_paced=0 missed=5"
 two="$(printf '1000000000 %s\n1016666667 %s\n' $P $P)"
 check paced-up-tolerance "$(pick "$(present_stats "850000000:921666667:move" <<<"$two")" input_paced missed)" "input_paced=1 missed=0"
-# Ruling N2: the fling's first frames are judged: two refreshes ending 120 ms after the UP is a miss.
+# The fling's first frames are judged: two refreshes ending 120 ms after the UP are a miss.
 check paced-tail-ends "$(pick "$(present_stats "850000000:896666667:move" <<<"$two")" input_paced missed)" "input_paced=0 missed=1"
 check paced-start-tolerance "$(pick "$(present_stats "1080000000:1200000000:move" <<<"$two")" input_paced missed)" "input_paced=0 missed=1"
 
-# I-5: the first burst follows the quiet wait, so a slow start there counts; a 700 ms rest does not.
+# The first burst follows the quiet wait, so a slow start there counts. After a 700 ms rest it does
+# not.
 first_slow="$(printf '1000000000 %s\n1016666667 %s\n' $P $P; frames_at $((1016666667 + P)) $P 20)"
 check slow-first-burst "$(pick "$(present_stats "990000000:990000000:tap" <<<"$first_slow")" missed slow_at_burst_start)" "missed=1 slow_at_burst_start=1"
 check slow-after-700ms "$(pick "$(present_stats "990000000:1000000000 $((1000000000 + 19 * P + 600000000)):$((1000000000 + 19 * P + 600000000))" <<<"$(slow_after 700000000)")" missed slow_at_burst_start)" \
   "missed=1 slow_at_burst_start=0"
 
-# I-1: records carry their kind and duration; a lost DOWN comes from the UP; text spans the
-# command; a key reads KeyEvents; only the first RecentQueue block; 20 ms of slack before the
-# first uptime line; an unplaceable record falls back alone.
+# A lost DOWN comes from the UP, text spans the command, a key reads KeyEvents, and only the first
+# RecentQueue block counts, with 20 ms of slack before the first uptime line. A record that cannot
+# be placed falls back alone.
 check input-down-from-up "$(parse_input_times 289983602 <<<$'### input move 300\n601615.00 1\n601615.32 1\n  RecentQueue: length=10\n    MotionEvent(action=MOVE), age=60ms\n    MotionEvent(action=UP), age=40ms\n601615.34 1\n')" \
   "311631388000000 311631688000000 move 20"
 check input-text-span "$(parse_input_times 289983602 <<<$'### input text 0\n601615.00 1\n601615.80 1\n')" "311631398000000 311632198000000 text 800"
@@ -1901,13 +1812,13 @@ load_window "$wg"
 A_INPUTS="$(awk '/^### input/ { print "### input"; p = 1; next } /^### / { p = 0 } p' "$wg" | awk 'NR == 1 { r = 0 } /^### input/ { r++ } r == 4 && /Event\(/ { next } { print }')"
 analyse_window
 check window-one-unplaced "$(pick "$W_FRAMES" rest_gaps stalls input_clock frames)" "rest_gaps=9 stalls=0 input_clock=0 frames=2023"
-# The window's edges: frames before the first /proc read are not counted, even with no baseline.
+# Frames before the first /proc read are not counted, even without a baseline.
 load_window "$wg"
 A_BASE=""
 analyse_window
 check window-edges "$(kv frames <<<"$W_FRAMES")" 2023
 
-# The clock offset: within 2 ms is the same clock; more, or unreadable, is an invalid run.
+# Within 2 ms it is the same clock. More, or unreadable, makes the run invalid.
 : >"$RAW"
 check_clock gallery 1 page:list 289983602 289983604
 check clock-jitter "$(wc -l <"$RAW" | tr -d ' ')" 0
@@ -1918,12 +1829,12 @@ check clock-invalid "$(awk -F '\t' '{ printf "%s:%s ", $4, $7 }' "$RAW")" "2:clo
 printf 'abc' >"$work/abc"
 check sha12 "$(file_sha12 "$work/abc")" ba7816bf8f01
 
-# M5: the phone checks the focus itself in the input command.
+# The phone checks the focus itself in the input command.
 reset_fake
 FAKE_REMOTE=lost
 check remote-focus-lost "$(status do_tap 10 20 2>/dev/null)" no
 check remote-focus-message "$(status do_tap 10 20 2>&1 | grep -c 'another window took the focus')" 1
-# M1: a step that fails stops the scenario: no memory read on the wrong page.
+# A step that fails stops the scenario: no memory is read on the wrong page.
 FAKE_REMOTE=lost-keys
 : >"$RAW"
 reset_fake
@@ -1932,7 +1843,7 @@ use_app gallery
 check settled-stops-on-failed-back "$(status scenario_settled gallery 1 2>/dev/null) $(wc -l <"$RAW" | tr -d ' ')" "no 0"
 FAKE_REMOTE=""
 
-# Rulings 3 to 8 in summarise.
+# When summarise says "design differs".
 rv() { srow "$1" "$2" | awk -F' [|] ' '{ print $8 }'; }
 selfp="$(printf '%s\n' "$hdr"
   rows twin page:plugins present_avg_ms 8 8 8; rows gallery page:plugins present_avg_ms 9 9 9
@@ -1980,10 +1891,8 @@ check summary-pressed-state "$(rv cpu_ticks "$(summarise <<<"$press")")" "level;
 order="$(printf '%s\n' "$hdr"; for i in 1 2 3; do f=1.0; g=0.9; if [ "$i" = 2 ]; then f=0.9; g=1.0; fi; row twin $i settled pss_kb 100 kb abc1234 $f; row gallery $i settled pss_kb 100 kb abc1234 $g; done)"
 check summary-conditions-any-order "$(rv pss_kb "$(summarise <<<"$order")")" "level; hardware acceleration differs |"
 
-# --- Fix round 3 -----------------------------------------------------------------------------
-# N1: a 1 s hold rests at its DOWN and at its UP; between them the app's own timers draw (the
-# press at about 130 ms, the long-press at 400 ms on the platform, 500 ms in the gallery). Those
-# intervals are hold timed, not stalls or misses; two bursts declared plus the hold expect 2 rests.
+# A 1 s hold rests at its DOWN and at its UP. Between them the app's own timers draw, and those
+# intervals are hold timed. Two bursts declared plus the hold expect 2 rests.
 H=3000000000
 before="$(frames_at 1000000000 $P 20)"
 after_rel="$(frames_at $((H + 1030000000)) $P 20)"
@@ -1992,22 +1901,22 @@ for lp in 400 500; do
   check "hold-longpress-$lp" "$(pick "$(present_stats "990000000:1000000000:tap $H:$((H + 1000000000)):hold" 2 <<<"$held_lp")" stalls missed hold_timed rest_gaps gaps_unexplained)" \
     "stalls=0 missed=0 hold_timed=1 rest_gaps=2 gaps_unexplained=0"
 done
-# The hold is counted from the records when analyse_window passes it (an unplaced hold too).
+# analyse_window passes the number of holds, an unplaced one too.
 check hold-count-arg "$(pick "$(present_stats "990000000:1000000000:tap" 2 1 2 1 <<<"$(printf '%s\n' "$before" "$(frames_at $((H + 130000000)) $P 1)" "$after_rel")")" rest_gaps gaps_unexplained)" \
   "rest_gaps=2 gaps_unexplained=0"
-# Gestures declares 9 bursts: five taps, the hold (one burst, two rests) and three drags.
+# Nine bursts: five taps, the hold (one burst, two rests) and three drags.
 check page-gestures "$(page_attrs gestures)" "Gestures 20 input_gestures 9 0 0"
-# Mutation "UP never marks": a hold's UP alone ends a rest (its DOWN is before the burst).
+# A hold's UP alone ends a rest (its DOWN is before the burst).
 hold_up="$( (frames_at 1000000000 $P 20; frames_at 1600000000 $P 20) | sort -n)"
 check hold-up-alone-rest "$(pick "$(present_stats "900000000:1500000000:hold" <<<"$hold_up")" rest_gaps stalls)" "rest_gaps=1 stalls=0"
 
-# Minor a: merged bursts (fewer rests than declared) are unexplained too; in clock mode as well.
+# Fewer rests than declared are unexplained too, also with the clock.
 check merged-bursts "$(pick "$(present_stats "$inputs3" 4 <<<"$three")" rest_gaps gaps_unexplained)" "rest_gaps=2 gaps_unexplained=1"
 check gaps-clock-mode "$(pick "$(present_stats "$inputs3" 2 <<<"$three")" rest_gaps gaps_unexplained input_clock)" "rest_gaps=2 gaps_unexplained=1 input_clock=1"
-# Minor d: a record with no kind is an error and is not placed.
+# A record with no kind is an error and is not placed.
 check input-no-kind "$(parse_input_times 289983602 2>/dev/null <<<$'### input\n601615.00 1\n601615.10 1\n  RecentQueue: length=2\n    MotionEvent(action=DOWN), age=30ms\n    MotionEvent(action=UP), age=30ms\n601615.12 1\n')" "NA unknown"
 check input-no-kind-error "$(parse_input_times 289983602 2>&1 >/dev/null <<<$'### input\n601615.00 1\n601615.10 1\n601615.12 1\n' | grep -c 'without a kind')" 1
-# Minor b: typed text is recorded with its span as uncertainty, apart from the gestures' limit.
+# Typed text is recorded with its span as uncertainty, apart from the gestures' limit.
 A_OFFSET=289983602
 A_BASE=""
 A_POLLS="$lat3"
@@ -2018,7 +1927,7 @@ A_INPUTS=$'### input text 0\n601615.00 1\n601615.80 1\n### input tap 0\n601616.0
 analyse_window
 check text-err-apart "$W_TEXT_ERR $W_CLOCK_ERR" "800 20"
 
-# Mutation "text uses the queue": a text record never runs dumpsys input.
+# A text record never runs dumpsys input, whose queue a long text overflows.
 reset_fake
 pkg="dev.framebind.gallery"
 INPUT_LOG="$work/inputs.txt"
@@ -2030,11 +1939,11 @@ check text-no-queue "$(grep -c 'input text' "$work/log") $(grep 'input text' "$w
 check tap-reads-queue "$(grep 'input tap' "$work/log" | grep -c 'dumpsys input')" 1
 check text-record-header "$(grep -c '^### input text 0$' "$work/inputs.txt") $(grep -c '^### input tap 0$' "$work/inputs.txt")" "1 1"
 
-# Mutations "guard no end anchor" and "guard no escape": the phone-side check run locally.
+# The phone-side check, run locally, on names that only a loose pattern would accept.
 guard_on() {
   local focus_line="$1"
   (
-    # A false positive: the eval below runs focus_guard's phone-side text, which calls dumpsys.
+    # The eval below runs focus_guard's text, which calls dumpsys.
     # shellcheck disable=SC2329
     dumpsys() { printf '%s\n' "$focus_line"; }
     eval "$(focus_guard)"
@@ -2048,18 +1957,16 @@ check guard-dot "$(guard_on '  mCurrentFocus=Window{a1 u0 devXframebind.gallery/
 check guard-anr "$(guard_on '  mCurrentFocus=Window{a3 u0 Application Not Responding: dev.framebind.gallery}')" no
 check guard-lock "$(guard_on '  mCurrentFocus=Window{a5 u0 com.example.lock/com.example.lock.LockActivity}')" no
 
-# Mutations on the self-paced attribute: read from the page table scenario_page uses.
+# Both pages draw on their own.
 check page-fields "$(page_attrs fields)" "Fields 25 input_fields 0 1 0"
 check page-plugins "$(page_attrs plugins)" "Plugins 20 input_plugins 4 1 0"
 check page-widgets-stepped "$(page_attrs widgets-stepped)" "Widgets 30 input_widgets 0 1 0"
 check page-widgets "$(page_attrs widgets)" "Widgets 30 input_widgets 0 0 0"
-# Ruling 5: the List window flings every 4 s, 10 flings in 40 s.
+# 10 flings in 40 s, one every 4 s.
 check page-list "$(page_attrs list)" "List 40 input_list 10 0 1"
 check page-unknown "$(status page_attrs nowhere 2>/dev/null)" no
 
-# --- The one-time Compose app (benchmarks/android-compose) -----------------------------------
-# A third app, named on the command line only: never in the default APPS, measured against the
-# gallery alone, in the scenarios of the release baselines, into raw files of its own.
+# The Compose app: never in the default APPS, against the gallery alone, with raw files of its own.
 check compose-pkg "$(app_pkg compose)" dev.framebind.composetwin
 check compose-activity "$(app_activity compose)" .MainActivity
 check compose-apk "$(app_apk compose release)" \
@@ -2067,7 +1974,7 @@ check compose-apk "$(app_apk compose release)" \
 check compose-not-default "$APPS" "gallery twin"
 LAYER_OVERRIDE_COMPOSE="compose layer#2"
 check compose-layer-override "$(app_layer compose)" "compose layer#2"
-# The twin's override never reaches the Compose app (the picker finds no Compose layer here).
+# The twin's override never reaches the Compose app.
 LAYER_OVERRIDE_COMPOSE=""
 LAYER_OVERRIDE_TWIN="twin layer#1"
 reset_fake
@@ -2082,27 +1989,24 @@ for sc in launch settled rest background page:list battery size; do
   check "compose-scenario-$sc" "$(APPS="gallery compose" status check_third_app "$sc")" yes
 done
 check check-device-several "$( (adb() { if [ "$*" = devices ]; then printf 'List of devices attached\nA1\tdevice\nB2\tdevice\n'; fi; }; ANDROID_SERIAL="" check_device) 2>&1 | grep -c 'ANDROID_SERIAL is not set; with more than one device, ANDROID_SERIAL selects the phone')" 1
-# A phone on wireless debugging found by mDNS has a space in its serial; `adb devices` puts a tab
-# before the state, so the serial is read up to the tab. An unauthorized one is still no device.
+# A serial found by mDNS has a space in it. An unauthorized device is none.
 check check-device-wireless "$( (adb() { if [ "$*" = devices ]; then printf 'List of devices attached\nadb-R5 (2)._adb-tls-connect._tcp\tdevice\n'; fi; }; ANDROID_SERIAL="" check_device) 2>&1; echo "exit=$?") $( (adb() { if [ "$*" = devices ]; then printf 'List of devices attached\nadb-R5 (2)._adb-tls-connect._tcp\tunauthorized\n'; fi; }; ANDROID_SERIAL="" check_device) 2>&1 | grep -c 'no device connected')" "exit=0 1"
 check compose-scenario-gestures "$(APPS="gallery compose" status check_third_app page:gestures 2>/dev/null)" no
-# The Compose twin is HWUI: it has the GPU percentiles of gfxinfo; Flutter has no gfxinfo rows.
+# Compose draws through HWUI, Flutter does not.
 check compose-scenario-list-gpu "$(APPS="gallery compose" status check_third_app page:list-gpu)" yes
 check flutter-scenario-list-gpu "$(APPS="gallery flutter" status check_third_app page:list-gpu 2>"$work/refused") $(grep -c 'Flutter has no gfxinfo' "$work/refused")" "no 1"
 check compose-scenario-all "$(APPS="gallery compose" status check_third_app "$(scenario_list all)" 2>/dev/null)" no
 check compose-with-twin "$(APPS="gallery twin compose" status check_third_app settled 2>/dev/null)" no
 check compose-alone "$(APPS="compose" status check_third_app settled)" yes
 check two-apps-any-scenario "$(status check_third_app "$(scenario_list all)")" yes
-# page:list-gpu is named on the command line; `all` does not include it (it changes a system
-# property of the phone).
+# `all` does not include page:list-gpu.
 check list-gpu-scenario "$(scenario_list page:list-gpu) $(scenario_list all | grep -c 'list-gpu' || true)" "page:list-gpu 0"
-# A refused run touches no phone.
 reset_fake
 check compose-run-refused "$(status cmd_run page:gestures --apps gallery,compose 2>"$work/refused") $(wc -l <"$work/log" | tr -d ' ')" "no 0"
 check compose-run-refused-why "$(grep -c "has no 'page:gestures' scenario" "$work/refused")" 1
 reset_fake
 check compose-run-refused-twin "$(status cmd_run settled --apps gallery,twin,compose 2>"$work/refused") $(grep -c 'against the gallery alone' "$work/refused") $(wc -l <"$work/log" | tr -d ' ')" "no 1 0"
-# Clean-up force-stops the Compose app only when it ran; the two-app clean-up is unchanged.
+# Clean-up force-stops the Compose app only when it ran.
 reset_fake
 RUN_STARTED=1
 TIMESTATS_ON=0
@@ -2114,16 +2018,14 @@ check compose-cleanup-log "$(tr '\n' '|' <"$work/log")" \
 check compose-cleanup-says "$(grep -c 'Compose twin force-stopped' "$work/restored")" 1
 APPS="gallery twin"
 RUN_STARTED=0
-# The summary names the Compose app on the native side; a twin set still says "twin".
+# The summary names the Compose app on the native side.
 compose_raw="$(printf '%s\n' "$hdr"; rows compose settled pss_kb 100000 101000 100500; rows gallery settled pss_kb 90000 90500 91000)"
 s_compose="$(summarise <<<"$compose_raw")"
 check compose-summary-names "$(grep -c -F 'Gallery 0.1.0; Compose twin 0.1.0.' <<<"$s_compose")" 1
 check compose-summary-row "$(srow pss_kb "$s_compose")" "| pss_kb | count | 100500 | 1000 | 90500 | 1000 | 3 / 3 | ahead; hardware acceleration differs |"
 check twin-summary-names "$(grep -c -F 'Gallery 0.1.0; twin 0.1.0.' <<<"$summary")" 1
 
-# --- The Flutter app (benchmarks/android-flutter) ---------------------------------------------
-# A third app as the Compose one: on the command line only, against the gallery alone, in the
-# same six scenarios, into raw files of its own. Its frames are on its SurfaceView's layer.
+# The Flutter app: as the Compose one, with its frames on its SurfaceView's layer.
 check flutter-pkg "$(app_pkg flutter)" dev.framebind.fluttertwin
 check flutter-activity "$(app_activity flutter)" .MainActivity
 check flutter-apk "$(app_apk flutter release)" \
@@ -2149,7 +2051,7 @@ check layers-android-17-vri "$(printf '%s\n' \
 check flutter-surface-none-for-gallery "$(parse_surface_layers dev.framebind.gallery <"$fx/handmade-layers-flutter.txt")" ""
 check flutter-pick-surface "$(pick_layer dev.framebind.fluttertwin surface <"$fx/handmade-layers-flutter.txt" 2>/dev/null)" \
   "SurfaceView[dev.framebind.fluttertwin/dev.framebind.fluttertwin.MainActivity]@0(BLAST)#130616"
-# The window layer alone (the SurfaceView not yet there) is never picked for Flutter.
+# The window layer alone (the SurfaceView is not yet there) is never picked for Flutter.
 check flutter-pick-window-only "$(grep -v SurfaceView "$fx/handmade-layers-flutter.txt" | status pick_layer dev.framebind.fluttertwin surface 2>/dev/null)" no
 check flutter-pick-window-default "$(pick_layer dev.framebind.fluttertwin <"$fx/handmade-layers-flutter.txt" 2>/dev/null)" \
   "dev.framebind.fluttertwin/dev.framebind.fluttertwin.MainActivity#130613"
@@ -2194,7 +2096,7 @@ APPS="gallery twin"
 RUN_STARTED=0
 flutter_raw="$(printf '%s\n' "$hdr"; rows flutter settled pss_kb 100000 101000 100500; rows gallery settled pss_kb 90000 90500 91000)"
 check flutter-summary-names "$(summarise <<<"$flutter_raw" | grep -c -F 'Gallery 0.1.0; Flutter twin 0.1.0.')" 1
-# HWUI draws none of Flutter's frames: no gfxinfo reset, read or gfx_* row for it.
+# HWUI draws none of Flutter's frames, so it gets no gfxinfo reset, read or row.
 check gfxinfo-apps "$(for a in gallery twin compose flutter; do status reads_gfxinfo "$a"; done | tr '\n' ' ')" "no yes yes no "
 saved_raw="$RAW"
 RAW="$work/gfx.tsv"
@@ -2208,27 +2110,23 @@ check twin-gfx-rows "$(grep -c 'gfx_' "$RAW" || true)" 3
 RAW="$saved_raw"
 W_INTERNAL=""
 
-# Mutation "pacing rule without its 10%": 105 against 100 differs by 5 but under 10%: judged.
+# 105 against 100 differs by 5 but by less than 10%, so it is judged.
 pac10="$(printf '%s\n' "$hdr"; rows twin page:list missed_refreshes 0 0 0; rows gallery page:list missed_refreshes 3 3 3; rows twin page:list input_paced 100 100 100; rows gallery page:list input_paced 105 105 105)"
 check summary-input-pacing-under-10pct "$(rv missed_refreshes "$(summarise <<<"$pac10")")" "behind |"
-# Mutation "mismatch per app": a timestats mismatch on one app drops the pair's frame rows only.
+# A timestats mismatch on one app drops only the pair's frame rows.
 mism_pair="$(printf '%s\n' "$hdr"
   rows twin page:list present_avg_ms 8.3 8.3 8.3 8.3; rows gallery page:list present_avg_ms 8.3 8.3 8.3 9.9
   rows twin page:list cpu_ticks 100 100 100 100; rows gallery page:list cpu_ticks 100 100 100 100
   row twin 4 page:list frames_mismatch 1)"
 s_mp="$(summarise <<<"$mism_pair")"
 check summary-mismatch-pair "$(srow present_avg_ms "$s_mp" | awk -F' [|] ' '{ print $7 }') $(srow cpu_ticks "$s_mp" | awk -F' [|] ' '{ print $7 }')" "3 / 3 4 / 4"
-# Minor c: every run of both sides on the fallback: no verdict on the interval rows.
+# Without the clock on both sides the interval rows get no verdict.
 fb_all="$(printf '%s\n' "$hdr"; rows twin page:list present_avg_ms 8 8 8; rows gallery page:list present_avg_ms 9 9 9; rows twin page:list input_clock 0 0 0; rows gallery page:list input_clock 0 0 0)"
 check summary-fallback-everywhere "$(rv present_avg_ms "$(summarise <<<"$fb_all")")" "design differs: clock differs |"
 
-# --- The first frame after a return (return:list; part S task 19, G1 and G5) -------------------
-# The app is on a page, goes Home, waits, and comes back through one `am start -W -n` of its
-# launcher activity (the task resumes). /proc/uptime is read on both sides of that one adb call,
-# so the first reading, placed on SurfaceFlinger's clock, is the return's start; the first frame
-# the app's layer presented at or after it is the measure. The layer is looked up again after
-# the return: a new surface can have a new layer id.
-# A --latency poll of $3 presented frames $2 ns apart from $1, with no unused row (a full ring).
+# return:list.
+#
+# A full ring: $3 presented frames $2 ns apart from $1, with no unused row.
 ring_rows() { awk -v t="$1" -v s="$2" -v n="$3" 'BEGIN { print 8333333; for (i = 0; i < n; i++) printf "%.0f\t%.0f\t%.0f\n", t + i * s - 3000000, t + i * s, t + i * s - 1000000 }'; }
 RET_T0=311616398000000
 ret_poll="$fx/handmade-latency-return.txt"
@@ -2239,7 +2137,7 @@ check first-after-none "$(first_frame_after 311616700000000 <"$ret_poll" | cut -
 check first-after-pending-only "$(first_frame_after 0 <<<$'8333333\n300\t9223372036854775807\t290\n0\t0\t0\n')" \
   "first=NA oldest=NA rolled=0 frames=0"
 check first-after-crlf "$(first_frame_after "$RET_T0" < <(sed 's/$/\r/' "$ret_poll") | cut -d' ' -f1)" "first=311616493000000"
-# A full ring whose frames are all at or after the start may have lost the first; one that still
+# A full ring whose frames are all at or after the start may have lost the first. One that still
 # holds older frames, or has an unused row, has not.
 check first-after-full-ring-rolled "$(first_frame_after "$RET_T0" < <(ring_rows 311616490000000 8333333 127) | cut -d' ' -f3)" "rolled=1"
 check first-after-full-ring-older "$(first_frame_after "$RET_T0" < <(ring_rows 311616000000000 8333333 127) | cut -d' ' -f3)" "rolled=0"
@@ -2249,9 +2147,8 @@ check uptime-first "$(uptime_ns 289983602 <"$fx/handmade-return-start-hot.txt")"
 check launch-state "$(parse_launch_state <"$fx/handmade-return-start-hot.txt") $(parse_launch_state <"$fx/handmade-return-start-cold.txt") [$(parse_launch_state <<<'Status: ok')]" "HOT COLD []"
 check return-ms "$(return_ms 311616493000000 "$RET_T0")" 95.0
 
-# The scenario through the fake device, gallery and Compose, and the rows it writes.
 rrows() { awk -F '\t' '{ printf "%s=%s ", $6, $7 }' "$RAW"; }
-# The dumps the scenario reads: Home (to open List), then the List page (the check after).
+# Home (to open List), then the List page (the check after).
 ret_dumps="$fx/ui-dump-home-gallery.xml $fx/ui-dump-list-gallery.xml"
 return_run() {
   local app="${1:-gallery}"
@@ -2265,15 +2162,15 @@ return_run() {
   use_app "$app"
   run_scenario return:list "$app" 1
 }
-# A run that must succeed: a failure is a FAIL line (not the end of the test) with the first errors.
+# For a run that must succeed: a failure is a FAIL line with the first errors, not the end of the
+# test.
 return_ok() {
   return_run "$@" 2>"$work/ret-err" || {
     echo "FAIL return run $*: $(head -n 2 "$work/ret-err" | tr '\n' ' ')"
     failed=1
   }
 }
-# The fake's sleep logs its argument while SLEEP_LOG is set, so the wait between Home and the
-# return can be read.
+# SLEEP_LOG shows the wait between Home and the return.
 SLEEP_LOG="$work/log"
 return_ok gallery
 check return-rows "$(rrows)" \
@@ -2282,41 +2179,40 @@ check return-scenario-column "$(awk -F '\t' '$5 == "return:list" && $2 == "galle
 check return-valid "$(grep -c 'invalid' "$RAW" || true)" 0
 check return-order "$(awk '/KEYCODE_HOME/ { printf "home " } /^sleep 10$/ { printf "away " } /^shell cat \/proc\/uptime; am start -W/ { printf "return " }' "$work/log")" "home away return "
 check return-start-command "$(grep -c -x 'shell cat /proc/uptime; am start -W -n dev.framebind.gallery/.MainActivity; cat /proc/uptime' "$work/log") $(grep -c 'am start -W' "$work/log")" "1 2"
-# After the return nothing runs code in the app before the frames are read: the layer is looked up
-# again, then --latency is polled.
+# After the return nothing runs code in the app before the frames are read.
 check return-then-layer-and-poll "$(awk 'f && n < 2 { print; n++ } /^shell cat \/proc\/uptime; am start -W/ { f = 1 }' "$work/log" | cut -c1-58 | tr '\n' '|')" \
   "shell dumpsys SurfaceFlinger --list|shell cat /proc/uptime; dumpsys SurfaceFlinger --latency '|"
 check return-focus "$(inputs_sent) $(unchecked_inputs)" "2 0"
 check return-list-page-checked "$(grep -c '^shell uiautomator dump' "$work/log")" 2
 check return-property "$(grep -c 'setprop debug.framebind.renderer report=0' "$work/log") $RENDERER_PROP_SET|$(command cat "$work/renderer")" "1 0|"
-# A new surface after the return has a new layer id: the poll reads the new one.
+# A new surface has a new layer id, and the poll reads the new one.
 sed 's/#130608/#130999/' "$fx/layers-gallery.txt" >"$work/layers-after-return.txt"
 FAKE_LAYERS_RETURN="$work/layers-after-return.txt"
 return_ok gallery
 check return-new-layer "$(grep -m1 'dumpsys SurfaceFlinger --latency' "$work/log" | grep -c '#130608') $(grep 'dumpsys SurfaceFlinger --latency' "$work/log" | tail -n 1 | grep -c '#130999')" "1 1"
 FAKE_LAYERS_RETURN=""
-# The Compose twin takes the same path with its own package and no renderer property.
+# The Compose twin: its own package and no renderer property.
 LAYER_OVERRIDE_COMPOSE="dev.framebind.composetwin/dev.framebind.composetwin.MainActivity#77"
 return_ok compose
 check return-compose "$(rrows | cut -d' ' -f1-2) $(grep -c -x 'shell cat /proc/uptime; am start -W -n dev.framebind.composetwin/.MainActivity; cat /proc/uptime' "$work/log") $(grep -c 'setprop' "$work/log" || true)" \
   "return_first_frame_ms=95.0 return_total_ms=118 1 0"
 LAYER_OVERRIDE_COMPOSE=""
-# A start that was not HOT (a cold start, a new instance) is not a return: the run is invalid.
+# A start that was not HOT is not a return: the run is invalid.
 FAKE_RETURN="$fx/handmade-return-start-cold.txt"
 return_ok gallery
 check return-cold-invalid "$(awk -F '\t' '$6 == "invalid" { print $7 }' "$RAW") $(awk -F '\t' '$6 == "return_launch_state" { print $7 }' "$RAW")" "return-not-hot COLD"
 FAKE_RETURN="$fx/handmade-return-start-hot.txt"
-# A full ring after the return: the first frame may be lost, so the run is invalid.
+# A full ring after the return may have lost the first frame: the run is invalid.
 ring_rows 311616490000000 8333333 127 >"$work/ring-after-return.txt"
 FAKE_RETURN_LATENCY="$work/ring-after-return.txt"
 return_ok gallery
 check return-ring-invalid "$(awk -F '\t' '$6 == "invalid" { print $7 }' "$RAW")" "return-ring-full"
-# Only older frames: no frame after the return, so the run stops after RETURN_POLLS polls.
+# Only older frames: the run stops after RETURN_POLLS polls.
 printf '8333333\n311615900000000\t311615910000000\t311615905000000\n0\t0\t0\n' >"$work/old-only.txt"
 FAKE_RETURN_LATENCY="$work/old-only.txt"
 check return-no-frame "$(status return_run gallery 2>"$work/ret-err") $(grep -c 'no frame was presented' "$work/ret-err") $(awk 'f && /dumpsys SurfaceFlinger --latency/ { n++ } /^shell cat \/proc\/uptime; am start -W/ { f = 1 } END { print n + 0 }' "$work/log")" "no 1 10"
 FAKE_RETURN_LATENCY="$fx/handmade-latency-return.txt"
-# No clock offset: the first frame cannot be placed, so no row for it (check_clock marks the run).
+# Without a clock offset the first frame cannot be placed, so it has no row.
 FAKE_DUMP_SEQ="$ret_dumps"
 RAW="$work/return.tsv"
 : >"$RAW"
@@ -2328,29 +2224,29 @@ use_app gallery
 run_scenario return:list gallery 1 2>"$work/ret-err" || echo "FAIL return run without a clock failed"
 check return-no-clock "$(rrows) $(grep -c 'no clock offset' "$work/ret-err")" "return_total_ms=118 return_launch_state=HOT  1"
 CLOCK_OFFSET=289983602
-# No TotalTime in the output: the run stops, it does not record a hole.
+# No TotalTime in the output: the run stops.
 FAKE_RETURN="$fx/handmade-return-start-no-total.txt"
 check return-no-total "$(status return_run gallery 2>"$work/ret-err") $(grep -c 'TotalTime' "$work/ret-err")" "no 1"
 FAKE_RETURN="$fx/handmade-return-start-hot.txt"
-# The page after the return is not List (a new instance on Home): the run stops.
+# The page after the return is not List: the run stops.
 ret_dumps="$fx/ui-dump-home-gallery.xml $fx/ui-dump-home-gallery.xml"
 check return-wrong-page "$(status return_run gallery 2>"$work/ret-err") $(grep -c 'is not shown' "$work/ret-err")" "no 1"
 ret_dumps="$fx/ui-dump-home-gallery.xml $fx/ui-dump-list-gallery.xml"
-# Only the List page is a return page, and a bad page name touches no phone.
+# Only the List page is a return page, and a bad name touches no phone.
 reset_fake
 check return-only-list "$(status scenario_return gallery 1 fields 2>/dev/null) $(wc -l <"$work/log" | tr -d ' ')" "no 0"
 SLEEP_LOG=""
 FAKE_DUMP_SEQ=""
 FAKE_RETURN_LATENCY="$fx/handmade-latency-return.txt"
 
-# The scenario is on the command line only; `all` leaves it out; both twins may run it.
+# `all` leaves it out, and every twin may run it.
 check return-scenario-list "$(scenario_list return:list) $(scenario_list all | grep -c 'return' || true) $(status scenario_list return:fields 2>/dev/null)" "return:list 0 no"
 check return-default-runs "$(default_runs return:list) $(default_runs page:list)" "10 5"
 check return-third-app "$(APPS="gallery compose" status check_third_app return:list) $(APPS="gallery flutter" status check_third_app return:list) $(APPS="gallery twin" status check_third_app return:list)" "yes yes yes"
 check return-floors "$(floor_for return_first_frame_ms) $(floor_for return_total_ms) $(floor_for return_command_ms)" "10 5 5"
 
-# The summary: the 10 ms floor of the first-frame measure (the clock steps by 10 ms), the 5 ms
-# floor of TotalTime, the command's duration and the launch state shown and not judged.
+# The first frame has a floor of 10 ms, the step of the clock, and TotalTime one of 5 ms. The
+# command's duration and the launch state are not judged.
 ret_raw="$(printf '%s\n' "$hdr"
   rows twin return:list return_first_frame_ms 100 100 100; rows gallery return:list return_first_frame_ms 108 108 108
   rows twin return:list return_total_ms 100 100 100; rows gallery return:list return_total_ms 108 108 108
@@ -2362,19 +2258,18 @@ check return-summary-first-frame "$(rv return_first_frame_ms "$s_ret")" "level |
 check return-summary-total "$(rv return_total_ms "$s_ret")" "behind |"
 check return-summary-command-info "$(rv return_command_ms "$s_ret")" "— |"
 check return-summary-state-text "$(srow return_launch_state "$s_ret")" "| return_launch_state | count | HOT | — | HOT | — | 3 / 3 | — |"
-# A run marked invalid leaves its pair out, as in every other scenario.
 ret_bad="$ret_raw"$'\n'"$(row gallery 3 return:list invalid return-not-hot text)"
 s_retbad="$(summarise <<<"$ret_bad")"
 check return-summary-invalid "$(srow return_total_ms "$s_retbad" | awk -F' [|] ' '{ print $7 }') $(grep -c 'Pairs left out (a run invalid): 1\.' <<<"$s_retbad")" "2 / 2 1"
 
-# --- Large input through a pipe: no parser may stop early and SIGPIPE the writer --------------
+# Large input through a pipe: a parser that stops early would end the writer with SIGPIPE.
 filler="$(awk 'BEGIN { for (i = 0; i < 40000; i++) print "  filler line " i " xxxxxxxxxx" }')"
 if [ "${#filler}" -lt 1048576 ]; then
   echo "FAIL filler is only ${#filler} bytes"
   failed=1
 fi
 big() { printf '%s\n%s\n' "$1" "$filler"; }
-# Feeds big "$1" through a pipe into the command $2..; the pipeline's status is its status.
+# Pipes "$1" into the command $2... and returns the pipeline's status.
 big_into() {
   local input="$1"
   shift
@@ -2386,8 +2281,7 @@ piped() {
   out="$(big_into "$@")" || st=$?
   printf '%s status=%s' "$out" "$st"
 }
-# The first field of parse_timestats, inside the same pipe. A false positive: big_into calls it
-# through "$@".
+# big_into calls it through "$@".
 # shellcheck disable=SC2329
 timestats_total() { parse_timestats "$1" | cut -d" " -f1; }
 fixture() { command cat "$fx/$1"; }

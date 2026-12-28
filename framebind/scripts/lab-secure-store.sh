@@ -1,24 +1,22 @@
 #!/usr/bin/env bash
-# Runs the secure store plugin's Android half over a real Keystore on an emulator, with no person:
-# the test app of plugins/secure-store/android/src/androidTest. Every row prints `row=<name> ok`,
-# `failed` or `skipped`, and the numbers its steps read.
+# Tests the secure store plugin's Android half over a real Keystore on an emulator with the test app
+# in plugins/secure-store/android/src/androidTest. Each row prints `row=<name> ok`, `failed` or
+# `skipped`.
 # Usage: lab-secure-store.sh --serial emulator-<port> [--no-build] [--apk <file>] [row...]
-#   rows, all of them by default, in this order:
-#     restart     a put, the app stopped, a get: one byte and 16 KiB
-#     one-run     the key's facts, an IV of the app's refused, in_hardware, the place of the files,
-#                 a changed byte, a file put back, two processes at the first put, times
-#     kills       the app killed 20 times during a loop of puts: the secret is always a whole one
-#     reinstall   a put right after the app was installed again, and a get a minute later
-#     full-disk   puts on a disk with no room left
-#     second-user nothing of the first user's is seen by a second one, which the row makes and removes
-#     keystore    the Keystore's service killed 3 times during gets and puts. It needs an image with
-#                 `su` (a "Google APIs" or plain one, not "Google Play"), else it is skipped. 3 and
-#                 not more: a service that ends 4 times in 4 minutes can restart the system
-# Images: API 30 and API 36. It takes no other device: the serial has to be an emulator's, since the
-# rows fill the disk and make a user. It installs and removes the test app alone.
-# On a phone in Firebase Test Lab the rows `one-run` holds need no script: the APK is an
-# instrumentation of its own, and Test Lab takes any app beside it.
-# For tests: LAB_STORE_SECONDS (default 60) is the wait of the row `reinstall`.
+#   restart      a put, the app stopped, a get
+#   one-run      the key's facts, an IV of the app's refused, a changed byte, a file put back, two
+#                processes at the first put, times
+#   kills        the app killed 20 times during a loop of puts: the secret is always a whole one
+#   reinstall    a put right after the app was installed again, and a get a minute later
+#   full-disk    puts on a disk with no room left
+#   second-user  a second user, which the row makes and removes, sees nothing of the first one's
+#   keystore     the Keystore's service killed 3 times during gets and puts. Skipped on an image
+#                without `su` (a "Google Play" one). A service that ends 4 times in 4 minutes can
+#                restart the system.
+#
+# Takes emulators only, since the rows fill the disk and make a user. On a phone, `one-run` can run
+# in Firebase Test Lab without this script: the APK instruments itself. LAB_STORE_SECONDS (default
+# 60) is the wait of the row `reinstall`.
 set -euo pipefail
 
 package=dev.framebind.plugin.securestore.test
@@ -50,11 +48,11 @@ done
 
 device() { adb -s "$serial" "$@"; }
 
-# Runs steps of the test app and says whether they passed. `user=<n>` runs them as another user.
+# Runs steps of the test app, as the user `user`, and says whether they passed.
 user=0
 steps() { # [-e key value]...
   local said
-  # A run that is stopped from outside ends with an error of adb's or with no verdict.
+  # A run that is stopped from outside ends with an adb error or without a verdict.
   said="$(device shell am instrument --user "$user" -w "$@" "$runner" </dev/null 2>&1)" || true
   said="${said//$'\r'/}"
   sed -n 's/^INSTRUMENTATION_RESULT: /  /p' <<<"$said"
@@ -70,7 +68,7 @@ row_restart() {
 
 row_one_run() { steps; }
 
-# The loop ends by the kill, with no verdict: one is a put that was refused.
+# The kill ends the loop without a verdict. A verdict is a put that was refused.
 puts_until_killed() {
   local said
   said="$(step put-loop)" || true

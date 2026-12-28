@@ -1,4 +1,4 @@
-//! The calls against this Windows. All but the first are ignored: they need a desktop with
+//! The calls against a real Windows. All but the first are ignored: they need a desktop with
 //! Explorer, and show an icon for a moment. The one named `by_hand` needs a person.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -28,7 +28,7 @@ const NOTICE: Notice<'static> = Notice {
     balloon: Balloon::Keep,
 };
 
-/// Held while a test shows a window: an app has one, and the lookup finds the first of the process.
+/// An app has one window, and the lookup finds the first of the process.
 static ONE_WINDOW: Mutex<()> = Mutex::new(());
 
 /// A visible window of this program, on the thread that made it, and its only one.
@@ -65,7 +65,6 @@ impl TestWindow {
         Window::of(self.0)
     }
 
-    /// Handles this thread's messages until `is_over` says so.
     fn run_until(&self, is_over: impl Fn() -> bool) {
         while !is_over() {
             let mut message = MSG::default();
@@ -87,7 +86,7 @@ impl Drop for TestWindow {
     }
 }
 
-/// Puts this thread in the multithreaded apartment and takes it out again; false when it is in
+/// Puts this thread in the multithreaded apartment and takes it out again. False when it is in
 /// another one.
 fn can_be_multithreaded() -> bool {
     // SAFETY: no reserved pointer is passed, and the entry is taken back below, on this thread.
@@ -230,8 +229,8 @@ fn an_icon_is_added_found_changed_and_deleted() {
     assert_eq!(tray.find_icon(handle), no);
 }
 
-/// The host can destroy its window before the half closes. A Windows that dropped the icon by itself
-/// refuses the deletion, which is as good.
+/// The host can destroy its window before the half closes. A Windows that dropped the icon by
+/// itself refuses the deletion, which is as good.
 #[test]
 #[ignore = "shows an icon in the notification area for a moment"]
 fn an_icon_whose_window_is_gone_is_gone_after_its_deletion() {
@@ -269,7 +268,6 @@ fn a_button_takes_each_bar() {
     });
 }
 
-/// A show of live update `id` with a text and progress, in the lock-screen mode `mode`.
 fn show(id: u32, title: &str, mode: &[u8]) -> Vec<u8> {
     let mut w = Writer::new();
     w.u32(id).str(title).some().str("The balloon's text").none();
@@ -280,13 +278,13 @@ fn show(id: u32, title: &str, mode: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// Answers of shows, with what they are for.
 type Answers = Vec<(
     &'static str,
     Result<Vec<u8>, framebind_core::plugin::PluginError>,
 )>;
 
-/// The steps a person follows are in the README. `tests/kept-titles.ps1` looks for its titles.
+/// The person looks at the icon, the balloon and the button after each step.
+/// `tests/kept-titles.ps1` looks for the titles in the registry.
 #[test]
 #[ignore = "needs a person who looks at the taskbar for a minute and a half"]
 fn by_hand() {
@@ -326,8 +324,8 @@ fn by_hand() {
     }
 }
 
-/// An icon that has a title at its end, as no live update has: the script must find this one, or
-/// it cannot find any.
+/// An icon that has a title at its end, as no live update has: the script must find this one, or it
+/// cannot find any.
 #[test]
 #[ignore = "leaves a title in this user's registry, for the script to find"]
 fn by_hand_control() {

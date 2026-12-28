@@ -1,5 +1,5 @@
-//! Reproducible List-frame area meter, not a GPU invocation or energy counter.
-//! Run with `cargo test -p framebind-gallery gpu_energy -- --nocapture`.
+//! Counts the instances and the shaded area of a List frame. It is a model of the cost and reads no
+//! GPU counter. `cargo test -p framebind-gallery gpu_energy -- --nocapture` prints it.
 
 use framebind_core::testing;
 use framebind_core::{ClassCost, FrameCost, Rgba, Scene};
@@ -12,15 +12,14 @@ use framebind_widgets::default_theme;
 use super::{BackEvent, H, Phone, W, node_box, phone, quads};
 use crate::list;
 
-/// Pixel 6 raw rows record 1080×2400, density 420 dpi, font scale 1 and night mode.
+/// A Pixel 6, 420 dpi.
 const PIXEL_SCALE: f32 = 420.0 / 160.0;
 const SURFACE: [f32; 4] = [0.0, 0.0, W as f32, H as f32];
-/// A middle-of-list frame with both end rows clipped, away from navigation/overscroll.
+/// The middle of the list, with the rows at both ends clipped.
 const SCROLL_DP: f32 = 1_000.0 * list::ROW_HEIGHT + 36.25;
 pub(super) const STATS: &str = "ui 0.31 ms · render 0.12 ms · gpu 0.09 ms";
 
-/// A List frame's cost from `Scene::cost`, and the List's colour categories on top of it: the
-/// area of the quads with one meaning (a row's fill, a divider, a backing).
+/// A frame's `Scene::cost`, and the share of the quads that have a meaning on the List page.
 #[derive(Debug, Default)]
 struct Meter {
     cost: FrameCost,
@@ -33,8 +32,8 @@ struct Meter {
     divider: ClassCost,
 }
 
-/// The area a quad shades inside its clip and the surface: `Scene::cost` of a scene that
-/// holds that quad alone, so the meter has no clipping arithmetic of its own.
+/// Uses `Scene::cost` of a scene with this one quad, so that the meter has no clipping code of its
+/// own.
 fn lone_quad_px(bounds: [f32; 4], radii: [f32; 4], clip: [f32; 4]) -> f64 {
     let rect = |[x, y, w, h]: [f32; 4]| Rect { x, y, w, h };
     let mut scene = Scene::default();
@@ -50,7 +49,6 @@ fn lone_quad_px(bounds: [f32; 4], radii: [f32; 4], clip: [f32; 4]) -> f64 {
     cost.opaque_flat.area_px + cost.blended_plain.area_px + cost.rounded.area_px
 }
 
-/// Counts the quads of `quads` that `keep` selects, with the area each shades.
 fn category(quads: &[QuadInstance], keep: impl Fn(&QuadInstance) -> bool) -> ClassCost {
     let chosen = quads.iter().filter(|q| keep(q));
     let (count, area_px) = chosen.fold((0, 0.0), |(count, area_px), q| {
@@ -79,8 +77,8 @@ impl Meter {
                 q.bounds != SURFACE && filled(colors.background)(q)
             }),
             swipe_backing: category(&quads, filled(colors.danger)),
-            // A row and a divider have no border; the Back button is a Tonal button, which is
-            // `Surface` in the light theme and the colour of a divider in the dark one.
+            // A row and a divider have no border. The Back button can have the same colour as
+            // either.
             row_fill: category(&quads, |q| {
                 filled(colors.surface)(q) && q.border_width == 0.0
             }),
@@ -90,7 +88,6 @@ impl Meter {
         }
     }
 
-    /// Every quad class: the quad pipeline's instances and area.
     fn quads(&self) -> ClassCost {
         let classes = [
             self.cost.opaque_flat,
@@ -103,7 +100,6 @@ impl Meter {
         )
     }
 
-    /// The area every class shades, summed.
     fn total(&self) -> f64 {
         self.cost.overdraw() * self.cost.surface_px
     }
@@ -245,11 +241,11 @@ fn gpu_energy_meter_counts_blur_extent_and_both_atlases() {
     assert_eq!(meter.cost.color_glyph, ClassCost::new(1, 4.0));
     assert_eq!(meter.plain_opaque.instances, 1);
     assert!((meter.total() - 408.0).abs() < 1e-6, "{}", meter.total());
-    // The rectangles' areas before the clip, 2,184 + 1,200 + 16 + 16, less the 408 inside it.
+    // The areas before the clip, 2,184 + 1,200 + 16 + 16, less the 408 inside it.
     assert_eq!(meter.cost.outside_clip.area_px, 3008.0);
 }
 
-/// Within this many px² of an expected area: the areas are f32 rectangles summed in f64.
+/// In px². The areas are f32 rectangles summed in f64.
 const AREA_TOLERANCE: f64 = 1.0;
 
 fn assert_area(class: ClassCost, instances: usize, area_px: f64, what: &str) {
@@ -261,36 +257,9 @@ fn assert_area(class: ClassCost, instances: usize, area_px: f64, what: &str) {
     );
 }
 
-/// The exact geometry of this fixture, not a ceiling: a regression in either direction fails.
-/// 36 quads, 11,563,853 and 11,533,910 px² before the clear-colour rule (D-RENDER-12); 33 quads,
-/// 4,352,585 and 4,322,642 px² before the swipe row owned its backing (D-VIEW-10). The footer
-/// line of three numbers draws 13 more glyphs than the old two (`render`, one more number
-/// of 4, its `ms` and one more middle dot): 477 to 490 at the top and 556 to 569 scrolled,
-/// 3,474 px² more in both. The line then left the page for the Lab page: its glyphs are gone
-/// and the list's viewport is 27.6 dp taller, so the row fills cover more area: 490 to 464
-/// glyphs at the top and 569 to 557 scrolled, the quads 2,110,548.1 to 2,188,794.0 px². Soft's
-/// top bar and header (a hairline card, 600 titles) move the row fills to 2,182,727.6 px², and its
-/// 16 dp body on a 24 dp line makes the glyph rectangles 148,858 to 170,627 px² at the top and
-/// 185,932 to 211,255 scrolled. The Back button draws at the look's 44 dp control height and no
-/// longer at its 48 dp target (the hit outset wiring), so the list starts 4 dp higher: the row
-/// fills 2,132,730 to 2,144,070 px², the quads 2,182,727.6 to 2,192,263.6 px² at the top (22) and
-/// 2,195,098.6 px² scrolled (24, one more row fill and one more divider), the Back button 21,647.6
-/// to 19,843.6 px², and the glyph rectangles 170,627 to 170,649 px² at the top. The tab bar then
-/// ended the page the list's viewport is 80 dp shorter and shows one row and one divider fewer,
-/// and the bar adds its background (counted with the row fills), its line (with the dividers) and
-/// the chosen tab's pill: 23 quads at the top and scrolled, 2,271,879.9 px², 11 row fills and 10
-/// dividers, 443 glyphs at the top (172,554 px²) and 532 scrolled (212,736 px²), and two rounded
-/// quads (the Back button and the pill), 31,419.9 px². The List page then became a search field,
-/// four chips and rows with an avatar and no fill at rest, so the rows no longer cover the
-/// surface: 25 quads at the top and 27 scrolled (603,252.6 and 603,299.8 px²), of which 10 and 11
-/// are flat (the one fill, 294,840 px², is the tab bar's background, and 9 and 10 are dividers)
-/// and 15 and 16 are rounded (the search field, four chips, the pill and an avatar per visible
-/// row: 283,779.6 and 281,102.1 px²), 283 glyphs at the top (140,971 px²) and 364 scrolled
-/// (176,054 px²), and 744,223.6 and 779,353.8 px² shaded in all. The viewport shows 9 whole rows;
-/// scrolled, 8 whole rows and the two at the ends cut. A selected row then drew no check at its
-/// end and no row kept room for one, so the times sit 28 dp further out and the glyph rectangles
-/// are 140,971 to 141,194 px² at the top and 176,054 to 175,649 scrolled (the counts are the same,
-/// 283 and 364), the shaded area 744,446.6 and 778,948.8 px².
+/// The exact numbers of this fixture and not a ceiling, so a change in either direction fails. At
+/// the top, the ten flat quads are the tab bar's background and 9 dividers; the rounded ones are
+/// the search field, the chips, the chosen tab's pill and an avatar per row.
 fn check_list_baseline(meter: &Meter, scrolling: bool) {
     let (glyphs, glyph_area, total, quads, quad_area, rows, row_area, dividers, divider_area) =
         if scrolling {
@@ -328,7 +297,7 @@ fn check_list_baseline(meter: &Meter, scrolling: bool) {
     assert_area(meter.cost.line, 0, 0.0, "lines");
     assert_area(meter.cost.glyph, glyphs, glyph_area, "glyphs");
     assert_area(meter.cost.color_glyph, 0, 0.0, "colour glyphs");
-    // The shell, navigator and page backgrounds are the clear colour over nothing.
+    // The page's backgrounds are the clear colour and cost nothing.
     assert_area(meter.background, 0, 0.0, "full-surface root quad");
     assert_area(
         meter.navigation_background,
@@ -336,7 +305,7 @@ fn check_list_baseline(meter: &Meter, scrolling: bool) {
         0.0,
         "navigator and page backgrounds",
     );
-    // At rest no backing is painted: the rows' red shows only where a swipe uncovers it.
+    // The red backing is painted only where a swipe uncovers it.
     assert_area(meter.swipe_backing, 0, 0.0, "swipe backings");
     assert_area(meter.row_fill, rows, row_area, "row fills");
     assert_area(meter.divider, dividers, divider_area, "dividers");
@@ -366,7 +335,7 @@ fn gpu_energy_list_frame_meter() {
             meter.print(name, dark);
             check_list_baseline(&meter, offset > 0.0);
             let c = &meter.cost;
-            // The List draws no glass, which has no class of its own.
+            // Glass has no class of its own, and the List draws none.
             let counts = [
                 c.shadow.instances,
                 0,
@@ -383,7 +352,7 @@ fn gpu_energy_list_frame_meter() {
     }
 }
 
-/// The page backgrounds in the clear colour, as `[x, y, w, h]` px.
+/// The page backgrounds, as `[x, y, w, h]` px.
 fn page_backgrounds(scene: &Scene) -> Vec<[f32; 4]> {
     quads(scene, default_theme(false).colors.background)
 }
@@ -398,7 +367,7 @@ fn a_page_background_is_drawn_while_it_slides_over_another_page() {
     );
     let list_row = node_box(&mut p, accesskit::Role::ListItem, "List");
     p.tap(list_row);
-    // Some frames into the slide: Home's content is drawn first, under the List page.
+    // A few frames into the slide, Home's content is drawn first.
     for _ in 0..4 {
         p.frame().expect("the slide goes on");
     }
@@ -412,7 +381,7 @@ fn a_page_background_is_drawn_while_it_slides_over_another_page() {
     let list = p.settle();
     assert!(page_backgrounds(&list).is_empty(), "at rest again");
     p.app.recycle_scene(list);
-    // Back: the List page slides out over Home, which is drawn below it.
+    // On Back the List page slides out over Home.
     assert!(p.app.back(BackEvent::Invoked));
     for _ in 0..4 {
         p.frame().expect("the slide goes on");

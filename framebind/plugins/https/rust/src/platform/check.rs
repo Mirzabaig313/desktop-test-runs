@@ -1,5 +1,5 @@
-//! The check of a read request against the half's own allowed hosts and the framework's caps,
-//! and the URL the half sends.
+//! The check of a request against the half's own allowed hosts and the framework's caps, and the
+//! URL the half sends.
 
 use std::fmt::Write as _;
 
@@ -13,17 +13,16 @@ use crate::request::{
 };
 
 impl WireRequest<'_> {
-    /// Checks the request against `hosts` and the framework's caps, as `Https::send` checks a
-    /// request before it is encoded, with the same predicates. A half runs it before any
-    /// connection and answers a refusal [`ErrorCode::Refused`](super::ErrorCode::Refused).
-    /// Kotlin twin `RequestCheck.check`.
+    /// Checks the request against `hosts` and the framework's caps, with the same rules as
+    /// `Https::send`. A half runs it before any connection and answers a refusal with
+    /// [`ErrorCode::Refused`](super::ErrorCode::Refused).
     ///
     /// # Errors
     ///
     /// The first refusal, in this order: [`WireRequestError::Host`], [`WireRequestError::Path`],
-    /// [`WireRequestError::Url`], [`WireRequestError::Header`], [`WireRequestError::KeptHeader`], [`WireRequestError::Limits`],
-    /// [`WireRequestError::Body`], and last [`WireRequestError::Header`] for a body with no `Content-Type`; each
-    /// variant's doc gives its rule.
+    /// [`WireRequestError::Url`], [`WireRequestError::Header`], [`WireRequestError::KeptHeader`],
+    /// [`WireRequestError::Limits`], [`WireRequestError::Body`], and last
+    /// [`WireRequestError::Header`] for a body with no `Content-Type`.
     pub fn check(&self, hosts: &AllowedHosts) -> Result<(), WireRequestError> {
         if !hosts.allows(&self.host, self.port) {
             return Err(WireRequestError::Host);
@@ -50,14 +49,11 @@ impl WireRequest<'_> {
         Ok(())
     }
 
-    /// The URL the half sends: `https://`, the host, `:port` unless the port is 443, then the
-    /// path and query. It can be shorter than the URL the app gave, which may name `:443`, so
-    /// a request `Https::send` passed at the URL's cap passes here too. Kotlin twin
-    /// `RequestCheck.url`.
+    /// The URL the half sends: `https://`, the host, `:port` unless the port is 443, then the path
+    /// and query. It is wiped when it drops.
     ///
-    /// It reads the decoded fields as they are, an unlisted host or port 0 included, so a half
-    /// calls it only after [`check`](Self::check) passed. Built in one buffer of its exact
-    /// length, so no partial copy is freed unwiped; the buffer is wiped when the URL drops.
+    /// Call it only after [`check`](Self::check) passed: it uses the fields as they are, even an
+    /// unlisted host or port 0.
     pub fn url(&self) -> Zeroizing<String> {
         let mut url = Zeroizing::new(String::with_capacity(self.url_len()));
         url.push_str(SCHEME);
@@ -69,7 +65,8 @@ impl WireRequest<'_> {
         url
     }
 
-    /// The length of [`url`](Self::url), counted without building it.
+    /// Counted without building the URL, so that [`url`](Self::url) never reallocates and frees a
+    /// copy unwiped.
     fn url_len(&self) -> usize {
         let port = if self.names_port() {
             1 + decimal_digits(self.port)
@@ -79,13 +76,12 @@ impl WireRequest<'_> {
         SCHEME.len() + self.host.len() + port + self.path.len()
     }
 
-    /// Whether the URL names the port: every port but 443.
     fn names_port(&self) -> bool {
         self.port != u32::from(HTTPS_PORT)
     }
 
-    /// The body cap, when the connect bound, the deadline and the body cap are each 1 to the
-    /// framework's cap; the half's own bounds, whatever the request asks.
+    /// The body cap, when the connect bound, the deadline and the body cap are each within 1 to the
+    /// framework's cap.
     fn checked_body_cap(&self) -> Option<usize> {
         let connect = (1..=MAX_CONNECT_TIMEOUT_MS).contains(&self.connect_timeout_ms);
         let deadline = (1..=MAX_DEADLINE_MS).contains(&self.deadline_ms);
@@ -96,7 +92,6 @@ impl WireRequest<'_> {
     }
 }
 
-/// The number of decimal digits of `n`: 1 for 0.
 fn decimal_digits(n: u32) -> usize {
     let mut digits = 1;
     let mut rest = n / 10;

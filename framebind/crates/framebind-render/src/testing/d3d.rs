@@ -1,5 +1,6 @@
 //! The Direct3D 11 renderer for tests and tools (Windows only): draws a [`Scene`] off-screen and
-//! reads the image back. Glass surfaces are drawn as their fallback quads, as
+//! reads the image back with the default renderer stages, the clamped set and the opaque path with
+//! depth among them. Glass surfaces are drawn as their fallback quads, as
 //! [`render`](crate::testing::reference::render) does.
 //!
 //! Keep one [`Renderer`] for all frames of a scene: the text painter sends its uploads a frame at a
@@ -30,7 +31,8 @@ impl Renderer {
     /// - `Unsupported("d3d shaders not compiled")`: this build holds no bytecode for a shader.
     /// - `Device` with another `HRESULT`: Direct3D refused the device or an object.
     pub fn new(surface: Size, device: D3dDevice) -> Result<Renderer, RenderError> {
-        let inner = crate::d3d::renderer::open_offscreen(surface, device)?;
+        let config = crate::renderer_config::RendererConfig::new();
+        let inner = crate::d3d::renderer::open_offscreen(surface, device, &config)?;
         Ok(Renderer { inner })
     }
 

@@ -1,6 +1,3 @@
-//! The notification: what is posted, what each answer of the system's becomes, and what is left
-//! after an end.
-
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::Duration;
@@ -149,7 +146,6 @@ fn the_first_show_sets_the_delegate_first() {
     drop((first, second));
 }
 
-/// What the center's delegate shows of a live update while the app is in front.
 #[test]
 fn a_running_one_alone_shows_in_front() {
     let center = Arc::new(FakeCenter::new());
@@ -253,7 +249,7 @@ fn a_notification_that_stays_fails_the_end() {
 }
 
 /// A post that the system took and has not delivered: the center's list does not have it, and gets
-/// it when the test calls what this gives.
+/// it when the test calls the returned function.
 fn undelivered(center: &Arc<FakeCenter>, driver: &HalfDriver) -> impl FnOnce() {
     let show = post(driver, full(1, SHOWN));
     let taken = center.read(|state| std::mem::take(&mut state.list));

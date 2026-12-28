@@ -1,5 +1,3 @@
-//! Each dictionary read back, each answer of the keychain, and what each call makes of them.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 
@@ -21,12 +19,11 @@ fn service() -> Service {
     Service::of_app(BUNDLE_ID).expect("the id has characters")
 }
 
-/// Runs `work` on the app's items on `device`.
 fn on<T>(device: &Device, work: impl FnOnce(Items<'_>) -> T) -> T {
     work(Items::new(device, &service(), &AtomicBool::new(false)))
 }
 
-/// Makes each call that an app can lead to, a put of an old name and of a new one among them.
+/// Every call that an app can lead to, a put of an old name and of a new one included.
 fn every_call(device: &Device) {
     on(device, |items| {
         items.put(NAME, &secret(b"a")).expect("a new item");
@@ -92,7 +89,6 @@ fn each_dictionary_is_as_designed() {
     assert_eq!(device.state().asked, expected);
 }
 
-/// What `key` is in every dictionary that is no `changes`.
 fn in_every_query(key: &str) -> Vec<Option<String>> {
     let device = Device::new();
     every_call(&device);
@@ -204,7 +200,6 @@ fn a_delete_says_whether_it_was_there() {
     assert_eq!(on(&device, |items| items.delete(NAME)), Ok(false));
 }
 
-/// The keychain deletes it by itself; no error reaches the app.
 #[test]
 fn a_damaged_item_reads_none() {
     let damaged = Item {
@@ -218,7 +213,6 @@ fn a_damaged_item_reads_none() {
     assert_eq!(device.kept()[NAME], b"new");
 }
 
-/// What each call answers when the keychain answers it `status`.
 fn answers(status: Status) -> Vec<Option<ErrorCode>> {
     let device = Device::new().holding(&[Item::of(SERVICE, NAME, b"x")]);
     for step in ["find", "read", "count", "update", "delete"] {
@@ -246,8 +240,8 @@ fn each_status_has_its_answer() {
         (-25308, ErrorCode::Locked),
         (-34, ErrorCode::Io),
         (-36, ErrorCode::Io),
-        // No name here: `errSecParam`, `errSecNotAvailable`, `errSecInteractionRequired`,
-        // `errSecDecode`, `errSecRestrictedAPI`, `errSecUserCanceled`, and numbers nobody gave out.
+        // `errSecParam`, `errSecNotAvailable`, `errSecInteractionRequired`, `errSecDecode`,
+        // `errSecRestrictedAPI`, `errSecUserCanceled`, and numbers nobody gave out.
         (-50, ErrorCode::Unavailable),
         (-25291, ErrorCode::Unavailable),
         (-25315, ErrorCode::Unavailable),
@@ -281,7 +275,7 @@ fn a_failed_add_is_the_puts_answer() {
 
 #[test]
 fn no_entitlement_is_not_signed() {
-    // On an iPhone a search says it too, on a Mac a write alone.
+    // On an iPhone a search says it too, on a Mac only a write.
     for is_a_mac in [false, true] {
         let device = Device::new();
         device.state().is_unsigned = true;
@@ -297,7 +291,7 @@ fn no_entitlement_is_not_signed() {
     }
 }
 
-/// "None" is a lost secret to an app, so a search that found nothing is not enough for it.
+/// "None" is a lost secret to an app, so a search that found nothing is not enough.
 #[test]
 fn none_is_said_only_with_access() {
     for (status, code) in [
@@ -325,7 +319,7 @@ fn the_access_is_asked_for_once() {
     }
 }
 
-/// A refusal is not remembered: the reason can be one that passes.
+/// A refusal is not remembered: the reason can pass.
 #[test]
 fn a_refused_access_is_asked_for_again() {
     let device = Device::new();
@@ -338,7 +332,6 @@ fn a_refused_access_is_asked_for_again() {
     assert_eq!(items.count(), Ok(0));
 }
 
-/// The first-run rule's note is no item of the app's.
 #[test]
 fn the_note_is_no_item() {
     let device = Device::new();
@@ -355,7 +348,6 @@ fn the_note_is_no_item() {
     assert_eq!(device.state().items, [Item::of(note, "keep", b"keep")]);
 }
 
-/// The question about the access is an update of nothing: it adds, changes and opens no item.
 #[test]
 fn a_check_of_the_access_changes_nothing() {
     let old = Item {

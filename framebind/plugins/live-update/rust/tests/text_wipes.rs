@@ -18,7 +18,6 @@ static SPY: FreeSpy = FreeSpy;
 
 const MARKER: &str = "marker text";
 
-/// What happens while the surface posts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum During {
     Nothing,
@@ -33,7 +32,6 @@ struct Surface {
     during: During,
     engine: Mutex<Weak<LiveUpdateEngine<Handle>>>,
     cancelled: Arc<AtomicBool>,
-    /// A show got the text.
     saw_text: AtomicBool,
     late: Mutex<Option<LatePost>>,
 }
@@ -97,7 +95,7 @@ impl LiveSurface for Handle {
     }
 }
 
-/// A show with the marker in every text. A `stale_after_ms` of 0 breaks a rule.
+/// Has the marker in every text. A `stale_after_ms` of 0 breaks a rule.
 fn show(stale_after_ms: u32) -> Vec<u8> {
     let mut w = Writer::sensitive();
     w.u32(1).str(MARKER);
@@ -109,7 +107,7 @@ fn show(stale_after_ms: u32) -> Vec<u8> {
     w.finish()
 }
 
-/// Runs one show, and drops the engine. How many blocks were freed holding the marker, and
+/// Runs one show, and drops the engine. Returns how many blocks were freed holding the marker, and
 /// whether the surface got it.
 fn freed_by(during: During, payload: Vec<u8>, is_cancelled: bool) -> (u32, bool) {
     let cancelled = Arc::new(AtomicBool::new(is_cancelled));

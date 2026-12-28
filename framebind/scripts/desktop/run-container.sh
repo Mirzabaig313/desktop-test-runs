@@ -1,25 +1,20 @@
 #!/usr/bin/env bash
-# Runs a command in the Linux container of the desktop checks (Podman; desktop spec section 19.3,
-# D-TEST-14): it builds the image from scripts/desktop/Containerfile (Podman's cache makes a
-# repeat quick), then runs the command in /work, which is the repository's root mounted read-only, under a
-# headless weston (WAYLAND_DISPLAY=wayland-1) and Xvfb (DISPLAY=:99), with Vulkan on Mesa's
-# lavapipe. Two places are writable: /work/target, which is target/, and the Podman
-# volume of Cargo's downloads. So nothing in the container changes a source file: cargo runs with
-# --locked, and what a test or a script rewrites on request (UPDATE_SCENE_SET=1,
-# UPDATE_PUBLIC_API=1, check-size.sh --baseline) fails there.
+# Runs a command in the Linux container of the desktop checks, under a headless weston
+# (WAYLAND_DISPLAY=wayland-1) and Xvfb (DISPLAY=:99), with Vulkan on Mesa's lavapipe. Builds the
+# image from scripts/desktop/Containerfile first. Needs Podman; PODMAN names another podman.
+#
 # Usage: scripts/desktop/run-container.sh <command> [<argument>...]
-#   for example scripts/desktop/run-container.sh scripts/build-desktop.sh linux --check
-#   or scripts/desktop/run-container.sh cargo test --locked --workspace
-# The image's Rust toolchain, components and targets are read from rust-toolchain.toml, so the
-# container builds with the same compiler as this machine. forge's version and the SHA-256 of its
-# two Linux assets are read from scripts/forge/. Inside, CARGO_TARGET_DIR is
-# /work/target/container (a Linux build never shares target/debug with a macOS build) and
-# CARGO_INCREMENTAL=0; the crates Cargo downloads stay in the Podman volume framebind-desktop-cargo.
-# TMPDIR, the tests' scratch, is /work/target/container/tmp, emptied before and after the command.
-# FRAMEBIND_RENDERER, when set, is passed in. PODMAN names another podman.
-# Exit codes: the command's own; 2 a pin this script cannot read, Podman missing, target/
-# cannot be made, the image build failed, or weston did not start;
-# 64 bad arguments.
+#   scripts/desktop/run-container.sh scripts/build-desktop.sh linux --check
+#   scripts/desktop/run-container.sh cargo test --locked --workspace
+#
+# The Rust toolchain comes from rust-toolchain.toml, forge's version and checksums from
+# scripts/forge/. The repository is mounted read-only at /work, so cargo needs --locked and a
+# command that rewrites a source file fails. Writable are /work/target and the volume
+# framebind-desktop-cargo with Cargo's downloads. CARGO_TARGET_DIR is /work/target/container, and
+# TMPDIR, inside it, is emptied before and after the command. FRAMEBIND_RENDERER is passed on.
+#
+# Exit codes: the command's own; 2 for an unreadable pin, no Podman, no target/, a failed image
+# build or a weston that did not start; 64 for bad arguments.
 set -euo pipefail
 
 usage() {
@@ -31,8 +26,8 @@ if [ $# -lt 1 ]; then usage; fi
 framebind_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 toolchain_file="$framebind_dir/rust-toolchain.toml"
 
-# The quoted words of the TOML array named $1 in the toolchain file, one array on one or more
-# lines, space-separated.
+# The quoted words of the TOML array $1 in the toolchain file, space-separated. The array may span
+# lines.
 toolchain_array() {
   awk -v key="$1" '
     $0 ~ "^" key " *= *\\[" { inside = 1 }
@@ -69,7 +64,7 @@ fi
 
 podman="${PODMAN:-podman}"
 if ! command -v "$podman" >/dev/null 2>&1; then
-  echo "error: podman not found: install Podman first (desktop spec question 39)" >&2
+  echo "error: podman not found: install Podman first" >&2
   exit 2
 fi
 if ! mkdir -p "$framebind_dir/target" 2>/dev/null; then
@@ -90,8 +85,7 @@ image="framebind-desktop:$channel"
     exit 2
   }
 
-# Inside the container: weston and Xvfb in the background, stopped when the command ends; the
-# command runs with their displays.
+# Runs inside the container.
 # shellcheck disable=SC2016 # expanded inside the container
 session='
 set -euo pipefail

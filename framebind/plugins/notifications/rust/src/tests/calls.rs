@@ -1,5 +1,3 @@
-//! The four questions of the crate, and whose the calls and callbacks are.
-
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::rc::Rc;

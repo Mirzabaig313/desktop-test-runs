@@ -1,39 +1,29 @@
 #!/usr/bin/env bash
-# One short check for a new forge release, before the pin (scripts/forge/pin.txt) moves to it
-# (spec docs/specs/2026-12-14-forge-codegen.md, section 3.3). About 15 to 20 minutes on a Mac,
-# with no phone. It passes and prints the commands that move the pin, or it
-# stops at the first failed step with one line that names the step and its log.
+# Checks a new forge release before the pin moves to it, in about 15 to 20 minutes on a Mac. When
+# every step passes it prints a comparison with the pinned version and the commands that move the
+# pin. It stops at the first failed step with one line that names the step and its log.
 #
-#   scripts/forge-update.sh <version>     for example 0.2.3
+# Usage: scripts/forge-update.sh <version>     for example 0.2.3
 #
-# Steps, in order:
-#   signatures   downloads the Mac asset, SHA256SUMS.txt and both .sig files into a new folder; both
-#                signatures verify with the pinned signer's key (forge-pin.sh check_signature), and
-#                the asset's SHA-256 is its line in the signed sums
-#   plugin       unpacks the asset into a temporary forge home; the plugin links the pin's
-#                rustc_driver and names the pin's rustc_commit, and manifest.json names the pin's
-#                rustc; writes the candidate pin.txt
-#   host-tests   scripts/forge-test-host.sh with that home: the heap guard first, the workspace
-#                tests and the secret-wipe tests after it
-#   android      scripts/build-android.sh release with that home (it checks that every crate was
-#                compiled by forge)
-#   apple        scripts/build-apple.sh catalyst --check --release with that home
-#   pinned-android  the same Android build with the pinned forge, for the size and time comparison
-#                   only: a failure there is told in the table and fails nothing
-# The host tests and the builds run from a copy of the repository's HEAD (git archive) whose
-# scripts/forge/pin.txt is the candidate, so their pin checks and their target folders are the new
-# version's own; uncommitted changes are not in the copy. Nothing is run from the download, and
-# nothing changes in the repository or in ~/.forge: the commands it prints do that.
+# Steps:
+#   signatures      the release's signatures verify with the pinned signer's key
+#   plugin          the plugin was built for the pin's rustc
+#   host-tests      scripts/forge-test-host.sh
+#   android         scripts/build-android.sh release
+#   apple           scripts/build-apple.sh catalyst --check --release
+#   pinned-android  the Android build with the pinned forge, for the comparison only
 #
-# Exit codes: 0 passed, 1 a step failed, 2 the check cannot start, 64 bad arguments. The temporary
-# folder keeps the logs and the candidate pin.txt; the trees and the temporary home are deleted.
+# The steps run in a copy of HEAD with its own forge home, so uncommitted changes are not tested.
+# The repository and ~/.forge stay as they are. The temporary folder keeps the logs and the new
+# pin.txt.
+# Exit codes: 0 passed, 1 a step failed, 2 the check cannot start, 64 bad arguments.
 set -euo pipefail
 
 update_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=forge-pin.sh
 . "$update_dir/forge-pin.sh"
 
-# Free disk the check needs to start, and the least it may fall to before a step.
+# Free disk needed to start, and before each step.
 start_free_gb=15
 step_free_gb=4
 
@@ -56,7 +46,7 @@ pinned="$(pin_required version)"
 asset="forge-v$version-aarch64-apple-darwin.tar.gz"
 real_home="$(forge_home)"
 
-# Prints the free disk in whole GB of the folder $1 is in.
+# The free disk in whole GB of the folder $1 is in.
 free_gb() { df -Pk "$1" | awk 'NR == 2 { printf "%d", $4 / 1048576 }'; }
 
 free="$(free_gb "${TMPDIR:-/tmp}")"
@@ -74,8 +64,7 @@ trap clean_up EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Stops the whole check on a failed step $1 with one line: the step, the last line of its log and
-# the log.
+# Stops the check on a failed step $1 with one line.
 step_failed() {
   local reason
   reason="$(tail -1 "$logs/$1.log" 2>/dev/null | cut -c1-200)" || reason=""
@@ -83,8 +72,8 @@ step_failed() {
   exit 1
 }
 
-# Runs step $1 (a function or a command, given as the rest of the arguments) with its output in
-# its log, in a subshell where errexit holds, and sets last_status and last_seconds.
+# Runs a command as step $1 with its output in a log, in a subshell where errexit holds, and sets
+# last_status and last_seconds.
 run_cmd() {
   local name="$1" start="$SECONDS"
   shift
@@ -101,7 +90,6 @@ run_step() {
   [ "$last_status" -eq 0 ] || step_failed "$1"
 }
 
-# Stops with step $1 failed when less than step_free_gb of disk is free.
 need_disk() {
   local free
   free="$(free_gb "$work")"
@@ -111,7 +99,7 @@ need_disk() {
   fi
 }
 
-# Step signatures: the signed sums and the signed asset, and the asset against the sums.
+# The signed sums, the signed asset, and the asset's line in the sums.
 verify_release() {
   local dir="$work/download" signed
   mkdir "$dir"
@@ -127,8 +115,7 @@ verify_release() {
     pin_fail "the asset's SHA-256 is not its line in the signed SHA256SUMS.txt"
 }
 
-# Writes the pin of the pinned release with the six values of the new one to $work/pin.txt, and
-# checks that each of the six lines is there.
+# Writes the pinned release's pin with the six values of the new one to $work/pin.txt.
 write_candidate_pin() {
   local key
   awk -v version="$version" -v commit="$1" -v asset="$asset" -v asset_sha256="$2" \
@@ -147,8 +134,8 @@ write_candidate_pin() {
   done
 }
 
-# The plugin was built for the pinned rustc: manifest.json's toolchain, the driver it links and the
-# short commit its rustc line names (the full commit is not in the file).
+# The plugin was built for the pinned rustc: the toolchain in manifest.json, the driver it links and
+# the short commit in its rustc line.
 check_plugin_rustc() {
   local plugin="$1" manifest="$2" toolchain commit
   toolchain="$(json_string rustc_toolchain "$manifest")"
@@ -161,7 +148,6 @@ check_plugin_rustc() {
     pin_fail "the plugin was built for another rustc: it does not name the pin's rustc_commit"
 }
 
-# Step plugin: unpack, check, write the candidate pin and the temporary forge home.
 unpack_release() {
   local rel="$work/release" root plugin manifest got commit
   mkdir "$rel"
@@ -183,8 +169,7 @@ unpack_release() {
   check_plugin_path "$work/home/$plugin"
 }
 
-# Step tree: a copy of HEAD in folder $1 with pin file $2 as its pin.txt, as the host tests and the
-# builds find it from their own scripts. The Android SDK's local.properties is not tracked.
+# Copies HEAD into folder $1 with pin file $2. The Android SDK's local.properties is not tracked.
 make_tree() {
   local top
   top="$(git -C "$forge_framebind_dir" rev-parse --show-toplevel)"
@@ -202,24 +187,23 @@ make_trees() {
   make_tree "$work/tree-old" "$forge_pin_file"
 }
 
-# The host tests and the builds with forge home $1 in the tree $2.
+# The builds, with forge home $1 in the tree $2.
 host_tests() { FORGE_HOME="$1" "$2/framebind/scripts/forge-test-host.sh"; }
 build_android() { FORGE_HOME="$1" "$2/framebind/scripts/build-android.sh" release --allow-screenshots; }
 build_apple() { FORGE_HOME="$1" "$2/framebind/scripts/build-apple.sh" catalyst --check --release; }
 
-# Prints the size in bytes of the APK that Android step $1's log names, or nothing.
+# The size in bytes of the APK that Android step $1's log names, or nothing.
 apk_bytes() {
   local apk
   apk="$(sed -n 's/^APK: //p' "$logs/$1.log" | tail -1)"
   if [ -f "$apk" ]; then wc -c <"$apk" | tr -d ' '; fi
 }
 
-# Prints the table cell of an Android build: its APK size and its seconds.
 android_cell() {
   printf '%s bytes, %s s' "$1" "$2"
 }
 
-# Prints the commands that move the pin to the new version, and what else the move touches.
+# Prints the commands that move the pin, and what else the move touches.
 print_moves() {
   printf '\nforge %s passed every step. Nothing was changed. To move the pin to it:\n' "$version"
   printf '  cp %q %q\n' "$work/pin.txt" "$forge_pin_file"

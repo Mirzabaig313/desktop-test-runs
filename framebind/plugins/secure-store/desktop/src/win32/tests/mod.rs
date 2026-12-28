@@ -1,5 +1,3 @@
-//! Windows' real encryption, digest, folder and calls on a file. Only Windows runs these.
-
 use std::cell::Cell;
 use std::fs;
 use std::sync::Arc;
@@ -24,7 +22,6 @@ thread_local! {
     static FREED: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
 }
 
-/// What each block holds right before it is freed.
 pub(super) fn before_free(bytes: &[u8]) {
     let (blocks, unwiped) = FREED.get();
     let is_unwiped = bytes.iter().any(|byte| *byte != 0);
@@ -35,7 +32,6 @@ fn secret(bytes: &[u8]) -> Secret {
     Secret::new(bytes.to_vec().into())
 }
 
-/// A keeper of the app `app` with real encryption, its files in `base`.
 fn keeper(app: &str, base: &Arc<TemporaryFolder>) -> BlobKeeper {
     let base = Arc::clone(base);
     let find_base = Box::new(move || Ok(base.to_path_buf()));
@@ -92,9 +88,9 @@ fn runs(places: &[usize]) -> String {
     shown.join(", ")
 }
 
-/// Every bit of a whole file, changed alone. **Windows' check leaves out some bytes at the start of
-/// its own block,** so such a file can open. What it opens as is the secret that was stored, and
-/// for no other name and no other app.
+/// **Windows' check leaves out some bytes at the start of its own block,** so a file with one
+/// changed bit can open. It opens as the secret that was stored, and for no other name and no other
+/// app.
 #[test]
 fn a_changed_file_gives_no_wrong_secret() {
     let bytes = vector_secret();
@@ -148,7 +144,6 @@ fn a_changed_file_gives_no_wrong_secret() {
     assert!(first.is_none_or(|at| *at >= 6), "our own bytes are checked");
 }
 
-/// Those bytes all changed at once, and each set to the largest and the smallest value.
 #[test]
 fn a_file_with_another_start_is_safe() {
     let bytes = vector_secret();

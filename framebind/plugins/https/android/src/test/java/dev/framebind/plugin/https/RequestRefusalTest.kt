@@ -14,12 +14,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Every refusal of a SEND request, each the twin of a check of the Rust half
- * (`plugins/https/rust/src/request.rs`): each is answered code 6, or 7 for the platform's
- * stores, and never reaches the connector. Each refusal has an accepted twin beside it, so a
- * test fails when the check refuses too much as well as too little.
- */
+/** Every refusal, each with an accepted twin so that a check that refuses too much fails too. */
 class RequestRefusalTest {
     private val base = TestRequest()
 
@@ -90,7 +85,7 @@ class RequestRefusalTest {
 
     @Test
     fun aHostIsLowerCasedInAsciiOnly() {
-        // The Kelvin sign lower-cases to `k` outside ASCII; read as `k` it would match.
+        // The Kelvin sign lower-cases to `k` outside ASCII, which would make it match.
         val kelvin = base.copy(host = "\u212Aapple.example")
         assertRefused("Kelvin sign", kelvin, setOf("kapple.example"))
         assertRefused("dotted I", base.copy(host = "İ.example"), setOf("i.example"))
@@ -388,7 +383,7 @@ class RequestRefusalTest {
         assertNull(messages.firstOrNull { it.isEmpty() })
     }
 
-    /** A response cache that stores nothing: only its presence counts. */
+    /** Only its presence counts. */
     private class NoResponseCache : ResponseCache() {
         override fun get(
             uri: URI,

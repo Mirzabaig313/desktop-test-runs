@@ -1,18 +1,7 @@
-//! The Plugins page: the demo plugin (`framebind-plugin-demo`, channel `framebind.demo`) driven from widgets,
-//! in `live_update`, the Live Updates plugin (channel `framebind.live_update`), in `https`,
-//! the HTTPS plugin's card (channel `framebind.https`), which sends one `GET` to the measure
-//! server and shows the status, or the refused line in a build that does not allow its host,
-//! and in `platform`, the Platform cards after them: the host actions, the host and `Env`
-//! values, the demo plugin's permission, the connectivity plugin and the file picker plugin; then
-//! the cards of `notifications`, `secure_store` and `app_settings`.
-//! Device info and Fail show a reply or the error's `Debug` text; Slow waits five seconds on
-//! the native side, and Cancel cancels it; the ticks line counts the plugin's events while the
-//! page is shown.
+//! The Plugins page: a card for each plugin and for each host service.
 //!
-//! What the page starts belongs to the page's scope: the tick listener stops when the page is
-//! popped (the native side stops ticking), a pending call is cancelled with it, and coming back
-//! listens again from 0. A second tap on a button cancels that button's pending call first, so
-//! taps do not pile calls up.
+//! Calls belong to the page's scope, so popping the page cancels them and stops its listeners. A
+//! second tap on a button cancels its earlier call.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -30,47 +19,39 @@ pub(crate) mod notifications;
 pub(crate) mod platform;
 pub(crate) mod secure_store;
 
-/// The plugins the Plugins page counts: the demo plugin and the Live Updates plugin. The HTTPS
-/// card is not counted: its request reaches a server only in a measure build. Nor are the
-/// connectivity, file picker, notifications and secure store plugins: the count names the page's
-/// plugin demos, and the home screen's texts stay as they were.
-const PLUGIN_NAMES: [&str; 2] = ["demo", "live update"];
+/// The plugins with a card on this page.
+pub(crate) const PLUGIN_COUNT: usize = 7;
 
-/// How many plugins the home screen's subtitle and the Plugins row count.
-pub(crate) const PLUGIN_COUNT: usize = PLUGIN_NAMES.len();
-
-/// How long the Slow button asks the plugin to wait, in ms.
+/// In ms.
 const SLOW_MILLIS: u32 = 5_000;
 
-/// What the Slow line shows while the call is pending.
 pub(crate) const WAITING: &str = "waiting…";
 
-/// A button's pending call, if any: the next tap or Cancel cancels it.
+/// A button's pending call.
 type Pending = Rc<RefCell<Option<CallHandle>>>;
 
-/// Cancels the call in `pending`, if any. Cancelling one that already replied does nothing.
+/// Cancels the pending call. False when there was none.
 fn cancel(pending: &Pending) -> bool {
     let handle = pending.borrow_mut().take();
     handle.map(CallHandle::cancel).is_some()
 }
 
-/// Cancels the call in `pending`, then makes the next one with `call` and keeps it there. The
-/// borrow is not held while `call` runs: a reply may take the handle out.
+/// Cancels the pending call and keeps the one that `call` makes. `pending` is not borrowed during
+/// `call`, since a reply may take the handle out.
 fn restart(pending: &Pending, call: impl FnOnce() -> CallHandle) {
     cancel(pending);
     let handle = call();
     *pending.borrow_mut() = Some(handle);
 }
 
-/// The call in flight of one button: its token, which the next start and the end of the scope
-/// cancel, and a count of starts, so the value of a call a newer one replaced is not shown.
+/// A button's calls on pool threads, of which only the newest may show its result.
 struct Calls {
     token: RefCell<Option<CancelToken>>,
     started: Cell<u32>,
 }
 
 impl Calls {
-    /// Calls whose token is cancelled when the current scope ends.
+    /// Cancels the call in flight when the current scope ends.
     fn scoped() -> Rc<Calls> {
         let calls = Rc::new(Calls {
             token: RefCell::new(None),
@@ -81,7 +62,7 @@ impl Calls {
         calls
     }
 
-    /// Cancels the call before, and gives the new call's token and number.
+    /// Cancels the call in flight, and returns the new call's token and number.
     fn start(&self) -> (CancelToken, u32) {
         self.cancel();
         let token = CancelToken::new();
@@ -91,14 +72,12 @@ impl Calls {
         (token, number)
     }
 
-    /// Whether call `number` is the newest.
     fn is_newest(&self, number: u32) -> bool {
         self.started.get() == number
     }
 
-    /// Starts a call, cancelling the one before, and runs `work` with its token on a pool thread
-    /// ([`spawn`]); `done` gets the value on the UI thread only while the call is the newest, so
-    /// a call a newer one replaced shows nothing. False when the call could not start.
+    /// Cancels the call in flight and runs `work` on a pool thread. `done` gets the value on the UI
+    /// thread, unless a newer call replaced this one. False when the call could not start.
     fn spawn_newest<T: Send + 'static>(
         self: &Rc<Self>,
         work: impl FnOnce(CancelToken) -> T + Send + 'static,
@@ -124,7 +103,7 @@ impl Calls {
     }
 }
 
-/// Runs in the screen's own scope, which the tick listener belongs to.
+/// The tick listener belongs to the screen's scope.
 pub(crate) fn screen(g: Gallery) -> impl View {
     let ticks = signal(0_u64);
     framebind_plugin_demo::on_tick(move |seconds| ticks.set(seconds));
@@ -150,8 +129,7 @@ pub(crate) fn screen(g: Gallery) -> impl View {
     .grow(1.0)
 }
 
-/// The cards of what an app adds first: notifications, the secure store and its settings. One view,
-/// since a tuple of children ends at twelve.
+/// Grouped, since a tuple holds at most twelve children.
 fn app_cards(g: Gallery) -> impl View {
     column((
         notifications::notifications_card(g.last_tap),
@@ -161,7 +139,6 @@ fn app_cards(g: Gallery) -> impl View {
     .gap(SPACE.m)
 }
 
-/// Device info and Fail, each with its result line.
 fn calls_card() -> impl View {
     let info = signal("not asked yet".to_owned());
     let failed = signal("not tried yet".to_owned());
@@ -205,7 +182,6 @@ fn calls_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// Slow (5 s) and its Cancel.
 fn slow_card() -> impl View {
     let line = signal("not started".to_owned());
     let pending = Pending::default();
@@ -244,11 +220,10 @@ fn slow_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// The tick events' count.
 fn ticks_card(ticks: Signal<u64>) -> impl View {
     card((
         card_header("Events", "one a second while shown"),
-        // Not announced: a line that changes every second would be read out without end.
+        // Not a live region: a screen reader would announce it every second.
         text(move || format!("Ticks: {}", ticks.get())).name("Ticks"),
     ))
     .gap(SPACE.s)

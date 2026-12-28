@@ -1,5 +1,4 @@
-//! A handle's `Drop` only sends its id: it needs no runtime and never panics, whatever state the
-//! app is in.
+//! A handle's `Drop` needs no runtime and never panics, whatever state the app is in.
 
 use super::{Phone, fill_the_inbox, screen, shown, titled_as, titles};
 use crate::wire::{END, END_ALL, SHOW};
@@ -85,7 +84,6 @@ fn a_drop_in_a_dead_screen_still_ends() {
     assert_eq!(phone.calls(END).len(), 1);
 }
 
-/// The state after the drop of a handle was refused: a show in flight, a newer content waiting.
 fn lost_update_in_flight(phone: &mut Phone) -> u64 {
     let live = phone.update(|| start(titled_as("A"))).expect("starts");
     phone

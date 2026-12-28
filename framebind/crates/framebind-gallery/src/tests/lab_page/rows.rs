@@ -1,7 +1,3 @@
-//! The Lab page as its Soft tree draws it: sections, the Frame rows with the report's numbers,
-//! the frame rows that open the frames, and the caption and the last run's line that stay in view
-//! while the page scrolls.
-
 use accesskit::{Role, TreeUpdate};
 use framebind_core::Rgba;
 use framebind_core::testing::AppCounts;
@@ -16,13 +12,12 @@ use crate::build_counts::{Tree, count};
 use crate::lab::Choice;
 use crate::scene_set::{Calibration, SceneId};
 
-/// The trees of the page from its top to its end.
 fn trees_from_top(p: &mut Phone) -> Vec<TreeUpdate> {
     scroll_to_top(p);
     list_pages(p)
 }
 
-/// The set size of the list named `name`, from the first tree that has it.
+/// The set size of the list `name`.
 fn list_size(trees: &[TreeUpdate], name: &str) -> Option<usize> {
     trees.iter().find_map(|u| {
         u.nodes
@@ -32,7 +27,7 @@ fn list_size(trees: &[TreeUpdate], name: &str) -> Option<usize> {
     })
 }
 
-/// The value a service reads from the row named `title`, from the first tree that has it.
+/// The value of the row `title`.
 fn row_value(trees: &[TreeUpdate], title: &str) -> Option<String> {
     trees.iter().find_map(|u| {
         u.nodes
@@ -42,7 +37,7 @@ fn row_value(trees: &[TreeUpdate], title: &str) -> Option<String> {
     })
 }
 
-/// The Frame rows' values, in order: UI thread, Render, GPU, Replay median and Cost.
+/// The values of UI thread, Render, GPU, Replay median and Cost.
 fn frame_values(p: &mut Phone) -> Vec<String> {
     let trees = trees_from_top(p);
     ["UI thread", "Render", "GPU", "Replay median", "Cost"]
@@ -54,7 +49,6 @@ fn frame_values(p: &mut Phone) -> Vec<String> {
 fn lab_page_reads_as_its_sections() {
     let mut p = lab();
     let trees = trees_from_top(&mut p);
-    // Each section is one list, named by its label, with a row for each of its items.
     assert_eq!(list_size(&trees, "Frame"), Some(5));
     for id in SceneId::ALL {
         if matches!(id, SceneId::Calibration(_)) {
@@ -68,7 +62,6 @@ fn lab_page_reads_as_its_sections() {
     }
     assert_eq!(list_size(&trees, "Calibration"), Some(9));
     for name in ["Runs", "Frame", "Calibration", "S1 List"] {
-        // The visible label is hidden, so the section is read once.
         for u in &trees {
             let again = u
                 .nodes
@@ -86,8 +79,6 @@ fn lab_page_reads_as_its_sections() {
             .any(|(_, n)| n.role() == Role::GenericContainer && n.label() == Some("Runs"))),
         "the runs are a group"
     );
-    // The title is the page's one heading, and the footers say what they used to say in the
-    // caption.
     one(&trees[0], Role::Heading, "Lab");
     for footer in ["S1 opens the List page", "After Back the list slides in"] {
         let seen: usize = trees.iter().map(|u| holding(u, footer).len()).sum();
@@ -95,8 +86,7 @@ fn lab_page_reads_as_its_sections() {
     }
 }
 
-/// The Frame rows' values, as the two report lines were before: dashes until the host sends a
-/// report, then its numbers, with a missing GPU time or replay median staying a dash.
+/// Dashes until the host sends a report. A missing time stays a dash.
 #[test]
 fn the_page_shows_report_numbers_or_dashes() {
     let mut p = lab();
@@ -122,7 +112,6 @@ fn the_page_shows_report_numbers_or_dashes() {
             "12 instances · 3 batches · 3 draws, overdraw 2.50"
         ]
     );
-    // A report with no GPU time and no replay: those two stay dashes.
     let mut partial = full_report();
     partial.gpu_ns = None;
     partial.replay_median_ns = None;
@@ -144,8 +133,7 @@ fn frame_rows_open_their_frames() {
             press_role(&mut p, &label, &[Role::ListItem]);
             p.settle();
             if id == SceneId::List {
-                // S1 is the List page pushed on the navigator, so no frame fills the surface;
-                // its frames differ in the rows that show.
+                // S1 is pushed on the navigator, so no frame fills the surface.
                 assert_eq!(p.app.update(|| p.g.lab.shown()), None, "{label}");
                 assert_eq!(p.depth(), 3, "{label}: the List page is pushed");
                 offsets.push(p.app.update(|| p.g.lab.list_offset()));
@@ -156,7 +144,7 @@ fn frame_rows_open_their_frames() {
             leave(&mut p, id, frame);
         }
     }
-    // S1's three frames set the List page's offset: the top, a far row, and one px further.
+    // The top, a far row, and 1 px further.
     assert_eq!(offsets.len(), 3);
     assert_eq!(offsets[0], 0.0, "top");
     assert!(offsets[1] > 1_000.0, "scrolled: {offsets:?}");
@@ -191,7 +179,6 @@ fn caption_and_last_run_stay_in_view() {
         assert_eq!(holding(u, "Choose a frame").len(), 1, "caption at {n}");
         assert_eq!(holding(u, "No run yet").len(), 1, "last run at {n}");
     }
-    // The runs sit in the scroll view: the last page does not hold them.
     let end = trees.last().expect("a page");
     assert!(holding(end, "Frames run").is_empty(), "scrolled away");
     let first = &trees[0];

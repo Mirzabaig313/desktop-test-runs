@@ -1,5 +1,5 @@
-//! The connectivity plugin's Rust half: whether the device is online, whether the network is
-//! metered, and its kind. A platform half answers on the same channel.
+//! The connectivity plugin for Framebind apps: whether the device is online, whether the network is
+//! metered, and its kind. This crate is the Rust half. A platform half answers on the same channel.
 //!
 //! ```no_run
 //! use framebind_plugin_connectivity::{NetworkKind, watch};
@@ -19,22 +19,19 @@
 //! [`connectivity`] asks once and answers through a callback. [`watch`] returns a signal that
 //! follows every change while the scope it was made in lives.
 //!
-//! # Where no half is registered
+//! # The platform half
 //!
 //! On Android the platform half is the Kotlin class `ConnectivityPlugin`, which the app's activity
-//! lists. On any other platform it is a half written in Rust over [`platform`], which the app
-//! registers with `AppConfig::platform_half`. With none registered, every host answers a call with
-//! [`PluginError::Missing`], and so does a test with no fake platform half: [`connectivity`]
-//! answers `Missing` and [`watch`] stays `None`.
+//! lists. Elsewhere it is a half written in Rust over [`platform`], which the app registers with
+//! `AppConfig::platform_half`. With none registered, [`connectivity`] answers
+//! [`PluginError::Missing`] and [`watch`] stays `None`.
 //!
-//! An app treats `Missing` and `None` as "not known", never as "offline".
+//! Treat `Missing` and `None` as "not known", never as "offline".
 //!
 //! # What leaves the app
 //!
-//! Nothing: the plugin's request has no payload, and its reply and events carry only the three
-//! values of [`Connectivity`], no network name, address or other identifier. The channel is not
-//! sensitive.
-//! The wire format is in `plugins/connectivity/wire-vectors.txt`, which this crate's tests read.
+//! Nothing. The request has no payload, and the reply and the events carry only the three values of
+//! [`Connectivity`]: no network name, address or other identifier.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
@@ -45,14 +42,12 @@ mod wire;
 use framebind_core::plugin::{CallHandle, Channel, PluginError};
 use framebind_core::{Signal, signal};
 
-/// The largest message on [`CHANNEL`], in bytes, either way: a message over it is
-/// [`PluginError::TooLarge`]. Every message is three bytes or none. A platform half declares the
-/// same limit.
+/// The largest message on [`CHANNEL`], in bytes, either way. A larger one is
+/// [`PluginError::TooLarge`].
 pub const MAX_MESSAGE_BYTES: usize = 64;
 
-/// The plugin's channel: `framebind.connectivity`, not sensitive, with [`MAX_MESSAGE_BYTES`] as
-/// its message limit. A platform half declares the same name, `sensitive` flag and message
-/// limit.
+/// The plugin's channel, `framebind.connectivity`, which is not sensitive. A platform half declares
+/// the same name, `sensitive` flag and message limit.
 pub const CHANNEL: Channel =
     Channel::plain("framebind.connectivity").max_message(MAX_MESSAGE_BYTES);
 
@@ -60,17 +55,18 @@ pub const CHANNEL: Channel =
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Connectivity {
-    /// The default network has internet and the system has validated it. False with no network.
+    /// The default network has internet access. On most platforms the system has checked it, so a
+    /// captive portal reads false. False with no network.
     pub online: bool,
-    /// The platform reports the default network as metered: its data may cost the user.
+    /// The platform reports the network as metered: its data may cost the user.
     pub metered: bool,
     /// The kind of the default network; [`NetworkKind::None`] when there is none.
     pub kind: NetworkKind,
 }
 
 impl Connectivity {
-    /// A state of these three values. The fields are independent: `online` false with
-    /// [`NetworkKind::Wifi`] is a Wi-Fi network the system has not validated.
+    /// The fields are independent: `online` false with [`NetworkKind::Wifi`] is Wi-Fi without
+    /// internet access.
     pub const fn new(online: bool, metered: bool, kind: NetworkKind) -> Connectivity {
         Connectivity {
             online,
@@ -92,17 +88,16 @@ pub enum NetworkKind {
     Cellular,
     /// A wired network (Ethernet).
     Wired,
-    /// A kind that none of the others names. On Android a network reported with a VPN transport
-    /// alone, and none of Wi-Fi, cellular or wired under it, is this kind.
+    /// Any other kind, or one the platform does not name. A VPN can read as this kind.
     Other,
 }
 
-/// Asks for the current state once. `on_reply` runs once on the UI thread with the state, or
-/// with a [`PluginError`]: [`PluginError::Missing`] where the host answers a channel with no
-/// registered half (see the crate docs), [`PluginError::BadMessage`] for a reply that is not
-/// three bytes, has a flag byte other than 0 or 1, or a kind past 4. The call belongs to the
-/// current scope and is cancelled when it ends, as `Channel::call` says. UI thread, inside the
-/// runtime.
+/// Asks for the current state once.
+///
+/// `on_reply` runs once on the UI thread, with the state or a [`PluginError`]:
+/// [`PluginError::Missing`] when no half is registered or the platform does not know the state,
+/// [`PluginError::BadMessage`] for a reply that does not decode. The call belongs to the current
+/// scope and is cancelled when it ends, as `Channel::call` says. Call it on the UI thread.
 ///
 /// # Panics
 ///
@@ -117,18 +112,15 @@ pub fn connectivity(
 
 /// A signal of the current state: `None` until the first answer, then the newest state.
 ///
-/// It listens for the platform half's change events on [`CHANNEL`] and asks for the state once,
-/// so it is filled without waiting for a change. A change event always wins: the answer to the
-/// first ask fills the signal only while it is still `None`, so an answer that arrives after a
-/// change never puts an older state back. An event or an answer that does not decode leaves the
-/// signal as it is. Where no half is registered the signal stays `None`. While the platform does
-/// not know the state, no event comes and the signal keeps its last value, though a call of
-/// [`connectivity`] then answers [`PluginError::Missing`].
+/// It listens for change events and asks for the state once, so it is filled without waiting for a
+/// change. An answer that arrives after a change never puts an older state back. The signal stays
+/// `None` where no half is registered. It keeps its last value while the platform does not know the
+/// state, though [`connectivity`] then answers [`PluginError::Missing`].
 ///
-/// The signal belongs to the current scope; the listener and the ask belong to the scope that
-/// `Channel::listen` and `Channel::call` choose (inside a handler, the scope the handler was made
-/// in) and stop when it ends. Call it once in a view's build, not in a handler: each call adds
-/// one listener. UI thread, inside the runtime.
+/// Call it once in a view's build, not in a handler: each call adds one listener. The signal
+/// belongs to the current scope. The listener and the ask belong to the scope that
+/// `Channel::listen` and `Channel::call` choose, which inside a handler is the scope the handler
+/// was made in. Call it on the UI thread.
 ///
 /// # Panics
 ///
@@ -140,7 +132,7 @@ pub fn watch() -> Signal<Option<Connectivity>> {
             return;
         }
         if let Ok(now) = wire::read_state(payload) {
-            // The signal may have ended before the listener (made in a handler): nothing to set.
+            // Made in a handler, the signal may have ended before the listener.
             state.try_set(Some(now));
         }
     });

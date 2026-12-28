@@ -1,11 +1,10 @@
-//! No source file of the crate prints or logs: a secret, a name and a service's message never reach
-//! a console or a log.
+//! No source file prints or logs: a secret, a name and a service's message never reach a log.
 
 use std::path::Path;
 
 use framebind_test::plugin::assert_no_logging;
 
-/// The system's log functions, each built from two pieces so this file does not hold them.
+/// Each built from two pieces, so this file does not hold them.
 const SYSTEM_LOG: [&str; 2] = [concat!("sys", "log"), concat!("sd_", "journal")];
 
 #[test]

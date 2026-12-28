@@ -22,16 +22,16 @@ use crate::tray_surface::{Balloon, Notice};
 
 const _: () = assert!(TIMED_OUT == ERROR_TIMEOUT.0);
 
-/// The one icon's number below its window, which is the app's: picked once and without a meaning, so
-/// that it is hardly the number of an icon the app has there itself. It stays, since Windows 11 keeps the user's
-/// choice of the icon's place by the program and this number.
+/// The icon's number below the app's window: a random one, so an icon that the app has there itself
+/// hardly has it. It must not change: Windows 11 keeps the user's choice of the icon's place by the
+/// program and this number.
 const ICON_ID: u32 = 0x4B7D;
 
 // The size of the structure on 64-bit Windows, which `cbSize` states.
 const _: () = assert!(size_of::<NOTIFYICONDATAW>() == 976);
 
-/// How long the shell has to answer, after a call of the notification area failed, before it
-/// counts as silent.
+/// How long the shell has to answer, after a call of the notification area failed, before it counts
+/// as silent.
 const MAX_SHELL_ANSWER_MS: u32 = 1_000;
 
 pub(super) fn add(window: HWND, name: &str) -> Result<(), Refusal> {
@@ -69,7 +69,7 @@ pub(super) fn delete(window: HWND) -> Result<(), Refusal> {
 pub(super) struct IconData(pub(super) Box<NOTIFYICONDATAW>);
 
 impl IconData {
-    /// The icon's name alone: no flag is set, so the shell reads no other field.
+    /// No flag is set, so the shell reads only the icon's name.
     pub(super) fn of(window: HWND) -> IconData {
         let mut data: Box<NOTIFYICONDATAW> = Box::default();
         data.cbSize = u32::try_from(size_of::<NOTIFYICONDATAW>()).expect("a small structure");
@@ -103,8 +103,8 @@ impl Drop for IconData {
     }
 }
 
-/// One call of the notification area. It sends the shell's window a message and waits for the
-/// answer, for seconds when Explorer hangs; the shell sets that limit.
+/// Sends the shell's window a message and waits for the answer, for seconds when Explorer hangs;
+/// the shell sets that limit.
 fn notify(message: NOTIFY_ICON_MESSAGE, data: &IconData) -> Result<(), Refusal> {
     // SAFETY: `data` is a live structure of the size it states, which the call only reads and
     // keeps no pointer to; each text in it ends in a NUL (`fill`). The last error is this thread's.
@@ -120,7 +120,7 @@ fn notify(message: NOTIFY_ICON_MESSAGE, data: &IconData) -> Result<(), Refusal> 
     Err(refusal(last_error.0, taskbar()))
 }
 
-/// Asks the shell's own window for an answer. Its class's name is not in Microsoft's pages; every
+/// Asks the shell's own window for an answer. Microsoft does not document its class's name; every
 /// Explorer has it, and with no such window there is no notification area.
 pub(super) fn taskbar() -> Taskbar {
     // SAFETY: the class's name is a literal with a NUL.
@@ -147,7 +147,6 @@ pub(super) fn taskbar() -> Taskbar {
     }
 }
 
-/// The picture of the icon.
 pub(super) enum AppIcon {
     /// The program file's first icon, destroyed with this value.
     Own(HICON),

@@ -21,9 +21,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Both plugins as the bridge runs them for one activity: each with one thread for its calls, and
- * one `plugin-control` for both. [open] and [close] run on the main thread. [onTap] gets the two
- * numbers of each tap that the app was told.
+ * Both plugins as the bridge runs them for one activity: a thread each and a shared
+ * `plugin-control`. [open] and [close] run on the main thread.
  */
 internal class LabSession(activity: Activity, onTap: (Tap) -> Unit) {
     private val control = ScheduledThreadPoolExecutor(1)
@@ -32,10 +31,7 @@ internal class LabSession(activity: Activity, onTap: (Tap) -> Unit) {
 
     fun open() = runners.forEach(PluginRunner::attach)
 
-    /**
-     * Waits for no call, as the bridge does once its two seconds are over. True when a call of the
-     * notifications plugin was still running.
-     */
+    /** Waits for no call. True if a notification call was still running. */
     fun close(): Boolean {
         val isLate = runners[LabMessages.NOTICES].isRunning
         runners.forEach(PluginRunner::detach)
@@ -45,11 +41,9 @@ internal class LabSession(activity: Activity, onTap: (Tap) -> Unit) {
 
     fun runner(plugin: Int): PluginRunner = runners[plugin]
 
-    /** Whether every call of a closed session ended in time. */
     fun hasEnded(waitMs: Long): Boolean = runners.all { it.hasEnded(waitMs) }
 }
 
-/** One plugin, its host and its thread. */
 internal class PluginRunner(
     private val plugin: Plugin,
     override val activity: Activity,
@@ -60,11 +54,10 @@ internal class PluginRunner(
     private val calls = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, queue)
     @Volatile private var isListening = false
 
-    /** Whether a call is in the plugin now. */
     @Volatile var isRunning = false
         private set
 
-    /** Main thread. The app listens a little later, as Rust does after its start. */
+    /** Rust listens shortly after its start, and so does this. */
     fun attach() {
         plugin.onAttach(this)
         control.schedule(
@@ -76,7 +69,6 @@ internal class PluginRunner(
         )
     }
 
-    /** Main thread. */
     fun detach() {
         isListening = false
         val waiting = ArrayList<Runnable>()
@@ -88,7 +80,6 @@ internal class PluginRunner(
 
     fun hasEnded(waitMs: Long): Boolean = calls.awaitTermination(waitMs, TimeUnit.MILLISECONDS)
 
-    /** Any thread. Hands a call to the plugin's thread. */
     fun send(method: Int, payload: ByteArray): Running {
         val running = Running(method, payload)
         try {
@@ -99,7 +90,6 @@ internal class PluginRunner(
         return running
     }
 
-    /** A call on its way: [toString] is what the plugin answered. */
     inner class Running(method: Int, payload: ByteArray) : Runnable {
         private val returned = CountDownLatch(1)
         private val answered = CountDownLatch(1)
@@ -127,7 +117,6 @@ internal class PluginRunner(
             answered.countDown()
         }
 
-        /** Waits for the plugin to return, then at most [answerMs] for its answer. */
         fun await(answerMs: Long): String {
             if (!returned.await(CALL_MS, TimeUnit.MILLISECONDS)) return HANGS
             answered.await(answerMs, TimeUnit.MILLISECONDS)
@@ -150,7 +139,6 @@ internal class PluginRunner(
         return isTaken
     }
 
-    /** `tapped`: u8 version, u32 id, u32 place. */
     private fun tapOf(payload: ByteArray): Tap {
         val u32 = { at: Int ->
             (0..3).sumOf { (payload[at + it].toLong() and 0xFF) shl (8 * it) }
@@ -164,7 +152,7 @@ internal class PluginRunner(
         return if (isGranted) PermissionState.GRANTED else PermissionState.DENIED
     }
 
-    // No row asks for anything: a dialog needs a person.
+    // A dialog needs a person.
     override fun requestPermission(permission: String, result: (Boolean) -> Unit) = result(false)
 
     override fun requestPermissionState(permission: String, result: (Int) -> Unit) =
@@ -173,7 +161,7 @@ internal class PluginRunner(
     override fun startForResult(intent: Intent, result: (Int, Intent?) -> Unit) =
         result(Activity.RESULT_CANCELED, null)
 
-    /** After the end of the activity a future that is cancelled, as the bridge's. */
+    /** Cancelled once the activity has ended, as the bridge's is. */
     override fun schedule(delayMs: Long, block: () -> Unit): Future<*> = try {
         control.schedule(block, delayMs, TimeUnit.MILLISECONDS)
     } catch (e: RejectedExecutionException) {
@@ -181,10 +169,8 @@ internal class PluginRunner(
     }
 
     companion object {
-        /** The first words of a reply; its bytes in hex follow. */
         const val OK = "ok "
 
-        /** The plugin returned and has not answered yet, as after a show. */
         const val WAITING = "waiting"
         const val UNRUN = "unrun"
         const val HANGS = "hangs"

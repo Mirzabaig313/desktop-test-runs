@@ -1,14 +1,13 @@
-//! The half over this Mac's real open panel, for the person at the keyboard. It opens a small
-//! window and eight file panels, one after the other, prints what to do with each and what the
-//! half answered, and ends itself:
+//! The half over this Mac's real open panel, for a person. It opens a small window and eight file
+//! panels, one after the other, and prints what to do with each and what the half answered. It
+//! prints a file's type and size, never its name.
 //!
 //! ```sh
 //! cargo test -p framebind-plugin-file-picker-apple --test panel -- --open
 //! ```
 //!
-//! AppKit runs on the main thread only, so this binary has its own `main` (`harness = false`). A
-//! plain `cargo test` runs it with no `--open`, and it opens nothing. It prints a file's type and
-//! size, never its name.
+//! AppKit runs on the main thread only, so this binary has its own `main`. Without `--open` it does
+//! nothing.
 
 #[cfg(target_os = "macos")]
 #[path = "../rect/mod.rs"]
@@ -37,8 +36,6 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod steps {
-    //! What the person is asked to do, in order, on a thread of its own.
-
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -52,13 +49,12 @@ mod steps {
 
     /// How long a panel stays before the half closes it, for the person to see it.
     const SHOWN: Duration = Duration::from_secs(3);
-    /// Long enough for a sheet's closing motion.
+    /// Long enough for a sheet's closing animation.
     const CLOSING: Duration = Duration::from_secs(2);
 
-    /// What the person does and sees, and the work that says whether it was right.
+    /// What the person is asked to do, and the check of what came.
     type Step = (&'static str, fn(&HalfDriver) -> bool);
 
-    /// Runs every step. Whether each gave what it should.
     pub fn all() -> bool {
         let driver = HalfDriver::new(Arc::new(FilePickerHalf::new()));
         let steps: [Step; 6] = [
@@ -141,7 +137,6 @@ mod steps {
         report("the panel is gone", !window::has_other_window()) && is_shown
     }
 
-    /// Picks, lets the panel show for a while and cancels. Whether `is_shown` saw it.
     fn cancel_shown(driver: &HalfDriver, is_shown: fn() -> bool) -> bool {
         let ticket = driver.call(PICK, request(&[]));
         pause(SHOWN);
@@ -157,11 +152,10 @@ mod steps {
         is_so
     }
 
-    /// Waits for the person's answer, however long it takes, and prints it. Whether a file came;
-    /// `None` for an error.
+    /// Whether a file came, or `None` for an error. It waits as long as the person takes.
     fn answer_of(ticket: &CallTicket) -> Option<bool> {
         let answer = loop {
-            // Not `CallTicket::answer`: its hang guard is shorter than a person.
+            // `CallTicket::answer` stops after a time shorter than a person needs.
             if let Some(answer) = ticket.try_answer() {
                 break answer;
             }
@@ -176,7 +170,7 @@ mod steps {
         file.ok().map(|file| file.is_some())
     }
 
-    /// The type and the size a reply carries; `None` for a closed picker.
+    /// `None` for a closed picker.
     fn read(reply: &[u8]) -> Result<Option<(String, usize)>, PluginError> {
         let bad = |_| PluginError::BadMessage;
         let mut r = Reader::new(reply);
@@ -200,7 +194,6 @@ mod steps {
         w.finish()
     }
 
-    /// Time for the person to look, on this thread only.
     fn pause(time: Duration) {
         let (_kept, never) = mpsc::channel::<()>();
         let _ = never.recv_timeout(time);

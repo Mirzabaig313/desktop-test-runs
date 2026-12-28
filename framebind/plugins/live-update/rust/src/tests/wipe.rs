@@ -1,5 +1,3 @@
-//! The wipe of content that the plugin holds or drops.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -7,7 +5,6 @@ use super::titled_as;
 use crate::LiveContent;
 use crate::wipe::{Wipe, Wiped};
 
-/// Counts its wipes.
 struct Probe(Rc<Cell<u32>>);
 
 impl Wipe for Probe {

@@ -39,14 +39,14 @@ fn any_other_uri_is_refused() {
         "https://example.com/a",
         "sftp:///a",
         " file:///a",
-        // A NUL, and what is no percent-encoding.
+        // A NUL, and broken percent-encodings.
         "file:///a%00b",
         "file:///a\0b",
         "file:///a%",
         "file:///a%2",
         "file:///a%zz",
         "file:///a%+1",
-        // A slash is in no file's name.
+        // No file's name holds a slash.
         "file:///a%2Fb",
         "file:///a%2fb",
         // A query and a fragment are not the path's.
@@ -57,7 +57,7 @@ fn any_other_uri_is_refused() {
         "file:///home/%2e%2E/etc/hosts",
         "file:///home/..",
         "file:///..",
-        // No file's name.
+        // No file name.
         "file:///",
         "file:///home/",
         "file:///home/.",

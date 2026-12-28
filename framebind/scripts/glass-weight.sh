@@ -1,24 +1,20 @@
 #!/usr/bin/env bash
-# Measures the glass weight of the cost model on a connected phone, in about three minutes, and prints the
-# line for POCO_WEIGHTS in crates/framebind-gallery/src/tests/scene_set/weights.rs. The phone is awake and
-# unlocked, and nobody touches it meanwhile. The gallery installed is the release build of the tree
-# measured (scripts/build-android.sh release --allow-screenshots).
+# Measures the glass weight of the renderer's cost model on a connected phone, in about three
+# minutes, and prints the line for POCO_WEIGHTS in
+# crates/framebind-gallery/src/tests/scene_set/weights.rs. Needs bun, the phone awake and unlocked,
+# and the release gallery installed (scripts/build-android.sh release --allow-screenshots). With
+# more than one device attached, ANDROID_SERIAL=<serial> selects the phone.
 #
-# Usage: glass-weight.sh [rounds]   (3 by default, 1 to 9)
-#        KEEP_LOG=<file> glass-weight.sh   also keeps the log lines the weight is worked out from
+# Usage: glass-weight.sh [rounds]            3 by default, 1 to 9
+#        KEEP_LOG=<file> glass-weight.sh    also keeps the log lines the weight comes from
 #
-# Each round starts the gallery twice on the calibration scene of the glass pass (open=glass_weight, 600
-# frames, no input) with 32 replay passes a frame: once as replay always draws it, with the surface as its
-# solid fallback, and once with glass=again, which draws the backdrop again in every frame and replays the
-# surface as glass. Stages 1 and 2 are off in both, as when the other weights were measured. What the log
-# lines give is worked out by scripts/glass-weight.ts.
+# Each round starts the gallery twice on its glass calibration scene, with 32 replay passes a frame:
+# once with the solid fallback in place of the glass, once with glass=again, which draws the
+# backdrop in every frame. scripts/glass-weight.ts works out the weight from the log.
 #
-# What it changes on the phone, and puts back on every exit: debug.framebind.renderer (it must be empty
-# before) and debug.framebind.frame_stats. The gallery is stopped. The phone's log is read from the start of
-# each run and never cleared.
-#
-# With more than one device attached, ANDROID_SERIAL=<serial> selects the phone.
-# Tests: scripts/glass-weight-test.sh (a stub adb, no device) and scripts/glass-weight.test.ts.
+# On every exit it puts back debug.framebind.renderer, which must be empty at the start, and
+# debug.framebind.frame_stats, and stops the gallery.
+# Tests: scripts/glass-weight-test.sh and scripts/glass-weight.test.ts.
 set -euo pipefail
 
 scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,7 +27,6 @@ case "$#:$rounds" in
     ;;
 esac
 
-# measure.sh's helpers are reused (attached_devices, focus_is, the frame-stats property).
 # shellcheck source=scripts/measure.sh
 MEASURE_SOURCE_ONLY=1 source "$scripts_dir/measure.sh" release
 
@@ -39,9 +34,8 @@ GALLERY="dev.framebind.gallery"
 RENDERER_PROP="debug.framebind.renderer"
 SOLID="clamp=0,opaque=0,replay=32,open=glass_weight"
 GLASS="$SOLID,glass=again"
-# The replay lines a run waits for, a line for each 20 frames drawn. The scene asks for 600 frames, but with 32 passes
-# a frame the renderer keeps up with about half of them (17 lines on the Poco, 2026-12-27), fewer with glass.
-# glass-weight.ts wants more than 5.
+# Replay lines a run waits for, one for each 20 frames. With 32 passes a frame the renderer drops
+# many of the scene's 600 frames. glass-weight.ts needs more than 5 lines.
 WANTED_LINES=10
 WAIT_S="${GLASS_WEIGHT_WAIT_S:-60}"
 
@@ -52,10 +46,9 @@ fail() {
 
 PROP_SET=0
 work=""
-# Runs however the script ends: puts the phone back and says what it could not.
 cleanup() {
   local status=$?
-  # Each step runs, whatever the one before it did.
+  # A step that fails must not keep the next one from running.
   set +e
   trap '' INT TERM HUP
   if [ "$PROP_SET" = 1 ]; then
@@ -74,8 +67,8 @@ cleanup() {
   exit "$status"
 }
 
-# The log of process $1 since phone time $2. By time alone it would hold the last lines of the start before,
-# which is of the other arm: the phone's clock is read to the second.
+# The log of process $1 since phone time $2. The phone's clock is read to the second, so by time
+# alone the log could hold lines of the run before.
 log_of() {
   adb logcat -d --pid="$1" -T "$2" -s Framebind:I | tr -d '\r'
 }
@@ -88,8 +81,8 @@ require_front() {
   fi
 }
 
-# Starts the gallery with property $3 and adds its lines, under a line that names the arm $1 and the round
-# $2, to $work/log.
+# Starts the gallery with property $3 and adds its lines to $work/log, under a line that names the
+# arm $1 and the round $2.
 run_arm() {
   local since pid waited
   adb shell am force-stop "$GALLERY"

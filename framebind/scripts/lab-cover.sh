@@ -1,25 +1,21 @@
 #!/usr/bin/env bash
-# The privacy cover and Apple's turning glass, tested on an iPhone or in the Simulator (lab tooling, never
-# shipped). It packs two builds of the gallery, one with the cover and one from a tree without it (the
-# control), the glass probe (apple/Gallery/lab/cover/GlassTurnsApp.swift) and the UI test beside them
-# (CoverLab.swift, GlassTurnsLab.swift) in a copy of Xcode's XCTRunner.app, as lab-iphone.sh does, with
-# swiftc and no Xcode project, signs all of it ad hoc and writes the .xctestrun file.
+# Packs a test of the privacy cover and of Apple's glass, for an iPhone in Firebase Test Lab or for
+# the Simulator: two builds of the gallery, one with the cover and one without (the control), the
+# glass probe and their UI tests (apple/Gallery/lab/cover/), in a copy of Xcode's XCTRunner.app.
 # Usage: lab-cover.sh [--simulator] [--only <Class/test>]... <gallery .app> <control .app>
-#   Both apps are build-apple.sh's (ipa --release, or sim --release for the Simulator), built with
-#   apple/Gallery/lab/cover/LabSceneDelegate.swift in place of apple/Gallery/Gallery/SceneDelegate.swift;
-#   the control's tree has no coversWhenInactive, so its copy goes without the line marked "cover only".
-#   The script gives the control its own bundle id and name.
-#   --only       packs only this test, CoverLab/test14Uncovered for one, or this class; may be repeated.
-# It writes target/apple/cover-lab/cover-lab.zip, for `lab-iphone.sh --run --timeout 30m --zip <file>`, and
-# for the Simulator the unpacked folder, for `xcodebuild test-without-building -xctestrun`.
-# There is no film of a run: Test Lab puts none in an iPhone's results, and Xcode's own recording, which the
-# Simulator makes, comes from neither phone (2026-12-27). The tests take pictures about 0.1 s apart.
-# The results hold hundreds of full-size pictures: `xcresulttool export attachments`, then the readers in
-# apple/Gallery/lab/cover/ (ocr.swift, read-cover.py, read-returns.py, read-times.py, read-turns.py,
-# read-turn-time.py), on a Mac.
-# DEVELOPER_DIR is the environment's, else Xcode-beta's. Paths under the home folder are not looked for:
-# build as a user whose name names no person.
-# Exit: 0 done, 1 a build step failed, 2 bad arguments.
+#   --only  packs only this test (CoverLab/test14Uncovered) or class; may be repeated
+# Both apps come from build-apple.sh (ipa --release, or sim --release), built with
+# apple/Gallery/lab/cover/LabSceneDelegate.swift in place of the gallery's SceneDelegate.swift. The
+# control's tree has no coversWhenInactive, so its copy goes without the line marked "cover only".
+#
+# Writes target/apple/cover-lab/cover-lab.zip for `lab-iphone.sh --run --timeout 30m --zip <file>`,
+# and for the Simulator the unpacked folder for `xcodebuild test-without-building -xctestrun`. The
+# results are pictures, taken about 0.1 s apart: get them out with `xcresulttool export attachments`
+# and read them with the tools in apple/Gallery/lab/cover/.
+#
+# Needs Xcode; DEVELOPER_DIR names it (default: Xcode-beta). A built file can hold the path of the
+# home folder, which this script does not check.
+# Exit codes: 0 done, 1 a build step failed, 2 bad arguments.
 set -euo pipefail
 
 usage() {
@@ -58,7 +54,7 @@ xctestrun="$out_dir/CoverLab.xctestrun"
 suffix=""
 if [ "$sdk_name" = iphonesimulator ]; then suffix=-simulator; fi
 
-# Runs a tool quietly; shows its output and stops when it fails.
+# Runs a tool quietly. Shows its output and stops when it fails.
 run_tool() {
   if ! "$@" >"$out_dir/tool.log" 2>&1; then
     echo "error: ${1##*/} failed:" >&2
@@ -67,7 +63,7 @@ run_tool() {
   fi
 }
 
-# swiftc in the lab folder on relative paths, so that no path of this Mac is compiled in.
+# Relative paths keep this Mac's folders out of the build.
 compile() {
   (cd "$lab_dir" && SDKROOT="$sdk" run_tool xcrun swiftc -target "arm64-apple-ios17.0$suffix" -sdk "$sdk" \
     -swift-version 5 -O -parse-as-library "$@")
@@ -90,8 +86,8 @@ build_probe() {
   compile -module-name GlassTurns -o "$probe/GlassTurns" cover/GlassTurnsApp.swift
 }
 
-# As lab-iphone.sh's: Xcode's runner template with its placeholders filled in, arm64 only, with no XCTest
-# framework packed for a phone.
+# Xcode's runner template with its placeholders filled in, arm64 only and without XCTest frameworks,
+# as in lab-iphone.sh.
 build_runner() {
   local platform template key
   platform="$(xcrun --sdk "$sdk_name" --show-sdk-platform-path)" || exit 1
@@ -112,10 +108,11 @@ build_runner() {
     -o "$test_bundle/CoverLab" cover/CoverLab.swift cover/GlassTurnsLab.swift
 }
 
-# Ad hoc, from the inside out; Test Lab signs everything again.
+# Ad hoc, from the inside out. Test Lab signs everything again.
 sign_products() {
   local item entitled=(--force --sign -)
-  # The Simulator starts no process with the phone's entitlement: macOS does not grant it to an ad-hoc one.
+  # macOS does not grant the phone's entitlement to an ad-hoc signed process, so none would start in
+  # the Simulator.
   if [ "$sdk_name" = iphoneos ]; then entitled+=(--entitlements "$lab_dir/entitlements.plist"); fi
   for item in "$gallery"/PlugIns/*.appex; do
     if [ -d "$item" ]; then run_tool codesign "${entitled[@]}" "$item"; fi
@@ -133,7 +130,8 @@ write_xctestrun() {
     list+="<string>$root/${app#"$products"/}</string>"
   done
   if [ -n "$only" ]; then chosen="<key>OnlyTestIdentifiers</key><array>$only</array>"; fi
-  # On a phone the XCTest frameworks are where Test Lab's Xcode puts them; in the Simulator, in Xcode.
+  # On a phone the XCTest frameworks are where Test Lab's Xcode puts them, in the Simulator in
+  # Xcode.
   if [ "$sdk_name" = iphonesimulator ]; then
     developer="__PLATFORMS__/iPhoneSimulator.platform/Developer"
     environment="<key>DYLD_FRAMEWORK_PATH</key>"

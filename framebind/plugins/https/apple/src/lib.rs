@@ -1,8 +1,7 @@
-//! The HTTPS plugin's platform half for Apple systems (iPhone, Mac Catalyst and macOS): the
-//! requests of `framebind-plugin-https` carried over `NSURLSession`. The twin of the Kotlin
-//! class `HttpsPlugin`, on the same channel and wire.
+//! The HTTPS plugin's platform half for iPhone, Mac Catalyst and macOS. It carries the requests of
+//! `framebind-plugin-https` over `NSURLSession`.
 //!
-//! An app registers one [`HttpsHalf`] in its `app!` line, beside the Rust half
+//! Register one [`HttpsHalf`] in the `app!` line, beside the Rust half
 //! `framebind_plugin_https::Https`, which sends the requests:
 //!
 //! ```ignore
@@ -19,18 +18,16 @@
 //! [`HttpsHalf::from_info_plist`] reads the allowed hosts from the bundle's `Info.plist` key
 //! [`ALLOWED_HOSTS_INFO_KEY`] instead.
 //!
-//! Each call reads and checks the request again with `framebind_plugin_https::platform`
-//! against the half's own allowed hosts and the framework's caps, before any connection; a call
-//! blocks its pool thread until its task ends, so the host's pool, at most the half's
-//! concurrency, bounds the tasks in flight. The session is ephemeral, with no cookie store, no
-//! URL cache and no credential store; redirects are not followed (the 3xx is the answer); a
-//! request is sent once, and an HTTP authentication challenge is answered with its 401 (or a
-//! proxy's 407) and no body; server trust is the system's evaluation with its host-name
-//! check. The request's deadline is the request's idle
-//! bound (`timeoutInterval`), which bounds the connect step too: no event of the platform marks
-//! the end of the connect step, so `HttpsConfig::connect_timeout_ms` is not used on Apple.
+//! The half checks each request again, against its own allowed hosts and the framework's caps,
+//! before any connection. The session is ephemeral, with no cookie store, URL cache or credential
+//! store. Redirects are not followed: the 3xx is the answer. A request is sent once. Server trust
+//! is the system's evaluation with its host-name check.
 //!
-//! What an Apple app plans for:
+//! The request's deadline is the platform's idle bound (`timeoutInterval`), which starts again
+//! whenever data arrives. It bounds the connect step too, so `HttpsConfig::connect_timeout_ms` is
+//! not used on Apple systems.
+//!
+//! What an Apple app has to know:
 //!
 //! - **Headers the platform adds** when the request names none: a `User-Agent` with the app's
 //!   executable name and CFNetwork's and Darwin's versions, `Accept-Encoding: gzip, deflate, br`
@@ -38,32 +35,29 @@
 //!   `Content-Length: 0` on a `POST` or `DELETE` with no body. An app's own `User-Agent` and
 //!   `Accept-Encoding` replace the platform's.
 //! - **Kept headers.** After the platform decodes a compressed body, `Content-Encoding` and the
-//!   compressed `Content-Length` stay in the response's headers, and a header the server sent
-//!   twice reads as both values joined by `, `; the joined value is held to the same limits.
-//! - **`Authorization`** is on Apple's list of headers the system may change or not send; a
-//!   `Bearer` value set by an app arrives over HTTP/1.1, and other cases are not verified.
-//! - **A 401.** For a scheme the platform handles (`WWW-Authenticate: Basic`, Digest, NTLM,
-//!   Negotiate, and a proxy's 407), any answer to its challenge but a cancel makes the platform
-//!   send the request once more, body included (observed on macOS 27.3). The half cancels the
-//!   challenge and answers the 401's status and kept headers with an empty body, where Android
-//!   delivers the body too. A 401 with a scheme the platform does not handle (`Bearer`) raises
-//!   no challenge and comes with its body, as any other response.
-//! - **Trust.** The system's default evaluation also accepts a root the user or a device
-//!   profile trusts. The plugin sends `https` only; an app adds no App Transport Security
-//!   exception such as `NSAllowsArbitraryLoads` for it.
-//! - **Sandbox.** A sandboxed Mac app needs the entitlement
-//!   `com.apple.security.network.client`; the framework ships no entitlements.
-//! - **Process-wide state.** A class registered with `NSURLProtocol` and the shared cookie
-//!   store, URL cache and credential store do not reach the half's session. The system's proxy,
-//!   VPN and DNS settings apply.
+//!   compressed `Content-Length` stay in the response's headers. A header the server sent twice
+//!   reads as both values joined by `, `, and the joined value is held to the same limits.
+//! - **`Authorization`** is on Apple's list of headers the system may change or not send. A
+//!   `Bearer` value set by an app arrives over HTTP/1.1. Other cases are not verified.
+//! - **A 401.** For a scheme the platform handles (Basic, Digest, NTLM, Negotiate, and a proxy's
+//!   407), any answer to its challenge but a cancel makes the platform send the request once more,
+//!   body included. The half cancels the challenge and answers the 401's status and kept headers
+//!   with an empty body, where Android delivers the body too. A 401 with another scheme (`Bearer`)
+//!   comes with its body.
+//! - **Trust.** The system's evaluation also accepts a root the user or a device profile trusts.
+//!   The plugin sends `https` only, so it needs no App Transport Security exception.
+//! - **Sandbox.** A sandboxed Mac app needs the entitlement `com.apple.security.network.client`,
+//!   which Framebind does not set.
+//! - **Process-wide state.** A class registered with `NSURLProtocol` and the shared cookie store,
+//!   URL cache and credential store do not reach the half's session. The system's proxy, VPN and
+//!   DNS settings apply.
 //!
-//! Foundation's own copies of the URL, the header values, the response and each received chunk
-//! cannot be wiped; the half wipes its own copies and the reply it builds, and lends the body
-//! to the platform with no copy, wiping it when the platform lets go. Nothing is logged.
+//! The half wipes its own copies of a request and the reply it builds. It lends the body to the
+//! platform with no copy and wipes it when the platform releases it. Foundation's own copies of the
+//! URL, the header values, the response and each received chunk cannot be wiped. Nothing is logged.
 //!
-//! Off Apple systems the crate builds with the same names, and its half answers every call as
-//! with no half (`PluginError::Missing`); its engine and its tests, with a fake session, run on
-//! every host.
+//! On other systems the crate builds with the same names, and its half answers every call as with
+//! no half (`PluginError::Missing`).
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]

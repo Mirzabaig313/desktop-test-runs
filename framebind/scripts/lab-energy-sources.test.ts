@@ -1,6 +1,3 @@
-// Tests of scripts/lab-energy-sources.ts and scripts/lab-energy-sources-report.ts (the reader of
-// probe 10, the source probe) on traces built here with known events. Run:
-//   bun test scripts/lab-energy-sources.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,8 +11,8 @@ const SERVICE = "system_server";
 const AIDL_CLIENT = "AIDL::java::INotificationManager::enqueueNotificationWithTag::client";
 const AIDL_SERVER = "AIDL::java::INotificationManager::enqueueNotificationWithTag::server";
 
-// The app is process 500 (thread 501 is its main thread), system_server is process 1000 (thread
-// 1001), and a third process, 2000, is not the notification service.
+// The app is process 500 and system_server process 1000. Process 2000 is not the notification
+// service.
 const processes: Array<[number, string]> = [[500, APP], [1000, SERVICE], [2000, "surfaceflinger"]];
 const threads: Array<[number, number, string]> = [[501, 500, "main"], [1001, 1000, "binder:1000_1"], [2001, 2000, "sf"]];
 

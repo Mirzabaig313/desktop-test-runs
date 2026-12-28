@@ -1,5 +1,3 @@
-//! The read of a picked path, by the engine as in a pick.
-
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
@@ -21,7 +19,6 @@ use super::fixture::TestFolder;
 use super::{ANY_FILE, Reply, file_of};
 use crate::picked_path::PickedPath;
 
-/// A picker whose user picks this path at once.
 struct Picks {
     path: Mutex<Option<PickedPath>>,
     globs: PathBuf,
@@ -50,7 +47,6 @@ fn uri_of(path: &Path) -> String {
     uri
 }
 
-/// The answer of a pick of `path`, its type by the list in `globs`.
 fn read_typed(path: &Path, globs: &Path) -> Result<Vec<u8>, PluginError> {
     let picks = Picks {
         path: Mutex::new(PickedPath::from_uri(&uri_of(path))),
@@ -80,7 +76,6 @@ fn a_regular_file_is_read() {
     let path = folder.file("a b.txt", b"hello");
     let reply = read(&path).expect("the file is read");
     assert_eq!(file_of(&reply), Some(picked("a b.txt", NO_TYPE, b"hello")));
-    // A link the user picked is the file it leads to, under its own name.
     let link = folder.0.join("link.txt");
     symlink(&path, &link).expect("a link");
     let reply = read(&link).expect("the file is read");
@@ -191,7 +186,7 @@ fn only_the_lists_first_mebibyte_is_read() {
     let bound = usize::try_from(MAX_GLOBS_BYTES).expect("1 MiB");
     let line = b"50:text/plain:*.txt";
     let cut = b"50:text/x-cut:*.cutoff";
-    // The last whole line within the bound, then one that the bound cuts to `*.cut`.
+    // The last whole line within the limit, then one that the limit cuts to `*.cut`.
     let kept = cut.len() - "off".len();
     let mut list = vec![b'#'; bound - kept - line.len() - 2];
     list.push(b'\n');

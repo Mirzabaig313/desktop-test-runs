@@ -1,5 +1,5 @@
-//! The step from a call's payload to the request a half hands its platform's HTTPS client: read,
-//! checked, owned, with the body kept as the payload's own bytes.
+//! The step from a call's payload to the checked, owned request that a half hands its platform's
+//! HTTPS client.
 
 use std::ffi::CStr;
 use std::fmt;
@@ -9,46 +9,44 @@ use zeroize::{Zeroize, Zeroizing};
 use super::{AllowedHosts, ErrorCode, WireRequest, decode_request};
 use crate::Method;
 
-/// One request for the platform's client, owned: what [`accept`] made of a payload that passed
-/// every check. The URL, the host and every header value are copies wiped on drop; the body is
-/// the call's own payload, every byte before the body wiped. `Debug` shows lengths and counts
-/// only.
+/// One checked request for the platform's client. The URL, the host and the header values are
+/// copies that are wiped on drop. The body is the call's own payload. `Debug` shows lengths and
+/// counts only.
 #[non_exhaustive]
 pub struct TaskSpec {
-    /// `GET`, `POST`, `PUT`, `PATCH` or `DELETE`; a C string, as a C library takes it.
+    /// `GET`, `POST`, `PUT`, `PATCH` or `DELETE`.
     pub method: &'static CStr,
-    /// The URL to send, of printable ASCII: [`WireRequest::url`].
+    /// The URL to send, in printable ASCII.
     pub url: Zeroizing<String>,
-    /// The checked host, lower case, which the URL names too.
+    /// The checked host, in lower case. The URL names it too.
     pub host: Zeroizing<String>,
-    /// The checked port, 1 to 65535, which the URL names unless it is 443.
+    /// The checked port, 1 to 65535. The URL names it unless it is 443.
     pub port: u32,
-    /// Each header's name and value, in the request's order: an HTTP token, and printable ASCII
-    /// and tab. None is a header the platform writes itself
-    /// ([`WireRequestError::Header`](super::WireRequestError::Header)).
+    /// Each header's name and value, in the request's order. None is a header that the platform
+    /// writes itself ([`WireRequestError::Header`](super::WireRequestError::Header)).
     pub headers: Vec<(String, Zeroizing<Vec<u8>>)>,
-    /// The connect bound, in ms: the name lookup, TCP and the TLS handshake.
+    /// The bound of the connect step (the name lookup, TCP and the TLS handshake), in ms.
     pub connect_timeout_ms: u32,
-    /// The whole request's deadline, in ms.
+    /// The deadline of the whole request, in ms.
     pub deadline_ms: u32,
-    /// The body, absent on a request with none; an empty body differs from none.
+    /// The body. An empty body differs from none.
     pub body: Option<RequestBody>,
-    // A field added here is read by hand in each half: the Apple half's `session/request.rs`, and
-    // the desktop half's `curl_rules/settings.rs` and `winhttp_rules/` (`settings.rs`, `text.rs`,
-    // `steps.rs`, `progress.rs`). No compile error asks for it there.
+    // No compile error asks for a new field in the halves. Add it by hand to the Apple half's
+    // `session/request.rs`, and to the desktop half's `curl_rules/settings.rs` and `winhttp_rules/`
+    // (`settings.rs`, `text.rs`, `steps.rs`, `progress.rs`).
 }
 
-/// The body of a request, as the payload's own bytes: no copy is made. A half lends the bytes to
-/// its client for as long as the client reads them, and drops this after; every byte is wiped
-/// then. `Debug` shows the length only.
+/// The body of a request, as the payload's own bytes. A half lends the bytes to its client and
+/// drops this once the client no longer reads them, which wipes them. `Debug` shows the length
+/// only.
 pub struct RequestBody {
-    /// The whole payload: the bytes before `start` are wiped already.
+    /// The whole payload. The bytes before `start` are wiped already.
     bytes: Vec<u8>,
     start: usize,
 }
 
 impl RequestBody {
-    /// The last `len` bytes of `payload` as the body, every byte before them wiped now.
+    /// Takes the last `len` bytes of `payload` and wipes every byte before them.
     fn from_tail(mut payload: Vec<u8>, len: usize) -> RequestBody {
         let start = payload.len() - len;
         payload[..start].zeroize();
@@ -63,7 +61,6 @@ impl RequestBody {
         &self.bytes[self.start..]
     }
 
-    /// The whole buffer, the wiped bytes before the body included.
     #[cfg(test)]
     pub(crate) fn lent(&self) -> &[u8] {
         &self.bytes
@@ -84,8 +81,7 @@ impl fmt::Debug for RequestBody {
     }
 }
 
-/// The method's name, the URL's length, the header count, the bounds and the body's length;
-/// never the URL, the host, a header or the body.
+/// Never shows the URL, the host, a header or the body.
 impl fmt::Debug for TaskSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TaskSpec")
@@ -105,20 +101,19 @@ impl fmt::Debug for TaskSpec {
 pub struct Accepted {
     /// What the platform's client sends.
     pub task: TaskSpec,
-    /// The response headers to keep, in the request's order: HTTP tokens, never a value.
+    /// The names of the response headers to keep, in the request's order.
     pub kept: Vec<String>,
     /// The response body's cap, as [`ReplyWriter::new`](super::ReplyWriter::new) takes it.
     pub cap: u32,
 }
 
-/// Reads `payload` as a SEND request and checks it against `hosts`; the task to send. A half runs
-/// it on every call before any I/O. The payload is wiped on every path, but for the body the task
-/// keeps, which is wiped with the task.
+/// Reads `payload` as a SEND request and checks it against `hosts`. A half runs it on every call
+/// before any I/O. The payload is wiped on every path, except the body, which is wiped with the
+/// task.
 ///
 /// # Errors
 ///
-/// [`ErrorCode::Refused`] for a payload that [`decode_request`] or [`WireRequest::check`]
-/// refuses.
+/// [`ErrorCode::Refused`] for a payload that [`decode_request`] or [`WireRequest::check`] refuses.
 pub fn accept(
     mut payload: Zeroizing<Vec<u8>>,
     hosts: &AllowedHosts,
@@ -128,8 +123,8 @@ pub fn accept(
         .check(hosts)
         .map_err(|refusal| refusal.error_code())?;
     let url = request.url();
-    // The body is the request's last field, and nothing follows it (the reader refuses a byte
-    // after it), so it is the payload's tail.
+    // The body is the request's last field, and the reader refuses a byte after it, so it is the
+    // payload's tail.
     let body_len = request.body().map(<[u8]>::len);
     let WireRequest {
         host,
@@ -165,7 +160,6 @@ pub fn accept(
     })
 }
 
-/// The name of `method`.
 fn method_name(method: Method) -> &'static CStr {
     match method {
         Method::Get => c"GET",

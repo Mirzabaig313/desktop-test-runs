@@ -1,5 +1,3 @@
-//! The surface under the plugin's engine, run as a host runs a half.
-
 use framebind_core::plugin::Writer;
 use framebind_plugin_live_update::platform::{ACCESS, END, LiveUpdateEngine, SHOW};
 use framebind_test::plugin::half::HalfDriver;
@@ -11,7 +9,6 @@ fn driver(tray: &FakeTray) -> HalfDriver {
     HalfDriver::new(Arc::new(LiveUpdateEngine::new(surface)))
 }
 
-/// A show of live update `id`: a title, the text "Text", progress 40 of 100, `Shown`.
 fn show(id: u32, title: &str) -> Vec<u8> {
     let mut w = Writer::new();
     w.u32(id).str(title).some().str("Text").none();
@@ -48,8 +45,8 @@ fn a_close_removes_what_is_on_screen() {
     assert_nothing_on_screen(&tray);
 }
 
-/// The shell answers nothing; the close comes back all the same, and what the stuck show then
-/// does is taken back.
+/// The shell answers nothing; the close comes back all the same, and what the stuck show then does
+/// is taken back.
 #[test]
 fn a_close_returns_while_the_shell_blocks() {
     let tray = FakeTray::new();

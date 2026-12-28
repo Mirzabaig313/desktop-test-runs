@@ -9,16 +9,15 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "keychain", "secrets", "plugin"]
 categories = ["authentication", "api-bindings"]
-# Left out of the package: tests that read files outside this crate. They run in the
-# repository.
+# Tests that read files outside this crate.
 exclude = ["tests/public_api.rs"]
 
-# The system frameworks an Apple app links for this crate: a static library's own link line does not
-# reach the app's `swiftc` link.
+# An app links these itself: a static library's own link line does not reach the app's `swiftc`
+# link.
 [package.metadata.framebind.apple]
 frameworks = ["Security"]
 
-# docs.rs builds the docs for the platform this crate is for: elsewhere most of it is left out.
+# Most of the crate is left out on other platforms.
 [package.metadata.docs.rs]
 default-target = "aarch64-apple-darwin"
 targets = []
@@ -26,13 +25,12 @@ targets = []
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-plugin-secure-store = { path = "../rust", version = "=0.1.0" }
-# Wipes every copy of a secret; already used by framebind-core.
+# Wipes every copy of a secret.
 zeroize.workspace = true
 
-# The dictionaries, strings and data that the keychain's functions take, the app's bundle, and the
-# path of its folder. Apple targets only (`scripts/check-target-deps.sh`).
+# Apple targets only (`scripts/check-target-deps.sh`).
 [target.'cfg(target_vendor = "apple")'.dependencies]
-# The block that wipes a secret's bytes when the system lets go of them.
+# For the block that wipes a secret's bytes when the system lets go of them.
 block2 = { workspace = true, features = ["alloc"] }
 objc2 = { workspace = true, features = ["std"] }
 objc2-foundation = { workspace = true, features = [
@@ -49,8 +47,6 @@ objc2-foundation = { workspace = true, features = [
     "NSValue",
 ] }
 
-# `framebind-test` gives the tests the allocator that sees an unwiped block and
-# `plugin::assert_no_logging`.
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }
 

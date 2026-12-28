@@ -3,83 +3,68 @@ resolver = "3"
 members = [
     "crates/framebind-android",
     "crates/framebind-apple",
-    # The `framebind` tool (binary `framebind`); outside the framework's crate graph.
+    # The `framebind` tool.
     "crates/framebind-cli",
     "crates/framebind-core",
-    # The desktop facade: `app!` and `run` for Windows and Linux, over the two host crates below.
+    # The desktop facade: `app!` and `run` for Windows and Linux.
     "crates/framebind-desktop",
     "crates/framebind-gallery",
     "crates/framebind-gallery-android",
     "crates/framebind-gallery-apple",
-    # The gallery as a desktop binary (`framebind-gallery-desktop`), on `framebind-desktop`.
+    # The gallery as a desktop binary.
     "crates/framebind-gallery-desktop",
     "crates/framebind-host",
-    # The picture decoder of the Linux and Windows hosts; built on every target.
+    # The picture decoder of the Linux and Windows hosts.
     "crates/framebind-image-decoder",
-    # The Linux host (Wayland and X11); built on every target, its OS calls behind `cfg`.
+    # The Linux host (Wayland). Builds on every target, its OS calls behind `cfg`.
     "crates/framebind-linux",
     "crates/framebind-layout",
-    # The Glass look: tokens for an app that installs it with `set_look`; uses core and widgets.
+    # The Glass look, for an app that installs it with `set_look`.
     "crates/framebind-look-glass",
-    # Motion helpers (animated show and hide, cross-fade, animated size); uses core only.
+    # Animated show and hide, cross-fade and size.
     "crates/framebind-motion",
     # An Apple app's notification center, which the plugins' Apple halves share.
     "crates/framebind-notice-center",
     # The session-bus connection of the plugins' Linux halves.
     "crates/framebind-portal",
     "crates/framebind-render",
-    # Small app settings in one plain file, saved in the background; uses core only.
+    # Small app settings in one plain file, saved in the background.
     "crates/framebind-settings",
-    # Test harness for app, widget and plugin crates; only ever a dev-dependency.
+    # The test harness for app, widget and plugin crates, only ever a dev-dependency.
     "crates/framebind-test",
     "crates/framebind-text",
     "crates/framebind-widgets",
-    # The Windows host (Win32); built on every target, its OS calls behind `cfg`.
+    # The Windows host (Win32). Builds on every target, its OS calls behind `cfg`.
     "crates/framebind-windows",
-    # Widgets and a plugin wrapper built from the public API only, as an outside crate would.
+    # An example pack of widgets and a plugin wrapper, built from the public API only.
     "examples/widget-pack",
-    # The connectivity plugin's platform halves on Apple and desktop systems.
+    # A plugin has platform halves for Apple and desktop systems and a Rust half. Its Kotlin half is
+    # the Gradle module of the same name (:plugin-connectivity).
     "plugins/connectivity/apple",
     "plugins/connectivity/desktop",
-    # The connectivity plugin's Rust half; its Kotlin half is the Gradle module :plugin-connectivity.
     "plugins/connectivity/rust",
-    # The demo plugin's platform halves on Apple and desktop systems.
     "plugins/demo/apple",
     "plugins/demo/desktop",
-    # The demo plugin's Rust half; its Kotlin half is the Gradle module :plugin-demo.
     "plugins/demo/rust",
-    # The file picker plugin's platform halves on Apple and desktop systems.
     "plugins/file-picker/apple",
     "plugins/file-picker/desktop",
-    # The file picker plugin's Rust half; its Kotlin half is the Gradle module :plugin-file-picker.
     "plugins/file-picker/rust",
-    # The HTTPS plugin's platform half on Apple systems, in Rust over NSURLSession.
+    # Over NSURLSession.
     "plugins/https/apple",
-    # The HTTPS plugin's platform half on desktop systems, in Rust over libcurl on Linux.
+    # Over libcurl on Linux.
     "plugins/https/desktop",
-    # The HTTPS plugin's Rust half; its Kotlin half is the Gradle module :plugin-https.
     "plugins/https/rust",
-    # The Live Updates plugin's platform halves on Apple and desktop systems.
     "plugins/live-update/apple",
     "plugins/live-update/desktop",
-    # The Live Updates plugin's Rust half; its Kotlin half is the Gradle module :plugin-live-update.
     "plugins/live-update/rust",
-    # The notifications plugin's platform half for Apple systems.
     "plugins/notifications/apple",
-    # The notifications plugin's platform half on desktop systems.
     "plugins/notifications/desktop",
-    # The notifications plugin's Rust half; its Kotlin half is the Gradle module
-    # :plugin-notifications.
     "plugins/notifications/rust",
-    # The secure store plugin's platform half for Apple systems, on every host for its checks.
     "plugins/secure-store/apple",
-    # The secure store plugin's platform half on desktop systems.
     "plugins/secure-store/desktop",
-    # The secure store plugin's Rust half; its Kotlin half is the Gradle module
-    # :plugin-secure-store.
     "plugins/secure-store/rust",
-    # `framebind-accesskit-android`, our fork of AccessKit's Android adapter (its PATCHES.md lists
-    # the changes): a member so the workspace's clippy and tests cover it.
+    # Our fork of AccessKit's Android adapter; PATCHES.md there lists the changes. A member so that
+    # the workspace's clippy and tests cover it.
     "vendor/accesskit_android",
 ]
 
@@ -88,207 +73,121 @@ edition = "2024"
 rust-version = "1.101"
 version = "0.1.0"
 publish = false
-# Every crate of the framework opts in with `license.workspace = true`: the framebind-* crates
-# (framebind-gallery included), the generic Android layer framebind-android, the gallery's
-# Android shell framebind-gallery-android, the plugin crates (framebind-plugin-demo) and the
-# example widget pack (framebind-widget-pack-example).
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-# The versions say what an app may build with, not what we build with: `Cargo.lock` fixes that. A
-# plain "1.2.3" takes a newer patch, so an app builds beside a crate that needs one, and gets a
-# security fix without a release of ours. "=1.2.3" only where the exact version was checked for
-# something a newer one can change: the reason stands beside it (D-PROC-19).
-# framebind-core accessibility tree (spec §3, §5): platform-neutral node and tree types that
-# each platform adapter (framebind-accesskit-android now; macOS, Windows and Unix later) takes as is.
-# Default features only (no serde, schemars or pyo3). MIT OR Apache-2.0.
+# The versions say what an app may build with; `Cargo.lock` fixes what we build with. A plain
+# "1.2.3" takes a newer patch, so an app gets a security fix without a release of ours. "=1.2.3" is
+# for a crate whose exact version was checked for something a newer one can change.
+#
+# The accessibility tree that every platform adapter takes.
 accesskit = "0.25.2"
-# Builds the platform side's tree from every `TreeUpdate`, which panics on a malformed one: a
-# dev-dependency of the framework crates' tests, and a normal dependency of framebind-test
-# (itself only ever a dev-dependency), so every harness tree is checked. Same AccessKit release
-# as the Android adapter's. MIT OR Apache-2.0.
+# Builds the platform side's tree from every `TreeUpdate` in tests and panics on a malformed one.
+# The same AccessKit release as the Android adapter's.
 accesskit_consumer = "0.39.2"
-# framebind-windows: AccessKit's UI Automation adapter, Windows targets only (desktop spec §10,
-# D-DESKTOP-09; no other target's tree holds it, `scripts/check-target-deps.sh`). Exact: 0.35.2 is
-# the release built against `accesskit_consumer` 0.39.2, and 0.35.3 asks for 0.39.3, a bump of
-# every host's consumer. Its `windows` 0.62 is the host's own. MIT OR Apache-2.0.
+# Exact: built against `accesskit_consumer` 0.39.2. 0.35.3 asks for 0.39.3, which would move every
+# host's.
 accesskit_windows = "=0.35.2"
-# framebind-portal: the tasks of a D-Bus connection, run by the thread that uses the connection and
-# by no other (`runtime.rs`). zbus's own runtime starts a thread whenever no thread is inside its
-# `block_on`. zbus 5 built this crate too. Linux targets only. Apache-2.0 OR MIT.
+# Runs a D-Bus connection's tasks on the thread that uses the connection. zbus's own runtime starts
+# a thread whenever none is inside its `block_on`.
 async-executor = "1.14.1"
-# framebind-portal: the reactor for those connections' sockets (`Async`), the time limits
-# (`Timer::after`) and `block_on`. zbus 6 does not use it. Linux targets only. Apache-2.0 OR MIT.
+# The reactor for those connections' sockets, their time limits and `block_on`.
 async-io = "2.7.0"
 ash = { version = "0.38.0", features = ["loaded"] }
-# framebind-plugin-https-apple: Objective-C blocks, for `NSURLSession`'s completion handlers, the
-# body's deallocator and `enumerateByteRangesUsingBlock:`. Apple targets only
-# (`cfg(target_vendor = "apple")`); no Android, Windows or Linux build holds it
-# (`scripts/check-target-deps.sh`). The version `objc2-foundation` 0.3.2 already accepts. Without
-# default features. MIT.
+# Objective-C blocks for NSURLSession. Like the objc2 crates, only Apple targets may hold it
+# (`scripts/check-target-deps.sh`).
 block2 = { version = "0.6.2", default-features = false }
 bytemuck = { version = "1.25.2", features = ["derive"] }
-# framebind-linux D-Bus thread: `FutureExt::or`, which races each wait against the host's
-# close, and `StreamExt`, over zbus's signal streams. The version async-io already builds; nothing
-# more is compiled. Linux targets only. Apache-2.0 OR MIT.
+# Races each D-Bus wait against the host's close.
 futures-lite = { version = "2.7.0", default-features = false, features = ["std"] }
-# framebind-image-decoder: the first frame of a GIF. Without `color_quant` and `raii_no_panic`,
-# which only its encoder uses. Forbids `unsafe`. 0.14.2 is the latest release (2026-04-09). MIT OR
-# Apache-2.0.
+# Without `color_quant` and `raii_no_panic`, which only the encoder uses.
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
 # Exact, as is read-fonts: the checks that keep a hostile font from stalling or crashing the text
-# crate (D-TEXT-11, D-TEXT-12) were made against the code of these versions.
-# framebind-text shaping, on read-fonts' font model (D-TEXT-10, D-TEXT-11), with work bounds
-# across lookups and buffers left reusable after a panic; it shapes each font's load probe
-# (`font/probe.rs`).
-# Default features. 0.16.2 is the latest release (2026-11-27). MIT.
+# crate were made against the code of these versions.
 harfrust = "=0.16.2"
-# framebind-image-decoder: WebP, lossy and lossless. Forbids `unsafe`. Exact: what it holds for a
-# picture's code tables, and how long a lossy picture takes it, are worked out from this version's
-# code before it decodes. Before the pin moves, do what the head of `webp/tables.rs` there says.
-# 0.2.5 is the latest release (2026-12-02). MIT OR Apache-2.0.
+# Exact: the memory and time a picture may take are worked out from this version's code before it
+# decodes. Before the pin moves, do what the head of framebind-image-decoder's `webp/tables.rs`
+# says.
 image-webp = "=0.2.5"
 jni = "0.22.4"
-# Exact: it writes the shaders while an app builds, and our picture tests ran with what this
-# version writes.
+# Exact: it writes the shaders while an app builds, and our picture tests ran with this version's.
 naga = "=30.0.1"
 # Without the default `rwh_06` feature: nothing here uses raw-window-handle.
 ndk = { version = "0.9.0", default-features = false }
-# Resolves to 0.6.0+11769913 (Cargo ignores build metadata in requirements). The `bitmap`
-# feature links `libjnigraphics`, the NDK library of `AImageDecoder` (API 30).
+# `bitmap` links `libjnigraphics`, the NDK library of `AImageDecoder` (API 30).
 ndk-sys = { version = "0.6.0", features = ["bitmap"] }
-# framebind-render Metal backend: the Objective-C runtime binding (`msg_send!`, `Retained`,
-# `ProtocolObject`). Apple targets only (`cfg(target_vendor = "apple")`); no Android build holds
-# it (`scripts/check-target-deps.sh`). Without default features. MIT.
 objc2 = { version = "0.6.5", default-features = false }
-# framebind-apple accessibility: `CGRect` and `CGPoint`, which `objc2-ui-kit`'s accessibility
-# frames and hit tests use (iOS targets, Mac Catalyst included; already in the lock through
-# `objc2-metal`'s feature). Without default features. Zlib OR Apache-2.0 OR MIT.
 objc2-core-foundation = { version = "0.3.2", default-features = false }
-# framebind-render Metal backend: `NSError` and `NSString`, which Metal's library compile and
-# error paths return. Apple targets only. Without default features. MIT.
 objc2-foundation = { version = "0.3.2", default-features = false }
-# framebind-render Metal backend: the Metal API (device, queue, buffers, textures, render and blit
-# encoders), each header behind its own feature. Apple targets only. Without default features.
-# Zlib OR Apache-2.0 OR MIT.
 objc2-metal = { version = "0.3.2", default-features = false }
-# framebind-render Metal backend: `CAMetalLayer` and `CAMetalDrawable`, the layer a window's frames
-# are presented to. Apple targets only. Without default features. Zlib OR Apache-2.0 OR MIT.
 objc2-quartz-core = { version = "0.3.2", default-features = false }
-# framebind-apple accessibility: the UIKit accessibility classes (`UIAccessibilityElement`,
-# custom actions, containers) and `UITextInput`, for the adapter's element classes. iOS targets
-# only, Mac Catalyst included (`cfg(target_os = "ios")`); no Android build holds it
-# (`scripts/check-target-deps.sh`). Without default features. Zlib OR Apache-2.0 OR MIT.
 objc2-ui-kit = { version = "0.3.2", default-features = false }
-# framebind-image-decoder: PNG, row by row. Forbids `unsafe`; the packages below it use it for
-# checksums (`crc32fast`, `simd-adler32`). Its `flate2` names `zlib-rs` as an optional package, so
-# that is in the lock file and never compiled. 0.18.1 is the latest release (2026-02-14). MIT OR
-# Apache-2.0.
+# Its `flate2` names `zlib-rs` as an optional package, so that is in the lock file and never
+# compiled.
 png = "0.18.1"
-# framebind-text font reading: the font model (`read_fonts::model::Font`) every font keeps
-# (`font/probe.rs`), which harfrust shapes with and which outlines, `COLR` paint graphs and
-# color bitmaps are read from (D-TEXT-10, D-TEXT-11). The version harfrust 0.16.2 needs;
-# forbids `unsafe`. Default features. 0.47.0 is the latest release (2026-11-10). MIT OR
-# Apache-2.0.
+# Exact, see harfrust, which shapes with this crate's font model.
 read-fonts = "=0.47.0"
-# framebind-linux event loop: `poll` over the Wayland display's descriptor, the wake `eventfd`
-# and the deadline `timerfd` (D-DESKTOP-06, desktop spec Q5), as safe calls. Linux targets only
-# (`cfg(target_os = "linux")`). `event` holds `poll` and `eventfd`, `time` the `timerfd`,
-# `fs` the rights and mount of a font folder (`access`, `statvfs`). 1.1.6 is the latest release
-# (2026-10-27). Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
+# `event` holds `poll` and `eventfd`, `time` the `timerfd`, `fs` the rights and mount of a font
+# folder.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "fs", "process", "time"] }
-# framebind-text line breaking: UAX #14 break opportunities (spaces, hyphens, between CJK
-# ideographs, mandatory breaks). Pure tables, no dependencies. 0.1.5 is the latest release
-# (2023-07, Apache-2.0).
+# UAX #14 line breaks.
 unicode-linebreak = "0.1.5"
-# framebind-android dead keys: an accent and a letter compose under NFC.
+# For dead keys on Android: an accent and a letter compose under NFC.
 unicode-normalization = "0.1.26"
-# framebind-text: extended grapheme clusters, so a wrapped word or the ellipsis cut never splits
-# a user-perceived character (combining marks, emoji sequences). Pure tables, no dependencies.
-# 1.13.3 released 2026-06-01; 1.13.0 and 1.13.1 were yanked. MIT OR Apache-2.0.
+# Keeps a wrapped word or an ellipsis from splitting a user-perceived character. 1.13.0 and 1.13.1
+# were yanked.
 unicode-segmentation = "1.13.3"
-# framebind-linux: the backend under `wayland-client`; its features come through `wayland-client`'s. Linux targets only. 0.3.17
-# is the latest release (2026-08-14). MIT.
+# Its features come through `wayland-client`'s.
 wayland-backend = "0.3.17"
-# framebind-linux Wayland connection (D-DESKTOP-06, desktop spec Q3). Linux targets only. The
-# `system` backend is `libwayland-client`, whose `wl_display*` and `wl_surface*` the Vulkan
-# surface needs, and `dlopen` loads that library at run time instead of linking it. 0.31.15 is
-# the latest release (2026-07-22). MIT.
+# `system` gives the `wl_display*` and `wl_surface*` that the Vulkan surface needs. `dlopen` loads
+# libwayland-client at run time instead of linking it.
 wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
-# framebind-linux protocols: `xdg-shell` (stable, in `client`), `xdg-decoration` (`unstable`) and
-# `cursor-shape` (`staging`). Linux targets only. 0.32.13 is the latest release (2026-06-19). MIT.
 wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
-# framebind-windows: the Win32 and DirectWrite calls of the Windows host (D-DESKTOP-06, desktop
-# spec §5.2). Windows targets only (`cfg(target_os = "windows")`); the host crate names each
-# feature with the calls that need it. 0.62 and not a newer one, because `accesskit_windows`
-# needs `windows` 0.62. 0.62.2 is the latest 0.62 release (2025-10-06). MIT OR Apache-2.0.
+# 0.62 because `accesskit_windows` needs it. The host crate names each feature with the calls that
+# need it.
 windows = { version = "0.62.2", default-features = false }
-# framebind-linux keyboard: `libxkbcommon`, which reads the compositor's keymap and the user's
-# compose table (D-DESKTOP-06, desktop spec Q3), loaded with `dlopen` at run time instead of
-# linked. Linux targets only (`cfg(target_os = "linux")`). Without its `x11` feature. 0.4.2 is
-# the latest release (2024-02-11). MIT.
+# Loads libxkbcommon with `dlopen` at run time instead of linking it.
 xkbcommon-dl = "0.4.2"
-# framebind-text rasteriser: path types and transforms, and the outline of an icon's stroke
-# (`icon`). The fill is the crate's own (`raster/fill`), derived from zeno's. Default features (`eval`, `std`).
+# Path types, transforms and the outline of an icon's stroke. framebind-text has its own fill,
+# derived from zeno's.
 zeno = "0.3.3"
-# framebind-portal's connections and what is said over them, for the Linux host and the plugins'
-# Linux halves (D-DESKTOP-06, desktop spec §10.1). Linux targets only (`cfg(target_os = "linux")`).
-# 6.9.0 is the first release without RUSTSEC-2026-0724: before it, one message of any program on the
-# bus ended a connection's reading for good, and there is no fixed 5.x. `proxy` alone: no
-# `default-rt`, whose helper thread would drive a connection that nobody drives (the connections run
-# on framebind-portal's `runtime.rs`), and no `tracing`, which would log whole messages. No released
-# `accesskit_unix` takes it (0.24.2 asks for `^5.19`): with one, zbus 5 comes beside it with that
-# flaw, and with `blocking`, which has to be held at `=1.6.2` then, since the idle thread of 1.7.0
-# never ends and wakes every 500 ms. Needs Rust 1.89. MIT.
+# 6.9.0 is the first release without RUSTSEC-2026-0724, and there is no fixed 5.x. `proxy` alone:
+# `default-rt` would start a helper thread, and `tracing` would log whole messages. No released
+# `accesskit_unix` takes zbus 6.
 zbus = { version = "6.9.0", default-features = false, features = ["proxy"] }
 zeroize = "1.9.1"
-# framebind-image-decoder: JPEG, decoded at a fraction of its size (`scaled`). Without `x86` and
-# `neon`, its processor instructions, it forbids `unsafe`. Exact: the reduced decode and the cancel
-# are new in its latest releases, and crafted files made earlier ones panic, so a newer version is
-# taken by choice (D-RENDER-30). 0.5.19 is the latest release (2026-12-23). MIT OR Apache-2.0 OR
-# Zlib.
+# Exact: crafted files make earlier versions panic, and the reduced decode and the cancel are new,
+# so a newer version is taken by choice. Without `x86` and `neon` it forbids `unsafe`.
 zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", "scaled"] }
 
-# Lints every framework crate opts into with `[lints] workspace = true` (AGENTS.md guideline 57):
-# an `allow` must say why. The vendored adapter does not opt in. The checks run with
-# `-D warnings`, so `warn` fails them.
+# For the crates with `[lints] workspace = true`: an `allow` must say why. The vendored adapter does
+# not opt in.
 [workspace.lints.clippy]
 allow_attributes_without_reason = "warn"
-# A module with children is a folder with `mod.rs` (AGENTS.md rule 84): a `name.rs` that declares
-# a child module is refused.
+# A module with children is a folder with `mod.rs`.
 self_named_module_files = "warn"
 
-# `cfg(fuzzing)` is set only by cargo-fuzz (the crate `fuzz/`, which has its own workspace): the
-# `fuzz_entry` modules of framebind-text and framebind-android exist only in its builds. Declared
-# here so the stable workspace's `unexpected_cfgs` lint knows the name. `cfg(framebind_lab)` is set
-# only by hand, with `RUSTFLAGS="--cfg framebind_lab"`, for our own measure builds and tests: it adds
-# `HttpsHalf::with_lab_anchor` of framebind-plugin-https-apple. It is no Cargo feature, because any
-# crate in an app's tree can turn a feature on.
+# cargo-fuzz sets `cfg(fuzzing)`, for the `fuzz_entry` modules. `cfg(framebind_lab)` is set by hand
+# for measuring builds and adds `HttpsHalf::with_lab_anchor` to framebind-plugin-https-apple. It is
+# no Cargo feature, because any crate in an app's tree can turn a feature on.
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(framebind_lab)', 'cfg(fuzzing)'] }
 
-# The Rust libraries of debug APKs (`scripts/build-android.sh debug`). Unoptimised, a frame on
-# a phone took several times as long as in a release build (glyph lookups, accessibility
-# builds), which hid the real costs when profiling. Optimised as a release is, but with the
-# debug checks kept, so debug builds still catch overflows and broken invariants. Host
-# `cargo build` and `cargo test` stay on `dev`.
+# The Rust libraries of debug APKs. Unoptimised, a frame on a phone takes several times as long,
+# which hides the real costs when profiling. The debug checks stay on.
 [profile.android-dev]
 inherits = "dev"
 opt-level = 2
 debug-assertions = true
 overflow-checks = true
 
-# The CPU reference renderer (`framebind_render::testing::reference`) draws whole phone-size
-# images in the gallery's scene-set tests: unoptimised on one thread, 160 images took over 9
-# minutes; with this override and one thread per core, about 8 s on 10 cores (about 60
-# CPU-seconds in all). `cargo test -p framebind-gallery -v` shows `framebind_render` built
-# with `opt-level=2` under this override. Level 2 is `android-dev`'s own level, so debug APKs
-# are built as before; the debug checks stay on.
+# The CPU reference renderer draws whole phone-size images in the gallery's tests, which takes
+# minutes when it is not optimised.
 [profile.dev.package.framebind-render]
 opt-level = 2
 
-# zeno's arc code (round caps and joins of icon strokes) calls `sin_cos`, which an optimised build
-# merges into `__sincosf_stret`; optimised here too, dev computes the icon masks release does.
+# An optimised build merges zeno's `sin_cos` into `__sincosf_stret`. Optimised here too, tests
+# compute the icon masks that a release does.
 [profile.dev.package.zeno]
 opt-level = 2
 
@@ -297,12 +196,11 @@ lto = true
 codegen-units = 1
 strip = true
 opt-level = 3
-# No path of the machine that built it, and so no user name, in a finished app.
+# Keeps the build machine's paths, and so a user name, out of a finished app.
 trim-paths = "object"
 
-# Built for size: mostly code that runs when a screen is made or when the system calls. Core, layout,
-# text and render, which carry a frame, stay at 3. Kept because a phone measured no loss of speed:
-# benchmarks/results/android/2026-12-26-app-size.md.
+# Built for size: code that runs when a screen is made or when the system calls. Core, layout, text
+# and render carry a frame and stay at 3.
 [profile.release.package.accesskit]
 opt-level = "s"
 

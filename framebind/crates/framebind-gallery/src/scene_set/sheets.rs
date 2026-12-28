@@ -1,5 +1,4 @@
-//! S3, stacked sheets: a page of cards, an opaque sheet over its lower part, and a dialog with
-//! its scrim over both. S9 is the same page with the dialog in the island motion.
+//! S3, a page of cards under an opaque sheet and a dialog, and S9, the same with the island dialog.
 
 use framebind_core::{
     BuildCx, Dimension, ElementId, LayoutStyle, Offsets, Position, Signal, View, Visual,
@@ -10,13 +9,10 @@ use framebind_widgets::{
 
 use super::{Controls, feed, root};
 
-/// The share of the page's height the sheet covers, from the bottom.
+/// The share of the page's height that the sheet covers.
 const SHEET_PERCENT: f32 = 60.0;
 
-/// The cards, the sheet (shown while `c.sheet` holds) and the dialog (open while `c.dialog`
-/// holds), in the root box: the dialog's scrim covers the whole window from there. When
-/// `c.interactive` holds, the sheet's "Done" button opens the dialog; the dialog's "Close"
-/// button closes it either way. With `c.island` the dialog has the island motion.
+/// The dialog is in the root box, so its scrim covers the whole window.
 pub(super) fn page(c: Controls) -> impl View {
     let motion = if c.island {
         DialogMotion::Island
@@ -32,15 +28,12 @@ pub(super) fn page(c: Controls) -> impl View {
         )
         .button("Close", || {})
         .motion(motion)
-        // A frame the lab measures of S3 shows the settled dialog; the interactive page is the
-        // benchmark workload, which moves as a dialog does, and S9 shows the motion itself
-        // unless the lab times its settled frame.
+        // A frame at rest shows the settled dialog. The interactive page and S9 show the motion.
         .animated(c.interactive || (c.island && !c.settled)),
     )
 }
 
-/// The cards and the sheet as [`page`] builds them, with `over` last in the root box: a dialog
-/// built there covers the whole window with its scrim.
+/// The cards and the sheet, with `over` last in the root box.
 pub(super) fn page_over(c: Controls, over: impl View + 'static) -> impl View {
     root((
         feed::page(c.offset, false),
@@ -49,10 +42,8 @@ pub(super) fn page_over(c: Controls, over: impl View + 'static) -> impl View {
     ))
 }
 
-/// An opaque `Surface` box over the lower 60% of the root (the system bars included), with its
-/// content, while `shown` holds; an empty box that draws nothing otherwise. Absolute: it is
-/// placed in the root's padding box, so the safe area does not move it. Its "Done" button sets
-/// `opens` to true when there is one.
+/// An opaque box over the lower part of the window, empty until `shown`. It is absolute, so the
+/// safe area does not move it. "Done" sets `opens`.
 fn sheet(shown: Signal<bool>, opens: Option<Signal<bool>>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let dark = cx.env().dark;

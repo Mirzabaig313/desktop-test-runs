@@ -23,7 +23,7 @@ mod order;
 mod orders;
 mod taps;
 
-/// A hang guard only.
+/// Only stops a hang.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 const IDS: usize = MAX_NOTIFICATIONS as usize;
@@ -31,7 +31,6 @@ const IDS: usize = MAX_NOTIFICATIONS as usize;
 /// Where a method says that it came, and what it waits for.
 type Gate = (Sender<()>, Receiver<()>);
 
-/// What the engine asked of the system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Asked {
     Show(u32),
@@ -46,7 +45,6 @@ enum Asked {
     Close,
 }
 
-/// A notification as the system has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Notice {
     title: String,
@@ -94,7 +92,6 @@ struct Inside {
     scheduled_gate: Option<Gate>,
     question_gate: Option<Gate>,
     on_access: Option<OnAccess>,
-    /// `stop_taps` waits here.
     stop_taps_gate: Option<Gate>,
     stop_taps_panics: bool,
     close_panics: bool,
@@ -114,7 +111,6 @@ fn gate() -> (Gate, Held) {
     ((came_to, go_from), Held { came, go })
 }
 
-/// The test's end of a method that waits.
 struct Held {
     came: Receiver<()>,
     go: Sender<()>,
@@ -177,7 +173,7 @@ impl System {
         std::mem::take(&mut self.lock().asked)
     }
 
-    /// What it was asked to remove from the screen since the last take, the other calls forgotten.
+    /// The other calls are forgotten.
     fn take_removals(&self) -> Vec<Vec<u32>> {
         let asked = self.take_asked().into_iter();
         let removals = asked.filter_map(|asked| match asked {
@@ -187,7 +183,6 @@ impl System {
         removals.collect()
     }
 
-    /// The ids with something on screen.
     fn on_screen(&self) -> Vec<u32> {
         ids_with(&self.lock().shown)
     }
@@ -196,7 +191,6 @@ impl System {
         ids_with(&self.lock().scheduled)
     }
 
-    /// The time of the scheduled notification `id` comes.
     fn fire(&self, id: usize) {
         let mut inside = self.lock();
         let notice = inside.scheduled[id].take().expect("a scheduled one");
@@ -219,7 +213,6 @@ impl System {
         held
     }
 
-    /// The system takes the post that the surface gave up on.
     fn land_late_post(&self) {
         let (id, is_show, notice, late) = self.lock().late.take().expect("a late post");
         let mut inside = self.lock();
@@ -397,7 +390,6 @@ impl NoticeSurface for Arc<System> {
     }
 }
 
-/// An engine over a fake system, with a clock that only the test moves, and its driver.
 struct Desk {
     system: Arc<System>,
     engine: Arc<NoticeEngine<Arc<System>>>,
@@ -409,7 +401,6 @@ impl Desk {
         Desk::on(System::new())
     }
 
-    /// A run of the app on `system`.
     fn on(system: Arc<System>) -> Desk {
         let surface = Arc::clone(&system);
         let engine = Arc::new(testing::engine_with_held_clock(|taps| {
@@ -432,7 +423,7 @@ impl Desk {
         self.driver.call(super::SHOW, show_request(id, title))
     }
 
-    /// Shows `id`, and waits until the engine did what it does before the answer.
+    /// Waits until the engine did what it does before the answer.
     fn shown(&self, id: u32) -> CallTicket {
         let ticket = self.show(id, "shown");
         self.driver.wait_for_calls();
@@ -463,7 +454,7 @@ impl Desk {
         self.call(super::CLEAR)
     }
 
-    /// Waits until a post of `id` reached the system. No time passes.
+    /// No time passes.
     fn wait_until_it_showed(&self, id: u32) {
         let start = std::time::Instant::now();
         while !self.system.lock().asked.contains(&Asked::Show(id)) {
@@ -472,7 +463,7 @@ impl Desk {
         }
     }
 
-    /// Waits until nothing is on screen. No time passes.
+    /// No time passes.
     fn wait_until_empty(&self) {
         let start = std::time::Instant::now();
         while !self.system.on_screen().is_empty() {
@@ -481,7 +472,6 @@ impl Desk {
         }
     }
 
-    /// Has time pass until the engine has nothing left to do.
     fn idle(&self) {
         testing::run_until_idle(&self.engine, 500, || {});
     }
@@ -516,12 +506,11 @@ fn every_number() -> Vec<u32> {
     (0..MAX_NOTIFICATIONS).collect()
 }
 
-/// Every number but `id`.
 fn all_but(id: u32) -> Vec<u32> {
     every_number().into_iter().filter(|n| *n != id).collect()
 }
 
-/// A call made with no driver, whose answers come on the channel.
+/// No driver: the answers come on the channel.
 fn call_by_hand(
     method: u32,
     payload: Vec<u8>,
@@ -537,17 +526,14 @@ fn call_by_hand(
     (HalfCall::new(1, method, true, payload, reply), answers)
 }
 
-/// The answer of a call that did what it was asked, for a show and a schedule.
 fn done() -> Result<Vec<u8>, PluginError> {
     Ok(vec![0])
 }
 
-/// The answer of a remove and a clear that held, or was asked for.
 fn gone() -> Result<Vec<u8>, PluginError> {
     Ok(Vec::new())
 }
 
-/// The answer of every call that the system did not carry out.
 fn failed() -> Result<Vec<u8>, PluginError> {
     Err(super::shared::to_plugin_error(SurfaceError::Failed))
 }

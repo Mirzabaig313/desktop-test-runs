@@ -1,4 +1,4 @@
-//! The half against a server that speaks HTTP/2 and HTTP/1.1 and takes HTTP/2 where it is offered.
+//! The half against a server that offers HTTP/2 and HTTP/1.1.
 
 use std::time::Instant;
 

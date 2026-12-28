@@ -1,16 +1,16 @@
 // The bundle for Maven Central: reads the staging repositories that Gradle's signed publish wrote,
-// checks every file against what Central asks for (https://central.sonatype.org/publish/requirements/)
-// and packs them into one zip in the Maven repository layout. No network, no token. Used by
-// scripts/publish-central.ts, which has the command line and the tests.
+// checks every file against https://central.sonatype.org/publish/requirements/ and packs them into
+// one zip in the Maven layout. No network, no token. publish-central.ts has the command line and
+// the tests.
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { Stop, printable, run } from "./publish-support.ts";
 
-/** The namespace Central has verified for us; a group is this or starts with it and a dot. */
+/** The namespace verified with Central. A group is this or starts with it and a dot. */
 export const NAMESPACE = "dev.framebind";
-/** The most bytes Central takes for one bundle (its upload page says 1 GB). */
+/** Central's limit for one bundle. */
 const MAX_BUNDLE_BYTES = 1_000_000_000;
 const REQUIRED_CHECKSUMS = ["md5", "sha1"];
 const CHECKSUMS = [...REQUIRED_CHECKSUMS, "sha256", "sha512"];
@@ -62,7 +62,7 @@ function filesBelow(folder: string, prefix = ""): StagedFile[] {
   });
 }
 
-/** The components of the staging folders; everything that does not belong in the bundle stops here. */
+/** Refuses everything that does not belong in the bundle. */
 function readComponents(folders: string[], version: string): Component[] {
   const components = new Map<string, Component>();
   for (const folder of folders) {
@@ -91,7 +91,6 @@ function readComponents(folders: string[], version: string): Component[] {
   return [...components.values()].sort((a, b) => (`${a.group}:${a.artifact}` < `${b.group}:${b.artifact}` ? -1 : 1));
 }
 
-/** An XML element: its text and its children in order. */
 interface Element {
   name: string;
   text: string;
@@ -100,7 +99,7 @@ interface Element {
 
 const ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
-/** Reads the small part of XML a POM uses; a document type or anything unclosed is refused. */
+/** Reads the small part of XML a POM uses. Refuses a document type and anything unclosed. */
 export function readXml(text: string): Element {
   const top: Element = { name: "", text: "", children: [] };
   const open = [top];
@@ -161,7 +160,10 @@ export function pomProblems(text: string, group: string, artifact: string, versi
   return problems;
 }
 
-/** The files a component must have: its POM, and beside anything but a POM its sources and javadoc. */
+/**
+ * The files a component must have: its POM, and beside anything but a POM its sources and
+ * javadoc.
+ */
 function componentProblems(component: Component, version: string): string[] {
   const base = `${component.artifact}-${version}`;
   const pom = component.files.get(`${base}.pom`);
@@ -178,7 +180,7 @@ function componentProblems(component: Component, version: string): string[] {
   return problems;
 }
 
-/** The checksum files beside one file: the two Central needs are there, and each one is right. */
+/** The two checksums Central needs are there, and every checksum file is right. */
 function checksumProblems(component: Component, name: string, bytes: Buffer): string[] {
   return CHECKSUMS.flatMap((kind) => {
     const file = component.files.get(`${name}.${kind}`);
@@ -188,7 +190,7 @@ function checksumProblems(component: Component, name: string, bytes: Buffer): st
   });
 }
 
-/** What is wrong with a signature, or null: `gpg --verify` read through its status lines. */
+/** What is wrong with a signature, from the status lines of `gpg --verify`, or null. */
 export function signatureProblem(status: string, exitCode: number, key: string): string | null {
   const lines = status.split("\n").filter((l) => l.startsWith("[GNUPG:] ")).map((l) => l.slice(9).split(" "));
   const has = (word: string) => lines.some((l) => l[0] === word);
@@ -246,7 +248,7 @@ export interface ZipEntry {
   bytes: Buffer;
 }
 
-/** The fixed fields a file's own header and the list at the end share. The date is 1980-01-01. */
+/** The fields that a file's own header and the list at the end share. The date is 1980-01-01. */
 function zipFields(entry: ZipEntry, packed: Buffer, method: number): Buffer {
   const fields = Buffer.alloc(26);
   fields.writeUInt16LE(20, 0);
@@ -259,7 +261,7 @@ function zipFields(entry: ZipEntry, packed: Buffer, method: number): Buffer {
   return fields;
 }
 
-/** A zip of `entries`; the same entries give the same bytes. */
+/** The same entries give the same bytes. */
 export function makeZip(entries: ZipEntry[]): Buffer {
   const parts: Buffer[] = [];
   const list: Buffer[] = [];
@@ -286,7 +288,7 @@ export function makeZip(entries: ZipEntry[]): Buffer {
   return Buffer.concat([...parts, ...list, end]);
 }
 
-/** Says which of our own artifacts a POM needs that are not in this bundle. */
+/** Our own artifacts that a POM needs and this bundle lacks. */
 function missingSiblings(components: Component[], version: string): string[] {
   const here = new Set(components.map((c) => `${c.group}:${c.artifact}`));
   const missing = new Set<string>();
@@ -301,7 +303,7 @@ function missingSiblings(components: Component[], version: string): string[] {
   return [...missing].sort();
 }
 
-/** Checks everything, then writes the zip; with one problem anywhere there is no zip. */
+/** Writes the zip only when nothing is wrong anywhere. */
 export async function makeBundle(request: BundleRequest): Promise<void> {
   const { out, version } = request;
   const components = readComponents(request.folders, version);

@@ -11,7 +11,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** What a store that asks for hardware is told, and that nobody is kept weaker unasked. */
 class KeyStrengthTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -75,7 +74,7 @@ class KeyStrengthTest {
         assertEquals(false, "read" in system.steps.seen || "cipher" in system.steps.seen)
     }
 
-    /** A key that takes its place in between was judged by nobody. */
+    /** A key that appears in between was not checked. */
     @Test
     fun theKeyThatIsJudgedIsUsed() {
         plugin.ask(put("token", SECRET))
@@ -91,7 +90,6 @@ class KeyStrengthTest {
         assertEquals(found(OTHER), plugin.ask(get("token", HARDWARE)))
     }
 
-    /** With no key at the first look, one that is there at the second is judged then. */
     @Test
     fun aKeyThatComesLateIsJudged() {
         val late = FakeKeys.newKey()
@@ -156,27 +154,23 @@ class KeyStrengthTest {
         assertEquals(heldBy(KeyHolder.TRUSTED_ENVIRONMENT), plugin.ask(security(0xff)))
     }
 
-    /** Two faults each: the check that comes first decides. */
+    /** Each case has two faults; the first check decides. */
     @Test
     fun theChecksComeInTheirOrder() {
         system.keys.holder = KeyHolder.SOFTWARE
         for (i in 1..255) plugin.ask(put("n$i", SECRET))
         system.file("newer").writeBytes(byteArrayOf(2, 1))
         val table: List<Pair<Request, PluginAnswer>> = listOf(
-            // The hardware, then what is there and the count.
             put("newer", SECRET, HARDWARE) to NO_HARDWARE,
             put("one-more", SECRET, HARDWARE) to NO_HARDWARE,
             get("newer", HARDWARE) to NO_HARDWARE,
-            // What is there, then the count: this name is one of the 256.
             put("newer", SECRET) to refused(StoreErrorCode.UNKNOWN_VERSION),
             put("one-more", SECRET) to refused(StoreErrorCode.FULL),
         )
         for ((request, expected) in table) assertEquals(expected, plugin.ask(request))
-        // What the Keystore says comes last.
         system.keys.findFailure = ProviderException()
         assertEquals(refused(StoreErrorCode.FULL), plugin.ask(put("one-more", SECRET)))
         assertEquals(refused(StoreErrorCode.UNKNOWN_VERSION), plugin.ask(get("newer")))
-        // The request's own checks come before everything.
         system.isUserUnlocked = { false }
         assertEquals(refused(StoreErrorCode.BAD_NAME), plugin.ask(put(".x", SECRET)))
         assertEquals(refused(StoreErrorCode.TOO_WEAK), plugin.ask(unlock(4)))

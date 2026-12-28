@@ -1,92 +1,60 @@
 #!/usr/bin/env bash
-# A battery A/B on battery power (design docs/specs/2026-11-22-renderer-efficiency-design.md,
-# section 9.4): two arms run in turn, each round A B B A, on a phone with the cable out, driven
-# by a script on the phone (scripts/battery-ab-device.sh), and the charge counter read before
-# and after each arm gives its mAh.
+# Compares the battery use of two apps, or of two renderer settings of the gallery, on a phone with
+# the cable out. The arms run in turn, each round A B B A, driven by a script on the phone
+# (battery-ab-device.sh). The charge counter before and after each arm gives its mAh.
 #
 # Usage:
 #   scripts/battery-ab.sh push
 #       Copy the phone script to /data/local/tmp/framebind-battery-ab.sh. `run` pushes it too.
 #   scripts/battery-ab.sh run <arm_a>/<arm_b> <minutes> [--rounds N] [--workload fling|rest|feed]
-#       An arm is an app (gallery, compose, twin or flutter), and for the gallery an optional
-#       value of debug.framebind.renderer after a colon: `gallery/compose` (two APKs) or
-#       `gallery/gallery:coordinates=1` (one APK, a stage switched). Two arms of one app need two
-#       renderer values. <minutes> per arm (1 to 30), N rounds of A B B A (1 to 3, default 1).
-#       With the cable in, it pushes the phone script (so the phone runs this version), finds
-#       each app's List control, then starts the run on the phone and returns: pull the cable
-#       then. The run waits up to 5 minutes for it and 2 minutes more before the first arm.
-#       The workload is what an arm does for its minutes. `fling` (the default): a List fling
-#       every 3 s. `rest`: no input at all; each arm sits on the gallery's S6 resting frame,
-#       for a battery A/B of a resting frame (renderer stage 3's gate E). Both arms must be the
-#       gallery (`gallery` or `gallery:<keys>`) and neither may hold an `open=` key: the run
-#       appends `open=s6` to each arm's value, which opens the gallery on that frame, and the
-#       combined value must stay within 91 bytes. With no input the screen would time out, so
-#       the phone script raises the screen timeout for the whole run (the unplug wait, the
-#       settle and every arm) and restores the operator's value on every exit, as it does the
-#       renderer property; no List control is looked for. The rows' renderer column shows
-#       `open=s6`; the saved values (`pull`) and the state lines of the arms say `workload=rest`.
-#       `feed`: a fling every 3 s on the gallery's S2 card feed, up then down so the feed stays
-#       in range, with no List tap. The swipe's length and speed (60% to 40% of the height over
-#       300 ms, against the List's 75% to 25% over 100 ms) are chosen so that one fling stays
-#       inside the feed instead of crossing it edge to edge; the host fling curve is not modelled
-#       here, so the first feed run on the phone checks it (the `frames=` lines per slot, or a
-#       dump of the scroll position after a fling). The rules for the arms are `rest`'s with
-#       `open=s2`, which opens the gallery on the feed at its top (an arm that shows the Home or
-#       Lab page, or no "Card 1", stops the run with `s2_not_shown`). The inputs keep the screen
-#       on, so the screen timeout is left as it is (at least 10 minutes); the rows' renderer
-#       column shows `open=s2`, and the saved values and the state lines say `workload=feed`.
+#       An arm is an app (gallery, compose, twin or flutter). The gallery takes a value of
+#       debug.framebind.renderer after a colon: `gallery/compose`, `gallery/gallery:coordinates=1`.
+#       Two arms of one app need two values. <minutes> per arm (1 to 30), N rounds (1 to 3,
+#       default 1). Start it with the cable in and pull the cable when it returns. The run waits up
+#       to 5 minutes for that and 2 minutes more before the first arm.
+#       Workloads:
+#         fling  a List fling every 3 s (the default)
+#         rest   no input, on a resting frame of the gallery (open=s6)
+#         feed   a fling every 3 s on the gallery's card feed (open=s2), up and down in turn
+#       For rest and feed both arms are the gallery and hold no `open=` key: the run appends its
+#       own.
+#       The whole value may have 91 bytes.
 #   scripts/battery-ab.sh status
-#       The run's state on the phone. Exit status 3 while it runs; 4 when it was killed before
-#       it restored the phone (run stop); 5 when it ended without restoring the property (or,
-#       for `rest`, the screen timeout).
+#       The run's state. Exit status 3 while it runs, 4 when it was killed before it restored the
+#       phone (run stop), 5 when it ended without restoring a setting.
 #   scripts/battery-ab.sh stop
-#       Stops the run; it restores the phone. A killed run is restored here.
+#       Stop the run, which restores the phone, or restore the phone after a killed run.
 #   scripts/battery-ab.sh pull [<file.tsv>]
-#       With the cable back in, no run active and the property (and a `rest` run's screen
-#       timeout) restored: copy the results
-#       (default benchmarks/results/android/raw/<date>-battery-ab.tsv), the recorded values
-#       (<file>-saved.txt) and the state (<file>-state.txt), then delete everything the run
-#       wrote on the phone.
+#       After the run, with the cable in: copy the results (default
+#       benchmarks/results/android/raw/<date>-battery-ab.tsv), the recorded settings
+#       (<file>-saved.txt) and the state (<file>-state.txt), then delete the run's files on the
+#       phone.
 #   scripts/battery-ab.sh clean
-#       Delete the run's files on the phone without copying them (refused while the property
-#       or the screen timeout is not restored).
+#       Delete the run's files on the phone without copying them.
 #   scripts/battery-ab.sh report <file.tsv>
-#       Each arm's mAh, duration, flings, battery level and voltage and thermal status; the
-#       median and spread of mAh per arm; B minus A with its verdict: a difference within the
-#       larger spread is no verdict.
+#       Each arm's mAh and conditions, the median and spread per arm, and B minus A. A difference
+#       within the larger spread is no verdict.
 #
-# Phone safety: every command that reaches the phone stops when more than one device is
-# attached unless ANDROID_SERIAL is set. It writes only under /data/local/tmp/ (the script, and
-# the folder framebind-battery-ab/ with the results, the state, the recorded values, a log of
-# numbers and fixed words, and the UI dumps, deleted at once). The setting the run changes is
-# debug.framebind.renderer, which must be empty at the start and is restored on every exit; a
-# `rest` run also raises the screen timeout (system screen_off_timeout), recorded at the start
-# and restored on every exit the same way. It never resets the phone's battery statistics and
-# never fakes the charging state. Brightness and the installed APKs are the operator's, as is
-# the screen timeout of a `fling` or `feed` run: the run reads them and refuses automatic
-# brightness and a screen timeout under 10 minutes. Battery saver off and the battery above 20%,
-# as compare.sh: checked before the run, at each arm and every 10 flings (every 30 s for `rest`).
+# With more than one device attached, ANDROID_SERIAL=<serial> selects the phone. The run writes only
+# under /data/local/tmp/. It changes debug.framebind.renderer, which must be empty at the start, and
+# for `rest` the screen timeout, and restores both on every exit. It refuses battery saver, a
+# battery at 20% or below, automatic brightness and a screen timeout under 10 minutes.
 set -euo pipefail
 
 ab_scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# compare.sh's device check, focus check, UI dump, size parser and app names are reused.
 COMPARE_SOURCE_ONLY=1 source "$ab_scripts_dir/compare.sh"
 
 AB_DIR=/data/local/tmp/framebind-battery-ab
 AB_SELF=/data/local/tmp/framebind-battery-ab.sh
-# compare.sh's ui_dump writes here instead of /sdcard, and deletes it at once.
+# Where compare.sh's ui_dump writes, instead of /sdcard.
 UI_DUMP_PATH="$AB_DIR/ui.xml"
-# The bounds the phone script checks again (battery-ab-device.sh: MAX_MINUTES, MAX_ROUNDS,
-# MAX_PROP_BYTES, RESULTS_HEADER).
+# battery-ab-device.sh checks the same bounds again.
 MAX_MINUTES=30
 MAX_ROUNDS=3
 MAX_PROP_BYTES=91
-# The List fling's swipe runs from 75% to 25% of the screen height. The feed has about 4.9k px of
-# range, and a swipe that long and that fast (about 13.8k px/s at 100 ms on the Poco) throws it
-# edge to edge, so a feed slot would be 0.4 s of motion and 2 s at rest. The feed's swipe is
-# shorter and slower, 60% to 40% over FEED_SWIPE_MS (battery-ab-device.sh), about 550 px at about
-# 1.8k px/s, chosen so that one fling stays inside the feed; the first run on the phone checks it.
-# FEED_FROM_PERCENT and FEED_TO_PERCENT (60 and 40) are compare.sh's, which page:feed uses too.
+# The List fling swipes from 75% to 25% of the height. On the short feed that would run from edge to
+# edge and leave most of a slot at rest, so its swipe is shorter and slower (compare.sh's
+# FEED_FROM_PERCENT and FEED_TO_PERCENT). Not checked on a device.
 RESULTS_HEADER=$'step\tround\tarm\tpackage\trenderer\tstart_s\tend_s\tflings\tcharge_before_uah\tcharge_after_uah\tlevel_before\tlevel_after\tvoltage_before_mv\tvoltage_after_mv\tthermal_before\tthermal_after\tbrightness_mode\tbrightness'
 
 usage() {
@@ -98,8 +66,7 @@ count_in() {
   case "$1" in '' | *[!0-9]* | 0*) return 1 ;; esac
   [ "$1" -le "$2" ]
 }
-# One arm "<app>[:<renderer value>]" to "<app> <value or ->"; fails on anything else. Only the
-# gallery reads the renderer property.
+# Turns "<app>[:<renderer value>]" into "<app> <value or ->". Only the gallery reads the property.
 parse_arm() {
   local app="${1%%:*}" value=-
   if [ "$app" != "$1" ]; then value="${1#*:}"; fi
@@ -111,7 +78,7 @@ parse_arm() {
   fi
   echo "$app $value"
 }
-# Whether the phone holds a run's lock (active, or killed before its restore).
+# Whether the phone holds a run's lock, of an active run or of one killed before its restore.
 device_locked() {
   local out
   out="$(adb shell "if [ -d $AB_DIR/lock ]; then echo locked; fi")" || return 0
@@ -123,15 +90,13 @@ refuse_if_locked() {
     exit 1
   fi
 }
-# The run's state line on the phone (empty when there is none).
+# The run's state line on the phone, empty when there is none.
 device_state() {
   local out
   out="$(adb shell "if [ -f $AB_DIR/state ]; then cat $AB_DIR/state; fi")"
   one_line <<<"$out"
 }
-# Refuses to delete the run's files while its state says the property or a rest run's screen
-# timeout was not restored: the recorded values in AB_DIR/saved are then the only record of what
-# to set back.
+# AB_DIR/saved is the only record of what to set back, so it stays until everything is restored.
 refuse_unless_restored() {
   local state
   state="$(device_state)"
@@ -142,10 +107,9 @@ refuse_unless_restored() {
   echo "error: the renderer property or the screen timeout was not restored ($state); set it back by hand to the prop= and timeout= values of $AB_DIR/saved, then run stop and pull again" >&2
   exit 1
 }
-# Arm $1 ("<app> <value or ->", from parse_arm) of label $2 for workload $3 (rest or feed), which
-# opens the gallery on a frame with the lab key $4 (open=s6 or open=s2): the gallery only, with
-# no open= key of its own, and $4 as the last key of its value, within MAX_PROP_BYTES. Prints the
-# new arm; on a refusal prints the reason on stderr and fails.
+# Appends the lab key $4 (open=s6 or open=s2) to arm $1 (from parse_arm), labelled $2, for workload
+# $3, and prints the new arm. Fails unless the arm is the gallery, has no open= key and stays within
+# MAX_PROP_BYTES.
 open_arm() {
   local app="${1% *}" value="${1#* }"
   if [ "$app" != gallery ]; then
@@ -169,10 +133,8 @@ open_arm() {
   fi
   echo "$app $value"
 }
-# Centre "x y" of app $1's List control on its Home page: started, focused, one UI dump (under
-# AB_DIR, deleted at once), stopped again however this ends. No input is sent. Run it in a
-# subshell (`$(resolve_list app)`): its exit trap and compare.sh's `exit` on a lost focus stay
-# there.
+# Centre "x y" of app $1's List control on its Home page. Sends no input. Run it in a subshell,
+# which keeps its exit trap and compare.sh's `exit` on a lost focus inside.
 resolve_list() {
   local i out
   use_app "$1"
@@ -235,7 +197,7 @@ cmd_run() {
   read -r w h <<<"$size"
   adb shell mkdir -p "$AB_DIR"
   if [ "$workload" != fling ]; then
-    # A rest or feed arm taps nothing, so it needs no List control; the phone script wants numbers.
+    # A rest or feed arm taps nothing, but the phone script wants numbers.
     xy_a="1 1" xy_b="1 1"
   else
     xy_a="$(resolve_list "${a% *}")" || exit 1
@@ -292,9 +254,9 @@ cmd_pull() {
   adb shell rm -rf "$AB_DIR" "$AB_SELF"
   echo "results: $out_file (with -saved.txt and -state.txt); removed $AB_DIR and $AB_SELF from the phone"
 }
-# The report of results file $1. A row is invalid when its charge counter is unreadable or did
-# not fall, its thermal status before it was above 0 or unknown, its brightness mode was
-# automatic or unknown, or its brightness differed from the first valid row's.
+# The report of results file $1. A row is invalid when its charge counter is unreadable or did not
+# fall, its thermal status before it was above 0 or unknown, its brightness mode was automatic or
+# unknown, or its brightness differed from the first valid row's.
 cmd_report() {
   if [ $# -ne 1 ] || [ ! -f "$1" ]; then usage; fi
   awk -F '\t' -v header="$RESULTS_HEADER" '
@@ -367,7 +329,7 @@ main() {
   esac
 }
 
-# A false positive on `exit 0`: it runs when the script is not sourced and `return` fails.
+# `exit 0` runs only when the script is not sourced and `return` fails.
 # shellcheck disable=SC2317
 if [ "${BATTERY_AB_SOURCE_ONLY:-}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
 main "$@"

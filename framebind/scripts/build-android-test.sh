@@ -1,30 +1,28 @@
 #!/usr/bin/env bash
-# Tests build-android.sh's argument and manifest handling without Gradle, Cargo or a device. The
-# script is copied into a temporary tree laid out as the repository is (scripts/, android/), so its
-# lock folder and its default app are the tree's own. android/gradlew and cargo are stubs that
-# log their arguments and folder: a case that must stop before them checks the logs are empty.
+# Tests the argument and manifest handling of build-android.sh without Gradle, Cargo or a device.
+# The script runs in a temporary copy of the repository's layout, where android/gradlew, cargo, adb
+# and the SDK's tools are stubs that log their arguments.
 # Usage: scripts/build-android-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/build-android-test.XXXXXX")"
-# The folder as the script's `cd ... && pwd` prints it (TMPDIR may end in a slash).
+# As the script's `cd ... && pwd` prints it (TMPDIR may end in a slash).
 work="$(cd "$work" && pwd)"
 trap 'rm -rf "$work"' EXIT
 
 fb="$work/framebind"
 mkdir -p "$fb/scripts" "$fb/android" "$work/bin"
 cp "$here/build-android.sh" "$fb/scripts/build-android.sh"
-# The plugin's source, where the script reads NDK_VERSION for the NDK whose llvm-readelf it runs.
+# The script reads NDK_VERSION from the plugin's source.
 plugin_java="android/build-logic/src/main/java/dev/framebind/gradle/FramebindAppPlugin.java"
 mkdir -p "$fb/$(dirname "$plugin_java")"
 cp "$here/../$plugin_java" "$fb/$plugin_java"
 ndk_version="$(sed -n 's/^ *public static final String NDK_VERSION = "\([0-9.]*\)";$/\1/p' "$fb/$plugin_java")"
 lock="$fb/android/build-logic/.gradle/app-build.lock"
 
-# The stubs, written from quoted here-documents: their variables expand when a stub runs, not
-# here. GRADLE_EXIT sets the stub Gradle's exit status; ZIPALIGN_EXIT and ZIPALIGN_OUT the stub
-# zipalign's status and output. The stub SDK is the one the script finds through ANDROID_HOME.
+# The here-documents are quoted: their variables expand when a stub runs. GRADLE_EXIT, ZIPALIGN_EXIT
+# and ZIPALIGN_OUT set what the stubs answer.
 cat >"$fb/android/gradlew" <<'STUB'
 #!/usr/bin/env bash
 printf "%s\n" "$*" >>"$STUB_LOG/gradle"
@@ -44,8 +42,7 @@ printf "%s\n" "$*" >>"$STUB_LOG/zipalign"
 if [ -n "${ZIPALIGN_OUT:-}" ]; then printf "%s\n" "$ZIPALIGN_OUT"; fi
 exit "${ZIPALIGN_EXIT:-0}"
 STUB
-# The stub adb answers `devices` with ADB_DEVICES and the processor type with ADB_ABI, for
-# --abi device; any other call is logged as unexpected.
+# ADB_DEVICES answers `devices`, ADB_ABI the processor type. Any other call is logged as unexpected.
 cat >"$work/bin/adb" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
@@ -57,10 +54,8 @@ case "$*" in
     ;;
 esac
 STUB
-# The forge stubs: forge-pin.sh and forge-units.sh log their arguments (forge-pin.sh also whether
-# Gradle had run) and exit with FORGE_PIN_EXIT and FORGE_UNITS_EXIT; the NDK's llvm-readelf logs
-# its arguments, prints the file READELF_OUT and exits with READELF_EXIT. The pin starts at
-# codegen=llvm, so the cases above the forge section build as they did before forge.
+# forge-pin.sh and forge-units.sh exit with FORGE_PIN_EXIT and FORGE_UNITS_EXIT, llvm-readelf prints
+# the file READELF_OUT and exits with READELF_EXIT. The pin starts at codegen=llvm.
 ndk_bin="$sdk/ndk/$ndk_version/toolchains/llvm/prebuilt/darwin-x86_64/bin"
 mkdir -p "$fb/scripts/forge" "$ndk_bin"
 write_pin() { printf 'plugin=backend/librustc_codegen_forge.dylib\ncodegen=%s\n' "$1" >"$fb/scripts/forge/pin.txt"; }
@@ -95,8 +90,8 @@ fail() {
   failures=$((failures + 1))
 }
 
-# Writes an app: a Gradle root at $1/android with settings.gradle.kts, a Cargo workspace at $1,
-# and the manifest $1/app/framebind-app.properties holding the lines $2.
+# Writes an app: a Gradle root at $1/android, a Cargo workspace at $1 and the manifest
+# $1/app/framebind-app.properties with the lines $2.
 write_app() {
   mkdir -p "$1/app" "$1/android"
   : >"$1/android/settings.gradle.kts"
@@ -106,7 +101,7 @@ write_app() {
 
 APP_LINES=$'app.android.id = dev.framebind.example\napp.android.project = ../android\napp.rust.workspace = ..\napp.rust.crate = example-app-android'
 
-# Runs the script from folder $1 with the remaining arguments; sets out, err and status.
+# Runs the script from folder $1 with the remaining arguments and sets out, err and status.
 run() {
   local folder="$1"
   shift
@@ -133,13 +128,12 @@ expect_no_build() {
 
 log_of() { command cat "$STUB_LOG/$1" 2>/dev/null || true; }
 
-# The stub Gradle builds nothing: a case that reaches the APK check gets its APK from here.
+# The stub Gradle builds nothing, so a case that reaches the APK check gets its APK from here.
 make_apk() {
   mkdir -p "$(dirname "$1")"
   : >"$1"
 }
 
-# --- Refusals: none reaches cargo or Gradle ---------------------------------------------------
 write_app "$work/good" "$APP_LINES"
 
 run "$work" --frobnicate
@@ -211,7 +205,6 @@ expect_no_build "lock held by another build"
 if [ ! -d "$lock" ]; then fail "lock held by another build: the other build's lock was removed"; fi
 rmdir "$lock"
 
-# --- Builds: cargo fetch in the workspace, then Gradle in the app's root ------------------------
 mkdir -p "$work/elsewhere"
 good_release="$work/good/android/app/build/outputs/apk/release/app-release.apk"
 good_debug="$work/good/android/app/build/outputs/apk/debug/app-debug.apk"
@@ -234,7 +227,6 @@ if [ "$(log_of zipalign)" != "-c -P 16 -v 4 $good_release" ]; then
   fail "release build: zipalign ran as '$(log_of zipalign)'"
 fi
 
-# A library not on a 16 KB boundary: zipalign's BAD line and the error, no APK line.
 export ZIPALIGN_EXIT=1
 export ZIPALIGN_OUT=$'      4096 lib/arm64-v8a/libexample.so (BAD - 4096)\nVerification FAILED'
 run "$work" debug --app good/app
@@ -257,9 +249,7 @@ if [[ "$(log_of gradle)" != *"-Pframebind.abis=arm64-v8a,x86_64 assembleDebug"* 
   fail "both processor types: Gradle ran as '$(log_of gradle)'"
 fi
 
-# --abi device builds the processor type of the one ready device. A phone on wireless debugging
-# found by mDNS has a space in its serial; `adb devices` puts a tab before the state, and a device
-# that is not ready (unauthorized, offline) does not count.
+# A serial found by mDNS has a space in it. A device that is not ready does not count.
 export ADB_ABI=x86_64
 export ADB_DEVICES=$'List of devices attached\nadb-R5 (2)._adb-tls-connect._tcp\tdevice\n\n'
 run "$work" debug --app good/app --abi device
@@ -286,8 +276,6 @@ if [[ "$out" != *"APK: $work/nested/android/apps/shell/build/outputs/apk/debug/s
   fail "nested module: printed '$out'"
 fi
 
-# The default app is the gallery: android/gallery, its root android/, its workspace the repository's root
-# folder, as the gallery's own manifest names them.
 mkdir -p "$fb/android/gallery"
 : >"$fb/android/settings.gradle.kts"
 : >"$fb/Cargo.toml"
@@ -304,7 +292,6 @@ if [[ "$(log_of gradle)" != "-p $fb/android -Pframebind.abis=arm64-v8a assembleD
   fail "default app: Gradle ran as '$(log_of gradle)'"
 fi
 
-# --- The measure build's certificate: --lab-https-ca -------------------------------------------
 run "$work" release --app good/app --lab-https-ca missing.pem
 expect_status "missing certificate" 2
 expect_err "missing certificate" "error: missing.pem is not a file (--lab-https-ca)"
@@ -315,7 +302,7 @@ expect_status "--lab-https-ca without a file" 2
 expect_err "--lab-https-ca without a file" "usage: "
 expect_no_build "--lab-https-ca without a file"
 
-# A path with a space reaches Gradle as one argument, made absolute against the caller's folder.
+# A path with a space reaches Gradle as one argument.
 mkdir -p "$work/lab certs"
 : >"$work/lab certs/ca.pem"
 run "$work/elsewhere" release --app ../good/app --lab-https-ca "../lab certs/ca.pem"
@@ -324,7 +311,7 @@ if ! grep -qxF -- "-Pframebind.labHttpsCa=$work/lab certs/ca.pem" <<<"$(log_of g
   fail "certificate path with a space: Gradle's arguments were '$(log_of gradle-args)'"
 fi
 
-# A folder and a file whose names start with "-" are names, not options.
+# Names that start with "-" are names, not options.
 mkdir -p "$work/-lab"
 : >"$work/-lab/-ca.pem"
 run "$work" release --app good/app --lab-https-ca "-lab/-ca.pem"
@@ -333,7 +320,6 @@ if ! grep -qxF -- "-Pframebind.labHttpsCa=$work/-lab/-ca.pem" <<<"$(log_of gradl
   fail "certificate named with a leading dash: Gradle's arguments were '$(log_of gradle-args)'"
 fi
 
-# A build without the flag gives Gradle no certificate, so it carries no anchor.
 run "$work" release --app good/app
 expect_status "build without the certificate" 0
 if [[ "$(log_of gradle)" == *labHttpsCa* ]]; then
@@ -347,11 +333,9 @@ expect_status "failed Gradle build" 3
 if [ -e "$lock" ]; then fail "failed Gradle build: the lock is left behind"; fi
 if [[ "$out" == *"APK: "* ]]; then fail "failed Gradle build: printed an APK"; fi
 
-# --- forge: the arm64 libraries of our two apps through the wrapper ----------------------------
 fixtures="$here/fixtures/build-android"
 gallery_apk="$fb/android/gallery/build/outputs/apk"
-# An APK at $1 that holds the library $2 (the gallery's without one), which the binary checks
-# take out of it.
+# An APK at $1 that holds the library $2 (default: the gallery's).
 make_forge_apk() {
   local staging
   staging="$(mktemp -d "$work/apk.XXXXXX")"
@@ -363,9 +347,9 @@ make_forge_apk() {
 make_forge_apk "$gallery_apk/debug/gallery-debug.apk"
 make_forge_apk "$gallery_apk/release/gallery-release.apk"
 
-# Both properties reach Gradle, forge-pin.sh check ran before it, forge-units.sh checked the
-# profile $2's units after it, and readelf read the library taken out of the APK. $3 is the app's
-# Cargo workspace and $4 its library's crate, the gallery's without them.
+# Both properties reached Gradle, forge-pin.sh check ran before it, forge-units.sh checked the units
+# of profile $2 after it, and readelf read the library from the APK. $3 is the app's workspace, $4
+# its library's crate (default: the gallery's).
 expect_forge() {
   local args workspace="${3:-$fb}" crate="${4:-framebind-gallery-android}" units
   args="$(log_of gradle-args)"
@@ -415,7 +399,6 @@ unset ADB_ABI ADB_DEVICES
 expect_status "forge, an arm64 device" 0
 expect_forge "forge, an arm64 device" android-dev
 
-# The gallery named by its folder is the gallery.
 run "$fb" debug --app android/gallery
 expect_status "forge, the gallery by --app" 0
 expect_forge "forge, the gallery by --app" android-dev
@@ -488,7 +471,7 @@ expect_err "a crate not on forge" "error: a crate of the library was not compile
 if [[ "$out" == *"APK: "* ]]; then fail "a crate not on forge: printed an APK"; fi
 if [ -n "$(log_of readelf)" ]; then fail "a crate not on forge: the binary checks ran"; fi
 
-# The packaged library's binary checks; each fixture differs from the recorded one in one line.
+# Each fixture differs from the recorded one in one line.
 expect_binary_failure() {
   export READELF_OUT="$fixtures/$2"
   run "$work" release
@@ -527,7 +510,7 @@ expect_status "no NDK readelf" 2
 expect_err "no NDK readelf" "llvm-readelf not found under $sdk/ndk/$ndk_version"
 expect_no_build "no NDK readelf"
 
-# The NDK is the one the plugin's NDK_VERSION names: another version there is another folder.
+# Another NDK_VERSION in the plugin names another folder.
 cp "$fb/$plugin_java" "$work/plugin.java.aside"
 sed 's/NDK_VERSION = "[0-9.]*";/NDK_VERSION = "31.0.1";/' "$work/plugin.java.aside" >"$fb/$plugin_java"
 run "$work" debug

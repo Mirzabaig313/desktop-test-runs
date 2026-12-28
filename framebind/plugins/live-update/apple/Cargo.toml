@@ -9,8 +9,8 @@ description = "The Live Updates plugin's platform half for Apple systems, for Fr
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 
-# The system frameworks an Apple app links for this crate, by way of `framebind-notice-center`: a
-# static library's own link line does not reach the app's `swiftc` link.
+# An app links these itself, for `framebind-notice-center`: a static library's own link line does
+# not reach the app's `swiftc` link.
 [package.metadata.framebind.apple]
 frameworks = ["UserNotifications"]
 
@@ -19,11 +19,9 @@ framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 # The app's notification center and its one delegate, which every plugin that posts shares.
 framebind-notice-center = { path = "../../../crates/framebind-notice-center", version = "=0.1.0" }
 framebind-plugin-live-update = { path = "../rust", version = "=0.1.0" }
-# `unwind::drop_panic_payload`, for the callbacks and threads that catch a panic (guideline 53).
+# For `drop_panic_payload`.
 framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 
-# `framebind-test` gives the tests the driver that runs a half as a host does and
-# `plugin::assert_no_logging`.
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }
 
@@ -40,8 +38,8 @@ objc2-foundation = { workspace = true, features = [
     "NSString",
 ] }
 
-# Real notifications in a small Mac app, which `tests/notices/run.sh` puts in a bundle and starts for
-# a person: run without its bundle it prints that it skipped.
+# Real notifications in a small Mac app, for a person to look at. `tests/notices/run.sh` puts it in
+# a bundle; without one it does nothing.
 [[test]]
 name = "notices"
 path = "tests/notices/main.rs"

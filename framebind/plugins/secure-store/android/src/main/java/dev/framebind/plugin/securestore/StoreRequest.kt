@@ -3,30 +3,23 @@ package dev.framebind.plugin.securestore
 import dev.framebind.host.plugin.DecodeException
 import dev.framebind.host.plugin.MessageReader
 
-/** The strength a store asks for, as a request carries it. */
 @JvmInline
 internal value class Switches(private val bits: Int) {
     val needsHardware: Boolean get() = bits and IN_HARDWARE != 0
 
-    /** A switch of a newer version asks for something this half cannot promise. */
+    /** A newer version's switch asks for something this half cannot promise. */
     val hasUnknown: Boolean get() = bits and (APP_ONLY or IN_HARDWARE).inv() != 0
 
     private companion object {
-        /** Asks for a store no other app can read. This one always is, so nothing reads it. */
+        /** Always true here, so nothing reads it. */
         const val APP_ONLY = 1
         const val IN_HARDWARE = 2
     }
 }
 
-/**
- * A request that was in the layout of `plugins/secure-store/wire-vectors.txt`. What it holds is not
- * checked: [refusal] makes the checks that need no store.
- */
+/** A decoded request. [refusal] checks its contents. */
 internal sealed class StoreRequest {
-    /**
-     * The secret stays in the call's own payload, from [secretStart] to its end, and is copied only
-     * for a put that goes on, so a refused one leaves no copy to wipe.
-     */
+    /** The secret stays in the payload until a put goes on, so a refused one leaves no copy. */
     class Put(
         val switches: Switches,
         val name: String,
@@ -36,9 +29,8 @@ internal sealed class StoreRequest {
         val secretSize: Int get() = payload.size - secretStart
 
         /**
-         * A copy of the secret in an array of [allocate]'s, which the caller zero-fills. The
-         * payload itself is zero-filled by the bridge once a cancelled call's `onCall` returned,
-         * and the work of that call can still run then.
+         * The caller zero-fills the copy. The bridge zero-fills the payload of a cancelled call
+         * while its work may still run, hence the copy.
          */
         fun copySecret(allocate: (Int) -> ByteArray): ByteArray =
             allocate(secretSize).also { payload.copyInto(it, 0, secretStart) }
@@ -50,12 +42,12 @@ internal sealed class StoreRequest {
 
     data object Clear : StoreRequest()
 
-    /** Its switches change nothing here: this half's answer is the same for every strength. */
+    /** The answer here is the same for every strength. */
     data object Security : StoreRequest()
 
     class Unlock(val switches: Switches) : StoreRequest()
 
-    /** Why the request is refused, or null: the switches, the name, the size, in this order. */
+    /** Checked in this order: switches, name, size. */
     fun refusal(): StoreErrorCode? = when (this) {
         is Put -> strengthRefusal(switches) ?: nameRefusal(name) ?: sizeRefusal(secretSize)
         is Get -> strengthRefusal(switches) ?: nameRefusal(name)
@@ -65,13 +57,9 @@ internal sealed class StoreRequest {
     }
 
     companion object {
-        /** The version byte that starts every message. */
         const val VERSION = 1
 
-        /**
-         * Reads the [payload] of a call of [method] strictly; null when it is not in the layout of
-         * the method, or [method] is none.
-         */
+        /** Null if the payload is not the method's layout. */
         fun read(method: Int, payload: ByteArray): StoreRequest? = try {
             val reader = MessageReader(payload)
             if (reader.u8() == VERSION) readFields(method, reader, payload) else null
@@ -98,8 +86,8 @@ internal sealed class StoreRequest {
         }
 
         /**
-         * The secret is the last field, so its length has to be what is left. Read this way
-         * instead of with `MessageReader.bytes`, whose copy a refused message would leave behind.
+         * Not `MessageReader.bytes`, whose copy a refused message would leave behind. The secret is
+         * the last field.
          */
         private fun readPut(reader: MessageReader, payload: ByteArray): StoreRequest? {
             val switches = Switches(reader.u8())
@@ -114,7 +102,7 @@ internal sealed class StoreRequest {
         private fun strengthRefusal(switches: Switches): StoreErrorCode? =
             if (switches.hasUnknown) StoreErrorCode.TOO_WEAK else null
 
-        /** The rule keeps a name off every folder but the store's own. */
+        /** Keeps a name from leaving the store's folder. */
         private fun nameRefusal(name: String): StoreErrorCode? {
             val isName = name.length in 1..SecureStorePlugin.MAX_NAME_BYTES &&
                 !name.startsWith('.') &&

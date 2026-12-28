@@ -1,5 +1,3 @@
-//! `Https::new`'s check of the configuration: the allowed-host list and the limits.
-
 use framebind_core::plugin::MAX_HALF_THREADS;
 use framebind_test::TestApp;
 
@@ -9,12 +7,11 @@ use crate::{
     MAX_BODY_BYTES, MAX_CONNECT_TIMEOUT_MS, MAX_DEADLINE_MS,
 };
 
-/// A label of `n` letters.
 fn label(n: usize) -> String {
     "a".repeat(n)
 }
 
-/// A host of exactly `bytes` bytes, made of valid labels of at most 63 bytes.
+/// A host of exactly `bytes` bytes, made of valid labels.
 fn host_of(bytes: usize) -> String {
     let mut host = String::new();
     while bytes - host.len() > 64 {
@@ -26,7 +23,6 @@ fn host_of(bytes: usize) -> String {
     host
 }
 
-/// Asserts that each entry alone is accepted.
 fn assert_accepted(entries: &[&str]) {
     let mut app = TestApp::bare();
     for entry in entries {
@@ -35,7 +31,6 @@ fn assert_accepted(entries: &[&str]) {
     }
 }
 
-/// Asserts that each entry alone is refused as `BadHost`.
 fn assert_bad_hosts(entries: &[&str]) {
     let mut app = TestApp::bare();
     for entry in entries {

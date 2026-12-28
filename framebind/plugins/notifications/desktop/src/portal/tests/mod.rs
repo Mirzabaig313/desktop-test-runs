@@ -1,5 +1,5 @@
-//! The half over a portal the test serves on a private bus, over a bus that never answers, and
-//! over none.
+//! The half over a portal the test serves on a private bus, over a bus that never answers, and over
+//! none.
 //!
 //! The tests that need `dbus-daemon` (and `setpriv`, which ties it to the test) are ignored by
 //! default. Run all on Linux with
@@ -42,7 +42,6 @@ use fixture::TestBus;
 
 const BOUND: Duration = Duration::from_millis(MAX_NOTIFY_CALL_MS as u64);
 
-/// A bound for a test that waits it out.
 const SHORT_MS: u32 = 200;
 
 const HIDDEN: &[u8] = &[0];
@@ -61,19 +60,17 @@ const IS_OFF: [u8; 1] = [1];
 const NO_PORTAL: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 const TURNED_OFF: &str = "org.freedesktop.portal.Error.NotAllowed";
 
-/// The portal's name of a notification.
 fn name(id: u32) -> String {
     format!("framebind-notice-test_app-{id}")
 }
 
-/// The names of all 24.
 fn every_name() -> Vec<String> {
     let mut names: Vec<String> = (0..MAX_NOTIFICATIONS).map(name).collect();
     names.sort();
     names
 }
 
-/// The desktop of a half's, with the limits of a real one.
+/// With the limits of a real one.
 fn desktop_at(address: &Address) -> Desktop {
     Desktop {
         connection_life: ConnectionLife::PerCall,
@@ -112,7 +109,6 @@ fn hasty_driver(address: &Address) -> HalfDriver {
     drive(surface_on(hasty_desktop_at(address)))
 }
 
-/// A bus with a portal on it, and the half.
 fn served() -> (TestBus, FakePortal, HalfDriver) {
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus.address);
@@ -135,7 +131,7 @@ fn show(driver: &HalfDriver, id: u32, title: &str) -> CallTicket {
     driver.call(SHOW, content(id, title, NORMAL, SHOWN))
 }
 
-/// Posts a show and leaves its answer waiting for the interval.
+/// Leaves its answer waiting for the interval.
 fn post(driver: &HalfDriver, id: u32, title: &str) -> CallTicket {
     let show = show(driver, id, title);
     driver.wait_for_calls();
@@ -150,7 +146,7 @@ fn clear(driver: &HalfDriver) -> CallTicket {
     driver.call(CLEAR, Vec::new())
 }
 
-/// The names of the removals that the portal got since the last look, sorted.
+/// Since the last look, sorted.
 fn take_removed(portal: &FakePortal) -> Vec<String> {
     let removed = portal.with(|desk| std::mem::take(&mut desk.removed));
     let mut names: Vec<String> = removed.into_iter().map(|got| got.name).collect();
@@ -164,6 +160,6 @@ fn is_failed(answer: &Result<Vec<u8>, PluginError>) -> bool {
 
 #[test]
 fn the_start_of_a_name_never_changes() {
-    // What an earlier version of the app left on screen is found by it alone.
+    // What an earlier version of the app left on screen is found only by it.
     assert_eq!(NAME_PREFIX, "framebind-notice");
 }

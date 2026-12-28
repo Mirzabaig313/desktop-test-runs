@@ -1,14 +1,13 @@
 //! The plugin's [`PickerSource`] on Linux, over the desktop portal's
-//! `org.freedesktop.portal.FileChooser` on the session bus, through `zbus`.
+//! `org.freedesktop.portal.FileChooser` on the session bus.
 //!
-//! A pick has one connection of its own, made by `framebind-portal`: the pick's thread drives it in
-//! its own `block_on`, and ends it before the pick is answered.
+//! A pick has one connection of its own. The pick's thread drives it in its own `block_on` and ends
+//! it before the pick is answered.
 //!
-//! The portal answers a pick with a signal, `Response`, from the path of the pick's request. The
-//! path follows from the caller's name and token, so the pick listens before it asks. The wait for
-//! that signal has no deadline: the user may take any time. It ends by the signal, by a cancel, and
-//! when the portal or the bus goes. `OpenFile` has [`MAX_OPEN_CALL_MS`], and each other step
-//! [`MAX_DIALOG_CALL_MS`].
+//! The portal answers with a signal, `Response`, from the path of the pick's request. The path
+//! follows from the caller's name and token, so the pick listens before it asks. The wait for that
+//! signal has no deadline. It ends with the signal, with a cancel, or when the portal or the bus
+//! goes.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -44,7 +43,7 @@ use stop::Stop;
 const FILE_CHOOSER: &str = "org.freedesktop.portal.FileChooser";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 
-/// The bus's and the portal's answers where there is no portal, or none with a file dialog.
+/// The answers of the bus and the portal where there is no portal, or none with a file dialog.
 const NO_FILE_CHOOSER: [&str; 5] = [
     "org.freedesktop.DBus.Error.ServiceUnknown",
     "org.freedesktop.DBus.Error.NameHasNoOwner",
@@ -53,27 +52,23 @@ const NO_FILE_CHOOSER: [&str; 5] = [
     "org.freedesktop.DBus.Error.UnknownMethod",
 ];
 
-/// How the errors start that the bus answers when it cannot start the portal, by itself or through
-/// systemd.
+/// The starts of the errors for a portal that the bus cannot start, by itself or through systemd.
 const CANNOT_START: [&str; 2] = [
     "org.freedesktop.DBus.Error.Spawn.",
     "org.freedesktop.systemd1.",
 ];
 
-/// The system's list of types by name.
 const GLOBS_FILE: &str = "/usr/share/mime/globs2";
 
-/// The longest each step before and after the dialog takes, in milliseconds: the connection, the
-/// subscription, `Close`'s answer. Past it the pick is unreadable, or, for a `Close`, ends as it
-/// would have. A cancel that comes before `OpenFile`'s answer waits for it as long.
+/// The longest each step before and after the dialog takes: the connection, the subscription,
+/// `Close`'s answer. After it the pick is unreadable, or, for a `Close`, ends as it would have. A
+/// cancel that comes before `OpenFile`'s answer waits for it as long.
 const MAX_DIALOG_CALL_MS: u32 = 2_000;
 
-/// The longest `OpenFile`'s answer takes, in milliseconds: D-Bus's own usual bound, since the call
-/// starts a portal that does not run, and the portal its file dialog. Past it the pick is
-/// unreadable.
+/// The longest `OpenFile`'s answer takes: D-Bus's usual limit, as the call may have to start the
+/// portal and its file dialog. After it the pick is unreadable.
 const MAX_OPEN_CALL_MS: u32 = 25_000;
 
-/// Why a pick has no file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Failure {
     /// There is no bus, no portal, or none with a file dialog.
@@ -96,12 +91,11 @@ impl From<Failure> for PluginError {
 pub(crate) struct PortalSource {
     bus: Bus,
     globs: PathBuf,
-    /// [`MAX_OPEN_CALL_MS`], or a test's own.
+    /// [`MAX_OPEN_CALL_MS`], but shorter in tests.
     open_bound_ms: u32,
 }
 
 impl PortalSource {
-    /// A source over the session bus. It connects to nothing.
     pub(crate) fn new() -> PortalSource {
         PortalSource::on(Bus::Session, Path::new(GLOBS_FILE))
     }
@@ -114,7 +108,7 @@ impl PortalSource {
         }
     }
 
-    /// One pick on `connection`: `None` when the user closed the dialog.
+    /// `None` when the user closed the dialog.
     async fn pick(
         &self,
         connection: &Connection,
@@ -126,8 +120,8 @@ impl PortalSource {
         let path = request_path(caller, &token).ok_or(Failure::Unreadable)?;
         let request = object(connection, path.clone(), REQUEST).await?;
         let mut signals = unless_stopped(stop, in_time(Signals::subscribe(&request))).await?;
-        // Not ended by the stop at once: the portal can close a dialog only once it has it, so a
-        // cancel waits for the handle, and then closes.
+        // A cancel does not end this at once: the portal can close a dialog only once it has it. So
+        // a cancel waits for the handle, and then closes.
         let given_up = async {
             stop.fired().await;
             in_time(future::pending()).await
@@ -142,7 +136,7 @@ impl PortalSource {
             }
         };
         if opened.handle != path {
-            // No answer of this pick's comes from there.
+            // The answer of this pick does not come from there.
             close(&object(connection, opened.handle, REQUEST).await?).await;
             return Err(Failure::Unreadable);
         }
@@ -158,12 +152,12 @@ impl PickerSource for PortalSource {
     fn show(&self, types: &[&str], cancel: &PickCancel) -> Result<Shown, PluginError> {
         let stop = Arc::new(Stop::default());
         let fired = Arc::clone(&stop);
-        // The hook only signals: this thread closes the dialog.
+        // The hook only signals. This thread closes the dialog.
         cancel.on_cancel(move || fired.fire());
         let connection = run(unless_stopped(&stop, in_time(connect_to(&self.bus))))?;
-        // Everything that uses the connection is dropped with this future, by a panic too.
+        // Everything that uses the connection drops with this future, also after a panic.
         let picked = run(self.pick(&connection, types, &stop).or(drive(&connection)));
-        // How the connection's end went changes nothing of the answer.
+        // A connection that ends badly does not change the answer.
         let _ = run(async {
             end_connection(connection).await;
             Ok(())
@@ -178,8 +172,8 @@ impl PickerSource for PortalSource {
     }
 }
 
-/// Runs `step` on this thread. A panic in it is a fault under this crate, in `zbus`, and reads as
-/// unreadable (guideline 53).
+/// Runs `step` on this thread. A panic can only be a fault in `zbus` below, and reads as
+/// unreadable.
 fn run<T>(step: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
     catch_unwind(AssertUnwindSafe(|| block_on(step))).unwrap_or_else(|payload| {
         drop_panic_payload(payload);
@@ -187,7 +181,7 @@ fn run<T>(step: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> 
     })
 }
 
-/// `step`'s answer, or unreadable when it has none after `bound_ms` milliseconds.
+/// `step`'s answer, or unreadable after `bound_ms`.
 async fn bounded<T>(
     bound_ms: u32,
     step: impl Future<Output = Result<T, Failure>>,
@@ -197,17 +191,15 @@ async fn bounded<T>(
         .unwrap_or(Err(Failure::Unreadable))
 }
 
-/// `step`'s answer, or unreadable when it has none after [`MAX_DIALOG_CALL_MS`].
 async fn in_time<T>(step: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
     bounded(MAX_DIALOG_CALL_MS, step).await
 }
 
-/// The bus, for one pick.
 async fn connect_to(bus: &Bus) -> Result<Connection, Failure> {
     connect(bus).await.ok_or(Failure::NoPicker)
 }
 
-/// `step`'s answer, or cancelled as soon as `stop` is fired.
+/// `step`'s answer, or cancelled as soon as `stop` fires.
 async fn unless_stopped<T>(
     stop: &Stop,
     step: impl Future<Output = Result<T, Failure>>,
@@ -219,7 +211,7 @@ async fn unless_stopped<T>(
     stopped.or(step).await
 }
 
-/// An object of the portal's. It sends nothing.
+/// Sends nothing.
 async fn object(
     connection: &Connection,
     path: OwnedObjectPath,
@@ -229,16 +221,14 @@ async fn object(
     object.ok_or(Failure::Unreadable)
 }
 
-/// A dialog the portal opened.
 struct Opened {
-    /// The path of its request.
     handle: OwnedObjectPath,
-    /// The program that answered, by its own name on the bus.
+    /// The unique bus name of the program that answered.
     portal: UniqueName<'static>,
 }
 
-/// Asks for the dialog. The bus starts a portal that does not run. The outer error is none of the
-/// portal's answers.
+/// Asks for the dialog. The bus starts a portal that does not run. The outer error means that the
+/// request could not be made.
 async fn open(
     connection: &Connection,
     types: &[&str],
@@ -256,7 +246,6 @@ async fn open(
     })
 }
 
-/// Whether the error `name` says that there is no portal, or none with a file dialog.
 fn says_no_picker(name: &str) -> bool {
     NO_FILE_CHOOSER.contains(&name) || CANNOT_START.iter().any(|start| name.starts_with(start))
 }
@@ -268,9 +257,9 @@ fn read_opened(reply: &Message) -> Option<Opened> {
     })
 }
 
-/// Has the portal close the dialog of `request`, and waits for its answer, so the next pick's
-/// dialog does not come beside this one. A portal that does not answer sees the connection end
-/// next, at which it closes the dialog too.
+/// Asks the portal to close the dialog of `request` and waits for its answer, so that the next
+/// pick's dialog does not come beside this one. A portal that does not answer sees the connection
+/// end next, and closes the dialog then.
 async fn close(request: &Proxy<'_>) {
     let _ = in_time(async {
         let _ = request.call_method("Close", &()).await;
@@ -279,9 +268,8 @@ async fn close(request: &Proxy<'_>) {
     .await;
 }
 
-/// What the bus tells of one request.
 struct Signals {
-    /// Taken from the portal name's current owner only, whoever that is by then.
+    /// Taken only from whoever owns the portal's name at that time.
     responses: SignalStream<'static>,
     owners: OwnerChangedStream<'static>,
 }
@@ -301,8 +289,7 @@ impl Signals {
     }
 
     /// The request's `Response`, with no deadline. Unreadable once `portal`, which has the dialog,
-    /// left the bus, or the bus is gone. Only `portal` itself answers the pick: a program that took
-    /// its name meanwhile does not.
+    /// left the bus, or the bus is gone. A program that took over the portal's name cannot answer.
     async fn wait_response(&mut self, portal: &UniqueName<'_>) -> Result<Message, Failure> {
         let response = async {
             while let Some(response) = self.responses.next().await {
@@ -327,8 +314,8 @@ async fn wait_until_left(
     portal: &UniqueName<'_>,
 ) {
     while let Some(mut owner) = owners.next().await {
-        // Only the newest counts: the queue starts with what came before `portal` answered, such
-        // as its own arrival, when the call started it.
+        // Only the newest owner counts: the queue starts with changes from before `portal`
+        // answered, such as its own arrival when the call started it.
         while let Some(Some(newer)) = future::poll_once(owners.next()).await {
             owner = newer;
         }

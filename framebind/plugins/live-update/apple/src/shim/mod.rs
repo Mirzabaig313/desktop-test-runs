@@ -1,9 +1,8 @@
-//! ActivityKit, through the C functions of the app's Swift code:
-//! `include/framebind_live_activity.h` declares them and says what each does. ActivityKit has a
-//! Swift interface only.
+//! ActivityKit, through the C functions of the app's Swift code, which
+//! `include/framebind_live_activity.h` declares. ActivityKit has only a Swift interface.
 //!
 //! The functions are a table, [`Functions`], so that the tests run this module over functions of
-//! their own. An iPhone app links the Swift ones, or does not link.
+//! their own.
 //!
 //! **A completion carries a number,** never an address. [`Calls`] holds what each waiting call's
 //! completion runs, and gives it out once. A completion that comes twice, for a call that was
@@ -83,8 +82,8 @@ impl Content {
 /// `framebind_live_completion`.
 type Completion = extern "C" fn(call: u64, answer: i32);
 
-/// The functions of `include/framebind_live_activity.h`. Whoever makes a table answers for each
-/// function: it keeps the contract of that header, so that any thread may call it.
+/// The functions of `include/framebind_live_activity.h`. Whoever makes a table has to keep the
+/// contract of that header for each function, so that any thread may call it.
 struct Functions {
     access: unsafe extern "C" fn() -> i32,
     show: unsafe extern "C" fn(u32, bool, *const Content, u64, Completion),
@@ -113,7 +112,6 @@ unsafe extern "C" {
     fn framebind_live_activity_open_settings();
 }
 
-/// The app's Live Activities, over its Swift code.
 pub(crate) struct SwiftActivities {
     functions: Functions,
 }
@@ -177,11 +175,9 @@ fn number(slot: usize) -> u32 {
 }
 
 /// The most shows that wait for their completion, those whose wait gave up included: each keeps the
-/// engine alive to end a post that lands late. One more is refused, and fails, with nothing asked of
-/// ActivityKit, which has then left 16 calls unanswered.
+/// engine alive to end a post that lands late. One more fails, with nothing asked of ActivityKit.
 const MAX_WAITING_SHOWS: usize = 16;
 
-/// The calls of this process that wait for their completion.
 static CALLS: Calls = Calls::new();
 
 /// What the completion of each waiting call runs, by the call's number. It holds no text.
@@ -208,12 +204,12 @@ impl Calls {
         }
     }
 
-    /// No code of anyone else's runs under the lock, so a poisoned one is whole.
+    /// No other code runs under the lock, so a poisoned one is whole.
     fn lock(&self) -> MutexGuard<'_, CallsState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The number of a show whose completion runs `done`; `None` with `MAX_WAITING_SHOWS` waiting.
+    /// `None` with `MAX_WAITING_SHOWS` waiting.
     fn add_show(&self, done: Done<i32>) -> Option<u64> {
         let mut state = self.lock();
         if state.shows.len() >= MAX_WAITING_SHOWS {
@@ -242,7 +238,7 @@ impl Calls {
     }
 }
 
-/// Every call's completion. It catches a panic, so none unwinds into Swift's frames (guideline 53).
+/// Every call's completion. It catches a panic, so none unwinds into Swift's frames.
 extern "C" fn completed(call: u64, answer: i32) {
     let ended = catch_unwind(AssertUnwindSafe(|| {
         if let Some(done) = CALLS.take(call) {

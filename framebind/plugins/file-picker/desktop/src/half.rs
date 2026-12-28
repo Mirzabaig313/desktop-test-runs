@@ -1,6 +1,3 @@
-//! The file picker plugin's platform half: a [`PlatformHalf`] on the plugin's own channel, over
-//! the shared engine and this system's picker.
-
 use std::fmt;
 
 use framebind_core::plugin::{Channel, HalfCall, PlatformHalf, PluginError};
@@ -14,32 +11,26 @@ use crate::portal::PortalSource as Source;
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use no_source::NoSource as Source;
 
-/// The file picker plugin's platform half on desktop systems, over the desktop portal's file
-/// dialog on Linux and the common item dialog on Windows; the twin of the Kotlin class
-/// `FilePickerPlugin`. An app registers it in its `app!` line with `AppConfig::platform_half`,
-/// beside the Rust half `framebind_plugin_file_picker`.
+/// The file picker plugin's platform half on Linux and Windows, over the desktop portal's file
+/// dialog and the common item dialog. An app registers it in its `app!` line with
+/// `AppConfig::platform_half`, beside the Rust half `framebind_plugin_file_picker`.
 ///
-/// Its channel is `framebind_plugin_file_picker::CHANNEL` itself, so its name, its flag and its
-/// limit cannot drift from the Rust half's. One pick runs at a time and holds a
-/// `framebind-plugin` thread, and on Linux one connection to the session bus while the dialog
-/// shows; another is answered `Busy`. On Linux a cancel and the host's close make that thread close
-/// the dialog; on Windows the dialog stays until the user closes it or the program ends.
+/// One pick runs at a time, and another is answered `Busy`. On Linux a cancel and the host's close
+/// close the dialog. On Windows the dialog stays until the user closes it or the program ends.
 /// `Debug` shows whether a pick runs, never a file.
 ///
-/// On other systems the half has no picker, and every call is answered as with no half
-/// (`PluginError::Missing`).
+/// On other systems every call is answered as with no half (`PluginError::Missing`).
 pub struct FilePickerHalf {
-    /// `None` where this crate has no picker.
+    /// `None` on a system this crate does not support.
     engine: Option<FilePickerEngine<Source>>,
 }
 
 impl FilePickerHalf {
-    /// A half over the system's picker. It calls nothing and shows nothing until the first pick.
+    /// Creates the half. It calls nothing and shows nothing until the first pick.
     pub fn new() -> FilePickerHalf {
         FilePickerHalf::with_source(system_source())
     }
 
-    /// A half over `source`; with `None` it answers every call `Missing`.
     pub(crate) fn with_source(source: Option<Source>) -> FilePickerHalf {
         FilePickerHalf {
             engine: source.map(FilePickerEngine::new),
@@ -73,7 +64,7 @@ mod no_source {
     use framebind_core::plugin::PluginError;
     use framebind_plugin_file_picker::platform::{PickCancel, PickerSource, Shown};
 
-    /// The picker of a system this crate has none for: no value of it exists.
+    /// Stands for the picker on a system this crate does not support. It has no value.
     pub(crate) enum NoSource {}
 
     impl PickerSource for NoSource {

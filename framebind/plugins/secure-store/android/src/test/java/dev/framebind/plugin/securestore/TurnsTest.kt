@@ -19,11 +19,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 
-/** What waits, what is busy, what a cancel and the end of an activity leave. */
 class TurnsTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    /** A turn that is never given back hangs the next call: a hang guard for that. */
     @get:Rule val hangGuard: Timeout = Timeout.seconds(3 * HANG_S)
 
     private val system by lazy { FakeSystem(temporary.root) }
@@ -33,10 +31,6 @@ class TurnsTest {
         put("another", NEW), put("token", NEW), get("token"), delete("token"), clear(), security(),
     )
 
-    /**
-     * Holds each call at each of its steps and cancels it there: the plugin lets go at once, is
-     * busy until the step went on, and then holds the old secret or the new one.
-     */
     @Test
     fun aCancelAtEachStepLeavesAWholeStore() {
         for (request in everyCall) {
@@ -46,7 +40,6 @@ class TurnsTest {
         }
     }
 
-    /** False when the call has no such step. */
     private fun cancelAt(request: Request, step: Int): Boolean {
         val system = FakeSystem(temporary.newFolder())
         val plugin = system.plugin()
@@ -92,7 +85,6 @@ class TurnsTest {
     @Test
     fun aCallCancelledFirstDoesNothing() {
         val made = plugin.prepare(put("token", NEW))
-        // The cancel comes once `onCall` runs, and before the plugin took a turn.
         system.steps.reset()
         val late = object : Plugin by plugin {
             override fun onCall(call: PluginCall) {
@@ -114,7 +106,7 @@ class TurnsTest {
         assertTrue(system.steps.awaitHeld())
         plugin.cancel(stuck)
         system.steps.awaitReturn()
-        // A message that does not decode is told so all the same, and a bad name is not.
+        // A malformed message is still reported as such; a bad name is not checked.
         val malformed = plugin.ask(Request(2, byteArrayOf(9)))
         assertEquals(PluginAnswer.BadMessage, malformed)
         assertEquals(refused(StoreErrorCode.BUSY), plugin.ask(get(".bad")))
@@ -125,7 +117,6 @@ class TurnsTest {
         assertEquals(found(OLD), plugin.askUntilFree(get("token")))
     }
 
-    /** Two activities of one process: a call that somebody waits for holds the other's back. */
     @Test
     fun aCallBehindAWantedOneWaits() {
         plugin.ask(put("token", OLD))
@@ -147,7 +138,6 @@ class TurnsTest {
         assertEquals(listOf("let go", "get true"), order)
     }
 
-    /** The same id in two hosts is two calls. */
     @Test
     fun aCancelInOneActivityLeavesTheOther() {
         val second = system.plugin()
@@ -192,7 +182,6 @@ class TurnsTest {
         assertSame(SecureStorePlugin().turns, SecureStorePlugin().turns)
     }
 
-    /** It waits behind a call of another activity as its own one ends. */
     @Test
     fun aCallThatStillWaitsAtTheEndNeverRuns() {
         val second = system.plugin()
@@ -206,7 +195,6 @@ class TurnsTest {
             PluginTesting.runOnCall(second, waiting.call)
             returned.countDown()
         }
-        // The first call's thread, which waits for its work, and this one, which waits for a turn.
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_S)
         while (system.turns.waiting < 2) check(System.nanoTime() < end) { "it does not wait" }
         second.onDetach()
@@ -250,7 +238,6 @@ class TurnsTest {
         assertEquals(refused(StoreErrorCode.BUSY), plugin.ask(unlock()))
         assertEquals(refused(StoreErrorCode.TOO_WEAK), plugin.ask(unlock(4)))
         assertEquals(refused(StoreErrorCode.NO_HARDWARE), plugin.ask(unlock(HARDWARE)))
-        // A cancel does not end it, so the turn stays taken.
         plugin.cancel(first)
         assertEquals(refused(StoreErrorCode.BUSY), plugin.ask(unlock()))
         system.steps.letGo()
@@ -280,13 +267,13 @@ class TurnsTest {
         assertEquals(refused(StoreErrorCode.UNAVAILABLE), plugin.ask(put("token", OLD)))
         assertEquals(refused(StoreErrorCode.UNAVAILABLE), plugin.ask(unlock()))
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_S)
-        // It goes on after the answer: the app has no memory left, and hears of it.
+        // The thread dies after answering, as for running out of memory.
         while (system.deaths.size < 2) check(System.nanoTime() < end) { "it was swallowed" }
         system.keys.findFailure = null
         assertEquals(DONE, plugin.ask(put("token", OLD)))
     }
 
-    /** The turn is free as the answer goes out, so no call of the app's is busy for nothing. */
+    /** The turn is free when the answer goes out. */
     @Test
     fun aCancelWithTheAnswerBusiesNothing() {
         val next = LinkedBlockingQueue<PluginAnswer>()

@@ -1,7 +1,3 @@
-//! The strict reply decoder: the cap, the name's and the type's limits, the size field, malformed
-//! replies, and that a reply's bytes are moved into the `PickedFile` or wiped, never copied or
-//! freed unwiped.
-
 use framebind_test::free_spy::watch;
 use zeroize::Zeroizing;
 
@@ -10,29 +6,25 @@ use crate::{
     MAX_FILE_NAME_BYTES, MAX_PICKED_FILE_BYTES, MAX_TYPE_BYTES, PickError, PickedFile, wire,
 };
 
-/// The marker text of the wipe tests, in a file's name, type and bytes; a `'static` literal, so
-/// the test holds no heap copy of it. Lower case and a token, so it is a valid subtype.
+/// Used in a file's name, type and bytes. A literal, so the test holds no heap copy of it. In lower
+/// case, so it is a valid subtype.
 const MARKER: &str = "framebind-file-picker-secret";
 
-/// The type that carries the marker.
 const MARKED_TYPE: &str = "application/framebind-file-picker-secret";
 
-/// `reply` delivered on the channel and decoded under the production cap.
 fn decode(reply: Vec<u8>) -> Result<Option<PickedFile>, PickError> {
     wire::decode_reply(delivered(reply), MAX_PICKED_FILE_BYTES)
 }
 
-/// `reply` decoded straight from its bytes under `cap`, as the fuzz entry does.
+/// Decodes the bare bytes under `cap`, as the fuzz entry does.
 fn decode_capped(reply: Vec<u8>, cap: usize) -> Result<Option<PickedFile>, PickError> {
     wire::decode_bytes(Zeroizing::new(reply), cap)
 }
 
-/// What a decoded reply holds, for comparisons: `None` for a closed picker.
 fn decoded(reply: Vec<u8>) -> Result<Option<(String, String, Vec<u8>)>, PickError> {
     decode(reply).map(|file| file.as_ref().map(fields))
 }
 
-/// A file of `len` bytes of `a`, with a size field that matches.
 fn file_of(len: usize) -> Vec<u8> {
     reply_with("big.bin", "application/octet-stream", &vec![b'a'; len])
 }
@@ -46,7 +38,6 @@ fn a_reply_over_the_cap_is_refused() {
     );
     let over = decode(file_of(MAX_PICKED_FILE_BYTES + 1)).map(|file| file.is_some());
     assert_eq!(over, Err(PickError::TooLarge));
-    // The cap is the decoder's argument: a small cap refuses a small file the same way.
     let small = decode_capped(file_of(5), 4).map(|file| file.is_some());
     assert_eq!(small, Err(PickError::TooLarge));
     assert!(decode_capped(file_of(4), 4).is_ok_and(|file| file.is_some()));
@@ -170,7 +161,7 @@ fn the_bytes_move_without_a_copy() {
 
 #[test]
 fn the_moved_bytes_leave_no_name_behind() {
-    // The name and the type sit before the bytes; the move must not leave them in the tail.
+    // The name and the type sit before the bytes. The move must not leave them in the tail.
     let file = decode(reply_with(MARKER, MARKED_TYPE, b"ok"))
         .expect("a reply")
         .expect("a file");
@@ -188,7 +179,7 @@ fn a_dropped_file_is_wiped() {
         .expect("a file");
     let ((), freed) = watch(MARKER, || drop(file));
     assert_eq!(freed, 0, "the name, the type and the bytes are wiped");
-    // What `into_bytes` hands out still wipes itself, and so does what it leaves.
+    // What `into_bytes` returns still wipes itself, and so does what it leaves.
     let file = decode(reply_with(MARKER, MARKED_TYPE, MARKER.as_bytes()))
         .expect("a reply")
         .expect("a file");

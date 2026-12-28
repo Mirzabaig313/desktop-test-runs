@@ -1,6 +1,3 @@
-//! The HTTPS plugin's platform half: a [`PlatformHalf`] on the plugin's own channel, with its
-//! allowed hosts and its engine.
-
 use std::fmt;
 
 use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
@@ -9,23 +6,19 @@ use framebind_plugin_https::{CHANNEL, ConfigError};
 
 use crate::engine::{Engine, KeyLogCheck, Stack};
 
-/// The environment variable that makes a TLS library write its keys to a file. Windows' own TLS
-/// does not read it.
+/// Makes a TLS library write its keys to a file. Windows' own TLS does not read it.
 #[cfg(not(target_os = "windows"))]
 const KEY_LOG_VARIABLE: &str = "SSLKEYLOGFILE";
 
-/// The HTTPS plugin's platform half for desktop systems: on Linux over the system's libcurl, on
-/// Windows over WinHTTP; the twin of the Kotlin class `HttpsPlugin`. An app registers it in its
-/// `app!` line with `AppConfig::platform_half`, beside the Rust half
-/// `framebind_plugin_https::Https`, which sends the requests.
+/// The HTTPS plugin's platform half for desktop systems, over the system's libcurl on Linux and
+/// WinHTTP on Windows. An app registers it in its `app!` line with `AppConfig::platform_half`,
+/// beside the Rust half `framebind_plugin_https::Https`, which sends the requests.
 ///
-/// Its channel is `framebind_plugin_https::CHANNEL` itself, so its name, its flag and its limit
-/// cannot drift from the Rust half's. Each call reads and checks the request again against the
-/// half's own allowed hosts and the framework's caps before any I/O, and is answered once: with
-/// the reply, or with one of the wire's error codes. `Debug` shows the concurrency and the count
-/// of running calls, never a host.
+/// Each call checks the request again, against the half's own allowed hosts and the framework's
+/// caps, before any I/O. `Debug` shows the concurrency and the count of running calls, never a
+/// host.
 ///
-/// On any other system the half has no HTTPS client, and every call is answered as with no half.
+/// On other systems every call is answered as with no half (`PluginError::Missing`).
 pub struct HttpsHalf {
     hosts: AllowedHosts,
     concurrency: usize,
@@ -33,30 +26,28 @@ pub struct HttpsHalf {
 }
 
 impl HttpsHalf {
-    /// A half that allows `allowed_hosts` and runs `concurrency` calls at once; the twin of
-    /// `HttpsPlugin(allowedHosts, concurrency)`. Each entry is `host` or `host:port` in the
-    /// grammar of `framebind_plugin_https::HttpsConfig::allowed_hosts`.
-    ///
-    /// On Windows this opens nothing: the first request does.
+    /// Creates a half that allows `allowed_hosts` and runs `concurrency` calls at once. Each entry
+    /// is `host` or `host:port` in the grammar of
+    /// `framebind_plugin_https::HttpsConfig::allowed_hosts`.
     ///
     /// On Linux, call it in the app's `app!` closure, before the app starts a thread. The first
-    /// call in the process loads the system's libcurl and initialises it, and a libcurl before
-    /// 7.84.0 can only be initialised while the process has one thread: with more, the half does
-    /// not use it.
+    /// call in the process loads and initialises the system's libcurl. A libcurl before 7.84.0 can
+    /// only be initialised while the process has one thread, and is not used otherwise. On Windows
+    /// this opens nothing.
     ///
-    /// What the load finds holds for the life of the process. When there is no usable libcurl
-    /// (none installed, one older than 7.54.0, or one that did not initialise), every call is
-    /// answered as with no half (`HttpsError::Unavailable`). When the environment variable
-    /// `SSLKEYLOGFILE` is set, libcurl is not loaded and every call is answered code 7
-    /// (`HttpsError::PlatformStores`), since a TLS library then writes its keys to that file.
+    /// What the load finds holds for the life of the process. With no usable libcurl (none
+    /// installed, one older than 7.54.0, or one that did not initialise) every call is answered as
+    /// with no half (`HttpsError::Unavailable`). When the environment variable `SSLKEYLOGFILE` is
+    /// set, a TLS library would write its keys to that file, so libcurl is not loaded and every
+    /// call is answered `HttpsError::PlatformStores`.
     ///
     /// # Errors
     ///
     /// `ConfigError::NoHost` for no entry, `ConfigError::TooManyHosts` for more than
-    /// `MAX_ALLOWED_HOSTS`, `ConfigError::BadHost` for an entry outside the grammar or a host and
-    /// port named twice, and `ConfigError::Concurrency` for a concurrency outside 1 to
-    /// [`MAX_CONCURRENCY`](crate::MAX_CONCURRENCY); the hosts are checked first, and nothing is
-    /// loaded then. An app registers no half then, and the channel answers `Unavailable`.
+    /// `MAX_ALLOWED_HOSTS`, `ConfigError::BadHost` for an entry outside the grammar or named twice,
+    /// and `ConfigError::Concurrency` for a concurrency outside 1 to
+    /// [`MAX_CONCURRENCY`](crate::MAX_CONCURRENCY). The hosts are checked first, and nothing is
+    /// loaded after an error.
     pub fn new(allowed_hosts: &[&str], concurrency: usize) -> Result<HttpsHalf, ConfigError> {
         HttpsHalf::with_stack(
             allowed_hosts,
@@ -66,8 +57,8 @@ impl HttpsHalf {
         )
     }
 
-    /// A half that allows `hosts` and runs `concurrency` calls at once over the client that
-    /// `load` finds, given the concurrency. `key_log_is_set` is asked before each call's I/O.
+    /// `load` finds the client, given the concurrency. `key_log_is_set` is asked before each call's
+    /// I/O.
     pub(crate) fn with_stack(
         hosts: &[&str],
         concurrency: usize,
@@ -83,15 +74,16 @@ impl HttpsHalf {
         })
     }
 
-    /// This half, trusting `der` (one DER certificate) as the only root for the server at
-    /// `host_port` (`host` or `host:port`, port 443 when none is named), with the host-name check
-    /// kept; every other server gets the system's trust. For a measure build and the loopback
-    /// tests only: it exists only in a build made with `RUSTFLAGS="--cfg framebind_lab"`, which no
-    /// crate can turn on and no store build sets. The system's trust store is never changed.
+    /// Trusts `der`, one DER certificate, as the only root for the server at `host_port` (`host` or
+    /// `host:port`, port 443 when none is named). The host-name check stays, and every other server
+    /// gets the system's trust. The system's trust store is never changed.
     ///
-    /// Requests to that server fail with code 3 when the certificate cannot be read, and with
-    /// code 4 on a libcurl that takes no certificate from memory (before 7.77.0, or built with
-    /// GnuTLS). A `host_port` that names no host and port is never used.
+    /// It exists only in a build made with `RUSTFLAGS="--cfg framebind_lab"`, which no crate can
+    /// turn on.
+    ///
+    /// Requests to that server fail with code 3 when the certificate cannot be read, and with code
+    /// 4 on a libcurl that takes no certificate from memory (before 7.77.0, or built with GnuTLS).
+    /// A malformed `host_port` is never used.
     ///
     /// On Windows this changes nothing, and the server needs a certificate the system trusts:
     /// WinHTTP takes another root only with its own check of the certificate turned off.
@@ -117,32 +109,29 @@ impl HttpsHalf {
     }
 }
 
-/// The system's libcurl.
 #[cfg(target_os = "linux")]
 fn platform_stack(concurrency: usize) -> Stack {
     crate::curl::stack(concurrency, None)
 }
 
-/// WinHTTP.
 #[cfg(target_os = "windows")]
 fn platform_stack(_concurrency: usize) -> Stack {
     crate::winhttp::stack()
 }
 
-/// No client: this crate has one for Linux and one for Windows.
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn platform_stack(_concurrency: usize) -> Stack {
     Stack::Missing
 }
 
-/// Never: Windows' own TLS writes its keys for no environment variable, so one set for another
-/// program refuses nothing here.
+/// Always false: Windows' own TLS reads no such variable, so one set for another program must not
+/// refuse calls.
 #[cfg(target_os = "windows")]
 pub(crate) fn key_log_is_set() -> bool {
     false
 }
 
-/// Whether the process is told to write its TLS keys, an empty value included.
+/// True for an empty value too.
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn key_log_is_set() -> bool {
     std::env::var_os(KEY_LOG_VARIABLE).is_some()

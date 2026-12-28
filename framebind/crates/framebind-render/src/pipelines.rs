@@ -55,7 +55,7 @@ impl PushBlock {
 pub(crate) const F4: VertexFormat = VertexFormat::F32x4;
 pub(crate) const F1: VertexFormat = VertexFormat::F32;
 #[cfg_attr(
-    target_os = "ios",
+    all(not(test), target_os = "ios"),
     expect(
         dead_code,
         reason = "on iOS the Vulkan backend, its only caller, is not built"
@@ -163,7 +163,7 @@ pub(crate) const GLASS_LAYOUT: InstanceLayout = InstanceLayout {
 };
 
 #[cfg_attr(
-    target_os = "ios",
+    all(not(test), target_os = "ios"),
     expect(
         dead_code,
         reason = "on iOS the Vulkan backend, its only caller, is not built"
@@ -175,6 +175,92 @@ pub(crate) const OPAQUE_LAYOUT: InstanceLayout = InstanceLayout {
         (U16X4, offset_of!(OpaqueInstance, rect)),
         (F4, offset_of!(OpaqueInstance, fill)),
         (U1, offset_of!(OpaqueInstance, sequence)),
+    ],
+};
+
+// The layouts of the depth variants: the base's, then the paint-order number as the last
+// attribute. A grey glyph has no spare bytes and keeps `GLYPH_LAYOUT`.
+
+#[cfg_attr(
+    all(not(test), target_os = "ios"),
+    expect(dead_code, reason = "on iOS no backend draws with depth")
+)]
+pub(crate) const SHADOW_DEPTH_LAYOUT: InstanceLayout = InstanceLayout {
+    stride: size_of::<ShadowInstance>(),
+    attrs: &[
+        (F4, offset_of!(ShadowInstance, bounds)),
+        (F4, offset_of!(ShadowInstance, color)),
+        (F4, offset_of!(ShadowInstance, clip)),
+        (F1, offset_of!(ShadowInstance, radius)),
+        (F1, offset_of!(ShadowInstance, blur)),
+        (U1, offset_of!(ShadowInstance, sequence)),
+    ],
+};
+
+#[cfg_attr(
+    all(not(test), target_os = "ios"),
+    expect(dead_code, reason = "on iOS no backend draws with depth")
+)]
+pub(crate) const QUAD_DEPTH_LAYOUT: InstanceLayout = InstanceLayout {
+    stride: size_of::<QuadInstance>(),
+    attrs: &[
+        (F4, offset_of!(QuadInstance, bounds)),
+        (F4, offset_of!(QuadInstance, radii)),
+        (F4, offset_of!(QuadInstance, fill)),
+        (F4, offset_of!(QuadInstance, border)),
+        (F4, offset_of!(QuadInstance, clip)),
+        (F1, offset_of!(QuadInstance, border_width)),
+        (U1, offset_of!(QuadInstance, sequence)),
+    ],
+};
+
+#[cfg_attr(
+    all(not(test), target_os = "ios"),
+    expect(dead_code, reason = "on iOS no backend draws with depth")
+)]
+pub(crate) const LINE_DEPTH_LAYOUT: InstanceLayout = InstanceLayout {
+    stride: size_of::<LineInstance>(),
+    attrs: &[
+        (F4, offset_of!(LineInstance, points)),
+        (F4, offset_of!(LineInstance, color)),
+        (F4, offset_of!(LineInstance, clip)),
+        (F1, offset_of!(LineInstance, half_width)),
+        (U1, offset_of!(LineInstance, sequence)),
+    ],
+};
+
+/// The number's location is after the darken factor's, although its bytes come before it.
+#[cfg_attr(
+    all(not(test), target_os = "ios"),
+    expect(dead_code, reason = "on iOS no backend draws with depth")
+)]
+pub(crate) const COLOR_GLYPH_DEPTH_LAYOUT: InstanceLayout = InstanceLayout {
+    stride: size_of::<ColorGlyphInstance>(),
+    attrs: &[
+        (F4, offset_of!(ColorGlyphInstance, bounds)),
+        (F4, offset_of!(ColorGlyphInstance, uv)),
+        (F4, offset_of!(ColorGlyphInstance, clip)),
+        (F1, offset_of!(ColorGlyphInstance, opacity)),
+        (F1, offset_of!(ColorGlyphInstance, color_factor)),
+        (U1, offset_of!(ColorGlyphInstance, sequence)),
+    ],
+};
+
+/// [`PICTURE_LAYOUT`] with the paint-order number, for `picture_depth.wgsl`.
+#[cfg_attr(
+    all(not(test), target_os = "ios"),
+    expect(dead_code, reason = "on iOS no backend draws with depth")
+)]
+pub(crate) const PICTURE_DEPTH_LAYOUT: InstanceLayout = InstanceLayout {
+    stride: size_of::<PictureInstance>(),
+    attrs: &[
+        (F4, offset_of!(PictureInstance, bounds)),
+        (F4, offset_of!(PictureInstance, uv)),
+        (F4, offset_of!(PictureInstance, radii)),
+        (F4, offset_of!(PictureInstance, clip)),
+        (F1, offset_of!(PictureInstance, opacity)),
+        (F1, offset_of!(PictureInstance, color_factor)),
+        (U1, offset_of!(PictureInstance, sequence)),
     ],
 };
 

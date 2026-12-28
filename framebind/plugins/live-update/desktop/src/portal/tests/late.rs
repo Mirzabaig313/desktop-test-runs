@@ -85,7 +85,6 @@ fn a_refused_show_forgets_no_older_post() {
                 .iter()
                 .all(|shown| shown.keys["title"] != "\"old\"")
         });
-        // The slot is free again.
         let begun = Instant::now();
         while show(&driver, 6, "newer").answer() != Ok(IS_SHOWN.to_vec()) {
             assert!(begun.elapsed() < super::fixture::LONG, "it owes for ever");
@@ -143,12 +142,12 @@ fn a_post_whose_portal_left_may_have_landed() {
     assert!(left.elapsed() < Duration::from_secs(3), "no try was due");
 }
 
-/// How many removals of `slot` a portal got.
 fn count(removed: &[String], slot: usize) -> usize {
     removed.iter().filter(|name| **name == id(slot)).count()
 }
 
-/// Waits for the engine's tries 1 s and 3 s after an end-all that failed. The next one is 4 s later.
+/// Waits for the engine's tries 1 s and 3 s after an end-all that failed. The next one is 4 s
+/// later.
 fn wait_for_tries(portal: &FakePortal) {
     // After the sweep's and the end-all's own.
     portal.wait_until("the engine asks again", |desk| count(&desk.removed, 3) >= 4);
@@ -336,8 +335,8 @@ fn a_slot_used_again_leaves_nothing() {
     assert!(portal.titles().is_empty());
 }
 
-/// The host hands an end that no thread took to the half at its close, with no call. What an earlier
-/// run left goes with it.
+/// The host hands an end that no thread took to the half at its close, with no call. What an
+/// earlier run left goes with it.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn an_end_that_waits_at_the_close_is_made() {

@@ -1,4 +1,4 @@
-//! The read of a picked file, and of the system's list of types, both files that may be anything.
+//! Reads the picked file and the system's list of types. Either path may lead to anything.
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -13,20 +13,19 @@ use framebind_plugin_file_picker::platform::{ErrorCode, ItemReader, PickReply, P
 use crate::mime::type_by_name;
 use crate::picked_path::PickedPath;
 
-/// `O_NONBLOCK` of `asm-generic/fcntl.h`, which x86-64 and arm64 use: opening a pipe does not wait
-/// for its writer. It changes nothing for a regular file.
+/// From `asm-generic/fcntl.h`, which x86-64 and arm64 use. Opening a pipe then does not wait for
+/// its writer.
 const O_NONBLOCK: i32 = 0o4000;
-/// `O_NOCTTY` of the same file: opening a terminal does not make it the app's.
+/// From the same header. Opening a terminal then does not make it the app's.
 const O_NOCTTY: i32 = 0o400;
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 compile_error!("check this system's O_NONBLOCK and O_NOCTTY in its asm/fcntl.h first");
 
-/// The most of the system's list of types that is read, 1 MiB. The rest is not read, and a type
-/// only it names is `application/octet-stream`.
+/// The rest of the list is not read. A type only it names is `application/octet-stream`.
 pub(super) const MAX_GLOBS_BYTES: u64 = 1024 * 1024;
 
-/// The file the user picked, by its path, with the system's list of types at `globs`.
+/// `globs` is the path of the system's list of types.
 pub(super) struct PortalItem {
     pub(super) path: PickedPath,
     pub(super) globs: PathBuf,
@@ -42,10 +41,10 @@ impl PickedItem for PortalItem {
     }
 }
 
-/// Opens the regular file at `path` with its size. Anything else is an error, and at once.
+/// Opens the regular file at `path` and returns its size. Anything else is an error, at once.
 ///
-/// It is looked at once it is open, so what was looked at is what is read, whatever the path
-/// leads to by then.
+/// The check is made on the open file, so it holds for what is read, whatever the path leads to by
+/// then.
 fn open_regular(path: &Path) -> io::Result<(File, u64)> {
     let file = OpenOptions::new()
         .read(true)
@@ -58,8 +57,7 @@ fn open_regular(path: &Path) -> io::Result<(File, u64)> {
     Ok((file, metadata.len()))
 }
 
-/// The whole lines within the first [`MAX_GLOBS_BYTES`] of the list at `path`, none when it cannot
-/// be read.
+/// The whole lines within the first [`MAX_GLOBS_BYTES`] of the list. Empty when it cannot be read.
 fn read_globs(path: &Path) -> Vec<u8> {
     let mut globs = Vec::new();
     let read =

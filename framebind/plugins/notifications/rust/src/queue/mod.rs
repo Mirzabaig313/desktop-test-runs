@@ -1,18 +1,14 @@
-//! The calls that change what is on screen, in their order: one show on its way and at most
-//! `MAX_WAITING_SHOWS` that wait, a newer one of an id in the place of the older.
+//! The calls that change what is on screen, in their order.
 //!
-//! The platform half answers a show `MIN_SHOW_INTERVAL_MS` after it posts, so the answer is the
-//! interval: the next show goes out when it arrives. No timer is involved, so the pace holds while
-//! the app draws no frame.
+//! One show is on its way at a time. The platform half answers it `MIN_SHOW_INTERVAL_MS` after its
+//! post, and that answer sends the next one, so the pace needs no timer and holds while the app
+//! draws no frame.
 //!
 //! A `clear` is a barrier: from its send until the platform half has taken it, no show and no
-//! schedule goes out. One that a full queue refused is sent again after a wait of a second that
-//! doubles up to a minute, for as long as the app runs, by a thread that lives only then
-//! ([`clear_timer`]).
+//! schedule goes out. One that a full queue refused is sent again by the thread of [`clear_timer`].
 //!
-//! The queue is `app_local` and is reached only from code that runs inside the runtime. Every call
-//! is made in a scope that nothing owns, so the end of a screen cancels none. No borrow is held
-//! while a call is made or the app's code runs.
+//! The queue is `app_local`. Every call is made in a scope that nothing owns, so the end of a
+//! screen cancels none. No borrow is held while a call is made or the app's code runs.
 
 use std::cell::RefCell;
 use std::mem;
@@ -33,15 +29,15 @@ use crate::{CHANNEL, wire};
 
 pub(crate) mod clear_timer;
 
-/// A show that waits. Its texts wipe themselves when it drops.
+/// Its texts wipe themselves when it drops.
 struct WaitingShow {
     id: NotificationId,
     notification: Notification,
     answer: Answer,
 }
 
-/// A schedule, which waits only behind a `clear` or a waiting show of its id: a show takes away
-/// what its id has scheduled. Its texts wipe themselves when it drops.
+/// Waits only behind a `clear` or a waiting show of its id, which takes away what its id has
+/// scheduled. Its texts wipe themselves when it drops.
 struct Schedule {
     id: NotificationId,
     after_ms: u32,
@@ -49,14 +45,13 @@ struct Schedule {
     answer: Answer,
 }
 
-/// The scope of the plugin's calls, which nothing owns, and the sender of its receiver.
+/// The scope of the plugin's calls, which nothing owns, and the sender that wakes the queue.
 #[derive(Clone)]
 struct Plugin {
     scope: Scope,
     wake: UiSender<ClearAgain>,
 }
 
-/// What became of the last `clear`.
 #[derive(Default)]
 struct ClearState {
     /// The clears that were sent and are not answered.
@@ -66,7 +61,6 @@ struct ClearState {
 }
 
 impl ClearState {
-    /// Whether shows and schedules wait.
     fn is_barrier(&self) -> bool {
         self.sent > 0 || self.is_owed
     }
@@ -77,7 +71,7 @@ struct Inner {
     /// Made on first use.
     plugin: Option<Plugin>,
     waiting: Vec<WaitingShow>,
-    /// The schedules that wait, at most one for each id, so at most `MAX_NOTIFICATIONS`.
+    /// At most one for each id.
     schedules: Vec<Schedule>,
     /// A show was sent and is not answered.
     is_showing: bool,
@@ -87,7 +81,6 @@ struct Inner {
 }
 
 impl Inner {
-    /// Counts the channel `id` as used, when there is room.
     fn use_channel(&mut self, id: &'static str) -> Result<(), NotificationError> {
         if id == DEFAULT_CHANNEL_ID || self.channels.contains(&id) {
             return Ok(());
@@ -100,7 +93,7 @@ impl Inner {
         Ok(())
     }
 
-    /// Puts a show in the queue, and hands back the one it takes the place of.
+    /// Puts a show in the queue, and hands back the one it replaces.
     fn wait(&mut self, show: WaitingShow) -> Result<Option<WaitingShow>, Refused> {
         let at = self.waiting.iter().position(|w| w.id == show.id);
         if at.is_none() && self.waiting.len() >= MAX_WAITING_SHOWS {
@@ -127,13 +120,11 @@ impl Inner {
         Some(self.waiting.remove(0))
     }
 
-    /// Takes the schedule that waits under `id`.
     fn take_schedule(&mut self, id: NotificationId) -> Option<Schedule> {
         let at = self.schedules.iter().position(|s| s.id == id)?;
         Some(self.schedules.remove(at))
     }
 
-    /// Takes the schedules that nothing holds back.
     fn ready_schedules(&mut self) -> Vec<Schedule> {
         if self.clear.is_barrier() {
             return Vec::new();
@@ -143,7 +134,7 @@ impl Inner {
         self.schedules.extract_if(.., is_ready).collect()
     }
 
-    /// Puts a schedule in the queue, and hands back the one it takes the place of.
+    /// Puts a schedule in the queue, and hands back the one it replaces.
     fn wait_with(&mut self, schedule: Schedule) -> Option<Schedule> {
         let replaced = self.take_schedule(schedule.id);
         self.schedules.push(schedule);
@@ -151,10 +142,8 @@ impl Inner {
     }
 }
 
-/// A call that was refused before it was sent.
 struct Refused(Answer, NotificationError);
 
-/// The private key of the queue's `app_local` value.
 #[derive(Default)]
 pub(crate) struct Queue {
     inner: RefCell<Inner>,
@@ -248,8 +237,7 @@ impl Queue {
         self.tell_dropped(shows, schedules);
     }
 
-    /// Sends a clear. `answer` is the app's, and `None` for one that is sent again: the app was
-    /// told of the refusal.
+    /// `answer` is `None` for a clear that is sent again: the app was told of the refusal.
     fn send_clear(&self, answer: Option<Answer>) {
         self.inner.borrow_mut().clear.sent += 1;
         self.call(wire::CLEAR, Vec::new(), move |reply| {
@@ -261,9 +249,9 @@ impl Queue {
         });
     }
 
-    /// A clear was answered. One that is refused never reached the platform half. Any other answer
-    /// says that it did, a failure too: the half makes that one again itself. Nothing went out
-    /// between two clears that wait together, so one that is taken does for both.
+    /// A clear that is refused never reached the platform half. Any other answer says that it did,
+    /// a failure too, which the half then repeats itself. Nothing went out between two clears that
+    /// wait together, so one that is taken does for both.
     fn clear_answered(&self, is_refused: bool) {
         let is_last = {
             let clear = &mut self.inner.borrow_mut().clear;
@@ -279,7 +267,7 @@ impl Queue {
         }
     }
 
-    /// Sends the clear that is owed, unless one is on its way.
+    /// Unless one is on its way.
     fn send_owed_clear(&self) {
         let is_due = {
             let clear = &self.inner.borrow().clear;
@@ -323,8 +311,7 @@ impl Queue {
         }
     }
 
-    /// Answers `Dropped` for what never went out, in the next delivery: this runs inside a call of
-    /// the app's.
+    /// In the next delivery, since this runs inside a call of the app's.
     fn tell_dropped(
         &self,
         shows: impl IntoIterator<Item = WaitingShow>,
@@ -347,12 +334,12 @@ impl Queue {
         on_reply: impl FnOnce(Result<Payload, PluginError>) + 'static,
     ) {
         self.plugin().scope.run(|| {
-            // The plugin never cancels one, so the handle is not kept.
+            // The plugin never cancels one.
             CHANNEL.call(method, payload, on_reply);
         });
     }
 
-    /// Made on first use: a root scope, so the calls and the receiver outlive the screen that made
+    /// A root scope, made on first use, so the calls and the receiver outlive the screen that made
     /// the first one.
     fn plugin(&self) -> Plugin {
         let existing = self.inner.borrow().plugin.clone();
@@ -372,14 +359,13 @@ impl Queue {
     }
 }
 
-/// The app is gone, and the timer's thread with it.
+/// The app is gone.
 impl Drop for Queue {
     fn drop(&mut self) {
         self.timer.stop();
     }
 }
 
-/// What `reader` makes of a reply, or the call's own failure.
 pub(crate) fn read<T>(
     reply: Result<Payload, PluginError>,
     reader: impl FnOnce(&[u8]) -> Result<T, NotificationError>,

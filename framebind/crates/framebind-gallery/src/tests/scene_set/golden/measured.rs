@@ -1,5 +1,4 @@
-//! Every frame of the scene set, drawn through `App` and the reference renderer, reduced to
-//! the numbers the golden file keeps.
+//! Draws every frame of the scene set and reduces it to the numbers in the golden file.
 
 use framebind_core::Scene;
 use framebind_render::cost::FrameCost;
@@ -11,7 +10,6 @@ use super::super::{Shown, THEMES, each_scene_job, has_glass, theme_name};
 use super::lines::{Kind, Line};
 use crate::scene_set::{Config, Frame, SceneId};
 
-/// What one frame of one scene at one configuration in one theme came to.
 pub(super) struct Measured {
     pub(super) scene: SceneId,
     pub(super) frame: &'static str,
@@ -19,11 +17,11 @@ pub(super) struct Measured {
     pub(super) dark: bool,
     pub(super) size: [u32; 2],
     pub(super) hash: u64,
-    /// The hash of the image with the glass pass run, for a frame with a glass surface.
+    /// With the glass pass run, for a frame with a glass surface.
     pub(super) glass_hash: Option<u64>,
     pub(super) hidden_writes: u64,
     pub(super) cost: FrameCost,
-    /// The cost under each of [`MODELLED_STAGES`], in their order.
+    /// In the order of [`MODELLED_STAGES`].
     pub(super) staged: [FrameCost; MODELLED_STAGES.len()],
 }
 
@@ -32,7 +30,7 @@ impl Measured {
         theme_name(self.dark)
     }
 
-    /// Where the file lists the frame: by scene, then frame, then configuration, then theme.
+    /// The frame's place in the file: by scene, frame, configuration and theme.
     fn order(&self) -> [usize; 4] {
         let scene = SceneId::ALL.iter().position(|s| *s == self.scene);
         let frame = self
@@ -45,19 +43,17 @@ impl Measured {
         [scene, frame, config, theme].map(|i| i.expect("a listed scene, frame, config and theme"))
     }
 
-    /// The key of the frame's `cost` line: the same in both themes.
+    /// The same in both themes.
     pub(super) fn cost_key(&self) -> [&str; 3] {
         [self.scene.name(), self.frame, self.config.name]
     }
 
-    /// The key of the frame's `image` line.
     pub(super) fn image_key(&self) -> [&str; 4] {
         let [scene, frame, config] = self.cost_key();
         [scene, frame, config, self.theme()]
     }
 
-    /// What the frame's `modelled` lines say of its glass: [`UNWEIGHTED`] for a frame with glass while the
-    /// Poco has no glass weight.
+    /// [`UNWEIGHTED`] for a frame with glass while there is no glass weight.
     pub(super) fn glass_mark(&self) -> Option<&'static str> {
         (self.glass_hash.is_some() && POCO_WEIGHTS.glass.is_none()).then_some(UNWEIGHTED)
     }
@@ -86,14 +82,12 @@ impl Measured {
         )
     }
 
-    /// The key of the frame's `modelled` line for the stage called `stage`.
     pub(super) fn modelled_key<'a>(&'a self, stage: &'a str) -> [&'a str; 4] {
         let [scene, frame, config] = self.cost_key();
         [scene, frame, config, stage]
     }
 
-    /// The frame's `modelled` lines, one for each of [`MODELLED_STAGES`]: its cost in ns with
-    /// the Poco's weights, to one decimal.
+    /// One line for each of [`MODELLED_STAGES`], in ns to one decimal.
     pub(super) fn modelled_lines(&self, triple: &str) -> Vec<Line> {
         let stages = MODELLED_STAGES.iter().zip(&self.staged);
         let line = |((stage, _), cost): (&(&str, _), &FrameCost)| {
@@ -108,19 +102,14 @@ impl Measured {
     }
 }
 
-/// What the field `glass` of a `modelled` line says: no weight of the glass pass was measured, so
-/// the line's time holds each surface as its fallback quad.
+/// No weight of the glass pass was measured, so each surface counts as its fallback quad.
 const UNWEIGHTED: &str = "unweighted";
 
-/// The tolerance of an area in the golden file, in px²: the areas are f32 rectangles summed
-/// in f64, and the file keeps one decimal.
+/// In px². The areas are f32 rectangles summed in f64, and the file keeps one decimal.
 pub(super) const AREA_TOLERANCE_PX: f64 = 1.0;
 
-/// Every number of a cost as `name=value`: counts as integers, areas with one decimal. A name
-/// that ends in `area_px` or `surface_px` is an area. A class prints only when the frame has
-/// instances of it, so a new class changes only the lines of the frames that draw it; so do the
-/// glass pass's numbers, for the surfaces that run it. The classes hold each glass surface as its
-/// fallback quad.
+/// Every number of a cost as `name=value`. A class or a glass number appears only when the frame
+/// has it, so a new class changes only the lines of the frames that draw it.
 pub(super) fn cost_fields(cost: &FrameCost) -> Vec<(String, String)> {
     let classes = [
         ("opaque_flat", cost.opaque_flat),
@@ -161,13 +150,13 @@ pub(super) fn cost_fields(cost: &FrameCost) -> Vec<(String, String)> {
     fields
 }
 
-/// Whether the field `name` of a cost is an area, compared within [`AREA_TOLERANCE_PX`].
+/// Areas are compared within [`AREA_TOLERANCE_PX`].
 pub(super) fn is_area(name: &str) -> bool {
     name.ends_with("area_px") || name.ends_with("surface_px")
 }
 
-/// Draws every frame of `id` at `config` in the light or dark theme and hands each to `each`
-/// with the app that drew it, whose atlases hold the frame's uploads, and the scene it drew.
+/// Draws every frame of `id` and hands `each` the app, whose atlases hold the uploads, and the
+/// scene.
 pub(in super::super) fn render_scene(
     id: SceneId,
     config: Config,
@@ -181,7 +170,6 @@ pub(in super::super) fn render_scene(
     }
 }
 
-/// Every frame of `id` at `config` in one theme, measured.
 fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<Measured> {
     let size = Size {
         w: config.width_px,
@@ -207,9 +195,8 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<Measured> {
     frames
 }
 
-/// Every frame of every scene at both configurations in both themes, in the order the file
-/// lists them (`each_scene_job` draws them, one thread per scene job). A job that panics gives
-/// its panic message as the error, so the tests that share the result fail with it once.
+/// Every frame of the set in the order of the file. A job that panics gives its message as the
+/// error.
 pub(super) fn measure_all() -> Result<Vec<Measured>, String> {
     let mut all: Vec<Measured> = each_scene_job(measure_scene)?
         .into_iter()
@@ -219,9 +206,8 @@ pub(super) fn measure_all() -> Result<Vec<Measured>, String> {
     Ok(all)
 }
 
-/// The images of the frames of `first`'s scene, configuration and theme called `names`, drawn
-/// again in one run of the scene (the set keeps hashes, not images), in the order of `names`. A
-/// frame with glass is drawn with the glass pass, which shows more than its fallbacks do.
+/// The images of the frames `names` of `first`'s scene, drawn again since only hashes are kept. A
+/// frame with glass is drawn with the glass pass.
 pub(super) fn images_of(first: &Measured, names: &[&str]) -> Vec<Image> {
     let mut images: Vec<Option<Image>> = names.iter().map(|_| None).collect();
     render_scene(

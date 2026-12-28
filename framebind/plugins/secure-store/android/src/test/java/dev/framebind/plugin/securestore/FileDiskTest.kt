@@ -9,11 +9,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** What the real file system calls do that the store's tests do not show. */
 class FileDiskTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    /** How many files this JVM has open. By name: Android has no such class to compile against. */
+    /** Counted by name, since Android has no such class to compile against. */
     private fun openFiles(): Long {
         val system = Class.forName("java.lang.management.ManagementFactory")
             .getMethod("getOperatingSystemMXBean").invoke(null)
@@ -21,7 +20,6 @@ class FileDiskTest {
             .getMethod("getOpenFileDescriptorCount").invoke(system) as Long
     }
 
-    /** A second lock of one process is refused, and each refusal gives its file back. */
     @Test
     fun aRefusedLockLeavesNoFileOpen() {
         val file = temporary.root.toPath().resolve(BlobFiles.LOCK_FILE)

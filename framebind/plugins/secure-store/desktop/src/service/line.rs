@@ -1,13 +1,13 @@
-//! One call on the bus with its answer, and whose answer counts.
+//! One call on the bus with its answer.
 //!
 //! A call goes to a program by its connection's own name, never by the service's: a program that
 //! takes the service's name over meanwhile gets nothing. An answer counts when it comes from that
 //! same program, or when it is the bus's own word that the program left.
 //!
 //! One stream takes every message of a call, and drops with it. It asks the bus for no signal, so
-//! none waits on the connection while nothing uses it. The two threads that can use the connection
-//! at once, a call's and an `unlock`'s, have a stream each and both read theirs: `zbus` stops
-//! reading the socket when one is full.
+//! none waits on the connection while nothing uses it. A call and an `unlock` can use the
+//! connection at once. Each has a stream and has to read it: `zbus` stops reading the socket when
+//! one is full.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -23,16 +23,15 @@ use zbus::wire::DynamicDeserialize;
 use super::link::Link;
 use super::prompt::Watched;
 
-/// The bus's own name, path and interface.
 pub(super) const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 
 /// The largest answer that is read, in bytes: well over a secret at its limit, and over a search at
-/// its limit with paths of 1,000 bytes. `zbus` has read the message by then; what is made of it
-/// here is bounded.
+/// its limit with paths of 1,000 bytes. `zbus` has read the message by then; this bounds what is
+/// made of it here.
 const MAX_ANSWER_BYTES: usize = 1 << 20;
 
-/// The answers when the program that was called is gone, or knows the session no more.
+/// The answers when the program that was called is gone, or does not know the session any more.
 const LOST: [&str; 5] = [
     "org.freedesktop.DBus.Error.ServiceUnknown",
     "org.freedesktop.DBus.Error.NameHasNoOwner",
@@ -41,8 +40,8 @@ const LOST: [&str; 5] = [
     "org.freedesktop.Secret.Error.NoSession",
 ];
 
-/// The answers when an item or a collection is there no more. GLib says of an object that is gone
-/// that it has no such method.
+/// The answers when an item or a collection is gone. GLib says of such an object that it has no
+/// such method.
 const GONE: [&str; 4] = [
     "org.freedesktop.Secret.Error.NoSuchObject",
     "org.freedesktop.DBus.Error.UnknownObject",
@@ -56,14 +55,12 @@ const INVALID_ARGUMENTS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 /// Why a step has no good answer. It holds nothing that the service said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Failure {
-    /// There is no bus, no service, or none that can be used; or it refused for a reason that is
-    /// not known here.
+    /// There is no bus or no service that can be used, or it refused for an unknown reason.
     Unavailable,
-    /// The connection or the service is gone, or the session is.
+    /// The connection, the service or the session is gone.
     Lost,
-    /// No answer came in time.
     TimedOut,
-    /// The object that was asked is there no more.
+    /// The object that was asked is gone.
     Gone,
     /// The service does not take what it was given, and changed nothing.
     NotTaken,
@@ -72,14 +69,14 @@ pub(super) enum Failure {
     Refused,
     /// The `unlock` was cancelled.
     Cancelled,
-    /// The answer is not of the form it has to have.
+    /// The answer does not have its form.
     Malformed,
     /// The same, of an item of the app's.
     Damaged,
 }
 
 impl Failure {
-    /// What the error answer of the program `from` means. The bus is never lost by its own word:
+    /// What the error answer of the program `from` means. An error of the bus itself means that
     /// what it was asked for is not there.
     fn of_error(message: &Message, from: &str) -> Failure {
         if from == BUS {
@@ -140,13 +137,12 @@ pub(super) fn request<'a>(
         .interface(interface)
 }
 
-/// What the body of an answer says, when it has the form of a `T`.
 pub(super) fn read<'b, T: DynamicDeserialize<'b>>(body: &'b Body) -> Result<T, Failure> {
     body.deserialize().map_err(|_| Failure::Malformed)
 }
 
 /// Whether `message` is the answer of the program `from` to the call with the number `serial`, or
-/// the bus's error in its place, when that program left. The bus writes the sender, so no program
+/// the bus's error in its place when that program left. The bus writes the sender, so no program
 /// can name another one.
 pub(super) fn is_answer(message: &Message, serial: NonZeroU32, from: &str) -> bool {
     let header = message.header();
@@ -202,7 +198,7 @@ impl Line {
         self.ask(BUS, request).await
     }
 
-    /// Has the bus start the service `name`. The bus answers when the service has its name.
+    /// The bus answers when the service has its name.
     pub(super) async fn start_service(&mut self, name: &str) -> Result<(), Failure> {
         let request = bus_request("StartServiceByName").build(&(name, 0_u32));
         self.ask(BUS, request).await.map(drop)
@@ -242,7 +238,7 @@ impl Line {
         }
     }
 
-    /// The next message of the connection, which the watched prompt has seen.
+    /// The next message of the connection, after the watched prompt has seen it.
     pub(super) async fn next(&mut self) -> Result<Message, Failure> {
         let message = self.messages.next().or(drive(&self.connection)).await;
         let message = message.and_then(Result::ok).ok_or(Failure::Lost)?;

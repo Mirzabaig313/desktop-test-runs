@@ -1,40 +1,38 @@
-// Reader of a Perfetto trace recorded across `compare.sh run page:transition` (plan
-// docs/plans/2026-12-08-first-frame-latency.md, M3): for each burst of each app, the first frames'
-// presents chained to the vsync callback, the doFrame and the queued buffer that made them, the
-// scheduling of the app's main and render threads, the CPU and GPU clocks, the input, and
-// SurfaceFlinger's display-mode switch around the burst.
+// Reads a Perfetto trace recorded across `compare.sh run page:transition` and prints, for each
+// burst of each app, how its first frames came about: the vsync callback, the doFrame, the queued
+// buffer and the present, the scheduling of the main and render threads, the CPU and GPU clocks,
+// the input, and SurfaceFlinger's display-mode switch.
 //
 // Usage: bun scripts/first-frame-trace.ts <trace> <gallery frames.tsv> [<compose frames.tsv>]
-//   The frames files are compare.sh's `<raw>-frames-<invocation>-<app>-run<N>.tsv`.
+// The frames files are compare.sh's `<raw>-frames-<invocation>-<app>-run<N>.tsv`.
 //
-// The file is read one packet at a time through a fixed buffer (two passes: the first finds the
-// apps' processes and threads, the second keeps only their events), so the trace is never held in
-// memory whole.
+// The file is read one packet at a time in two passes: the first finds the apps' processes and
+// threads, the second keeps only their events.
 //
-// A gallery drawn from the NDK vsync callback (Android 13 and later, D-PERF-11) has almost no
-// `Choreographer#doFrame` slices, so its frames have no vsync id, vsync time or expected present
-// time. They are placed from the render thread's queue events and SurfaceFlinger's display frames
-// alone, and SurfaceFlinger's `not current desiredPresentTime: <ns> expectedPresentTime: <ns>`
-// slice, written each time it holds a buffer for its wanted present time, says whether and for how
-// long it held each frame. Early presents are then not measurable and are printed as such.
+// From Android 13 the gallery draws from the NDK's vsync callback and writes almost no
+// `Choreographer#doFrame` slices, so its frames have no vsync id and no expected present time. They
+// are placed by the render thread's queue events and SurfaceFlinger's display frames.
+// SurfaceFlinger's `not current desiredPresentTime: <ns> expectedPresentTime: <ns>` slices say how
+// long it held a frame. Early presents are then printed as not measurable.
 //
-// Android delivers a finger's moves in Java's choreographer, and the NDK callback is another
-// choreographer's of the same thread, first or second in a vsync by chance. `moves` counts the
-// vsyncs of a burst's drag that delivered a move and `drawn_in_vsync` those whose frame showed it: a
-// frame that ran after the move and queued within a refresh. The others were drawn a vsync late.
+// Android delivers a finger's moves in Java's choreographer, which runs before or after the NDK's
+// in a vsync by chance. `moves` counts the vsyncs of a drag that delivered a move, `drawn_in_vsync`
+// those whose frame showed it. The others were drawn a vsync late.
 //
-// Perfetto field numbers (published protos, as in lab-energy-cpu.ts and lab-energy-sources.ts):
-//   Trace.packet = 1. TracePacket: ftrace_events = 1, process_tree = 2, clock_snapshot = 6,
-//     timestamp = 8, frame_timeline_event = 76.
-//   ClockSnapshot.clocks = 1 (Clock: clock_id = 1, timestamp = 2); builtin clock ids MONOTONIC = 3,
-//     BOOTTIME = 6. The ftrace timestamps are the boot clock; compare.sh's presents are monotonic.
-//   FrameTimelineEvent: actual_display_frame_start = 2 (cookie = 1, present_type = 4), frame_end = 5
-//     (cookie = 1); the end of an actual display frame is its present.
+// Field numbers from github.com/google/perfetto, protos/perfetto:
+//   Trace: packet = 1
+//   TracePacket: ftrace_events = 1, process_tree = 2, clock_snapshot = 6, timestamp = 8,
+//     frame_timeline_event = 76
+//   ClockSnapshot: clocks = 1 (clock_id = 1, timestamp = 2); clock ids MONOTONIC = 3, BOOTTIME = 6.
+//     ftrace timestamps are the boot clock, compare.sh's presents monotonic.
+//   FrameTimelineEvent: actual_display_frame_start = 2 (cookie = 1, present_type = 4),
+//     frame_end = 5 (cookie = 1); an actual display frame ends at its present
 //   FtraceEvent: timestamp = 1, pid = 2 (the thread that wrote it), print = 3 (buf = 2),
-//     sched_switch = 4, cpu_frequency = 11 (state kHz = 1, cpu_id = 2), sched_waking = 20 (comm = 1,
-//     pid = 2, target_cpu = 5). gpu_frequency = 332 (gpu_id = 1, state kHz = 2): read from the
-//     M3 trace, the only event of that shape, with power/gpu_frequency in its config.
-//   An atrace print is `B|<tgid>|<name>`, `E|<tgid>`, `C|<tgid>|<name>|<value>` or `I|<tgid>|<name>`.
+//     sched_switch = 4, cpu_frequency = 11 (state kHz = 1, cpu_id = 2),
+//     sched_waking = 20 (comm = 1, pid = 2, target_cpu = 5),
+//     gpu_frequency = 332 (gpu_id = 1, state kHz = 2; read from a trace)
+//   An atrace print is `B|<tgid>|<name>`, `E|<tgid>`, `C|<tgid>|<name>|<value>` or
+//   `I|<tgid>|<name>`.
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { bytesOf } from "./lab-energy-cpu.ts";
 import { type Fields, firstNumber, firstText, readFields } from "./lab-energy-report.ts";
@@ -42,7 +40,7 @@ import { type Fields, firstNumber, firstText, readFields } from "./lab-energy-re
 const MS = 1e6;
 const CLOCK_MONOTONIC = 3;
 const CLOCK_BOOTTIME = 6;
-/** Comm names hold at most 15 bytes: a main thread is named by its package's last 15. */
+/** A comm name holds at most 15 bytes: a main thread is named by its package's last 15. */
 const COMM_BYTES = 15;
 
 export type AppSpec = { label: string; pkg: string; renderComm: string };
@@ -61,13 +59,13 @@ export type Input = { ts: number; action: "down" | "up" | "key" | "key-up" };
 export type AppTrace = {
   label: string; pkg: string; pid: number; mainTid: number; renderTid: number | null;
   onVsync: IdSlice[]; doFrame: IdSlice[]; queues: Slice[];
-  /** Starts of the NDK's vsync callbacks (`AChoreographer_vsyncCallback`) on the main thread. */
+  /** Starts of `AChoreographer_vsyncCallback` on the main thread. */
   ndkVsync: number[];
   /** Starts of the main thread's `dispatchInputEvent MotionEvent MOVE` slices. */
   moves: number[];
-  /** HWUI's `DrawFrames <vsync id>` slices on the render thread (the twin's; the gallery writes none). */
+  /** HWUI's `DrawFrames <vsync id>` slices on the render thread. The gallery writes none. */
   drawFrames: IdSlice[];
-  /** The `RenderRate` counter the app's Choreographer writes with each vsync. */
+  /** The `RenderRate` counter that the app's Choreographer writes with each vsync. */
   renderRate: Point[];
   /** Starts of `ViewRootImpl#setFrameRateCategory` slices. */
   hints: number[];
@@ -81,17 +79,17 @@ export type SfTimeline = {
   renderRate: Point[]; activeModeFps: Point[];
   /** `schedule nextVsyncTime-app` prints: the app vsync SurfaceFlinger aims at, monotonic ns. */
   appSchedule: Array<{ ts: number; vsyncNs: number; wakeNs: number }>;
-  /** Per vsync id, the expected presentation time its `postEvent` print names, monotonic ns. */
+  /** By vsync id, the expected presentation time in its `postEvent` print, monotonic ns. */
   expectedPresent: Map<number, number>;
   /**
-   * `not current desiredPresentTime` slices: SurfaceFlinger held a buffer that wanted a later present
-   * time than the composition's. `ts` is the boot clock, the two times are monotonic ns.
+   * `not current desiredPresentTime` slices: SurfaceFlinger held a buffer that wanted a later
+   * present time. `ts` is the boot clock, the two times are monotonic ns.
    */
   holds: Array<{ ts: number; wantedNs: number; expectedNs: number }>;
 };
 
 export type FrameTrace = {
-  /** Boot clock minus monotonic clock, the median over the snapshots; null with none. */
+  /** Boot clock minus monotonic clock, the median over the snapshots. */
   clockOffsetNs: number | null;
   clockSpreadNs: number;
   cpuKhz: Map<number, Point[]>;
@@ -101,8 +99,6 @@ export type FrameTrace = {
   displayPresents: Array<{ ts: number; presentType: number }>;
   apps: Map<string, AppTrace>;
 };
-
-// ---- packets ----
 
 function varintAt(bytes: Uint8Array, start: number): [number, number] {
   let value = 0;
@@ -117,7 +113,7 @@ function varintAt(bytes: Uint8Array, start: number): [number, number] {
   }
 }
 
-/** The packets (Trace field 1) of a trace held in memory. */
+/** The packets of a trace held in memory. */
 export function* packetsOf(trace: Uint8Array): Generator<Uint8Array> {
   let at = 0;
   while (at < trace.length) {
@@ -136,8 +132,8 @@ export function* packetsOf(trace: Uint8Array): Generator<Uint8Array> {
 }
 
 /**
- * The packets of a trace file, read through one buffer of [chunkBytes] (grown only for a packet
- * longer than it). Each packet is a copy, so it stays valid after the buffer moves on.
+ * The packets of a trace file, read through one buffer of [chunkBytes], which grows only for a
+ * longer packet. Each packet is a copy.
  */
 export function* filePackets(path: string, chunkBytes = 16 << 20): Generator<Uint8Array> {
   const fd = openSync(path, "r");
@@ -180,8 +176,6 @@ export function* filePackets(path: string, chunkBytes = 16 << 20): Generator<Uin
     closeSync(fd);
   }
 }
-
-// ---- pass 1: the processes and threads ----
 
 type Census = { cmdline: Map<number, string>; switchesOf: Map<number, number>; commOf: Map<number, string>; tgidOfWriter: Map<number, number> };
 
@@ -244,8 +238,6 @@ function findApp(census: Census, spec: AppSpec): { pid: number; renderTid: numbe
   const renders = [...census.commOf].filter(([tid, c]) => c === spec.renderComm && census.tgidOfWriter.get(tid) === pid).map(([tid]) => tid);
   return { pid, renderTid: mostSwitched(census, renders) };
 }
-
-// ---- pass 2: the events ----
 
 type RawPrint = { ts: number; tid: number; buf: string };
 type Collected = {
@@ -372,7 +364,10 @@ function pidNamed(census: Census, test: (cmdline: string) => boolean): number | 
   return [...census.cmdline].find(([, c]) => test(c))?.[0] ?? null;
 }
 
-/** Reads a trace in two passes over [packets]: a census of processes and threads, then their events. */
+/**
+ * Reads a trace in two passes over [packets]: a census of processes and threads, then their
+ * events.
+ */
 export function readFrameTrace(packets: () => Iterable<Uint8Array>, specs: AppSpec[]): FrameTrace {
   const census = takeCensus(packets());
   const c: Collected = { trace: emptyTrace(), prints: new Map(), switches: new Map(), offsets: [], displayStarts: new Map() };
@@ -405,8 +400,6 @@ export function readFrameTrace(packets: () => Iterable<Uint8Array>, specs: AppSp
   finish(c, targets);
   return c.trace;
 }
-
-// ---- after the read: sort, pair slice ends, build runs ----
 
 const byTs = <T extends { ts: number }>(a: T, b: T) => a.ts - b.ts;
 const byFirst = (a: Point, b: Point) => a[0] - b[0];
@@ -476,11 +469,12 @@ function finish(c: Collected, targets: Targets): void {
   }
 }
 
-// ---- the frames file and the analysis ----
-
 export type TsvFrame = { burst: number; phase: string; frame: number; presentNs: number; periodNs: number };
 
-/** compare.sh's per-frame file: burst, phase, frame, present_ns, interval_ns, period_ns, long, slow_start. */
+/**
+ * compare.sh's per-frame file: burst, phase, frame, present_ns, interval_ns, period_ns, long,
+ * slow_start.
+ */
 export function parseFramesTsv(text: string): TsvFrame[] {
   return text.split("\n").slice(1).filter((line) => line.trim() !== "").map((line) => {
     const [burst, phase, frame, present, , period] = line.split("\t");
@@ -489,19 +483,22 @@ export function parseFramesTsv(text: string): TsvFrame[] {
 }
 
 export type ThreadRun = { wakeNs: number | null; runNs: number; cpu: number; khz: number | null; clusterMhz: number; runTimeNs: number };
-/** One `not current desiredPresentTime` slice that is a frame's: boot clock. The hold is wanted minus expected. */
+/**
+ * A `not current desiredPresentTime` slice of a frame, boot clock. The hold is wanted minus
+ * expected.
+ */
 export type Hold = { atNs: number; wantedNs: number; expectedNs: number };
 export type FrameReading = {
   frame: number; presentNs: number;
-  /** The expected presentation time of the frame's vsync, boot clock; null when the trace has no such print. */
+  /** Boot clock; null when the trace has no such print. */
   expectedPresentNs: number | null;
   intervalNs: number | null; vsyncId: number | null;
-  /** The vsync callback's start; null for a frame no `Choreographer#doFrame` slice chains to (the NDK callback's). */
+  /** Null for a frame that no `Choreographer#doFrame` slice chains to, one of the NDK callback's. */
   onVsyncNs: number | null;
   renderRate: number | null; queueEndNs: number; latencyNs: number; main: ThreadRun | null; render: ThreadRun | null; gpuKhz: number | null;
-  /** The present minus the nearest display frame's present; null when none lies within half a period. */
+  /** The present minus the nearest display frame's; null when none lies within half a period. */
   displayDeltaNs?: number | null;
-  /** The times SurfaceFlinger held the frame for its wanted present time; null when the trace has no such slice. */
+  /** Null when the trace has no such slice. */
   holds?: Hold[] | null;
 };
 export type Cause = "vsync gap" | "app late" | "early present ended" | "present step" | "other";
@@ -509,9 +506,12 @@ export type DragReading = { moves: number; drawnInVsync: number };
 export type BurstReading = {
   burst: number; phase: string; p1Ns: number; inputs: Input[]; activeModeFps: number | null;
   sf: { touchBoost: number | null; periodConfirmed: number | null; finalize: number | null; renderRate120: number | null };
-  /** How far SurfaceFlinger moved the app's pending vsync when the period was confirmed (positive: later). */
+  /**
+   * How far SurfaceFlinger moved the app's pending vsync when the period was confirmed (positive:
+   * later).
+   */
   resnapNs: number | null;
-  /** Vsync callbacks after the first input before the one that made the first present. */
+  /** Vsync callbacks between the first input and the one that made the first present. */
   p1VsyncIndex: number | null;
   longestGapBeforeP1Ns: number | null;
   longestGapAfterP1Ns: number | null;
@@ -526,7 +526,7 @@ export type AppReading = {
   bursts: BurstReading[];
 };
 
-/** The last point at or before [ts], by binary search, or null. */
+/** The last point at or before [ts], or null. */
 function valueAt(points: Point[], ts: number): number | null {
   let lo = 0;
   let hi = points.length - 1;
@@ -561,27 +561,28 @@ function splitBursts(queues: Slice[], restNs: number): Slice[][] {
 }
 
 const REST_NS = 1e9;
-/** Under a compare.sh stall (G = 250 ms): a rest between bursts is never shorter. */
+/** Under compare.sh's stall of 250 ms: a rest between bursts is never shorter. */
 const MIN_REST_NS = 300 * MS;
 const GAP_TOLERANCE_NS = 50 * MS;
-/** The wanted present time of a held frame lies within this of the present it makes. */
+/** A held frame's wanted present time lies within this of the present it makes. */
 const HOLD_SLACK_NS = 0.5 * MS;
 const MAX_LATENCY_NS = 100 * MS;
 const FRAMES = 8;
 
 /**
- * The gap in queue starts that ends a burst. The frames file ends a burst at any rest an input
- * explains, and the gallery's rests can be under a second (878 ms in the F7 run), so one second
- * merged bursts the frames file keeps apart. The limit is the frames file's shortest rest less the
- * gap tolerance, a second at most: a frames file whose rests are all over 1.05 s splits at one
- * second, as it always did.
+ * The gap in queue starts that ends a burst. The frames file ends a burst at any rest that an
+ * input explains, which can be under a second. So the limit is its shortest rest less the gap
+ * tolerance, a second at most.
  */
 function restLimitNs(tsv: TsvFrame[][]): number {
   const rests = tsv.slice(1).map((frames, i) => frames[0].presentNs - tsv[i][tsv[i].length - 1].presentNs);
   return Math.max(MIN_REST_NS, Math.min(REST_NS, ...rests.map((rest) => rest - GAP_TOLERANCE_NS)));
 }
 
-/** The trace burst that matches each frames-file burst: same rest gaps, and the first queue before the first present. */
+/**
+ * The trace burst for each burst of the frames file: the same rest gaps, and the first queue
+ * before the first present.
+ */
 function matchBursts(tsv: TsvFrame[][], trace: Slice[][], offset: number): { shift: number; diffMax: number } | null {
   let best: { shift: number; diffMax: number } | null = null;
   for (let shift = 0; shift + tsv.length <= trace.length; shift++) {
@@ -611,8 +612,8 @@ function cpuTime(runs: Run[], from: number, to: number): number {
 }
 
 /**
- * The thread's wake in [from, to] and the run after it (else the run holding [to]), with that run's
- * clock and the thread's CPU time from [count] (else the wake, else [from]) to [until].
+ * The thread's wake in [from, to] and the run after it (else the run holding [to]), with that
+ * run's clock and the thread's CPU time from [count] (else the wake, else [from]) to [until].
  */
 type Window = { from: number; to: number; count?: number; until: number };
 function threadRun(trace: FrameTrace, app: AppTrace, tid: number | null, { from, to, count, until }: Window): ThreadRun | null {
@@ -629,7 +630,7 @@ function threadRun(trace: FrameTrace, app: AppTrace, tid: number | null, { from,
   };
 }
 
-/** The display frame's present nearest [ts] within [within], by binary search over the sorted presents. */
+/** The display frame's present nearest [ts] within [within]. */
 function nearestDisplayPresent(presents: FrameTrace["displayPresents"], ts: number, within: number): number | null {
   let lo = 0;
   let hi = presents.length;
@@ -645,10 +646,10 @@ function nearestDisplayPresent(presents: FrameTrace["displayPresents"], ts: numb
 type FrameInput = { queue: Slice; row: TsvFrame; offset: number; prevPresent: number | null; periodNs: number };
 
 /**
- * The holds that made this frame's present: slices written after its queue began whose wanted time
- * lies after the previous frame's present (else within two periods before this one) and not after
- * this present. A hold's wanted time is half a period before the present it makes. Null when the
- * trace has no such slice at all.
+ * The holds that made this frame's present: written after its queue began, with a wanted time
+ * after the previous frame's present (else within two periods before this one) and not after this
+ * present. A hold's wanted time is half a period before the present it makes. Null when the trace
+ * has no such slice.
  */
 function holdsOf(sf: SfTimeline, { queue, row, offset, prevPresent, periodNs }: FrameInput): Hold[] | null {
   if (sf.holds.length === 0) return null;
@@ -659,20 +660,23 @@ function holdsOf(sf: SfTimeline, { queue, row, offset, prevPresent, periodNs }: 
     .filter((h) => h.atNs >= queue.start && h.wantedNs > after && h.wantedNs <= present + HOLD_SLACK_NS);
 }
 
-/** True when a render-thread queue began after [from] and before [before]: the doFrame at [from] drew that one. */
+/**
+ * Whether a render-thread queue began between [from] and [before], so that the doFrame at [from]
+ * drew that one.
+ */
 const queuedBetween = (queues: Slice[], from: number, before: number) => queues.some((q) => q.start > from && q.start < before);
 
 function readFrame(trace: FrameTrace, app: AppTrace, input: FrameInput): FrameReading {
   const { queue, row, offset, prevPresent, periodNs } = input;
   const presentNs = row.presentNs + offset;
-  // A render thread that names the frame's vsync id around its queue (HWUI's DrawFrames) decides
-  // the frame; otherwise it is the latest doFrame that started before the queue.
+  // HWUI's DrawFrames slice around the queue names the frame's vsync id. Without it the frame is
+  // the latest doFrame that started before the queue.
   const draw = lastAtOrBefore(app.drawFrames, queue.start, (s) => s.start);
   const drawId = draw && draw.end >= queue.end ? draw.id : null;
   const candidates = drawId === null ? app.doFrame : app.doFrame.filter((d) => d.id === drawId);
   const doFrame = lastAtOrBefore(candidates, queue.start, (s) => s.start);
-  // Without a DrawFrames slice a doFrame that an earlier queue already followed is not this frame's:
-  // the NDK callback's frames have none of their own.
+  // A doFrame that an earlier queue already followed is not this frame's: the NDK callback's frames
+  // have none of their own.
   const fresh = doFrame !== null && (drawId !== null || !queuedBetween(app.queues, doFrame.start, queue.start));
   const frame = doFrame && fresh && queue.start - doFrame.start < 50 * MS ? doFrame : null;
   const vsyncId = drawId ?? frame?.id ?? null;
@@ -694,9 +698,8 @@ function readFrame(trace: FrameTrace, app: AppTrace, input: FrameInput): FrameRe
 }
 
 /**
- * Why a long interval is long: the app's vsync callback came late, its frame queued late, the frame
- * before it was shown a refresh or more before its expected time and this one was not, or the
- * wait to present grew.
+ * Why a long interval is long: the app's vsync callback came late, its frame queued late, the
+ * frame before it was shown early and this one was not, or the wait to present grew.
  */
 export function classifyInterval(prev: FrameReading, cur: FrameReading, periodNs: number): Cause {
   if (cur.onVsyncNs !== null && prev.onVsyncNs !== null && cur.onVsyncNs - prev.onVsyncNs > 1.5 * periodNs) return "vsync gap";
@@ -708,9 +711,9 @@ export function classifyInterval(prev: FrameReading, cur: FrameReading, periodNs
 }
 
 /**
- * The vsyncs in [from, to] that delivered a move, and how many of them drew it: the render thread
- * queued a buffer after the move and within a period of the vsync's start, and the NDK callback had
- * not run in that vsync before the move, which would have drawn the state before it.
+ * The vsyncs in [from, to] that delivered a move, and how many drew it: the render thread queued
+ * a buffer after the move and within a period of the vsync, and the NDK callback had not run
+ * before the move.
  */
 export function readDrag(app: AppTrace, from: number, to: number, periodNs: number): DragReading {
   const reading = { moves: 0, drawnInVsync: 0 };
@@ -796,8 +799,6 @@ export function analyseApp(trace: FrameTrace, app: AppTrace, rows: TsvFrame[]): 
   };
 }
 
-// ---- printing ----
-
 const f2 = (ns: number | null | undefined) => (ns === null || ns === undefined ? "-" : (ns / MS).toFixed(2));
 const rel = (ns: number | null | undefined, p1: number) => (ns === null || ns === undefined ? "-" : `${ns >= p1 ? "+" : ""}${f2(ns - p1)}`);
 
@@ -808,7 +809,10 @@ function threadText(run: ThreadRun | null, p1: number): string {
   return `wake@${rel(run.wakeNs, p1)} lag=${lag} cpu${run.cpu}(max${run.clusterMhz}) ${mhz}MHz run=${f2(run.runTimeNs)}`;
 }
 
-/** What a frame with no vsync slice still shows: its present against the display frames and SurfaceFlinger's hold. */
+/**
+ * What a frame without a vsync slice still shows: its present against the display frames, and
+ * SurfaceFlinger's hold.
+ */
 function unchainedText(f: FrameReading): string {
   if (f.vsyncId !== null) return "";
   const held = f.holds === null || f.holds === undefined ? "held=n/a" : `held=${f.holds.length}${f.holds.length === 0 ? "" : ` hold=${f.holds.map((h) => f2(h.wantedNs - h.expectedNs)).join(",")}`}`;
@@ -861,9 +865,8 @@ function threadSummary(name: string, runs: ThreadRun[]): string {
 const unchained = (bursts: BurstReading[]) => bursts.flatMap((b) => b.frames).filter((f) => f.vsyncId === null).length;
 
 /**
- * Frames placed with no vsync slice: how many SurfaceFlinger held and for how long (wanted minus
- * expected). A frame's early present needs the expected time of its vsync, which the trace has
- * only where a doFrame slice names the vsync, so it is not measurable for these.
+ * Frames placed without a vsync slice: how many SurfaceFlinger held and for how long. An early
+ * present needs the expected time of the frame's vsync, so it is not measurable for these.
  */
 function unchainedSummary(label: string, phase: string, bursts: BurstReading[]): string {
   const frames = bursts.flatMap((b) => b.frames);
@@ -875,7 +878,10 @@ function unchainedSummary(label: string, phase: string, bursts: BurstReading[]):
     ` early_present_of_no_vsync_frames=not_measurable`;
 }
 
-/** Per phase: the long intervals by cause, where the vsync gaps fall, and the threads in slow and normal bursts. */
+/**
+ * Per phase: the long intervals by cause, where the vsync gaps fall, and the threads in slow and
+ * normal bursts.
+ */
 export function summaryLines(label: string, reading: AppReading): string[] {
   const lines: string[] = [];
   for (const phase of ["push", "pop"]) {
@@ -886,11 +892,11 @@ export function summaryLines(label: string, reading: AppReading): string[] {
     const period = 8.333 * MS;
     const gapBefore = bursts.filter((b) => (b.longestGapBeforeP1Ns ?? 0) > 1.5 * period).length;
     const gapAfter = bursts.filter((b) => (b.longestGapAfterP1Ns ?? 0) > 1.5 * period).length;
-    // With no vsync slice for any frame the gaps are not measurable, which is not the same as none.
+    // Without a vsync slice for any frame the gaps are unknown, not zero.
     const gapsKnown = unchained(bursts) === 0 || unchained(bursts) < bursts.flatMap((b) => b.frames).length;
     const switched = bursts.filter((b) => b.activeModeFps !== null && b.activeModeFps < 100).length;
-    // A frame that shares its vsync id with another frame of the burst (a render-thread frame with
-    // no doFrame of its own) is chained to that doFrame's vsync, so its expected time is not its own.
+    // A frame that shares its vsync id with another of the burst has no doFrame of its own, so the
+    // expected time is not its own.
     const all = bursts.flatMap((b) => b.frames.filter((f) => b.frames.filter((o) => o.vsyncId === f.vsyncId).length === 1))
       .filter((f) => f.expectedPresentNs !== null);
     const early = all.filter((f) => (f.expectedPresentNs ?? 0) - f.presentNs > 0.5 * period).length;

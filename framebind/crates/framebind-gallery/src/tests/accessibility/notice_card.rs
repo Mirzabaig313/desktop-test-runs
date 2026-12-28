@@ -1,12 +1,8 @@
-//! The Widgets page's notice card: an info notice and a danger notice with a button, each
-//! message a polite live label, read once.
-
 use accesskit::{Live, Role, TreeUpdate};
 
 use super::widgets_page::{click, scroll_to_button, shows, widgets_page};
 use super::{one, reading, summary, tree};
 
-/// The words of the polite live labels in `u`.
 fn live_lines(u: &TreeUpdate) -> Vec<String> {
     u.nodes
         .iter()

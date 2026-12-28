@@ -1,9 +1,7 @@
-//! The card feed under a slow swipe on the Poco (1268 by 2756 px, density 3.25, 120 Hz): the
-//! release speed the scroll view takes from `adb shell input swipe 634 1653 634 1102 300`
-//! (551 px in 300 ms, 1,837 px/s), what the in-tree spline does with it against Android's
-//! `OverScroller` arithmetic, and how a host-run fling ends. The phone's own scroller is
-//! modelled the way `framebind-widgets`' scroll tests model it: the speed decays by 2.15 a
-//! second (probe of 2026-11-16).
+//! A slow swipe on the card feed: the release speed, the spline against Android's `OverScroller`
+//! formulas, and the end of a fling that the host runs.
+//!
+//! The swipe is that of `adb shell input swipe 634 1653 634 1102 300` at density 3.25 and 120 Hz.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,21 +15,16 @@ use framebind_test::{TestApp, TestAppConfig};
 use super::MS;
 use crate::scene_set::{Controls, SceneId, view};
 
-/// The Poco's density.
 const DENSITY: f32 = 3.25;
-/// One frame at 120 Hz.
 const FRAME_NS: i64 = 8_333_333;
-/// The spacing of the events `input swipe` injects.
+/// The spacing of the events that `input swipe` injects.
 const EVENT_MS: i64 = 5;
-/// The fake scroller's decay of speed, per second.
+/// The fake scroller's decay of speed, per second. Measured on a phone.
 const DECAY: f32 = 2.15;
-/// The swipe: 551 px up in 300 ms.
 const SWIPE_PX: f32 = 551.0;
 const SWIPE_MS: i64 = 300;
-/// The true speed of the swipe in dp/s: 551 px over 0.3 s, over the density.
 const SWIPE_DP_PER_S: f32 = SWIPE_PX / 0.3 / DENSITY;
 
-/// The feed on the Poco, with its scroll offset, and the clock the test drives it by.
 struct Feed {
     app: TestApp,
     offset: Signal<f32>,
@@ -55,7 +48,7 @@ impl Feed {
                 view(SceneId::CardFeed, controls)
             },
         );
-        // The platform's limits as the host converts them: 8,000 dp/s at most.
+        // The platform's limits as the host converts them, in dp/s.
         let config = FlingConfig::new(curve, 50.0, 8_000.0);
         app.app_mut().set_fling_config(config);
         Feed {
@@ -75,14 +68,13 @@ impl Feed {
         self.app.app_mut().pointer(event);
     }
 
-    /// The swipe up the screen (the content moves towards the end): events every 5 ms and a
-    /// frame every 8.33 ms; the requests the release made.
+    /// Swipes up with an event every 5 ms and a frame every 8.33 ms. Returns the requests that the
+    /// release made.
     fn swipe(&mut self) -> Vec<PlatformRequest> {
         self.swipe_towards(-1.0)
     }
 
-    /// [`Feed::swipe`] in the direction `sign` along the screen's y axis: -1 up, 1 down (the
-    /// content moves towards the start).
+    /// [`Feed::swipe`] along the y axis, up for a `sign` of -1 and down for 1.
     fn swipe_towards(&mut self, sign: f32) -> Vec<PlatformRequest> {
         let top = 1653.0;
         self.touch(PointerPhase::Down, top);
@@ -103,15 +95,12 @@ impl Feed {
         self.app.app_mut().take_requests()
     }
 
-    /// Writes the scroll offset, in dp.
     fn set_offset_dp(&mut self, dp: f32) {
         let offset = self.offset;
         self.app.update(|| offset.set(dp));
     }
 
-    /// Draws frames until the app wants no more, reporting the fling `host` runs before each;
-    /// returns the number of frames and how many of them moved the content by under half a
-    /// pixel or not at all.
+    /// Draws until no frame is wanted, reporting the fling that `host` runs before each.
     fn run_out(&mut self, mut host: Option<FakeScroller>) -> RunOut {
         let mut out = RunOut::default();
         let mut shown = self.offset_px();
@@ -146,15 +135,15 @@ impl Feed {
 #[derive(Default)]
 struct RunOut {
     frames: u32,
-    /// The frame in which the host's `Finished` report came (0 until it does).
+    /// The frame in which the host reported `Finished`, or 0.
     finished_at: u32,
     slow: u32,
     still: u32,
     travelled_px: f32,
 }
 
-/// The phone's scroller as the scroll tests model it: from the start speed, the speed decays
-/// by [`DECAY`] a second, and it finishes within 1 dp of its final distance.
+/// A model of the phone's scroller: its speed decays by [`DECAY`] a second, and it finishes within
+/// 1 dp of its final distance.
 struct FakeScroller {
     id: FlingId,
     speed: f32,
@@ -173,7 +162,7 @@ impl FakeScroller {
         })
     }
 
-    /// Reports this frame's state; the scroller itself while it runs on.
+    /// Reports this frame's state, and returns the scroller while it still runs.
     fn report(self, app: &mut framebind_core::App, now_ns: i64) -> Option<FakeScroller> {
         let s = (now_ns - self.start_ns) as f32 / 1e9;
         let travelled = self.speed / DECAY * (1.0 - (-DECAY * s).exp());
@@ -193,8 +182,7 @@ impl FakeScroller {
     }
 }
 
-/// The release speed the scroll view computes, in dp/s, is the swipe's true one, and the host
-/// is asked for it in dp/s (the Android host turns that into px/s at the density).
+/// In dp/s. The Android host converts it to px/s.
 #[test]
 fn a_slow_swipe_asks_the_host_for_its_true_speed() {
     let mut feed = Feed::new(FlingCurve::Host);
@@ -208,9 +196,8 @@ fn a_slow_swipe_asks_the_host_for_its_true_speed() {
     );
 }
 
-/// On the in-tree spline the same swipe flings as Android's `OverScroller` does at 1,837 px/s
-/// at 520 dpi: about 235 px in about 0.37 s. The expected numbers are worked out here in px,
-/// from `SplineOverScroller`'s formulas, apart from the spline's own dp arithmetic.
+/// The expected values are worked out in px from the formulas of `SplineOverScroller`, apart from
+/// the spline's own arithmetic in dp.
 #[test]
 fn the_spline_flings_a_slow_swipe_as_overscroller_does() {
     let ppi = 160.0_f64 * f64::from(DENSITY);
@@ -240,10 +227,8 @@ fn the_spline_flings_a_slow_swipe_as_overscroller_does() {
     );
 }
 
-/// A fling the host runs follows the host's scroller to its `Finished` report and asks for no
-/// frame after it; every frame until then moves the content (none is drawn for nothing). The
-/// tail of frames that move it under half a pixel is the scroller's own: the view does not
-/// cut it.
+/// The last frames may move the content by less than half a pixel. That is the host's scroller, and
+/// the view does not cut it.
 #[test]
 fn a_host_fling_ends_with_the_hosts_finished_report() {
     let mut feed = Feed::new(FlingCurve::Host);
@@ -252,12 +237,11 @@ fn a_host_fling_ends_with_the_hosts_finished_report() {
     let scroller = FakeScroller::of(&requests, feed.now_ns).expect("a fling start");
     let run = feed.run_out(Some(scroller));
     let flung = run.travelled_px - released;
-    // The fake scroller's final distance is its start speed over the decay.
+    // The scroller's final distance is its start speed over the decay.
     let want = SWIPE_DP_PER_S / DECAY * DENSITY;
     assert!((flung - want).abs() < 2.0, "{flung} px against {want} px");
     assert_eq!(run.still, 0, "a frame with nothing moving was drawn");
     assert!(run.slow > 100, "the scroller's own slow tail: {}", run.slow);
-    // The next frame wants nothing: the fling is over and the view is at rest.
     feed.now_ns += FRAME_NS;
     let next = feed.app.app_mut().frame(feed.now_ns);
     assert!(
@@ -266,14 +250,12 @@ fn a_host_fling_ends_with_the_hosts_finished_report() {
     );
 }
 
-/// A down swipe whose fling the host ends 0.37 px past the top (a fling that reaches the top
-/// by a pixel fraction does) ends the view's frames in the frame of the `Finished` report. The
-/// edge spring it hands over to rested by 0.01 dp, and drew 33 more frames at 120 Hz that each
-/// moved the content by under half a pixel.
+/// Handing a fraction of a pixel to the edge spring would draw about 33 more frames that nobody
+/// sees.
 #[test]
 fn a_fling_ending_past_the_top_stops_frames() {
-    // The first pass finds where the swipe releases the content; the second starts so that
-    // the scroller's final distance carries it 0.37 px past the top.
+    // The first pass finds where the swipe lets go. The second starts so that the fling ends 0.37
+    // px past the top.
     let mut probe = Feed::new(FlingCurve::Host);
     probe.set_offset_dp(1_000.0);
     let requests = probe.swipe_towards(1.0);

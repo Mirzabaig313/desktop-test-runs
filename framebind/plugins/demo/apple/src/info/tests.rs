@@ -1,5 +1,4 @@
-//! The values of this Mac that need no app: the kernel's, the version, and what a program with no
-//! bundle is told. No test asks UserNotifications anything.
+//! A test program has no bundle, so no test asks UserNotifications anything.
 
 use std::ptr;
 use std::sync::mpsc::sync_channel;
@@ -23,7 +22,7 @@ fn the_kernel_names_the_model() {
 #[test]
 fn a_value_that_is_no_text_is_none() {
     assert_eq!(AppleSystem.kernel_text(c"hw.framebind_none"), None);
-    // Past the cap: the kernel refuses the short buffer.
+    // Longer than the limit: the kernel refuses the short buffer.
     assert_eq!(AppleSystem.kernel_text(c"kern.proc.all"), None);
 }
 
@@ -54,8 +53,8 @@ fn a_handler_with_no_value_ends_the_wait() {
 fn a_text_with_no_utf8_form_is_none() {
     assert_eq!(text_of(&NSString::from_str("1.2")).as_deref(), Some("1.2"));
     let half_pair = [0xd800_u16];
-    // SAFETY: `initWithCharacters:length:` copies that many UTF-16 units
-    // (`Foundation/NSString.h:945`).
+    // SAFETY: `initWithCharacters:length:` copies that many UTF-16 units, and `half_pair` holds
+    // one.
     let broken: Retained<NSString> = unsafe {
         msg_send![NSString::alloc(), initWithCharacters: half_pair.as_ptr(), length: 1_usize]
     };

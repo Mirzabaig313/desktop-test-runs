@@ -1,5 +1,5 @@
-// The probe 7 sections of scripts/lab-energy-cpu-report.ts: the frames the gallery drew and the
-// frames the compositor presented in each window, and the history of the gallery's threads.
+// The frames sections of lab-energy-cpu-report.ts: the frames the gallery drew, the frames the
+// compositor presented, and the history of the gallery's threads.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import {
   clustersOf,
@@ -30,18 +30,18 @@ const medianOf = (values: Array<number | null>) => {
 
 export type FrameRow = {
   arm: Arm;
-  /** The gallery's own `frames=` lines in the window. */
+  /** From the gallery's own `frames=` lines. */
   drawn: ReturnType<typeof frameStats> | null;
-  /** SurfaceFlinger's frames for the gallery's layer in the window, and the frames it dropped. */
+  /** From SurfaceFlinger, for the gallery's layer. */
   presented: number | null;
   dropped: number | null;
-  /** Frames a second over the layer's last 127 frames, and the median interval between them. */
+  /** Over the layer's last 127 frames. */
   tailPerSecond: number | null;
   tailIntervalMs: number | null;
   windowS: number;
 };
 
-/** What the gallery logged and what SurfaceFlinger counted for one arm; a missing file gives nulls. */
+/** A missing file gives nulls. */
 export function frameRow(arm: Arm, logcat: FrameLine[] | null): FrameRow {
   const meta = arm.meta;
   const startEpoch = Number(meta["window_start_epoch_ms"]);
@@ -69,7 +69,6 @@ const cell = (text: string) => text.padStart(10);
 const presentedPerSecond = (row: FrameRow) =>
   row.presented === null || row.windowS <= 0 ? null : row.presented / row.windowS;
 
-/** Per arm and per app: frames a second drawn (the gallery's count) and presented (SurfaceFlinger's), and the time per frame. */
 export function frameLines(arms: Arm[], logcat: FrameLine[] | null): string[] {
   const rows = arms.filter((arm) => arm.meta["window_start_epoch_ms"] !== undefined).map((arm) => frameRow(arm, logcat));
   if (rows.length === 0) return [];
@@ -109,9 +108,9 @@ function loadTask(arm: Arm): SchedTrace | null {
 const seconds = (ns: number, originNs: number) => `${((ns - originNs) / 1e9).toFixed(2)} s`;
 
 /**
- * Per arm that has a thread-history trace: each thread of the gallery's process (the threads of the
- * /proc snapshot at the window's end and the threads they created), with its CPU time in the window,
- * when and by which thread it was created, and every rename. Times are relative to the window's start.
+ * The threads of the gallery's process, with their CPU time in the window, their creation and
+ * their renames, for each arm with a thread-history trace. Times are relative to the window's
+ * start.
  */
 export function threadHistoryLines(cpuArms: ArmCpu[], top: number): string[] {
   const lines: string[] = [];

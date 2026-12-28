@@ -1,6 +1,3 @@
-//! The half's constants, its answers where it has no live statuses, and the crate's no-logging
-//! scan. What a notification holds has its tests in `portal_notice`, and the portal in `portal`.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::{PlatformHalf, PluginError};
@@ -26,7 +23,6 @@ fn the_channel_is_the_rust_halfs() {
     assert_eq!(half.concurrency(), 1, "an end never passes a show");
 }
 
-/// Checks that every call to `half` is answered `Missing`.
 fn assert_unavailable(half: LiveUpdateHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     for method in [ACCESS, END_ALL, END_ALL + 1] {

@@ -3,10 +3,9 @@ package dev.framebind.plugin.securestore
 import android.security.keystore.KeyProperties
 
 /**
- * What the store's key is made with, as plain values: the builder that takes them is a stub in a
- * JVM test. Apps in use have a key of these values under [ALIAS], so none of them changes.
- *
- * It asks for no user, no unlocked phone and no StrongBox.
+ * The key's properties, as plain values because the builder is a stub on the JVM. Installed apps
+ * have keys made with these under [ALIAS], so none may change. No user authentication, unlocked
+ * phone or StrongBox is required.
  */
 internal object KeySpecValues {
     const val PROVIDER = "AndroidKeyStore"
@@ -17,7 +16,7 @@ internal object KeySpecValues {
     const val BLOCK_MODE = KeyProperties.BLOCK_MODE_GCM
     const val PADDING = KeyProperties.ENCRYPTION_PADDING_NONE
 
-    /** The Keystore then makes every IV itself and refuses one of the app's. */
+    /** The Keystore makes every IV and refuses the app's. */
     const val RANDOMIZED_ENCRYPTION = true
 
     const val TRANSFORMATION = "AES/GCM/NoPadding"

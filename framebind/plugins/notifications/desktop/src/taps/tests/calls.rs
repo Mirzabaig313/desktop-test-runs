@@ -1,5 +1,3 @@
-//! What is read of a call, with no bus.
-
 use framebind_portal::MAX_ACTIVATION_TOKEN_BYTES;
 use zbus::message::{Builder, Flags};
 
@@ -13,7 +11,6 @@ fn call_of(member: &'static str) -> Builder<'static> {
     Message::method_call(PATH, member).interface(APPLICATION)
 }
 
-/// What the app reads of an `ActivateAction` with `body`.
 fn read_tap(body: &TapBody) -> Option<AppCall> {
     let call = call_of("ActivateAction").build(body).expect("it encodes");
     read_call(&call, PATH)

@@ -1,14 +1,9 @@
-//! `PickOptions`: the types a pick offers, and the one grammar of a type, which the reply
-//! decoder applies to a reply's type too.
-
 use std::fmt;
 
 use crate::error::PickError;
 use crate::limits::{MAX_TYPE_BYTES, MAX_TYPES};
 
 /// What a pick offers the user: the file types the picker shows, or any file.
-///
-/// `Clone`, `Send` and `Sync`. Its `Debug` prints the number of types.
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct PickOptions {
@@ -16,25 +11,26 @@ pub struct PickOptions {
 }
 
 impl PickOptions {
-    /// Any file.
+    /// Offers any file.
     pub const fn new() -> PickOptions {
         PickOptions { types: Vec::new() }
     }
 
-    /// These options offering `types` only, in this order, in place of any types they held; no
-    /// type means any file.
+    /// Offers `types` only, in place of any types set before. An empty list means any file.
     ///
-    /// A type is `type/subtype` in lower case: each part one or more of the characters `a-z`,
+    /// A type is `type/subtype` in lower case. Each part is one or more of the characters `a-z`,
     /// `0-9` and ``! # $ % & ' + - . ^ _ ` | ~`` (RFC 9110's token characters, without upper case
-    /// and `*`), or `*` alone as the subtype (`image/*`) or as both parts (`*/*`); no
-    /// parameters (`;charset=`). Lower case only, because Android matches types case-sensitively
-    /// (the note on `Intent.setType`). The platform's picker decides what each type shows; the
-    /// file the user picks may be of any type.
+    /// and `*`). A `*` may stand alone as the subtype (`image/*`) or as both parts (`*/*`).
+    /// Parameters (`;charset=`) are refused, and so is upper case, as Android matches types
+    /// case-sensitively.
+    ///
+    /// The platform's picker decides what each type shows, and the file the user picks may be of
+    /// any type.
     ///
     /// # Errors
     ///
-    /// `PickError::BadType` for more than `MAX_TYPES` types, or a type over `MAX_TYPE_BYTES` or
-    /// outside the grammar; the options are dropped.
+    /// [`PickError::BadType`] for more than [`MAX_TYPES`] types, or a type over [`MAX_TYPE_BYTES`]
+    /// or outside the grammar.
     pub fn with_types(self, types: &[&str]) -> Result<PickOptions, PickError> {
         if types.len() > MAX_TYPES || !types.iter().all(|t| is_type_pattern(t)) {
             return Err(PickError::BadType);
@@ -44,13 +40,13 @@ impl PickOptions {
         })
     }
 
-    /// The types, in order; empty for any file.
+    /// Empty for any file.
     pub(crate) fn types(&self) -> &[String] {
         &self.types
     }
 }
 
-/// The number of types; never a type.
+/// Shows the number of types, never a type.
 impl fmt::Debug for PickOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PickOptions")
@@ -59,8 +55,7 @@ impl fmt::Debug for PickOptions {
     }
 }
 
-/// Whether `text` is a type a request may offer: the grammar of `PickOptions::with_types`,
-/// wildcards included, of at most `MAX_TYPE_BYTES`.
+/// Whether `text` fits the grammar of [`PickOptions::with_types`], wildcards included.
 pub(crate) fn is_type_pattern(text: &str) -> bool {
     if text.len() > MAX_TYPE_BYTES {
         return false;
@@ -81,7 +76,7 @@ pub(crate) fn is_file_type(text: &str) -> bool {
     !text.contains('*') && is_type_pattern(text)
 }
 
-/// One or more type characters; a second `/` is not one, so `a/b/c` is refused.
+/// A second `/` is not a type character, so `a/b/c` is refused.
 fn is_part(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(is_type_byte)
 }

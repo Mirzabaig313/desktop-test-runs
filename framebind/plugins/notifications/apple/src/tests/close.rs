@@ -1,5 +1,3 @@
-//! What the close does, and what it leaves.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::PluginError;
@@ -13,7 +11,6 @@ fn close(app: &App) {
     app.driver.wait_for_hooks();
 }
 
-/// A notification is meant to outlive its app.
 #[test]
 fn a_close_removes_nothing_by_itself() {
     let center = Arc::new(FakeCenter::new());
@@ -26,7 +23,6 @@ fn a_close_removes_nothing_by_itself() {
     assert!(center.read(|state| state.removed_shown.is_empty()));
 }
 
-/// The clear waits behind a show that the system holds up, and never gets a thread.
 #[test]
 fn a_clear_in_the_queue_is_made() {
     let center = Arc::new(FakeCenter::new());

@@ -1,5 +1,3 @@
-//! Which slot a live update gets, and when it gives it back.
-
 use super::*;
 
 #[test]
@@ -28,7 +26,6 @@ fn a_fifth_live_update_is_refused() {
     // One in play still updates, in its own slot.
     desk.posted(12, "again");
     assert_eq!(desk.screen.titles()[2], (2, "again".to_owned()));
-    // The slot an end frees is used again.
     assert_eq!(desk.end(11).answer(), Ok(Vec::new()));
     desk.posted(14, "fifth");
     assert_eq!(desk.screen.titles()[1], (1, "fifth".to_owned()));
@@ -41,7 +38,7 @@ fn a_removed_live_update_frees_its_slot() {
     desk.screen.answer_next_show(Ok(reply(Outcome::Removed)));
     let again = desk.posted(1, "one again");
     assert_eq!(desk.counts().0, 0);
-    // What the system ended can be on the lock screen still.
+    // What the system ended can still be on the lock screen.
     assert_eq!(desk.screen.titles(), []);
     assert_eq!(desk.screen.take_ends(), [Some(0)]);
     // The app's half sends no end for it, and the answer still waits for its interval.
@@ -74,7 +71,7 @@ fn a_later_show_refused_keeps_its_slot() {
         desk.posted(1, "one");
         desk.screen.answer_next_show(answer);
         desk.posted(1, "refused");
-        // The first post is on screen still, until the end that the app's half sends.
+        // The first post is still on screen, until the end that the app's half sends.
         assert_eq!(desk.counts().0, 1);
         assert_eq!(desk.screen.take_ends(), []);
         assert_eq!(desk.end(1).answer(), Ok(Vec::new()));

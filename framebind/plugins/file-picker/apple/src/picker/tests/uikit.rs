@@ -11,18 +11,17 @@ use crate::outcome::{Outcome, OutcomeWait};
 
 fn delegate() -> (Retained<Delegate>, OutcomeWait) {
     let (answer, wait) = shown_answer();
-    // SAFETY: the delegate is made, used and let go on this one thread, and it touches nothing of
-    // UIKit's, whose main thread the marker is for.
+    // SAFETY: the delegate is made, used and released on this one thread, and it touches nothing of
+    // UIKit, whose main thread the marker stands for.
     let mtm = unsafe { MainThreadMarker::new_unchecked() };
     (Delegate::new(mtm, answer), wait)
 }
 
-/// Sends the delegate one of the three messages.
 fn send(delegate: &Delegate, message: &str) {
     let sender = NSObject::new();
     let url = NSURL::fileURLWithPath(ns_string!("/tmp/a"));
     let urls = NSArray::from_retained_slice(&[url]);
-    // SAFETY: each selector with the arguments its header declares; the methods read no sender.
+    // SAFETY: each selector gets the arguments its header declares, and the methods read no sender.
     unsafe {
         match message {
             "picked" => {
@@ -69,14 +68,14 @@ fn no_url_is_a_failure() {
     assert!(is_failed(&wait.wait()));
 }
 
-/// Checks that a picker that never showed is let go, and then ends its pick. A picker is UIKit's
-/// own object, which only the main thread may make: no test thread of a harness is it, so
-/// `tests/document_picker/main.rs` calls this. It shows nothing and has no window.
+/// Checks that a picker that never showed is released, and then ends its pick. Only the main thread
+/// may make a picker, and a harness runs its tests on others, so `tests/document_picker/main.rs`
+/// calls this.
 pub(crate) fn check_a_picker_let_go(mtm: MainThreadMarker) {
     let (answer, wait) = shown_answer();
     autoreleasepool(|_| {
         let picker = picker_of(mtm, &[]);
-        // The one hold of the delegate that lasts is the picker's.
+        // Leaves the picker as the only owner of the delegate.
         autoreleasepool(|_| attach(&picker, &Delegate::new(mtm, answer)));
         assert!(picker.delegate().is_some(), "the picker owns its delegate");
     });

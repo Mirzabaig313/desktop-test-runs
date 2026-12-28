@@ -57,8 +57,9 @@ pub struct FrameReport {
     /// `occlusionQueryPrecise` a number is only known when no sample passed. A number older than
     /// two seconds is dropped.
     pub hidden_pixels: Option<u64>,
-    /// The cost of the last scene handed to the backend, as the backend draws it, but without the
-    /// opaque path: `opaque_flat` and `hidden` are 0.
+    /// The cost of the last scene handed to the backend, as the backend draws it. Vulkan and Metal
+    /// leave out the opaque path: `opaque_flat` and `hidden` are 0 there. Direct3D 11 prices it as
+    /// it drew the last frame, in runs or with depth.
     pub cost: FrameCost,
 }
 

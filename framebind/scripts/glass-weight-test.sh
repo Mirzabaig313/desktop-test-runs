@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Tests glass-weight.sh with a stub adb in a temporary folder, so no call can reach a phone. The fake phone
-# keeps its two properties in files and answers logcat by the arm the renderer property asks for. Its log still
-# holds lines of the process before, as a phone's does.
-# Usage: scripts/glass-weight-test.sh (exits non-zero when a case fails; needs bun)
+# Tests glass-weight.sh with a stub adb in a temporary folder; no device, needs bun. The fake
+# phone's log still holds lines of the process before, as a real one does.
+# Usage: scripts/glass-weight-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,7 +59,7 @@ STUB
 chmod +x "$scratch/bin/adb"
 PATH="$scratch/bin:$PATH"
 
-# Runs the script on a phone whose renderer property holds $1; its output and exit code go to $out.
+# Runs the script on a phone whose renderer property holds $1. Output and exit code go to $out.
 run() {
   printf '%s' "$1" >"$FAKE_PHONE/renderer"
   printf '0\n' >"$FAKE_PHONE/stats"

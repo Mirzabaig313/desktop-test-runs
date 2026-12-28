@@ -1,6 +1,5 @@
-//! The List page's shared model: the fixtures derived from a row's number, the rows a filter and
-//! a search leave, delete and undo, the selection, the time sections the Glass tree groups by,
-//! and how often the page builds. The fixtures are also the vectors the native twins port.
+//! The List page's model. The other versions of the gallery in `benchmarks/` test against the same
+//! vectors.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,8 +13,7 @@ use crate::list;
 use crate::list_data::{self, Entry, Filter, ITEMS, ListModel, TimeSection};
 use framebind_test::heap;
 
-/// One row of the fixtures at the edges, as the twins port them. 09:41 is the first row's time and
-/// a row is 7 minutes older than the one above it.
+/// A row at an edge of the rules.
 struct Vector {
     id: u32,
     title: &'static str,
@@ -144,7 +142,7 @@ fn fixtures_are_the_same_on_every_build() {
             "section of {id}"
         );
     }
-    // Derived from the number alone: asking again gives the same answer.
+    // Asked again, the answers are the same.
     let again: Vec<_> = (1..=ITEMS).map(list_data::time_text).collect();
     assert_eq!(
         again,
@@ -154,7 +152,7 @@ fn fixtures_are_the_same_on_every_build() {
 
 #[test]
 fn time_sections_follow_the_fixtures() {
-    // The sections only go back in time as the number grows, and the first day is the chip's.
+    // The sections only go back in time, and the chip "Today" keeps the first day.
     let sections: Vec<_> = (1..=ITEMS).map(list_data::time_section).collect();
     assert!(
         sections.windows(2).all(|w| w[0] <= w[1]),
@@ -205,7 +203,6 @@ fn matching_ids_agree_with_formatting() {
     }
 }
 
-/// An app with one model made in its scope.
 fn model_app() -> (App, ListModel) {
     let slot: Rc<Cell<Option<ListModel>>> = Rc::default();
     let keep = Rc::clone(&slot);
@@ -258,7 +255,6 @@ fn filter_and_search_leave_the_rows_they_match() {
         m.set_query("  ROW 1 ");
         assert_eq!(m.query(), "row 1", "the text is trimmed and lower case");
         assert_eq!(m.visible_at(0), Some(12));
-        // The rows left after deletes do not follow the filter or the search.
         assert_eq!(m.remaining_len(), 10_000);
         m.delete(12);
         assert_eq!((m.remaining_len(), m.remaining_at(11)), (9_999, Some(13)));
@@ -346,12 +342,9 @@ fn row_height_follows_font_scale_with_one_rebuild() {
     );
 }
 
-/// Typing "1" into the search, from the call to the rows it leaves read: the text lower-cased,
-/// and the ids that match found again in one pass over the 10,000 numbers (26 before effect
-/// reruns kept their lists' room, 2026-12-17).
+/// The heap operations of a search for "1", until its rows are read.
 const SEARCH_OPS: u64 = 16;
-/// A tap on a chip: the filter written and the ids found again (23 before effect reruns kept
-/// their lists' room, 2026-12-17).
+/// The heap operations of choosing a filter, until its rows are read.
 const CHOOSE_OPS: u64 = 13;
 
 #[test]
@@ -376,8 +369,7 @@ fn a_search_and_a_chip_cost_their_pinned_counts() {
 
 #[test]
 fn reading_the_rows_allocates_nothing() {
-    // The rows are a memo: a read after the first costs no work, so a scroll frame that asks for
-    // a row's number allocates nothing for it.
+    // The rows are a memo, so a scroll frame that asks for a row allocates nothing.
     let (mut app, m) = model_app();
     app.update(|| (m.visible_len(), m.remaining_len()));
     let ((), ops) = heap::count(|| {
@@ -391,8 +383,7 @@ fn reading_the_rows_allocates_nothing() {
     assert_eq!(ops, 0, "reads of the model");
 }
 
-/// The grouped entries at the sections' edges, as the twins port them: a header before each
-/// section's first row, keyed apart from every row.
+/// The entries at the sections' edges.
 const GROUPED: [(usize, Entry); 12] = [
     (0, Entry::Header(TimeSection::Today)),
     (1, Entry::Row(1)),

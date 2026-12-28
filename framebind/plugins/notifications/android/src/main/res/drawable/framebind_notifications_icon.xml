@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The plugin's own small icon: a ring around a filled circle. Android draws a small icon from its
-     alpha channel only, so the colour is not used. An app names its own icon in its manifest with
-     the meta-data entry `dev.framebind.plugin.notifications.icon`. -->
+<!-- The default small icon; only its alpha is drawn. An app names its own with the manifest
+     meta-data `dev.framebind.plugin.notifications.icon`. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

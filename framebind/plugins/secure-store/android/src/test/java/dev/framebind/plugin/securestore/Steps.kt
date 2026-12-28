@@ -4,16 +4,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-/** How long a wait for another thread lasts before the test fails: a hang guard, no measure. */
+/** A hang guard. */
 const val HANG_S = 20L
 
-/** The process died. An `Error`, so no code of the store takes it for a failure of the system. */
+/** An `Error`, so the store does not treat it as a system failure. */
 internal class Killed : Error()
 
-/**
- * The calls a store makes to the system, counted from 0: a test holds one, or lets the process die
- * at one. At a kill that step is not made, and neither is any after it.
- */
+/** Counts the system calls; a test holds one or kills the process there. */
 internal class Steps {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
@@ -23,7 +20,6 @@ internal class Steps {
     private var isHolding = false
     private var hasReturned = false
 
-    /** The steps since the last [hold], [killAt] or [reset]. */
     val seen: List<String> get() = lock.withLock { names.toList() }
 
     fun reset() = begin(NONE, NONE)
@@ -40,7 +36,6 @@ internal class Steps {
         hasReturned = false
     }
 
-    /** One call to the system begins. */
     fun step(name: String): Unit = lock.withLock {
         val number = names.size
         names += name
@@ -52,7 +47,6 @@ internal class Steps {
         isHolding = false
     }
 
-    /** Whether the next step is the one the process dies at. */
     val isLast: Boolean get() = lock.withLock { names.size == killed }
 
     fun letGo() = lock.withLock {
@@ -60,13 +54,11 @@ internal class Steps {
         changed.signalAll()
     }
 
-    /** The call that the test watches has returned to the bridge. */
     fun callReturned() = lock.withLock {
         hasReturned = true
         changed.signalAll()
     }
 
-    /** Waits until the step is held; false when the call returned without coming to it. */
     fun awaitHeld(): Boolean = lock.withLock {
         while (!isHolding && !hasReturned) awaitChange()
         isHolding

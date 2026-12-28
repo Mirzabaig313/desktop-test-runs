@@ -1,7 +1,3 @@
-//! The CPU reference renderer on a gallery scene: the image has the surface's size, shows the
-//! clear colour where nothing is drawn, and shows glyphs only when the harness feeds it the
-//! atlas upload stream.
-
 use framebind_core::{Rgba, Scene, testing};
 use framebind_render::color::to_linear_premul;
 use framebind_render::geometry::Size;
@@ -13,8 +9,7 @@ use super::super::visible_parts;
 use super::{Shown, centre_span};
 use crate::scene_set::{Config, SceneId};
 
-/// The List's first frame, drawn at the Pixel 6 configuration in the light theme, with the
-/// image the reference makes of it.
+/// The List's first frame at the Pixel 6 configuration, and its image.
 fn list_top() -> (Shown, Scene, Image) {
     let mut shown = Shown::new(SceneId::List, Config::PIXEL_6, false);
     let scene = shown.draw(&SceneId::List.frames()[0]);
@@ -27,7 +22,7 @@ fn bytes(color: Rgba) -> [u8; 4] {
     [color.0, color.1, color.2, 255]
 }
 
-/// The pixel range `x0..x1`, `y0..y1` a `[x, y, w, h]` box covers by pixel centres.
+/// The pixels whose centres a `[x, y, w, h]` box covers, as `x0..x1` and `y0..y1`.
 fn pixel_range(b: [f32; 4]) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
     (
         centre_span(b[0], b[0] + b[2], u32::MAX),
@@ -47,7 +42,7 @@ fn the_reference_renders_a_gallery_scene() {
         image.pixels.len(),
         4 * (config.width_px * config.height_px) as usize
     );
-    // A pixel no quad or glyph covers is the clear colour: the List has no shadow or line.
+    // The List has no shadow or line, so a pixel without a quad or glyph is the clear colour.
     let counts = scene.instance_counts();
     assert_eq!(counts[Kind::Shadow.index()] + counts[Kind::Line.index()], 0);
     let parts = visible_parts(&scene);
@@ -91,7 +86,7 @@ fn a_glyph_pixel_differs_from_the_background() {
     };
     let title: Vec<_> = data.glyphs.iter().filter(inside_row).collect();
     assert!(!title.is_empty(), "the first row has text");
-    // The same scene with no atlas draws no glyph: only the row's fill is under the text.
+    // Without an atlas no glyph is drawn, so only the fill is under the text.
     let config = Config::PIXEL_6;
     let size = Size {
         w: config.width_px,

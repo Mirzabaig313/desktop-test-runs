@@ -1,6 +1,6 @@
 //! Random orders of an app's calls over a portal of version 1, one of version 2 and Plasma's, each
 //! of which refuses, hangs, is late, loses the connection and is replaced. The calls go over the
-//! bus. The engine's checks are those of every half's.
+//! bus.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -12,7 +12,6 @@ use super::fake::{Desk, Got};
 use super::taps::{APP_ID, startable_bus};
 use super::*;
 
-/// How many orders each portal gets.
 const ORDERS: u32 = 150;
 
 /// How long a removal is held back, and how soon the notification server's number is there. The
@@ -24,7 +23,6 @@ const NUMBER_AFTER: Duration = Duration::from_millis(2);
 /// waits for a call, so it gives up first; at 8 ms the call does.
 const BOUNDS_MS: [u32; 2] = [8, 25];
 
-/// A desktop with its portal, for one order.
 struct TestDesktop {
     portal: FakePortal,
     bound_ms: u32,
@@ -117,7 +115,7 @@ fn check(version: u32, stacks: bool) {
     assert_eq!(check_on(&TestBus::start(), version, stacks, false), 0);
 }
 
-/// How many posts had an action.
+/// Returns how many posts had an action.
 fn check_on(bus: &TestBus, version: u32, stacks: bool, hears_taps: bool) -> u32 {
     let actions = Arc::new(AtomicU32::new(0));
     let made = AtomicU32::new(0);

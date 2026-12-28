@@ -1,5 +1,3 @@
-//! What a toast holds, its name, and the time of a scheduled one.
-
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use framebind_core::plugin::Zeroizing;
@@ -8,12 +6,11 @@ use framebind_plugin_notifications::{Importance, NotificationId};
 
 use super::launch::launch_text;
 
-/// The group of every toast of the plugin. Another one would no longer reach what an earlier
-/// version of the app left. Windows takes 64 characters from its version 1703 on.
+/// Another group would not reach what an earlier version of the app left. Windows takes 64
+/// characters from its version 1703 on.
 pub(crate) const GROUP: &str = "framebind.notifications";
 
-/// The least time ahead that a toast is scheduled for: Windows refuses a time that has passed, and
-/// the call itself takes a moment.
+/// Windows refuses a time that has passed, and the call itself takes a moment.
 pub(crate) const MIN_SCHEDULE_AHEAD_MS: u32 = 1_000;
 
 /// From 1601, where Windows' clock starts, to 1970.
@@ -22,8 +19,8 @@ const EPOCH_GAP: Duration = Duration::from_secs(11_644_473_600);
 /// The unit of Windows' clock.
 const TICK_NANOS: u128 = 100;
 
-/// The character in front of a text that Windows would else not take as text: the zero width
-/// non-joiner. It shows nothing, and is none of those that a text may not hold.
+/// The zero width non-joiner, in front of a text that Windows might not take as text. It shows
+/// nothing.
 const TEXT_MARK: char = '\u{200C}';
 
 /// The start of a text that names one in the program's resources.
@@ -44,8 +41,8 @@ impl PlainText<'_> {
     }
 }
 
-/// `text` for a toast. Windows can look up one that starts with `ms-resource`, and take one that is
-/// wholly in braces for the name of a value, in place of showing it. Those get [`TEXT_MARK`] in front.
+/// Windows can look up a text that starts with `ms-resource`, and take one that is wholly in braces
+/// for the name of a value, in place of showing it. Those get [`TEXT_MARK`] in front.
 pub(crate) fn plain(text: &str) -> PlainText<'_> {
     let inner = text.trim();
     let start = inner.get(..RESOURCE.len());
@@ -72,8 +69,8 @@ pub(crate) struct Toast<'a> {
     pub(crate) launch: String,
 }
 
-/// The toast of `notification`. A hidden one has the title and never the text, since Windows may
-/// show it on a locked screen all the same.
+/// A hidden notification has the title and never the text, since Windows may show it on a locked
+/// screen all the same.
 pub(crate) fn toast<'a>(id: NotificationId, notification: &PostedNotification<'a>) -> Toast<'a> {
     let text = match notification.lock_screen {
         PostedLockScreen::Shown | PostedLockScreen::ShownUnlessUserHidesContent { .. } => {
@@ -91,12 +88,11 @@ pub(crate) fn toast<'a>(id: NotificationId, notification: &PostedNotification<'a
     }
 }
 
-/// The toast's name in [`GROUP`]: the id's number.
 pub(crate) fn tag(id: NotificationId) -> String {
     id.number().to_string()
 }
 
-/// The id whose toast has this name; `None` for one that is not the plugin's.
+/// `None` for a toast that is not the plugin's.
 pub(crate) fn id_of(group: &str, tag: &str) -> Option<NotificationId> {
     if group != GROUP {
         return None;
@@ -106,7 +102,7 @@ pub(crate) fn id_of(group: &str, tag: &str) -> Option<NotificationId> {
     (self::tag(id) == tag).then_some(id)
 }
 
-/// The time `after_ms` from `now` on Windows' clock, at least [`MIN_SCHEDULE_AHEAD_MS`] ahead;
+/// The time `after_ms` from `now` on Windows' clock, at least [`MIN_SCHEDULE_AHEAD_MS`] ahead.
 /// `None` for a clock that is set before 1970 or past the end of Windows' time.
 pub(crate) fn delivery_time(now: SystemTime, after_ms: u32) -> Option<i64> {
     let ahead = Duration::from_millis(after_ms.max(MIN_SCHEDULE_AHEAD_MS).into());
@@ -115,8 +111,8 @@ pub(crate) fn delivery_time(now: SystemTime, after_ms: u32) -> Option<i64> {
     i64::try_from(since_1601.as_nanos() / TICK_NANOS).ok()
 }
 
-/// The moment of `delivery`, a time on Windows' clock, where that clock says `wall` now. One that is
-/// too far off for a moment is `now`.
+/// The moment of `delivery`, a time on Windows' clock, where that clock says `wall` now. One that
+/// is too far off for a moment is `now`.
 pub(crate) fn due_at(delivery: i64, wall: SystemTime, now: Instant) -> Instant {
     let since_1601 = wall.duration_since(UNIX_EPOCH).unwrap_or_default() + EPOCH_GAP;
     let ticks = i64::try_from(since_1601.as_nanos() / TICK_NANOS).unwrap_or(i64::MAX);

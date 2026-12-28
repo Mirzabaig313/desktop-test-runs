@@ -12,13 +12,12 @@ use super::*;
 /// Set in the process that plays the app.
 pub(super) const APP: &str = "FRAMEBIND_NOTICE_TEST_APP";
 
-/// Whether this process plays the app of a test ([`run_app`]).
 pub(super) fn is_app() -> bool {
     std::env::var_os(APP).is_some()
 }
 
 /// Runs `test`, named by its whole path, in a process of its own, as an app in a session of the
-/// desktop `desktop` on the bus at `address`: its exit code.
+/// desktop `desktop` on the bus at `address`. Returns its exit code.
 pub(super) fn run_app(test: &str, address: &Address, desktop: &str) -> Option<i32> {
     let output = Command::new("timeout")
         .args(["--kill-after=5", "60"])
@@ -35,7 +34,6 @@ pub(super) fn run_app(test: &str, address: &Address, desktop: &str) -> Option<i3
     code
 }
 
-/// A show of live update `id`.
 fn show_live(driver: &HalfDriver, id: u32, title: &str) -> CallTicket {
     let mut w = Writer::new();
     w.u32(id).str(title).none().none();
@@ -45,7 +43,6 @@ fn show_live(driver: &HalfDriver, id: u32, title: &str) -> CallTicket {
     show
 }
 
-/// The app: both halves, made as an app makes them, over the session's portal.
 fn show_and_clear_beside_live_updates() {
     let is_plasma = std::env::var("XDG_CURRENT_DESKTOP").expect("set") == "KDE";
     let address = Address::session().expect("the test's bus");

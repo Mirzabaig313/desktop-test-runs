@@ -1,5 +1,5 @@
-//! The lab page's S3 dialog frame is the scene set's settled dialog from its first drawn frame:
-//! the dialog's fade would otherwise sit inside the run of 20 frames and its numbers.
+//! The Lab page shows S3's dialog settled from the first frame. A fade would be inside the run that
+//! is measured.
 
 use framebind_render::color::to_linear_premul;
 use framebind_widgets::default_theme;
@@ -9,7 +9,7 @@ use crate::scene_set::SceneId;
 use crate::tests::Phone;
 use framebind_core::testing;
 
-/// Whether `fill` is the card's surface colour at an opacity between clear and whole.
+/// Whether `fill` is the card's colour, partly transparent.
 fn half_faded_surface(fill: [f32; 4]) -> bool {
     let surface = to_linear_premul(default_theme(false).colors.surface);
     fill[3] > 0.0 && fill[3] < 1.0 && (0..3).all(|i| (fill[i] / fill[3] - surface[i]).abs() < 0.002)
@@ -37,7 +37,7 @@ fn the_platform_setting_outlives_a_lab_scene() {
     let setting = |p: &mut Phone| p.app.update(|| reduce.get_untracked());
     press(&mut p, &frame_label(SceneId::StackedSheets, 2));
     p.settle();
-    // The platform turns animations off while the scene is shown, and the scene ends.
+    // The platform turns animations off while the scene is shown.
     p.app.set_reduce_motion(true);
     leave(&mut p, SceneId::StackedSheets, 2);
     assert!(setting(&mut p), "the platform's value is the app's");

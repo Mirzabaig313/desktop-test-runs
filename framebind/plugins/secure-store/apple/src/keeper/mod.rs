@@ -1,5 +1,3 @@
-//! The keychain as the engine's keeper.
-
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
@@ -14,12 +12,12 @@ use crate::bundle::BundleFacts;
 use crate::first_run::FirstRun;
 use crate::items::{Items, Keychain, Service};
 
-/// What the program runs on. The compiler decides it.
+/// What the program runs on, decided by the compiler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Machine {
-    /// An iPhone or a Mac: the Secure Enclave holds the keychain's keys.
+    /// The Secure Enclave holds the keychain's keys.
     Device,
-    /// The simulator, whose keychain is a file of the Mac's user.
+    /// The simulator's keychain is a file of the Mac's user.
     Simulator,
 }
 
@@ -38,25 +36,23 @@ static HAS_ACCESS: AtomicBool = AtomicBool::new(false);
 
 /// The app's items, behind the engine.
 ///
-/// Every call but `readers` asks which app this is first, so an app extension is refused before
-/// anything of the app's is touched. On an iPhone the first-run rule comes next, before the call's
-/// own question.
+/// Every call but `readers` first asks which app this is, so an app extension is refused before
+/// anything of the app's is touched. On an iPhone the first-run rule comes next.
 pub(crate) struct KeychainKeeper {
     pub(crate) keychain: Arc<dyn Keychain>,
     pub(crate) machine: Machine,
     /// Read once, at the first call.
     pub(crate) read_bundle: Box<dyn Fn() -> BundleFacts + Send + Sync>,
     pub(crate) service: OnceLock<Option<Service>>,
-    /// The process's, which every half of the app shares.
+    /// Shared by every half of the app.
     pub(crate) has_access: &'static AtomicBool,
-    /// `None` for an iPhone app on a Mac, and in the tests of a Mac, where the rule is not
-    /// compiled.
+    /// `None` for an iPhone app on a Mac, and in the tests of a Mac.
     #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), test))]
     pub(crate) first_run: Option<FirstRun>,
 }
 
 impl KeychainKeeper {
-    /// Over the system's keychain and the main bundle. It asks nothing until the first call.
+    /// Nothing is asked until the first call.
     #[cfg(target_vendor = "apple")]
     pub(crate) fn of_the_system() -> KeychainKeeper {
         KeychainKeeper {
@@ -77,7 +73,7 @@ impl KeychainKeeper {
         service.as_ref().ok_or(ErrorCode::Unavailable)
     }
 
-    /// The app's items, once a new install of the app starts with none.
+    /// The app's items, after the first-run rule.
     fn items(&self) -> Result<Items<'_>, ErrorCode> {
         let items = Items::new(&*self.keychain, self.service()?, self.has_access);
         #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), test))]
@@ -104,7 +100,7 @@ impl SecretKeeper for KeychainKeeper {
         })
     }
 
-    /// Asks the keychain too, so an app that gets none hears it from this call as from the others.
+    /// Asks the keychain too, so an app that has none hears it from this call as from the others.
     fn security(&self, _: Strength) -> Result<KeyHolder, ErrorCode> {
         self.items()?.check_access()?;
         Ok(match self.machine {
@@ -147,7 +143,7 @@ impl SecretKeeper for KeychainKeeper {
         self.items()?.clear()
     }
 
-    /// Nothing is to be shown here: it says whether the keychain answers.
+    /// Shows nothing: it says whether the keychain answers.
     fn unlock(&self, _: Strength, _: &UnlockCancel) -> Result<(), ErrorCode> {
         self.items()?.check_access()
     }

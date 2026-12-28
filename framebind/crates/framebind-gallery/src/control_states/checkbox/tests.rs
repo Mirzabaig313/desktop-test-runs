@@ -1,6 +1,3 @@
-//! The checkbox card builds, names each state row once, and its "All reminders" box follows the
-//! three items under it.
-
 use accesskit::{Role, Toggled};
 use framebind_test::{Finder, TestApp};
 

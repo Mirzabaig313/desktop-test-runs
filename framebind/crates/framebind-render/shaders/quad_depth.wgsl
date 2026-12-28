@@ -1,7 +1,7 @@
-// Pass B's quad (stage 2): `quad_clamped.wgsl` with the depth of the instance's paint-order
-// number. build.rs composes it: common.wgsl, clamp.wgsl, depth.wgsl, `quad_clamped.wgsl` with its
-// `vs_main` renamed `vs_base`, then this wrapper, so no maths is copied. The wrapper is the entry
-// point; it runs the base's vertex stage and replaces the depth it wrote (0).
+// `quad_clamped.wgsl` with the depth of the instance's paint-order number. WGSL cannot call an
+// entry point, so build.rs composes: common.wgsl, clamp.wgsl, rounded_rect.wgsl, depth.wgsl, the
+// base with its `vs_main` renamed `vs_base`, then this entry point, which replaces the base's depth
+// (0). The other depth variants are composed the same way.
 
 @vertex
 fn vs_main(

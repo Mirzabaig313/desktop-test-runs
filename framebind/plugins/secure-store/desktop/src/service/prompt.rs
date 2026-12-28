@@ -1,4 +1,4 @@
-//! A window of the service's: run until it ends, for a time or until the user or a cancel ends it.
+//! A window of the service's, run until it ends, for a time, or until the user or a cancel ends it.
 //!
 //! The service answers with a signal, `Completed`, from the prompt's path. The bus is asked for
 //! that signal, and for the news that the service left, before the prompt runs, and both rules are
@@ -17,17 +17,15 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 const COMPLETED: &str = "Completed";
 const OWNER_CHANGED: &str = "NameOwnerChanged";
 
-/// How long a prompt may run.
 #[derive(Clone, Copy)]
 pub(super) enum Patience<'a> {
-    /// So many milliseconds: for a prompt that is there for form's sake. Past them the call finds
-    /// the keyring locked.
+    /// So many milliseconds, for a prompt that has nothing to ask. Past them the call finds the
+    /// keyring locked.
     AtMost(u32),
     /// Until the user closes the window or the call is cancelled.
     ForTheUser(&'a Stop),
 }
 
-/// How a prompt ended.
 enum End {
     Completed {
         is_dismissed: bool,
@@ -38,7 +36,6 @@ enum End {
     Malformed,
 }
 
-/// A prompt of the program `owner`, and its end once that was told.
 pub(super) struct Watched {
     owner: String,
     path: OwnedObjectPath,
@@ -54,7 +51,7 @@ impl Watched {
         }
     }
 
-    /// Looks whether `message` tells the end. The same signal of another program tells nothing.
+    /// Checks whether `message` tells the end. The same signal of another program tells nothing.
     pub(super) fn see(&mut self, message: &Message) {
         let header = message.header();
         if self.end.is_some() || header.message_type() != Type::Signal {
@@ -184,8 +181,8 @@ impl Keyring {
         }
     }
 
-    /// Tells the prompt to end, for the reason `given_up`, which is the answer unless it had ended
-    /// by itself just before.
+    /// Tells the prompt to end. The answer is `given_up`, unless the prompt had ended by itself
+    /// just before.
     ///
     /// GNOME Keyring closes its window then. KWallet and KeePassXC say that the prompt ended and
     /// leave the window there.
@@ -203,7 +200,6 @@ impl Keyring {
         Err(given_up)
     }
 
-    /// Waits until the prompt ended.
     async fn prompt_end(&mut self) -> Result<Option<OwnedObjectPath>, Failure> {
         loop {
             if let Some(end) = self.line.watched.as_mut().and_then(Watched::take_end) {

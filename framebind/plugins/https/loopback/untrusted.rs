@@ -1,5 +1,4 @@
-//! The case that needs no test-only trust, the same for every half: a default build trusts no extra
-//! certificate.
+//! A default build trusts no extra certificate.
 
 use std::sync::Arc;
 

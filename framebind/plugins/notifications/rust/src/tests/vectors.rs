@@ -17,7 +17,6 @@ use super::id;
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// The requests with no payload.
 const EMPTY_REQUESTS: [&str; 5] = [
     "clear",
     "access",
@@ -34,7 +33,6 @@ fn invalid() -> Vec<Vector<'static>> {
     sections(VECTORS).expect("three parts a line").1
 }
 
-/// The payload of every request line in the invalid section, with its method.
 pub(crate) fn invalid_requests() -> Vec<(u32, Vec<u8>)> {
     let requests = invalid().into_iter().filter(|v| !is_from_half(v));
     let method = |v: &Vector| match v.name {
@@ -93,7 +91,6 @@ fn expand(text: &str) -> String {
     text_field(text).expect("a text field")
 }
 
-/// What a valid show or schedule line describes, its texts owned.
 struct Described {
     number: u32,
     after_ms: Option<u32>,
@@ -209,7 +206,6 @@ fn the_largest_request_is_under_600_bytes() {
     assert_eq!(largest, Some(550));
 }
 
-/// The refusal an invalid line of a request names.
 fn refusal(reason: &str) -> Refusal {
     let Some((rule, field)) = reason.split_once(':') else {
         return match reason {
@@ -255,7 +251,6 @@ fn every_invalid_request_is_refused() {
     assert_eq!(count, 86, "every invalid request is read");
 }
 
-/// The outcome a line of a show's or a schedule's reply describes.
 fn outcome(v: &Vector) -> Result<(), NotificationError> {
     match Fields::of(v).take("outcome") {
         Some("done") => Ok(()),
@@ -266,7 +261,6 @@ fn outcome(v: &Vector) -> Result<(), NotificationError> {
     }
 }
 
-/// The reply that the engine writes for the same outcome.
 fn written_outcome(v: &Vector) -> Vec<u8> {
     reply::post_reply(match outcome(v) {
         Ok(()) => PostAnswer::Taken,

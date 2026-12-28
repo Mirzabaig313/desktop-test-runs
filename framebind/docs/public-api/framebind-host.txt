@@ -188,6 +188,7 @@ driver::UNSCALED: pub const UNSCALED: f32 = 1.0
 driver::check: pub mod check
 driver::check::CHECK_POLL_MS: pub const CHECK_POLL_MS: u32 = 100
 driver::check::CHECK_REST_WINDOW_MS: pub const CHECK_REST_WINDOW_MS: u32 = 10_000
+driver::check::CHECK_SETTLE_MS: pub const CHECK_SETTLE_MS: u32 = 1_000
 driver::check::CPU_TICKS_UNREADABLE_LINE: pub const CPU_TICKS_UNREADABLE_LINE: &str = "check_error=CpuTicks"
 driver::check::CheckCounts.at_rest: pub at_rest: bool
 driver::check::CheckCounts.empty_ticks: pub empty_ticks: u64

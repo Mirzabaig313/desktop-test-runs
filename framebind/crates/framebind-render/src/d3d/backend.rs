@@ -68,7 +68,7 @@ impl D3dBackend {
         if size.w > gpu.max_side() || size.h > gpu.max_side() {
             return Err(device_error(windows::Win32::Foundation::E_INVALIDARG.0));
         }
-        let renderer = Renderer::new(gpu, |gpu| {
+        let renderer = Renderer::new(gpu, config, |gpu| {
             // SAFETY: the window outlives the backend, which owns the swap chain (this function's
             // contract).
             unsafe { Swapchain::new(gpu, hwnd, size) }

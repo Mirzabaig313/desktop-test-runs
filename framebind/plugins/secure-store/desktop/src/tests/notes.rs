@@ -8,7 +8,7 @@ use std::io::Write;
 /// The file that the lines go to. Without it nothing is written.
 const NOTES: &str = "FRAMEBIND_STORE_NOTES";
 
-/// Adds `line` to the notes: a code, a count or a fixed word, never a name, a path or a value.
+/// `line` is a code, a count or a fixed word, never a name, a path or a value.
 pub(crate) fn note(line: &str) {
     let Some(notes) = env::var_os(NOTES) else {
         return;

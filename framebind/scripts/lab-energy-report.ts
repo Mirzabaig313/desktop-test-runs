@@ -1,16 +1,13 @@
-// Reads the files of a probe 3 run of scripts/lab-energy.sh (the folder Test Lab pulled from
-// /sdcard/Download/framebind-probe3/): per arm a meta file and a Perfetto trace of the power
-// rails. Prints, per arm, the average power in mW over the fling window for the GPU, CPU,
-// memory, display and all rails; then per app the median and the spread over its arms, and the
-// differences G against C, G against F and G0 against G.
+// Prints the average power in mW of the GPU, CPU, memory, display and all rails over each arm's
+// window, from a run of lab-energy.sh, then the median and spread per app and the differences
+// between apps.
 //
-// Usage: bun scripts/lab-energy-report.ts <folder>   (the folder is searched for arm-NN-meta.txt)
+// Usage: bun scripts/lab-energy-report.ts <folder>   (searched for arm-NN-meta.txt)
 //
-// The trace is read by hand (Bun has no protobuf reader here, and no dependency is added):
-// Trace.packet = 1; TracePacket.power_rails = 40; PowerRails.rail_descriptor = 1 (index 1,
-// rail_name 2, subsys_name 3) and PowerRails.energy_data = 2 (index 1, timestamp_ms 2, energy in
-// microwatt-seconds 3, cumulative). timestamp_ms is milliseconds since boot, the clock of Android's
-// SystemClock.elapsedRealtime, which the probe wrote into the meta file as the window's start and end.
+// The Perfetto trace is read by hand, without a protobuf dependency. Trace.packet = 1;
+// TracePacket.power_rails = 40; PowerRails: rail_descriptor = 1 (index 1, rail_name 2, subsys_name
+// 3), energy_data = 2 (index 1, timestamp_ms 2, cumulative energy in microwatt-seconds 3).
+// timestamp_ms counts from boot, as the window's start and end in the meta file do.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -71,7 +68,7 @@ export function firstText(fields: Fields, field: number): string {
   return found && typeof found.value !== "number" ? new TextDecoder().decode(found.value).trim() : "";
 }
 
-/** The power rails of a trace, with their cumulative energy samples sorted by time. */
+/** Each rail's cumulative energy samples, sorted by time. */
 export function parseRails(trace: Uint8Array): Rail[] {
   const rails = new Map<number, Rail>();
   const railOf = (index: number): Rail => {
@@ -104,7 +101,7 @@ export function parseRails(trace: Uint8Array): Rail[] {
   return all.sort((a, b) => a.index - b.index);
 }
 
-/** The cumulative energy at time t (ms), linear between the two samples around it; null outside the samples. */
+/** The cumulative energy at time t (ms), linear between two samples, null outside them. */
 export function energyAt(rail: Rail, t: number): number | null {
   const s = rail.samples;
   if (s.length === 0 || t < s[0].t || t > s[s.length - 1].t) return null;
@@ -118,7 +115,7 @@ export function energyAt(rail: Rail, t: number): number | null {
   return s[s.length - 1].e;
 }
 
-/** Average power over [startMs, endMs] in mW: microwatt-seconds per millisecond is milliwatts. */
+/** In mW: microwatt-seconds per millisecond is milliwatts. */
 export function averagePowerMw(rail: Rail, startMs: number, endMs: number): number | null {
   const first = energyAt(rail, startMs);
   const last = energyAt(rail, endMs);
@@ -134,7 +131,7 @@ export const GROUPS: Array<{ name: string; includes: (rail: Rail) => boolean }> 
   { name: "all", includes: () => true },
 ];
 
-/** The CPU rails by core cluster (the Pixel 8's subsystem names), for the probe 4 report. */
+/** By the Pixel 8's subsystem names. */
 export const CPU_CLUSTER_GROUPS: Array<{ name: string; includes: (rail: Rail) => boolean }> = [
   { name: "CPU little", includes: (r) => r.subsystem === "CPU(LITTLE)" },
   { name: "CPU mid", includes: (r) => r.subsystem === "CPU(MID)" },
@@ -143,7 +140,10 @@ export const CPU_CLUSTER_GROUPS: Array<{ name: string; includes: (rail: Rail) =>
 
 type RailGroup = { name: string; includes: (rail: Rail) => boolean };
 
-/** The summed power of each rail group over the window; null when a rail of it has no sample around the window. */
+/**
+ * The summed power of each rail group, null when one of its rails has no sample around the
+ * window.
+ */
 export function groupPowerMw(
   rails: Rail[],
   startMs: number,
@@ -174,11 +174,10 @@ export function parseMeta(text: string): Record<string, string> {
 export type Arm = {
   number: number;
   label: string;
-  /** fling (probe 3's List flings, the default), feed, rest or floor (probe 4). */
+  /** fling (the default), feed, rest or floor, among others. */
   kind: string;
   round: number;
   power: Record<string, number | null>;
-  /** The CPU rails by cluster. */
   clusters: Record<string, number | null>;
   batteryMah: number | null;
   warnings: string[];
@@ -189,16 +188,13 @@ export type Arm = {
 
 const WINDOW_MS_EXPECTED = 60_000;
 
-/** The estimate of Android's battery statistics for the app's uid, from the checkin lines the probe kept. */
+/** Android's own estimate for the app's uid, from the checkin lines the probe kept. */
 function batteryMah(text: string, uid: string): number | null {
   const found = new RegExp(`^9,${/^\d+$/.test(uid) ? uid : "\\d+"},l,pwi,uid,([0-9.]+)`, "m").exec(text);
   return found ? Number(found[1]) : null;
 }
 
-/**
- * The estimate for the arm's app: from the probe's uid-filtered lines when they hold one, else
- * from the whole checkin (kept beside them) for the uid in the meta file.
- */
+/** From the lines filtered by uid when there are any, else from the whole checkin. */
 function armBatteryMah(prefix: string, uid: string): number | null {
   const filtered = `${prefix}bstats-uid.txt`;
   const whole = `${prefix}bstats-checkin.txt`;
@@ -211,8 +207,7 @@ function armWarnings(meta: Record<string, string>, power: Record<string, number 
   const warnings: string[] = [];
   if (!traceFound) warnings.push("no trace file");
   else if (Object.values(power).some((p) => p === null)) warnings.push("window not covered by the trace samples");
-  // A rest arm sends no input and a floor arm shows no list; a feed arm flings up and down, so
-  // its first card may be the same at the end.
+  // A rest arm sends no input, a floor arm shows no list, and a feed arm may end on its first card.
   const kind = meta["kind"] ?? "fling";
   const before = meta["first_row_before_text"] ?? "";
   const after = meta["first_row_after_text"] ?? "";
@@ -220,8 +215,7 @@ function armWarnings(meta: Record<string, string>, power: Record<string, number 
   else if (kind === "fling" && before === after) warnings.push("list did not scroll");
   if (Number(meta["events_accepted"]) !== Number(meta["events_total"])) warnings.push("some input events refused");
   if (Number(meta["thermal_before"]) > 0) warnings.push(`thermal status ${meta["thermal_before"]} before`);
-  // Probes 5 and 6 write the screen's end state: the sheet shown and no dialog, the feed shown, the
-  // transition back on the feed.
+  // The screen the arm was meant to end on.
   if (meta["end_state_ok"] === "0") warnings.push(`end state wrong (${meta["end_state_details"] ?? ""})`);
   const windowMs = Number(meta["window_end_ms"]) - Number(meta["window_start_ms"]);
   const expectedMs = Number(meta["arm_ms"]) > 0 ? Number(meta["arm_ms"]) : WINDOW_MS_EXPECTED;
@@ -239,7 +233,7 @@ export function findMetaFiles(dir: string): string[] {
   return found;
 }
 
-/** Reads every arm of a run from [dir] (searched recursively). */
+/** Reads every arm of a run from [dir], searched recursively. */
 export function loadArms(dir: string): Arm[] {
   const arms: Arm[] = [];
   for (const metaPath of findMetaFiles(dir)) {
@@ -279,7 +273,7 @@ export function spread(values: number[]): number {
 
 export type Summary = { n: number; median: number; min: number; max: number; spread: number };
 
-/** The median and spread (largest minus smallest) of one rail group over the arms of one app. */
+/** The spread is the largest minus the smallest value. */
 export function summarizeApp(arms: Arm[], label: string, group: string): Summary | null {
   const values = arms
     .filter((arm) => arm.label === label)
@@ -295,14 +289,13 @@ export function summarizeApp(arms: Arm[], label: string, group: string): Summary
   };
 }
 
-/** Pairs of apps to compare (first minus second); a pair with an app that has no arm is skipped. */
+/** First minus second. A pair with an app that has no arm is skipped. */
 export const COMPARISONS: Array<[string, string]> = [
   ["G", "C"],
   ["G", "F"],
   ["G0", "G"],
   ["GF", "GF0"],
   ["GF", "G"],
-  // Probe 5: the gallery against each twin on each heavy screen.
   ["Gfeed", "Cfeed"],
   ["Gfeed", "Ffeed"],
   ["Gsheets", "Csheets"],
@@ -310,13 +303,10 @@ export const COMPARISONS: Array<[string, string]> = [
   ["Gisland", "Cisland"],
   ["Gtransition", "Ctransition"],
   ["Gtransition", "Ftransition"],
-  // Probe 9: what the blended dim and the opaque path add to the gallery's transition.
-  // GtransitionNoDepth is no longer in the probe's arm list; its pair stays so files of earlier
-  // runs read.
+  // GtransitionNoDepth is a label of older files.
   ["GtransitionNoDepth", "Gtransition"],
   ["GtransitionNoOpaque", "Gtransition"],
   ["GtransitionBlend", "Gtransition"],
-  // Probe 6: a spinning screen over a still one, and what stage 3 saves on it.
   ["S6", "rest"],
   ["S6r", "S6"],
   ["S6p", "S6r"],
@@ -324,7 +314,7 @@ export const COMPARISONS: Array<[string, string]> = [
 
 export type Difference = { diffMw: number; percent: number; inside: boolean };
 
-/** First minus second, in mW and percent of the second; "inside" when it is no larger than the larger spread. */
+/** In mW and percent of the second. "inside" when it is no larger than the larger spread. */
 export function compareApps(first: Summary, second: Summary): Difference {
   const diffMw = first.median - second.median;
   return {
@@ -340,7 +330,7 @@ const cell = (text: string) => text.padStart(11);
 const GROUP_NAMES = GROUPS.map((group) => group.name);
 
 function armLines(arms: Arm[]): string[] {
-  // The app column widens for a long label (probe 9's `GtransitionNoDepth`), so it never runs into the arm number.
+  // Wide enough for the longest label, so it never runs into the arm number.
   const appWidth = Math.max(11, ...arms.map((arm) => arm.label.length + 1));
   const row = (cells: string[]) => cells.map((text, i) => (i === 1 ? text.padStart(appWidth) : cell(text))).join("");
   const lines = ["Per arm: average power over the fling window (mW)"];
@@ -367,7 +357,6 @@ function appLines(arms: Arm[]): string[] {
   return lines;
 }
 
-/** One line per rail group for first against second: the difference of the medians, or "inside the spread". */
 function comparisonLines(arms: Arm[]): string[] {
   const lines = ["", "Differences: first minus second, medians (mW and percent of the second)"];
   for (const [first, second] of COMPARISONS) {
@@ -390,8 +379,8 @@ function comparisonLines(arms: Arm[]): string[] {
 }
 
 /**
- * The animation scales the probe found on the phone (`00-animation-scales.txt`, next to the arms'
- * files), as the report's first lines. A run from before the probes recorded them says so.
+ * The phone's animation scales before the run (`00-animation-scales.txt`), or that they were not
+ * recorded.
  */
 export function animationScaleLines(arms: Arm[]): string[] {
   const folders = [...new Set(arms.map((arm) => dirname(arm.prefix)))];
@@ -412,9 +401,8 @@ export function animationScaleLines(arms: Arm[]): string[] {
 }
 
 /**
- * The warm-up the probe ran before its first arm (`00-warmup.txt`, next to the arms' files): an
- * unmeasured arm that runs the first arm's workload, so the run's start (which reads high for every
- * app) is not charged to the first measured arm. It is no arm: no meta file, no row, no average.
+ * The unmeasured arm before the first one (`00-warmup.txt`), since the start of a run reads high
+ * for every app.
  */
 export function warmUpLines(arms: Arm[]): string[] {
   const folders = [...new Set(arms.map((arm) => dirname(arm.prefix)))];
@@ -428,10 +416,9 @@ export function warmUpLines(arms: Arm[]): string[] {
 }
 
 /**
- * The compile the probe ran before the warm-up (`00-compile.txt`, next to the arms' files): one
- * `<package>=<status>` line per app, from `cmd package compile -m speed -f` as `compare.sh run`
- * does. Test Lab installs the APKs and never compiled them, so the first arm of a JVM app read high.
- * A status other than 0 is a failed compile; the run went on, and the line says so.
+ * How the apps' compilation before the run went (`00-compile.txt`, one `<package>=<status>` line
+ * each). Test Lab installs the APKs uncompiled, which makes the first arm of an app on the JVM
+ * read high.
  */
 export function compileLines(arms: Arm[]): string[] {
   const folders = [...new Set(arms.map((arm) => dirname(arm.prefix)))];

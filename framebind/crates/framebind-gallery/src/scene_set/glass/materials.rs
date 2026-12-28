@@ -1,23 +1,19 @@
-//! S12, the glass materials: each in turn on three bars, over a picture, a paragraph and stripes, so
-//! that the blur, the tint, the bent rim and whether the text under a bar can be read all show.
+//! S12: each glass material on three bars, over a picture, a paragraph and stripes.
 
-use framebind_core::{
-    BuildCx, ElementId, LayoutStyle, Offsets, PaintRect, Painter, Position, Rgba, View,
-};
+use framebind_core::{BuildCx, ElementId, Offsets, PaintRect, Painter, Rgba, View};
 use framebind_widgets::{Theme, TypeRole, default_theme, text};
 
 use super::super::Controls;
 use super::material::{Material, Tier};
-use super::{Pane, capsule, whole_window};
+use super::{Pane, capsule, fill_parent, whole_window};
 
-/// A bar's height, its room to the sides, and where the three sit, in dp: across the picture's end
-/// and the first line of text, in the paragraph, and in the stripes.
+/// A bar's height, its side margin and the tops of the three, in dp. They cross the end of the
+/// picture and the first line of text, the paragraph, and the stripes.
 const BAR_DP: f32 = 62.0;
 const BAR_SIDE_DP: f32 = 24.0;
 const BAR_TOPS_DP: [f32; 3] = [262.0, 440.0, 662.0];
 
-/// Where the picture, the paragraph and the stripes start, the picture's height and the stripes', in
-/// dp.
+/// The places and sizes of the picture, the paragraph and the stripes, in dp.
 const PICTURE_TOP_DP: f32 = 56.0;
 const PICTURE_DP: f32 = 240.0;
 const TEXT_TOP_DP: f32 = 308.0;
@@ -25,10 +21,9 @@ const STRIPES_TOP_DP: f32 = 632.0;
 const STRIPES_DP: f32 = 120.0;
 const MARGIN_DP: f32 = 8.0;
 const STRIPE_DP: f32 = 12.0;
-/// How many strips of one colour the picture's sky is drawn in.
+/// The strips of one colour that make the sky's gradient.
 const SKY_STRIPS: u8 = 60;
 
-/// Fixed fixture text: a paragraph, line by line.
 const LINES: [&str; 11] = [
     "The bars float over this paragraph while it",
     "stands still. Through the clear glass its words",
@@ -43,7 +38,6 @@ const LINES: [&str; 11] = [
     "copy at the rim is mirrored.",
 ];
 
-/// The background, and the three bars of `c.material` with its name on them.
 pub(crate) fn page(c: Controls) -> impl View {
     whole_window((
         background(),
@@ -84,21 +78,10 @@ fn bar(c: Controls, top: f32) -> impl View {
     .holding(text(name).style(TypeRole::Headline))
 }
 
-/// The picture, the paragraph and the stripes, on one canvas over the whole window.
 fn background() -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let dark = cx.env().dark;
-        let whole = LayoutStyle {
-            position: Position::Absolute,
-            inset: Offsets {
-                top: Some(0.0),
-                end: Some(0.0),
-                bottom: Some(0.0),
-                start: Some(0.0),
-            },
-            ..LayoutStyle::default()
-        };
-        cx.canvas(whole, move |p| {
+        cx.canvas(fill_parent(), move |p| {
             let t = default_theme(dark.get());
             let width = p.size().0 - 2.0 * MARGIN_DP;
             p.with_clip(
@@ -111,7 +94,7 @@ fn background() -> impl View {
     }
 }
 
-/// An evening over hills: a sky that runs from blue to orange, a sun and three hills.
+/// An evening sky with a sun over three hills.
 fn picture(p: &mut Painter<'_>, width: f32) {
     let strip = PICTURE_DP / f32::from(SKY_STRIPS);
     for i in 0..SKY_STRIPS {
@@ -146,7 +129,7 @@ fn paragraph(p: &mut Painter<'_>, t: &Theme) {
     }
 }
 
-/// Upright stripes of five strong colours with white between them.
+/// Five strong colours with white between them.
 fn stripes(p: &mut Painter<'_>, width: f32) {
     const COLOURS: [Rgba; 5] = [
         Rgba(255, 69, 58, 255),

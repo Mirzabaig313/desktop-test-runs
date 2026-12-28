@@ -1,5 +1,5 @@
-//! The request reader: a `PICK` request in the layout of `plugins/file-picker/wire-vectors.txt`,
-//! read strictly, the twin of `wire::encode_request`.
+//! Reads a `PICK` request in the layout of `plugins/file-picker/wire-vectors.txt`.
+//! `wire::encode_request` writes it.
 
 use framebind_core::plugin::{DecodeError, PluginError, Reader};
 
@@ -8,20 +8,18 @@ use crate::limits::MAX_TYPES;
 use crate::options::is_type_pattern;
 use crate::wire::VERSION;
 
-/// The smallest encoded type: an empty `str`, one length.
+/// An empty `str`: one length.
 const MIN_TYPE_BYTES: usize = 4;
 
-/// The types `payload` offers, in order, borrowed from it; none for any file. Kotlin twin
-/// `RequestRead.of`.
+/// The types `payload` offers, borrowed from it. None means any file.
 ///
-/// The count is judged as soon as it is read, so a forged one allocates nothing; the whole
-/// layout is read before a type is judged. A type is read as bytes, so one that is not UTF-8 is a
-/// type outside the grammar.
+/// The count is checked as soon as it is read, so a forged one allocates nothing. The whole layout
+/// is read before a type is checked. A type that is not UTF-8 is a type outside the grammar.
 ///
 /// # Errors
 ///
-/// `PluginError::BadMessage` for a message that does not decode: a version other than 1, a
-/// message that ends early, a count longer than the bytes left, or a byte after the last type.
+/// `PluginError::BadMessage` for a message that does not decode: a version other than 1, a message
+/// that ends early, a count longer than the bytes left, or a byte after the last type.
 /// `ErrorCode::BadType` for more than `MAX_TYPES` types or a type outside the grammar of
 /// `PickOptions::with_types`.
 pub(crate) fn decode_request(payload: &[u8]) -> Result<Vec<&str>, PluginError> {
@@ -48,7 +46,6 @@ pub(crate) fn decode_request(payload: &[u8]) -> Result<Vec<&str>, PluginError> {
         .collect()
 }
 
-/// Any failure of the codec refuses the whole request.
 fn malformed(_: DecodeError) -> PluginError {
     PluginError::BadMessage
 }

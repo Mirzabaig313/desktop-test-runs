@@ -1,16 +1,14 @@
-//! What an app calls as it is uninstalled.
-
 use std::fmt;
 
-/// Takes away what the notifications left in Windows for the app `app_id`: the two keys in the
-/// user's own part of the registry that the first notification wrote, and before them the plugin's
-/// notifications, shown and scheduled, which would else come after the app is gone.
+/// Takes away what the notifications left in Windows for the app `app_id`: the plugin's
+/// notifications, shown and scheduled, and then the two keys that the first one wrote into the
+/// user's own part of the registry.
 ///
-/// For an app's own uninstall step, on any thread; it waits for Windows. `app_id` is the id that the
-/// app's window has. Where nothing is left it is `Ok`, and an app that posts afterwards writes the
-/// keys again. Windows keeps a record of its own, with the user's choices for the app, which stays.
+/// For an app's own uninstall step, on any thread; it waits for Windows. `app_id` is the id that
+/// the app's window has. Where nothing is left it is `Ok`, and an app that posts afterwards writes
+/// the keys again. Windows' own record of the user's choices for the app stays.
 ///
-/// On every other system nothing is registered, and this does nothing.
+/// On every other system this does nothing.
 ///
 /// # Errors
 ///

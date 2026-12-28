@@ -1,10 +1,10 @@
-//! The pace thread, `framebind-live-pace`: it answers each show `MIN_UPDATE_INTERVAL_MS` after its
+//! The pace thread, `framebind-live-pace`. It answers each show `MIN_UPDATE_INTERVAL_MS` after its
 //! post, and makes the removals that no call makes: of a late post, of a live update that went
 //! stale, one that failed before, the second of one that was only asked for, and of what is on
 //! screen at the close.
 //!
-//! It is started when there is work and none runs, and leaves when there is none. It leaves, and
-//! new work looks for it, under the same lock, so no work is stranded and there is one at most.
+//! It runs only while there is work. It leaves, and new work looks for it, under the same lock, so
+//! no work is stranded and there is one at most.
 //!
 //! When the half closes while the thread is in a removal, which can hang, the thread
 //! `framebind-live-close` makes the close's removal beside it, and ends.
@@ -31,11 +31,9 @@ pub(super) struct Pace {
     pub(super) held: Vec<Held>,
     /// The thread runs, or is about to.
     pub(super) has_thread: bool,
-    /// A removal waits for the thread.
     pub(super) is_removal_due: bool,
-    /// The thread uses the surface.
     pub(super) is_removing: bool,
-    /// The close thread uses it, or is about to.
+    /// The close thread uses the surface, or is about to.
     pub(super) is_close_removing: bool,
     /// When a removal that failed is made again.
     pub(super) retry_at: Option<Duration>,
@@ -64,7 +62,6 @@ impl Pace {
     }
 }
 
-/// The answer of a show that was posted.
 pub(super) struct Held {
     slot: usize,
     /// Its live update's own number.
@@ -80,7 +77,6 @@ impl Held {
     }
 }
 
-/// What the thread does next.
 enum Work {
     Answer(Held),
     Remove,
@@ -88,8 +84,8 @@ enum Work {
 
 impl<S: LiveSurface> Shared<S> {
     /// Answers `reply` once the interval after the post has passed. An answer still held for the
-    /// slot goes out now: an app's half has one show of a live update in flight, so only another
-    /// crate that writes to the channel gets here, and the bound of one per slot holds.
+    /// slot goes out now, so there is at most one per slot. Only another crate that writes to the
+    /// channel gets here: the app's half has one show of a live update in flight.
     pub(super) fn answer_after_interval(self: &Arc<Self>, posted: Posted, reply: HalfReply) {
         let mut state = self.lock();
         let interval = Duration::from_millis(MIN_UPDATE_INTERVAL_MS.into());
@@ -138,8 +134,8 @@ impl<S: LiveSurface> Shared<S> {
         }
     }
 
-    /// Has a thread of its own make the close's removal. When the OS refuses it, the pace thread makes
-    /// it once it is back.
+    /// Has a thread of its own make the close's removal. When the OS refuses it, the pace thread
+    /// makes it once it is back.
     pub(super) fn start_close_thread(self: &Arc<Self>) {
         let shared = Arc::clone(self);
         let body = move || {
@@ -147,7 +143,7 @@ impl<S: LiveSurface> Shared<S> {
             // It was the last try.
             let _still_owed = shared.settle_removals();
             drop(removing);
-            // The last share of the surface can be this one, and its drop is the surface's code.
+            // This can be the last reference to the surface, whose drop is the surface's code.
             drop(shared);
         };
         #[cfg(test)]
@@ -188,7 +184,7 @@ impl<S: LiveSurface> Shared<S> {
         }
     }
 
-    /// Waits for the next piece of work. With none left, the thread counts as gone from here on.
+    /// With no work left, the thread counts as gone from here on.
     fn next_work(&self) -> Option<Work> {
         let mut state = self.lock();
         loop {
@@ -214,7 +210,7 @@ impl<S: LiveSurface> Shared<S> {
                 self.seen.notify_all();
                 return None;
             }
-            // The end of a call that is in the way is told of.
+            // The end of a call that is in the way wakes this.
             let removal_at = removal_at.filter(|_| may_remove);
             let end = answer_at.into_iter().chain(removal_at).min();
             state = self.wait_until(state, end);
@@ -222,8 +218,8 @@ impl<S: LiveSurface> Shared<S> {
     }
 }
 
-/// The thread's life. A panic in the surface or in the host's end of an answer ends that piece of
-/// work only. The thread may hold the last share of the surface, whose drop is caught too.
+/// A panic in the surface or in the host's end of an answer ends only that piece of work. The
+/// thread may hold the last reference to the surface, whose drop is caught too.
 fn run_pace_thread<S: LiveSurface>(shared: Arc<Shared<S>>) {
     while let Err(panic) = catch_unwind(AssertUnwindSafe(|| shared.work_until_idle())) {
         drop_panic_payload(panic);
@@ -233,7 +229,6 @@ fn run_pace_thread<S: LiveSurface>(shared: Arc<Shared<S>>) {
     }
 }
 
-/// The thread's use of the surface, given back when it drops, by a panic of the surface's too.
 struct Removing<'a, S: LiveSurface>(&'a Shared<S>);
 
 impl<S: LiveSurface> Drop for Removing<'_, S> {
@@ -245,7 +240,6 @@ impl<S: LiveSurface> Drop for Removing<'_, S> {
     }
 }
 
-/// The close thread's use of the surface, given back when it drops, by a panic of the surface's too.
 struct CloseRemoval<'a, S: LiveSurface>(&'a Shared<S>);
 
 impl<S: LiveSurface> Drop for CloseRemoval<'_, S> {

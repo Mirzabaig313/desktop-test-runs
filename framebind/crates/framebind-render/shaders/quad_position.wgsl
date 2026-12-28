@@ -1,13 +1,9 @@
-// Rounded rectangle with optional border. Output is premultiplied.
-// The position variant of `quad.wgsl` (stage 0b): the same maths, but `local` is computed in
-// the fragment stage from `@builtin(position)` and the rectangle's flat centre, where `quad.wgsl`
-// interpolates it from the vertices. It is built beside `quad.wgsl` so the device can compare
-// the two; both take the distance field from `rounded_rect.wgsl`, which build.rs prepends.
-// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main and fs_main; a snapshot test in
-// `src/testing/reference/tests/position.rs` fails when these change.
+// `quad.wgsl`, but `local` is computed in the fragment stage from `@builtin(position)` instead of
+// being interpolated.
+// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main and fs_main. A snapshot test
+// in `src/testing/reference/tests/position.rs` fails when they change.
 
-// Per-instance attributes; same order and sizes as `QuadInstance` (the
-// trailing `_pad` is not read).
+// As in `quad.wgsl`.
 struct QuadInput {
     @location(0) bounds: vec4<f32>,
     @location(1) radii: vec4<f32>,
@@ -19,7 +15,7 @@ struct QuadInput {
 
 struct QuadVarying {
     @builtin(position) position: vec4<f32>,
-    // The rect centre in framebuffer pixels; the fragment stage subtracts it from its position.
+    // In framebuffer pixels.
     @location(0) @interpolate(flat) centre: vec2<f32>,
     @location(1) @interpolate(flat) half_size: vec2<f32>,
     @location(2) @interpolate(flat) radii: vec4<f32>,
@@ -53,10 +49,7 @@ fn fs_main(in: QuadVarying) -> @location(0) vec4<f32> {
     }
     let local = position - in.centre;
     let d = rounded_rect_distance(local, in.half_size, corner_radius(local, in.radii));
-    // Analytic 1-pixel antialiasing: distances are in physical pixels.
     let outer = clamp(0.5 - d, 0.0, 1.0);
-    // The border is the band between d and d + border_width; inside it is fill.
     let inner = clamp(0.5 - (d + in.border_width), 0.0, 1.0);
-    // Coverage-weighted, so a zero-width border adds no fringe at the edge.
     return in.fill * inner + in.border * (outer - inner);
 }

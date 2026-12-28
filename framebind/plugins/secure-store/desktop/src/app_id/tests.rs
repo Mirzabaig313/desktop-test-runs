@@ -1,5 +1,3 @@
-//! The rule of the app id.
-
 use super::{AppId, AppIdError};
 
 #[test]

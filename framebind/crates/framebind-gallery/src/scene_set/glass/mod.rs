@@ -1,9 +1,7 @@
-//! The scenes with glass surfaces: S10 to S13 and the two glass calibration scenes. A surface is a
-//! [`Pane`], an element with [`Visual::glass`](framebind_core::Visual::glass) and its content; its
-//! numbers are in `material.rs`.
+//! The scenes with glass, S10 to S13 and two calibration scenes.
 //!
-//! In a build without core's `glass` feature, and on a renderer that does not run the glass pass, each
-//! pane is the solid fill of its fallback.
+//! Without core's `glass` feature, or on a renderer without a glass pass, a pane is drawn as its
+//! solid fallback.
 
 use framebind_core::{
     Align, BuildCx, Dimension, Edges, ElementId, GLASS_LARGE_DP, Justify, LayoutStyle, Offsets,
@@ -26,23 +24,21 @@ pub(super) use sheet::page as sheet;
 
 use material::{Material, Tier};
 
-/// A glass surface: its box, its shape and what it is made of.
+/// A glass surface.
 #[derive(Clone, Copy)]
 pub(super) struct Pane {
     pub(super) layout: LayoutStyle,
-    /// It lies behind the status bar: that much taller, its content under it.
+    /// The pane reaches behind the status bar and keeps its content below it.
     pub(super) behind_status_bar: bool,
-    /// The corner radii, in dp.
+    /// In dp.
     pub(super) radii: [f32; 4],
     pub(super) tier: Tier,
     pub(super) material: Signal<Material>,
-    /// Drawn as a plain box of the fallback's colours and not as glass: the twin a test compares
-    /// the fallback with.
+    /// Drawn as a plain box in the fallback's colours, for the test that compares the two.
     pub(super) solid: bool,
 }
 
 impl Pane {
-    /// `content` on the surface, with the surface's shadow under it.
     pub(super) fn holding(self, content: impl View + 'static) -> impl View {
         move |cx: &mut BuildCx| -> ElementId {
             let (dark, safe_area) = (cx.env().dark, cx.env().safe_area);
@@ -68,7 +64,7 @@ impl Pane {
         if !self.solid {
             return shape.glass(glass);
         }
-        // The one pane with no height of its own, the sheet, fills a place of the large size.
+        // Only the sheet has no height of its own, and it is large.
         let height = match self.layout.height {
             Dimension::Dp(height) if self.behind_status_bar => height + top,
             Dimension::Dp(height) => height,
@@ -90,7 +86,21 @@ fn taller_by(mut layout: LayoutStyle, top: f32) -> LayoutStyle {
     layout
 }
 
-/// A capsule `height` dp tall, placed by `inset`, its content in the middle of both axes.
+/// An absolute box over all of its parent.
+fn fill_parent() -> LayoutStyle {
+    LayoutStyle {
+        position: Position::Absolute,
+        inset: Offsets {
+            top: Some(0.0),
+            end: Some(0.0),
+            bottom: Some(0.0),
+            start: Some(0.0),
+        },
+        ..LayoutStyle::default()
+    }
+}
+
+/// A capsule `height` dp tall at `inset`, with its content centred.
 fn capsule(height: f32, inset: Offsets) -> (LayoutStyle, [f32; 4]) {
     let layout = LayoutStyle {
         position: Position::Absolute,
@@ -103,13 +113,11 @@ fn capsule(height: f32, inset: Offsets) -> (LayoutStyle, [f32; 4]) {
     (layout, [height / 2.0; 4])
 }
 
-/// The root of a glass scene: its children over the whole window, the system bars included, on the
-/// page colour (the clear colour).
+/// The root of a glass scene, which covers the system bars as well.
 fn whole_window(children: impl framebind_widgets::Children + 'static) -> Flex {
     column(children).grow(1.0).background(ColorRole::Background)
 }
 
-/// A line of text on a pane.
 fn label(content: &'static str) -> impl View {
     text(content).style(TypeRole::Label)
 }

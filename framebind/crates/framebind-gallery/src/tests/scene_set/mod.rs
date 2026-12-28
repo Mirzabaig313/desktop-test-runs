@@ -1,7 +1,5 @@
-//! The renderer's scene set (S1 to S13 and the calibration scenes) driven through `App`, at both
-//! display configurations and in both themes, with time only from the frames. The harness and
-//! the checks every scene shares are here; each shape's own checks are in `shapes.rs`, the
-//! calibration scenes' in `calibration.rs`.
+//! The scene set driven through `App` at both displays and in both themes: the harness, and the
+//! checks that every scene shares.
 
 use framebind_core::testing;
 use std::cell::Cell;
@@ -18,7 +16,6 @@ use framebind_render::testing::reference::{
     Image, ReferenceAtlases, Rendered, render, render_glass,
 };
 
-// The statistics line the List meter shows: its glyphs are part of S1.
 use super::{FRAME_NS, MS, Phone, painter, settle_app_with_clear, visible};
 use crate::list;
 use crate::scene_set::{
@@ -43,10 +40,9 @@ mod reference;
 mod shapes;
 mod weights;
 
-/// The themes the set is drawn in, with the word a golden line or a failure names each by.
+/// Each theme with its word in the golden file.
 const THEMES: [(bool, &str); 2] = [(false, "light"), (true, "dark")];
 
-/// The word of `dark`'s theme in [`THEMES`].
 fn theme_name(dark: bool) -> &'static str {
     THEMES
         .iter()
@@ -55,8 +51,7 @@ fn theme_name(dark: bool) -> &'static str {
         .1
 }
 
-/// The reference's image of an empty scene, `w` by `h`, cleared to a dark grey: a plain image
-/// for a test to hold or to change pixels of.
+/// The reference's image of an empty scene on dark grey.
 fn blank_image(w: u32, h: u32) -> Image {
     render(
         &Scene::default(),
@@ -67,9 +62,8 @@ fn blank_image(w: u32, h: u32) -> Image {
     .image
 }
 
-/// The pixels along one axis whose centres lie in `[start, end)`, cut to `0..limit`. The
-/// conversion goes through `i64`, which a finite `f32` fits by saturating, so a far or negative
-/// edge cannot wrap.
+/// The pixels whose centres lie in `[start, end)`, cut to `0..limit`. The cast to `i64` saturates,
+/// so a far edge cannot wrap.
 fn centre_span(start: f32, end: f32, limit: u32) -> Range<u32> {
     let index = |edge: f32| {
         let first_after = (edge - 0.5).ceil() as i64;
@@ -78,8 +72,7 @@ fn centre_span(start: f32, end: f32, limit: u32) -> Range<u32> {
     index(start)..index(end)
 }
 
-/// Every job of the set: each scene at each configuration in each theme, in the order the
-/// results of [`each_scene_job`] come in.
+/// Each scene at each configuration in each theme, in the order of [`each_scene_job`]'s results.
 fn scene_jobs() -> Vec<(SceneId, Config, bool)> {
     SceneId::ALL
         .into_iter()
@@ -88,13 +81,10 @@ fn scene_jobs() -> Vec<(SceneId, Config, bool)> {
         .collect()
 }
 
-/// Runs `work` once for each scene at each configuration in each theme, and gives the results in
-/// the order of those jobs. An `App` stays on the thread that made it, so a job is one thread's
-/// whole scene; one thread per core takes the next unclaimed job, and the results are sorted
-/// by job, so the order does not depend on which thread finished first.
+/// Runs `work` for each of [`scene_jobs`] and returns the results in their order. An `App` stays on
+/// its thread, so a job is a scene's whole run; one thread per core takes the next job.
 ///
-/// A job that panics gives its panic message as the error (the first of the jobs in their
-/// order), so the tests that share the result fail with it once and none of them draws again.
+/// The first job that panics gives its message as the error.
 fn each_scene_job<T: Send>(
     work: impl Fn(SceneId, Config, bool) -> T + Sync,
 ) -> Result<Vec<T>, String> {
@@ -123,8 +113,8 @@ fn each_scene_job<T: Send>(
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-/// `work`'s result, or the message it panicked with. The lock of `each_scene_job` guards only a
-/// `push`, so a poisoned lock holds complete results.
+/// The result of `work`, or its panic message. The lock in `each_scene_job` guards only a `push`,
+/// so a poisoned one is still complete.
 fn panic_message<T>(work: impl FnOnce() -> T) -> Result<T, String> {
     std::panic::catch_unwind(AssertUnwindSafe(work)).map_err(|payload| {
         let message = payload
@@ -135,17 +125,15 @@ fn panic_message<T>(work: impl FnOnce() -> T) -> Result<T, String> {
     })
 }
 
-/// Every frame of the set, `measure` drawing the frames of each scene job, in the order of the
-/// jobs; the first job that panics gives the error, as in [`each_scene_job`].
+/// The frames of every scene job, in the order of the jobs.
 fn every_frame<T: Send>(
     measure: impl Fn(SceneId, Config, bool) -> Vec<T> + Sync,
 ) -> Result<Vec<T>, String> {
     Ok(each_scene_job(measure)?.into_iter().flatten().collect())
 }
 
-/// The frames `cell` holds, made by `draw` on the first call: each file keeps a cell of its own,
-/// so the set is drawn once for all the tests of that file. A scene that panics leaves one stored
-/// error, and every test that reads the cell fails with its message without drawing again.
+/// The frames in `cell`, made by `draw` on the first call. When a scene panics, every test that
+/// reads the cell fails with its message.
 fn drawn_once<T>(
     cell: &'static OnceLock<Result<Vec<T>, String>>,
     draw: impl FnOnce() -> Result<Vec<T>, String>,
@@ -156,7 +144,7 @@ fn drawn_once<T>(
     }
 }
 
-/// One frame of a job as a failure message names it: scene, frame, configuration and theme.
+/// A frame's name in a failure message.
 fn frame_key(id: SceneId, frame: &str, config: Config, dark: bool) -> String {
     format!(
         "{} | {frame} | {} | {}",
@@ -166,30 +154,28 @@ fn frame_key(id: SceneId, frame: &str, config: Config, dark: bool) -> String {
     )
 }
 
-/// A scene shown in an `App`, the handles its frames move, and the frame clock.
+/// A scene in an `App`, the handles that move it, and the frame clock.
 pub(super) struct Shown {
     app: App,
     controls: Controls,
     now: i64,
     scale: f32,
     surface: Size,
-    /// The reference renderer's copy of the glyph atlases, fed by `render` from the app's upload
-    /// stream.
+    /// The reference's copy of the glyph atlases, fed from the app's uploads.
     atlases: ReferenceAtlases,
-    /// The colour the last frame drawn is cleared to, as `App::frame` reports it.
+    /// The colour that the last frame is cleared to.
     pub(super) clear: Rgba,
-    /// The time of the first frame drawn for the frame being drawn: a timer set by its steps
-    /// counts from there (one set outside a frame waits for the next frame).
+    /// The time of the first frame drawn for the current [`Frame`], from which its timers count.
     first_frame_ns: Option<i64>,
 }
 
 impl Shown {
-    /// `id` built at `config`, settled, in the light or dark theme.
+    /// `id` at `config`, settled.
     pub(super) fn new(id: SceneId, config: Config, dark: bool) -> Shown {
         Shown::with_controls(id, config, dark, Controls::new)
     }
 
-    /// S7 built with the navigator's blended dim, as [`Shown::new`] builds it otherwise.
+    /// S7 with the navigator's blended dim.
     pub(super) fn blended_transition(config: Config, dark: bool) -> Shown {
         Shown::with_controls(SceneId::Transition, config, dark, || Controls {
             blended_dim: true,
@@ -229,12 +215,12 @@ impl Shown {
         if id == SceneId::List {
             shown = shown.open_list();
         }
-        // After the List is open: the gallery's Pages buttons are found in the light theme.
+        // Only now, since the List page is found by its light-theme colours.
         shown.app.set_system_dark(dark);
         shown
     }
 
-    /// Opens the gallery's List page as the meter does, and points the scroll steps at it.
+    /// Opens the List page and points the scroll steps at it.
     fn open_list(self) -> Shown {
         let g = crate::probe().expect("the List scene is the gallery");
         let mut p = Phone {
@@ -260,44 +246,38 @@ impl Shown {
         }
     }
 
-    /// `scene`, the frame this app drew last, rendered by the reference over the clear colour
-    /// that frame reported. The atlas uploads the app has made since the last call are applied
-    /// first, in order, as the render thread hands them to the backend: the stream starts with
-    /// a resize, and a region applies only to an atlas that exists, so a render that skipped
-    /// them would draw no glyph.
+    /// The reference's image of `scene`, which this app drew last. The app's uploads are applied
+    /// first; without them there would be no glyphs.
     fn render(&mut self, scene: &Scene) -> Rendered {
         self.apply_uploads();
         render(scene, self.clear, self.surface, &self.atlases)
     }
 
-    /// [`Shown::render`] with the glass pass run: the image of a scene with no glass is the same.
+    /// [`Shown::render`] with the glass pass.
     fn render_glass(&mut self, scene: &Scene) -> Image {
         self.apply_uploads();
         render_glass(scene, self.clear, self.surface, &self.atlases)
     }
 
-    /// Hands the reference's atlases the uploads the app has made since the last call, for a
-    /// test that draws with a routing of its own.
+    /// Gives the reference the app's uploads, for a test that draws in its own way.
     fn apply_uploads(&mut self) {
         let uploads = self.app.text_painter_mut().take_uploads();
         self.atlases.apply(&uploads);
     }
 
-    /// [`settle_app_with_clear`] on this app, keeping the clear colour.
     fn settle(&mut self) -> Scene {
         let (scene, clear) = settle_app_with_clear(&mut self.app, &mut self.now);
         self.clear = clear;
         scene
     }
 
-    /// The frame at `self.now`, if one is wanted; its clear colour is kept.
     fn frame_scene(&mut self) -> Option<Scene> {
         let drawn = self.app.frame(self.now)?;
         self.clear = drawn.clear;
         Some(drawn.scene)
     }
 
-    /// Applies `step`; the last scene it drew, if it drew any.
+    /// Applies `step` and returns the last scene it drew.
     fn step(&mut self, step: Step) -> Option<Scene> {
         match step {
             Step::FontScale(s) => self.app.set_font_scale(s),
@@ -329,10 +309,8 @@ impl Shown {
         None
     }
 
-    /// Draws `frame`: its steps, then the frames until rest for a frame at rest, or the last
-    /// frame its steps drew for a moving one. At rest no frame is wanted one vsync later, and
-    /// a timer is pending only where the frame keeps one, due its wait after the first frame
-    /// drawn for this frame (within a vsync).
+    /// Draws `frame`. A frame at rest must want no other frame a vsync later, and may have a timer
+    /// pending only if it names one.
     pub(super) fn draw(&mut self, frame: &Frame) -> Scene {
         self.first_frame_ns = None;
         let mut last = None;
@@ -368,17 +346,15 @@ impl Shown {
         scene
     }
 
-    /// Time moves to the pending deadline; the scene once it rests again.
+    /// Moves to the pending deadline and settles.
     fn after_deadline(&mut self) -> Scene {
         self.step(Step::NextDeadline);
         self.settle()
     }
 }
 
-/// When `timer`, set by the steps whose first frame is at `first` ns, is due. The caret's
-/// blink and the back gesture's timeout wait their time from there; the spinner steps on a grid
-/// of its step on the frame clock, which painted clocks share, so its next step is the next
-/// line of that grid.
+/// When `timer` is due, if it was set at `first` ns. The spinner steps on a grid of the frame
+/// clock; the others wait their time.
 fn expected_deadline(timer: Timer, first: i64) -> i64 {
     let wait = i64::from(timer.wait_ms()) * MS;
     match timer {
@@ -387,15 +363,12 @@ fn expected_deadline(timer: Timer, first: i64) -> i64 {
     }
 }
 
-/// Every frame of a scene with its name, in order.
 type Frames = Vec<(&'static str, Scene)>;
 
-/// Every frame of `id`, by name.
 fn frames(id: SceneId, config: Config, dark: bool) -> Frames {
     frames_of(&mut Shown::new(id, config, dark), id)
 }
 
-/// Every frame of `id`, drawn in `shown`, by name.
 fn frames_of(shown: &mut Shown, id: SceneId) -> Frames {
     id.frames()
         .iter()
@@ -403,13 +376,11 @@ fn frames_of(shown: &mut Shown, id: SceneId) -> Frames {
         .collect()
 }
 
-/// The frame called `name`.
 fn named<'a>(frames: &'a Frames, name: &str) -> &'a Scene {
     let found = frames.iter().find(|(n, _)| *n == name);
     &found.unwrap_or_else(|| panic!("no frame {name:?}")).1
 }
 
-/// Runs `check` at both configurations in both themes.
 fn at_every_config_and_theme(check: impl Fn(Config, bool)) {
     for config in Config::ALL {
         for dark in [false, true] {
@@ -418,13 +389,12 @@ fn at_every_config_and_theme(check: impl Fn(Config, bool)) {
     }
 }
 
-/// Whether `scene` has a glass surface, drawn as glass or as its fallback.
+/// Drawn as glass or as its fallback.
 fn has_glass(scene: &Scene) -> bool {
     scene.instance_counts()[Kind::Glass.index()] > 0
 }
 
-/// Everything the scene hands the renderer: its instances and batches. Two scenes with equal
-/// fingerprints draw the same.
+/// The scene's instances and batches. Scenes with equal fingerprints draw the same.
 fn fingerprint(s: &Scene) -> String {
     let i = testing::instances(s);
     format!(
@@ -439,8 +409,7 @@ fn fingerprint(s: &Scene) -> String {
     )
 }
 
-/// Where instance `index` of `kind` is painted: its batch's place in draw order, then its
-/// index (instances of one batch draw in index order).
+/// Where an instance is painted: its batch's place, then its index.
 fn paint_order(scene: &Scene, kind: Kind, index: usize) -> (usize, usize) {
     let batch = scene
         .batches()
@@ -450,7 +419,7 @@ fn paint_order(scene: &Scene, kind: Kind, index: usize) -> (usize, usize) {
     (batch, index)
 }
 
-/// The area of every visible glyph, in px².
+/// In px².
 fn glyph_area(scene: &Scene) -> f32 {
     testing::instances(scene)
         .glyphs
@@ -460,7 +429,7 @@ fn glyph_area(scene: &Scene) -> f32 {
         .sum()
 }
 
-/// Whether `b` lies wholly inside `outer`, both `[x, y, w, h]`.
+/// Whether `b` lies inside `outer`, both `[x, y, w, h]`.
 fn within(b: [f32; 4], outer: [f32; 4]) -> bool {
     b[0] >= outer[0]
         && b[1] >= outer[1]
@@ -489,13 +458,7 @@ fn the_list_scene_is_the_meters_list() {
     for dark in [false, true] {
         let f = frames(SceneId::List, Config::PIXEL_6, dark);
         let counts = |name| named(&f, name).instance_counts();
-        // The tab bar ends the page: the shorter viewport shows one row and one divider fewer,
-        // and the bar adds its background, its line and its chosen pill (before it: 22 quads and
-        // 464 glyphs at the top, 24 and 557 scrolled; with it 23 and 443, 23 and 532). The page's
-        // search field, chips and avatar rows then give 25 quads and 283 glyphs at the top, 27
-        // and 364 scrolled.
-        // Dropping the end check of a selected row moved the times and left the counts as they
-        // were.
+        // The numbers of `check_list_baseline` in `gpu_energy.rs`.
         assert_eq!(counts("top"), [0, 0, 25, 0, 0, 283, 0], "top");
         assert_eq!(counts("scrolled"), [0, 0, 27, 0, 0, 364, 0], "scrolled");
         assert!(
@@ -538,7 +501,7 @@ fn scene_ids_and_frames_are_listed_once() {
 
 #[test]
 fn a_centre_span_is_cut_to_its_limit() {
-    // Centres at n + 0.5: 10.5 is the first pixel's centre of [10.5, ..) and 40.0 is past 16.
+    // Pixel centres are at n + 0.5.
     assert_eq!(centre_span(2.0, 5.0, u32::MAX), 2..5);
     assert_eq!(centre_span(-2.0, 4.0, 16), 0..4);
     assert_eq!(centre_span(10.5, 40.0, 16), 10..16);

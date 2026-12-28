@@ -1,7 +1,6 @@
-// Tests of scripts/publish-crates.ts against stand-ins: a stub cargo, a real git repository in a
-// temporary folder, and one local server that plays the index, crates.io's owner list and its upload
-// limits (the same bucket as crates.io's own source). The clock is the test's, so no wait is real. Run:
-//   bun test scripts/publish-crates.test.ts
+// Tests of publish-crates.ts with a stub cargo, a real git repository in a temporary folder, and a
+// local server that plays the index, crates.io's owner list and its upload limits. The clock is the
+// test's, so no wait is real.
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +11,7 @@ import { UsageError } from "./publish-support.ts";
 
 const START = Date.parse("2026-12-31T10:00:00Z");
 const MINUTE = 60_000;
-/** Stands in the environment as cargo's token would; no output may hold it. */
+/** Stands in the environment as cargo's token would. No output may hold it. */
 const MARKER = "cio-marker-token-5f1d";
 
 const scratch = mkdtempSync(join(tmpdir(), "publish-crates-test-"));
@@ -27,18 +26,18 @@ let folder = "";
 const site = {
   index: new Map<string, { vers: string; cksum: string; from: number }[]>(),
   owners: new Map<string, string[]>(),
-  /** What crates.io counts for the account: new crates and new versions apart. */
+  /** crates.io counts new crates and new versions apart. */
   buckets: { crates: { tokens: 5, refilled: START, used: false }, versions: { tokens: 30, refilled: START, used: false } },
   uploads: [] as string[],
   ownerLookups: 0,
-  /** Before this time the owner list knows no crate, as one that is behind. */
+  /** Before this time the owner list knows no crate, like one that lags behind. */
   ownersFrom: 0,
-  /** Answers by hand for one crate's next upload: `lost` keeps the crate and breaks the answer. */
+  /** The answer to one crate's next upload. `lost` keeps the crate and breaks the answer. */
   next: new Map<string, "lost" | "down" | "login" | "far" | "other" | "taken" | "squatted">(),
   indexDelay: 0,
 };
 
-/** crates.io's own rule (src/rate_limiter.rs): 5 new crates at once, then one every 10 minutes; 30 new versions, then one a minute. */
+/** crates.io's own rule (src/rate_limiter.rs). */
 function takeToken(kind: "crates" | "versions"): number | null {
   const [atOnce, every] = kind === "crates" ? [5, 10 * MINUTE] : [30, MINUTE];
   const bucket = site.buckets[kind];
@@ -57,7 +56,8 @@ function takeUpload(name: string, version: string, body: Buffer): Response {
   if (by === "down") return new Response("cargo-says:spurious network error", { status: 500 });
   if (by === "login") return new Response("cargo-says:the remote server responded with an error (status 403 Forbidden): authentication failed", { status: 403 });
   if (by === "far") return new Response(limited(now + 48 * 60 * MINUTE), { status: 429 });
-  // Somebody registered the name since the last look: with another version, or with this very package.
+  // Somebody registered the name since the last look: with another version, or with this very
+  // package.
   if (by === "taken" || by === "squatted") {
     site.owners.set(name, ["attacker"]);
     const cksum = createHash("sha256").update(body).digest("hex");
@@ -99,7 +99,7 @@ const server = Bun.serve({
   },
 });
 
-/** Plays `cargo metadata`, `cargo package` and `cargo publish`, and writes every call down. */
+/** Plays `cargo metadata`, `cargo package` and `cargo publish`, and logs every call. */
 const STUB_CARGO = `
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 const home = ${JSON.stringify(scratch)}; const args = process.argv.slice(2);

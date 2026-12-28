@@ -11,7 +11,6 @@ use crate::blob::stand_in::StandIn;
 /// What the codes are when no call fails.
 const NONE: u64 = u64::MAX;
 
-/// What the keepers of one fake share.
 struct Codes {
     sealing: AtomicU64,
     opening: AtomicU64,
@@ -20,7 +19,6 @@ struct Codes {
 }
 
 pub(super) struct FakeWindows {
-    /// The folder of the user's local app data.
     pub(super) base: Arc<TemporaryFolder>,
     codes: Arc<Codes>,
     pub(super) bench: Bench,
@@ -39,8 +37,7 @@ impl FakeWindows {
         }
     }
 
-    /// A keeper of `app` over this Windows. Each step of its files and each call of the encryption
-    /// is a step of the bench.
+    /// Each step of its files and each call of the encryption is a step of the bench.
     pub(super) fn keeper(&self, app: &str) -> BlobKeeper {
         let app = AppId::new(app).expect("the id is good");
         let base = Arc::clone(&self.base);
@@ -58,18 +55,15 @@ impl FakeWindows {
         keeper
     }
 
-    /// Every later encryption fails with `code`; with `None` it works.
     pub(super) fn fail_sealing(&self, code: Option<u32>) {
         let code = code.map_or(NONE, u64::from);
         self.codes.sealing.store(code, Ordering::SeqCst);
     }
 
-    /// Every later decryption succeeds with another output.
     pub(super) fn change_opened(&self, changes: bool) {
         self.codes.changes.store(changes, Ordering::SeqCst);
     }
 
-    /// The same for every later decryption.
     pub(super) fn fail_opening(&self, code: Option<u32>) {
         let code = code.map_or(NONE, u64::from);
         self.codes.opening.store(code, Ordering::SeqCst);

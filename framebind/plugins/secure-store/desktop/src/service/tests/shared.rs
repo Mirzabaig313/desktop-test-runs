@@ -1,5 +1,3 @@
-//! The checks that every platform half runs, over the fake keyring of each kind.
-
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -11,7 +9,6 @@ use super::{APP, PATIENT, ServiceKeeper, app, link};
 use crate::SecureStoreHalf;
 use crate::service::link::Link;
 
-/// The kind of keyring.
 trait Kind: 'static {
     fn ring() -> Ring;
 }
@@ -38,7 +35,7 @@ impl Kind for KeePassXc {
     }
 }
 
-/// A private bus with a keyring on it. The halves over it share one link, as those of a process do.
+/// The halves over one bus share one link, as those of a process do.
 struct System<K> {
     keyring: FakeKeyring,
     link: Arc<Link>,

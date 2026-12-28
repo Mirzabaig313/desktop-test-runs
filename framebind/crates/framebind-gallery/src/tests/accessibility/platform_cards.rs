@@ -1,9 +1,4 @@
-//! The Plugins page's Platform cards, each driven alone through `TestApp`: the actions queue
-//! their platform requests, the values card shows the host values and the `Env` values (or
-//! "none"), the accent switch installs the look with the platform's accent, the permission card
-//! shows each state of the demo plugin's notification access, the connectivity card follows the
-//! plugin's events, the file card shows a picked file's size and byte sum, and nothing runs at
-//! rest.
+//! The Plugins page's cards for host services, each alone.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -33,38 +28,34 @@ const DEMO: &str = "framebind.demo";
 const CONNECTIVITY: &str = "framebind.connectivity";
 const FILE_PICKER: &str = "framebind.file_picker";
 
-/// The demo plugin's notification access method.
 const NOTIFICATIONS_ACCESS: u32 = 4;
 
-/// The twin's fixed bytes of the sum (`PlatformModel.SUM_FIXTURE`) and their sum, 1669.
+/// Bytes with a known sum, 1669.
 const SUM_FIXTURE: [u8; 15] = [
     0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF, b'F', b'r', b'a', b'm', b'e', b'b', b'i', b'n', b'd',
 ];
 const SUM_FIXTURE_VALUE: u32 = 1_669;
 
-/// The heap operations of one tap on a haptic button, the request's queueing included.
+/// The heap operations of a tap on a haptic button, with the request it queues.
 const TAP_HEAP_OPS: u64 = 11;
 
-/// The heap operations of one tap on the "Use system accent" switch, turning it on.
+/// The heap operations of turning "Use system accent" on.
 const SWITCH_TAP_HEAP_OPS: u64 = 16;
-/// The heap operations of one tap on "Check notification access", the call sent.
+/// The heap operations of a tap on "Check notification access", with the call it sends.
 const CHECK_TAP_HEAP_OPS: u64 = 14;
-/// The heap operations of delivering one connectivity event to the card's signal.
+/// The heap operations of delivering one connectivity event.
 const EVENT_HEAP_OPS: u64 = 18;
-/// The heap operations of one tap on "Pick", the pick handed to a pool thread. It makes a new
-/// `CancelToken`, whose lock it takes, and drops the card's old one, so two locks' boxes are in
-/// the count: 19 on Apple systems, 17 on the others.
+/// The heap operations of a tap on "Pick". Two of them are the boxes of two `CancelToken` locks on
+/// systems whose mutex is boxed.
 const PICK_TAP_HEAP_OPS: u64 = 17 + 2 * MUTEX_BOX_OPS;
 
 const LIGHT: Rgba = Rgba(0x12, 0x34, 0x56, 255);
 const DARK: Rgba = Rgba(0xAB, 0xCD, 0xEF, 255);
 
-/// One card alone, padded as on the page.
 fn alone<V: View + 'static>(card: impl FnOnce() -> V + 'static) -> impl FnOnce() -> Box<dyn View> {
     move || Box::new(column((card(),)).padding(SPACE.l))
 }
 
-/// The values a phone's host hands over.
 fn phone_values() -> HostValues {
     let base = PathBuf::from("/data/user/0/dev.framebind.gallery");
     let folders = AppFolders::new(
@@ -82,7 +73,6 @@ fn phone_values() -> HostValues {
         .with_system_accent(SystemAccent::new(LIGHT, DARK))
 }
 
-/// The values card alone on `values`, with a Look switch over Soft.
 fn values_app(values: HostValues) -> TestApp {
     TestApp::with_host_values(values, || {
         let looks = LookSwitch::new(SOFT, signal(Layout::Soft));
@@ -90,7 +80,6 @@ fn values_app(values: HostValues) -> TestApp {
     })
 }
 
-/// The requests the app queued since the last take.
 fn requests(app: &mut TestApp) -> Vec<PlatformRequest> {
     app.app_mut().take_requests()
 }
@@ -127,7 +116,7 @@ fn share_queues_the_card_text() {
 fn each_haptic_button_queues_its_kind() {
     let mut app = TestApp::new(alone(actions_card));
     let _ = requests(&mut app);
-    // The outbox keeps one haptic at a time, so each tap is taken before the next.
+    // The outbox keeps one haptic at a time.
     for (label, kind) in [
         ("Tap", Haptic::Tap),
         ("Long press", Haptic::LongPress),
@@ -162,7 +151,6 @@ fn values_card_shows_the_host_values() {
         assert_eq!(line_text(&mut app, name), shown);
     }
     assert!(!app.shows(&line_finder("Accent")), "no accent: none line");
-    // The `Env` values follow the host's setters.
     app.app_mut().set_active(false);
     app.app_mut()
         .set_locale(Locale::parse("fr-FR").expect("a tag"));
@@ -240,8 +228,7 @@ fn the_accent_switch_title_lines_up_with_the_lines() {
     );
 }
 
-/// The demo plugin answering every notification access call with the state in `state`, and
-/// recording whether the call asked.
+/// Answers every access call with `state`, and records whether the call asked.
 fn answers_state(state: Arc<AtomicU8>) -> impl FnOnce(&TestNative) {
     move |native| {
         native.answer(DEMO, move |method, _| {
@@ -308,7 +295,7 @@ fn permission_card_shows_a_failed_read() {
     );
 }
 
-/// The connectivity plugin's state: `bool online`, `bool metered`, `u8 kind`.
+/// On the wire: `bool online`, `bool metered`, `u8 kind`.
 fn network(online: bool, metered: bool, kind: u8) -> Vec<u8> {
     let mut w = Writer::new();
     w.bool(online).bool(metered).u8(kind);
@@ -344,8 +331,7 @@ fn connectivity_card_without_a_half_is_not_known() {
     assert_eq!(line_text(&mut app, "Connectivity"), "Not known");
 }
 
-/// A file picker reply of a picked file: version 1, picked, the name, the type, the size and
-/// the bytes (`plugins/file-picker/wire-vectors.txt`, `pick-reply`).
+/// A reply with a picked file, as in `plugins/file-picker/wire-vectors.txt`.
 fn picked(name: &str, file_type: &str, data: &[u8]) -> Vec<u8> {
     let mut w = Writer::new();
     let size = u32::try_from(data.len()).expect("a test file fits a u32");
@@ -354,7 +340,7 @@ fn picked(name: &str, file_type: &str, data: &[u8]) -> Vec<u8> {
     w.finish()
 }
 
-/// The file card's status line, or its name line once a file's lines show.
+/// The status line, or the name line of a picked file.
 fn file_line(app: &mut TestApp) -> String {
     if app.shows(&line_finder("Name")) {
         line_text(app, "Name")
@@ -363,7 +349,6 @@ fn file_line(app: &mut TestApp) -> String {
     }
 }
 
-/// Presses Pick and waits for the card's lines to change.
 fn pick_and_wait(app: &mut TestApp) -> String {
     let before = file_line(app);
     let woken = wake_channel(app);
@@ -416,7 +401,7 @@ fn file_card_shows_no_name_and_refusals() {
         (refused(1), "File too large"),
         (refused(2), "File unreadable"),
     ] {
-        // A named file is picked first, so each answer changes the card's lines.
+        // A named file is picked first, so that each answer changes the lines.
         *answer.lock().unwrap_or_else(PoisonError::into_inner) =
             Ok(picked("fixture.bin", "text/plain", b"hi"));
         assert_eq!(pick_and_wait(&mut app), "Name: fixture.bin");
@@ -469,13 +454,11 @@ fn a_haptic_tap_costs_its_pinned_count() {
     let mut app = TestApp::new(alone(actions_card));
     let tap = button_finder("Tap");
     let (x, y) = app.node(&tap).middle_dp();
-    // A first tap and take, so what a tap grows once is grown.
+    // A first tap, so that growth which happens once is not counted.
     app.tap_at(x, y);
     assert_eq!(requests(&mut app), [PlatformRequest::Haptic(Haptic::Tap)]);
     let ((), ops) = heap::count(|| app.tap_at(x, y));
     assert_eq!(requests(&mut app), [PlatformRequest::Haptic(Haptic::Tap)]);
-    // The finger's down and up through the app, the button's press, and the request queued in
-    // the outbox, whose list the last take emptied: 11, read from the run.
     assert_eq!(ops, TAP_HEAP_OPS, "heap operations of one haptic tap");
 }
 
@@ -494,7 +477,6 @@ fn the_look_control_keeps_the_system_accent() {
     let fill = |app: &mut TestApp| app.update(|| source.get().colors.primary_fill);
     let own = fill(&mut app);
     app.update(|| looks.use_system_accent(true, Some(SystemAccent::new(LIGHT, DARK))));
-    // The Look control's "Glass" segment, then "Soft": each installs its look with the accent.
     app.update(|| looks.choose_at(0));
     assert_eq!(fill(&mut app), LIGHT, "Glass keeps the accent");
     app.update(|| looks.use_system_accent(false, Some(SystemAccent::new(LIGHT, DARK))));
@@ -541,8 +523,7 @@ fn the_platform_cards_follow_the_live_update_card() {
     );
 }
 
-/// The heap operations of a tap at the middle of the one node `find` matches, after one tap
-/// there that grew what a tap grows once.
+/// The heap operations of a tap, after a first one that is not counted.
 fn warmed_tap_ops(app: &mut TestApp, find: &Finder) -> u64 {
     let (x, y) = app.node(find).middle_dp();
     app.tap_at(x, y);
@@ -556,7 +537,7 @@ fn warmed_tap_ops(app: &mut TestApp, find: &Finder) -> u64 {
 fn an_accent_switch_tap_costs_its_pinned_count() {
     let mut app = values_app(phone_values());
     let switch = Finder::label("Use system accent");
-    // Two warm taps, on and off, then the counted one turns it on again.
+    // Two warm taps, on and off, before the one that is counted.
     let (x, y) = app.node(&switch).middle_dp();
     app.tap_at(x, y);
     app.settle();
@@ -599,8 +580,7 @@ fn a_connectivity_event_costs_its_pinned_count() {
     );
 }
 
-/// Starts every thread the pool of `spawn` may have, and counts in `ended` the jobs that did it:
-/// each waits for the others, so no thread takes two.
+/// Starts every thread of the pool: each job waits for the others, so no thread takes two.
 fn fill_pool(ended: &Rc<Cell<usize>>) {
     let all_run = Arc::new(Barrier::new(SPAWN_THREADS));
     for _ in 0..SPAWN_THREADS {
@@ -615,8 +595,8 @@ fn fill_pool(ended: &Rc<Cell<usize>>) {
     }
 }
 
-/// The pool is full before the count. A pick's thread wakes the test before it is idle again, so
-/// with room in the pool the next tap starts a second thread now and then, and counts its start.
+/// The pool has to be full first. Otherwise the counted tap sometimes starts a thread, because the
+/// last pick's thread wakes the test before it is idle.
 #[test]
 fn a_pick_tap_costs_its_pinned_count() {
     let reply = picked("fixture.bin", "application/octet-stream", &SUM_FIXTURE);
@@ -642,7 +622,7 @@ fn a_pick_tap_costs_its_pinned_count() {
     let (x, y) = app.node(&pick).middle_dp();
     let woken = wake_channel(&mut app);
     let ((), ops) = heap::count(|| app.tap_at(x, y));
-    // The second pick reads the same file: wait for its delivery, then for the lines.
+    // The second pick reads the same file, so the lines do not change. Wait for the delivery first.
     woken
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the pick's value arrives within the hang guard");

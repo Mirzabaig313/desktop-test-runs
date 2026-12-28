@@ -1,11 +1,8 @@
-//! The recorded public surface of the connectivity plugin crate, as `framebind-core`'s
-//! `public_api` test records that crate's: a later change to it is a conscious one.
+//! Records the crate's public API, so that a change to it is a deliberate one.
 
 #[path = "../../../../crates/framebind-core/tests/surface/mod.rs"]
 mod surface;
 
-/// Every path the crate root exports. A removed or renamed item fails to compile here;
-/// `surface` records the methods, fields and variants too.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"

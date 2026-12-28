@@ -1,8 +1,5 @@
-//! The one end of a pick: what the picker tells on the main thread, and the wait for it on the
-//! pick's thread.
-//!
-//! One lock guards the end. The first end counts; a later one is let go with the lock free, since
-//! it may hold a file.
+//! The end of a pick, told on the main thread and waited for on the pick's thread. The first end
+//! counts. A later one drops with the lock free, as it may hold a file.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -10,10 +7,8 @@ use framebind_plugin_file_picker::platform::ErrorCode;
 
 use crate::source::PickedFile;
 
-/// How a pick's picker ended.
 pub(crate) enum Outcome {
     Picked(Box<dyn PickedFile>),
-    /// The user closed it with no file.
     Closed,
     Failed(ErrorCode),
 }
@@ -54,22 +49,19 @@ impl Shared {
     }
 }
 
-/// The wait of one pick, on the pick's own thread.
 pub(crate) struct OutcomeWait(Arc<Shared>);
 
-/// The picker's side of a pick: whichever of its methods comes first is the pick's end. Dropped
-/// with none called, it ends the pick `ErrorCode::Unreadable`, so no lost callback and no panic
-/// leaves the pick waiting.
+/// The picker's side of a pick. Dropped with none of its methods called, it ends the pick with
+/// `ErrorCode::Unreadable`, so a lost callback or a panic never leaves the pick waiting.
 pub(crate) struct PickAnswer(Arc<Shared>);
 
-/// Tells that a picker did not show, for whoever does not hold its [`PickAnswer`]. Dropped, it
-/// tells nothing.
+/// Reports that a picker did not show, for code that does not hold the [`PickAnswer`]. Dropping it
+/// does nothing.
 pub(crate) struct PickFailure(Arc<Shared>);
 
 /// The cancel's side of a pick.
 pub(crate) struct PickRefusal(Arc<Shared>);
 
-/// The three sides of a new pick.
 pub(crate) fn new_pick() -> (OutcomeWait, PickAnswer, PickRefusal) {
     let shared = Arc::<Shared>::default();
     (
@@ -80,7 +72,6 @@ pub(crate) fn new_pick() -> (OutcomeWait, PickAnswer, PickRefusal) {
 }
 
 impl OutcomeWait {
-    /// Waits for the end, with no deadline.
     pub(crate) fn wait(self) -> Outcome {
         let mut state = self
             .0
@@ -99,23 +90,21 @@ impl OutcomeWait {
     expect(dead_code, reason = "only a picker answers, and this target has none")
 )]
 impl PickAnswer {
-    /// Whether the pick still waits: a picker not yet shown is not shown once it does not.
+    /// A picker that is not on screen yet must not be shown once this is false.
     pub(crate) fn is_wanted(&self) -> bool {
         let state = self.0.lock();
         !state.is_refused && !state.has_ended
     }
 
-    /// A second hand on the same pick, for its failure only.
+    /// A second handle on the same pick, for its failure only.
     pub(crate) fn failure(&self) -> PickFailure {
         PickFailure(Arc::clone(&self.0))
     }
 
-    /// The user picked `file`.
     pub(crate) fn picked(&self, file: Box<dyn PickedFile>) {
         self.0.end(Outcome::Picked(file));
     }
 
-    /// The user closed the picker with no file.
     pub(crate) fn closed(&self) {
         self.0.end(Outcome::Closed);
     }
@@ -131,7 +120,7 @@ impl PickAnswer {
     expect(dead_code, reason = "only a picker fails, and this target has none")
 )]
 impl PickFailure {
-    /// Ends the pick `ErrorCode::Unreadable`, unless it ended already.
+    /// Ends the pick with `ErrorCode::Unreadable`, unless it ended already.
     pub(crate) fn failed(&self) {
         self.0.end(Outcome::Failed(ErrorCode::Unreadable));
     }
@@ -149,7 +138,6 @@ impl PickRefusal {
         self.0.lock().is_refused = true;
     }
 
-    /// Ends the pick's wait as cancelled.
     pub(crate) fn end(&self) {
         self.0.end(Outcome::Failed(ErrorCode::Cancelled));
     }
