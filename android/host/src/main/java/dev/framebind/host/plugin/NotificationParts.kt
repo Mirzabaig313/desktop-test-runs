@@ -5,35 +5,24 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 
-/**
- * What the lock screen shows of a notification: `VISIBILITY_SECRET`, `VISIBILITY_PRIVATE`,
- * `VISIBILITY_PUBLIC`.
- */
+/** What the lock screen shows of a notification, as `Notification.VISIBILITY_*`. */
 enum class Visibility { Secret, Private, Public }
 
 /**
- * What every notification of a plugin is built from, on the platform's `Notification.Builder`: the
- * app's small icon, the intent that opens the app, the app's label, and the lock screen's part with
- * its public version. [iconMetaData] is the manifest `meta-data` entry in which an app names its
- * icon (a drawable) for this plugin, and [fallbackIcon] the plugin's own icon.
- *
- * Any thread. The icon and the launch intent cost binder calls: each is looked up once, on first
- * use, and kept. Nothing here logs or keeps a text. `android.jar`'s stubs throw on the JVM, so its
- * tests read this source, and it is checked on a device.
+ * The parts that a plugin's notifications share: the app's icon, the intent that opens the app, its
+ * label and what the lock screen shows. [iconMetaData] is the `meta-data` entry in the manifest
+ * where an app names its icon, and [fallbackIcon] the plugin's own. Any thread.
  */
 class NotificationParts(
     private val context: Context,
     private val iconMetaData: String,
     fallbackIcon: Int,
 ) {
-    /** The icon the app names in its manifest, else the plugin's own: read once, then kept. */
     private val smallIcon = SmallIcon(::namedIcon, fallbackIcon)
 
     /**
-     * Opens the app's launch activity directly: no trampoline, and no intent to change. Looked up
-     * once, then kept: it costs a package-manager and an activity-manager binder call, and a show
-     * builds a notification each time. Null when the app has no launch activity. A lookup that
-     * throws is not kept, so the next build tries again.
+     * Opens the app's launch activity. Null when there is none. Kept, since the lookup takes two
+     * binder calls.
      */
     private val launchIntent: PendingIntent? by lazy {
         context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
@@ -46,20 +35,20 @@ class NotificationParts(
         context.applicationInfo.loadLabel(context.packageManager).toString()
             .ifBlank { context.packageName }
 
-    /** A builder on the channel [channelId] with the small icon and [title]. */
+    /** A builder on [channelId] with the icon and [title]. */
     fun builder(channelId: String, title: String): Notification.Builder =
         Notification.Builder(context, channelId)
             .setSmallIcon(smallIcon.id)
             .setContentTitle(title)
 
-    /** A tap opens the app; without a launch activity a tap does nothing. */
+    /** A tap opens the app. Without a launch activity it does nothing. */
     fun openAppOnTap(builder: Notification.Builder) {
         launchIntent?.let { builder.setContentIntent(it) }
     }
 
     /**
-     * Sets what the lock screen shows of the notification: [visibility], and with [publicTitle] a
-     * public version on [channelId] that holds that title and the icon alone.
+     * Sets what the lock screen shows. With [publicTitle], a public version on [channelId] shows
+     * that title and the icon and nothing else.
      */
     fun setVisibility(
         builder: Notification.Builder,
@@ -71,7 +60,6 @@ class NotificationParts(
         publicTitle?.let { builder.setPublicVersion(publicVersion(channelId, it)) }
     }
 
-    /** The public version of a notification: the icon and a fixed title, nothing else. */
     private fun publicVersion(channelId: String, title: String): Notification =
         Notification.Builder(context, channelId)
             .setSmallIcon(smallIcon.id)
@@ -84,7 +72,7 @@ class NotificationParts(
         Visibility.Public -> Notification.VISIBILITY_PUBLIC
     }
 
-    /** The app's manifest entry for the icon, 0 when it names none: one binder call. */
+    /** 0 when the manifest names none. */
     private fun namedIcon(): Int {
         val info = context.packageManager
             .getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)

@@ -1,5 +1,3 @@
-//! What a show and a schedule post, and what they take the place of.
-
 use std::sync::Arc;
 use std::time::Duration;
 

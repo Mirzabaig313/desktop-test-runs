@@ -1,6 +1,5 @@
-//! The gallery started on a page of its own ([`LabStart::List`], [`LabStart::Text`],
-//! [`LabStart::Fields`]): the start the lab keys `open=list`, `open=text` and `open=fields` give.
-//! In the tab form the page is where a tap opens it, and in the sidebar form its row is selected.
+//! The gallery started on the List, Text or Fields page. The tab form shows it where a tap would,
+//! and the sidebar form selects its row.
 
 use accesskit::Action;
 use framebind_core::{App, BackEdge, BackEvent, Density, Key, KeyEvent, Modifiers};
@@ -12,14 +11,14 @@ use crate::tests::accessibility::act;
 use crate::tests::{FRAME_NS, H, SAFE, W, app_on, navigator_depth, painter, settle_app};
 use crate::{LabStart, Page, probe};
 
-/// Each start, its page, and the tab and the navigator depth it has in the tab form.
+/// Each start with its page, and its tab and navigator depth in the tab form.
 const STARTS: [(LabStart, Page, Tab, usize); 3] = [
     (LabStart::List, Page::List, Tab::Pages, 2),
     (LabStart::Text, Page::Text, Tab::Pages, 2),
     (LabStart::Fields, Page::Fields, Tab::Fields, 1),
 ];
 
-/// A text each page shows and no other start does.
+/// A text that only this page shows.
 fn mark(page: Page) -> &'static str {
     match page {
         Page::List => "Row 1",
@@ -28,7 +27,6 @@ fn mark(page: Page) -> &'static str {
     }
 }
 
-/// The gallery on `start` at rest, in `density`, and its clock.
 fn opened(start: LabStart, density: Density) -> (App, i64) {
     let mut app = app_on(|| start.root(), painter(), W, H, SAFE);
     app.set_density(density);
@@ -37,7 +35,6 @@ fn opened(start: LabStart, density: Density) -> (App, i64) {
     (app, now)
 }
 
-/// The shown tab and the depth of its navigator.
 fn place(app: &mut App) -> (Tab, usize) {
     let g = probe().expect("the shell is built");
     let tab = app.update(|| g.navigation.tab());
@@ -68,7 +65,7 @@ fn page_start_selects_row_in_sidebar_form() {
 
 #[test]
 fn back_from_a_started_page_stays_back() {
-    // The page is pushed once: Back shows the Pages list, and the tab opened again shows it too.
+    // Pushed once: Back shows the Pages list.
     let (mut app, mut now) = opened(LabStart::List, Density::Touch);
     assert!(app.back(BackEvent::Invoked));
     settle_app(&mut app, &mut now);
@@ -95,8 +92,7 @@ fn a_started_page_idles_at_rest() {
     }
 }
 
-/// One Back at the app as Android's key path gives it: the start at the key's Down, then the end
-/// at its Up. The app takes it, and says before and after each part that it takes the next one.
+/// A Back as Android's key path sends it, with its start at the key's Down and its end at the Up.
 fn back_by_key(app: &mut App, at: &str) {
     assert!(app.can_go_back(), "{at}: before the start");
     assert!(

@@ -1,5 +1,5 @@
-//! The requests of `plugins/notifications/wire-vectors.txt`, through the engine to this Windows:
-//! what a valid one puts there, and that an invalid one does nothing.
+//! The requests of `plugins/notifications/wire-vectors.txt`, through the engine to the fake
+//! Windows: what a valid one puts there, and that an invalid one does nothing.
 
 use std::sync::Arc;
 
@@ -33,7 +33,6 @@ fn method(name: &str) -> Option<u32> {
     }
 }
 
-/// A line's value of `key`.
 fn field(vector: &Vector<'_>, key: &str) -> Option<String> {
     let fields = pairs(vector.fields).expect("a vector's fields");
     let value = fields.into_iter().find(|(name, _)| *name == key)?.1;
@@ -44,7 +43,7 @@ fn number(vector: &Vector<'_>, key: &str) -> Option<u32> {
     field(vector, key).map(|number| number.parse().expect("a number"))
 }
 
-/// What Windows gets of a valid show or schedule: no text at `hidden`, which is the default.
+/// No text at `hidden`, which is the default.
 fn described(vector: &Vector<'_>) -> Notice {
     let is_hidden = field(vector, "lock").is_none_or(|lock| lock == "hidden");
     Notice {

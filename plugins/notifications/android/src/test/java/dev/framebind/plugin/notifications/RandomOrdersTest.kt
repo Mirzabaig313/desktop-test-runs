@@ -7,10 +7,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
- * Random orders of everything that can happen to the 24 notifications, over a service with and
- * without the client's throttle, with a lag of its handler, with calls that fail, and with posts
- * that wait at the gate while the rest goes on. After the
- * last clear nothing is left; and without failures what was shown since a removal is there.
+ * Random operations, with and without the client's throttle, with lag, failures and gated posts.
+ * After the last clear nothing is left.
  */
 class RandomOrdersTest {
     private class Run(
@@ -27,7 +25,6 @@ class RandomOrdersTest {
         var rig = Rig(phone, isGateInline = !waits).attach()
         val inHand = ArrayList<FakeAlarm>()
 
-        /** What has to be on screen or snoozed, by id; kept only without failures. */
         val expected = HashMap<Int, String>()
         var step = 0
 
@@ -75,12 +72,11 @@ class RandomOrdersTest {
         private fun show(id: Int) {
             rig.show(id, notice("n$step"))
             expected[id] = "n$step"
-            // The Rust half sends the next one then, and one that waits at the gate comes sooner.
+            // The Rust half's pacing.
             if (!waits) service.advance(1_250)
         }
 
         private fun fire(alarm: FakeAlarm) {
-            // The client's throttle takes posts too, and a schedule comes at its own time.
             if (!waits) service.advance(1_250)
             val before = phone.log.size
             rig.fire(alarm)
@@ -101,7 +97,7 @@ class RandomOrdersTest {
 
         fun end() {
             service.advance(1_000)
-            // What waits is lost with its activity, so it is not kept in mind.
+            // A waiting post is lost with its activity.
             if (!fails && !waits) {
                 assertEquals(name, expected.keys, service.onScreen.keys + service.asleep)
                 for ((id, plan) in service.onScreen) assertEquals(name, expected[id], plan.title)

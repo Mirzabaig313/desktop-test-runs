@@ -6,8 +6,8 @@ import java.io.File;
 import org.junit.Test;
 
 /**
- * A file or key that could forge a line of the build output is written escaped: a library's
- * component {@code android:name} reaches a key from the merged manifest (rule 76).
+ * A file name or a key, which can come from a library's manifest, must not forge a line of the
+ * build log.
  */
 public class FailureMessageTest {
     private static final String WHAT = "is wrong";
@@ -83,7 +83,7 @@ public class FailureMessageTest {
 
     @Test
     public void aFormatCharacterAboveTheBasicPlaneIsEscapedAsItsTwoHalves() {
-        // U+E0001, LANGUAGE TAG: of the FORMAT class, written in UTF-16 as two surrogates.
+        // U+E0001, LANGUAGE TAG, a format character of two UTF-16 units.
         assertEscaped(new String(Character.toChars(0xE0001)), "\\udb40\\udc01");
     }
 
@@ -93,7 +93,7 @@ public class FailureMessageTest {
         assertEquals(text, FailureMessage.printable(text));
     }
 
-    /** {@code raw} inside a file's path and a key is written as {@code escaped} in both. */
+    /** Expects {@code raw} as {@code escaped} in both a path and a key. */
     private static void assertEscaped(String raw, String escaped) {
         File file = new File("/a/app" + raw + "/framebind-app.properties");
         String key = "com.example" + raw + ".Receiver";

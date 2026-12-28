@@ -1,5 +1,3 @@
-//! What a connectivity hint and an interface's type mean, and the lookup's all or nothing.
-
 use std::cell::Cell;
 
 use framebind_plugin_connectivity::{Connectivity, NetworkKind};
@@ -14,7 +12,6 @@ const UNRESTRICTED: ConnectivityHint = ConnectivityHint {
     roaming: 0,
 };
 
-/// The state of `hint` on an Ethernet interface.
 fn wired(hint: ConnectivityHint) -> Option<Connectivity> {
     connectivity_of(hint, || Some(6))
 }
@@ -34,7 +31,7 @@ fn every_level_has_its_state() {
         (i32::MAX, None),
     ];
     for (level, state) in expected {
-        // Metered, so a state with no network shows that it drops the cost.
+        // Metered, so that a state with no network shows that it drops the cost.
         let hint = ConnectivityHint {
             level,
             cost: 2,

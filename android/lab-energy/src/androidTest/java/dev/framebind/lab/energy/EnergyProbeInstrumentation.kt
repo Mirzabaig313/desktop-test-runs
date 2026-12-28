@@ -5,41 +5,18 @@ import android.app.Instrumentation
 import android.os.Bundle
 
 /**
- * The probes for GPU energy on a Pixel in Firebase Test Lab. It targets this module's own
- * package, so it can reach the gallery (installed beside it with `--additional-apks`).
- *
- * Probe 1 (the default) runs each step's shell script with the shell user's rights
- * ([ProbeShell]); probe 2 (instrumentation argument `probe=2`, which gcloud's
- * `--environment-variables probe=2` passes) tries the routes probe 1 showed to work: Perfetto,
- * the framework's `powerstats` service, and the test's own APIs for starting the gallery, input
- * and process kills ([ProbeTwo]); probe 3 (`probe=3`) is the energy A/B of the gallery against
- * the Compose and Flutter twins, and probe 4 (`probe=4`) the same arms plus a floor, a rest arm
- * and the gallery's card feed, with the CPU time of the threads ([ArmProbe]); probe 5 runs the
- * heavy screens (feed, sheets, transition) in the gallery and the twins, and probe 6 resting
- * screens with no input (the List page and three variants of S6); probe 7 asks why S6 and S7 cost
- * as much as drawing every refresh (the gallery's own frame counts, the compositor's, and a
- * thread-history trace that starts before the gallery); probe 8 counts what the compositor does
- * per presented frame of each app's own layer on the feed and transition screens; probe 9 runs
- * the transition screen in the gallery with and without its depth path and its opaque path and
- * in the Compose twin, for the GPU energy per presented frame; probe 10 asks which Perfetto sources
- * (input events, binder transactions, the `aidl` atrace category) reach a trace while a live update
- * is started and advanced, in the gallery and the Compose twin ([ProbeTen]); probe 11 runs probe
- * 9's transition workload in the gallery and the Compose twin in turn, for the GPU energy per
- * push-and-pop cycle (Test Lab's screen recording is switched off by the command, not here); probe
- * 12 is the Live Updates measure in the same two apps: 20 rounds of a Start tap and an Advance tap
- * each, a trace per round ([ProbeTwelve]). The outputs of the steps are files in
- * `/sdcard/Download/framebind-probe/` and the same folder with the probe's number, which Test Lab
- * pulls with `--directories-to-pull /sdcard/Download`; they are the result. See [ProbeRunner] for
- * the reporting and the logging.
+ * GPU energy probes on a Firebase Test Lab Pixel. The `probe` argument picks one ([ProbeOne],
+ * [ProbeTwo], [ArmProbe], [ProbeTen], [ProbeTwelve]). Their files in
+ * `/sdcard/Download/framebind-probe*` are the result, which Test Lab pulls with
+ * `--directories-to-pull`.
  */
 class EnergyProbeInstrumentation : Instrumentation() {
 
     private var probe = PROBE_ONE
 
-    /** Argument `animations=keep`: the arm probes leave the animation scales as they are. */
+    /** Argument `animations=keep` leaves the animation scales alone. */
     private var keepAnimationScales = false
 
-    /** Runs on the main thread: reads the probe choice, starts the thread that runs [onStart]. */
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         probe = arguments?.getString(PROBE_ARGUMENT) ?: PROBE_ONE
@@ -47,7 +24,6 @@ class EnergyProbeInstrumentation : Instrumentation() {
         start()
     }
 
-    /** Runs on the instrumentation's own thread; blocks for the length of the probe. */
     override fun onStart() {
         super.onStart()
         val automation = AutomationSwitch(this)

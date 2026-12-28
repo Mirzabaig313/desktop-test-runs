@@ -1,9 +1,5 @@
 import Foundation
 
-/// The gallery's and the widgets' Rust source read as text, so a test can fail when a value the
-/// twin copies changes there.
-
-/// `path` (relative to the repository's root), found by walking up from this file.
 func rustSource(_ path: String) throws -> String {
     var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     while dir.path != "/" {
@@ -16,8 +12,6 @@ func rustSource(_ path: String) throws -> String {
     throw MissingSource(description: "\(path) not found above the test file")
 }
 
-/// Every match of `pattern` in `text`, as the list of its groups (a group that took no part in
-/// the match is "").
 func regexMatches(_ pattern: String, in text: String) throws -> [[String]] {
     let regex = try NSRegularExpression(pattern: pattern)
     let whole = NSRange(text.startIndex..., in: text)
@@ -28,9 +22,6 @@ func regexMatches(_ pattern: String, in text: String) throws -> [[String]] {
     }
 }
 
-/// The source of the function `name` in `source`: after its `fn name(` up to and including the
-/// first line that is only `}` (a function at the top level of the file, as the gallery's pages
-/// write theirs), or to the end of the file when there is none.
 func rustFunction(_ name: String, in source: String) throws -> String {
     let head = try unwrap(source.range(of: "fn \(name)("), "no fn \(name)")
     let rest = source[head.upperBound...]

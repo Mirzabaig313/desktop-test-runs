@@ -1,6 +1,3 @@
-//! The half as an app registers it: the shared checks over each fake system, its constants, and
-//! what it is off Apple systems.
-
 use framebind_core::plugin::PlatformHalf;
 use framebind_plugin_secure_store::CHANNEL;
 use framebind_plugin_secure_store::platform::testing::check_half;

@@ -5,6 +5,9 @@
 //! - `rest_frames=<n> rest_cpu_ticks=<n>`: the frames and empty ticks during the rest window after
 //!   that, and the CPU time in clock ticks. Both must be 0.
 //!
+//! The rest window opens once the app has been at rest for [`CHECK_SETTLE_MS`], so that start-up work
+//! on other threads (the system's text and window services, the plugins) is over.
+//!
 //! A clock interrupt that hits the check's own wake counts as one tick, so a run can fail once on a
 //! loaded machine. A second failure means that something wakes the app at rest.
 
@@ -12,6 +15,9 @@ use std::ffi::OsString;
 
 /// How often the check looks for its first frame, in ms.
 pub const CHECK_POLL_MS: u32 = 100;
+
+/// How long the app must be at rest before the rest window opens, in ms.
+pub const CHECK_SETTLE_MS: u32 = 1_000;
 
 /// How long the app must rest, in ms. It has to fit in the build script's 20 s with the start.
 pub const CHECK_REST_WINDOW_MS: u32 = 10_000;
@@ -57,6 +63,10 @@ impl CheckCounts {
 enum Phase {
     /// For a presented frame, and for the app to rest.
     Waiting,
+    /// At rest, with these frames so far. A new frame starts the wait again.
+    Settling {
+        frames: u64,
+    },
     /// The counts at the start of the rest window.
     Resting {
         frames: u64,
@@ -87,13 +97,21 @@ impl CheckRun {
         info: &dyn Fn(&str),
     ) -> CheckStep {
         match self.phase {
-            Phase::Waiting => {
+            Phase::Waiting | Phase::Settling { .. } => {
                 // A frame that the render thread still holds would count in the rest window.
                 let presented =
                     counts.presented != u64::MAX && counts.presented >= counts.submitted.max(1);
                 if !(presented && counts.at_rest) {
+                    self.phase = Phase::Waiting;
                     return CheckStep::Again {
                         delay_ms: CHECK_POLL_MS,
+                    };
+                }
+                let frames = counts.frames();
+                if !matches!(self.phase, Phase::Settling { frames: before } if before == frames) {
+                    self.phase = Phase::Settling { frames };
+                    return CheckStep::Again {
+                        delay_ms: CHECK_SETTLE_MS,
                     };
                 }
                 let Some(ticks) = cpu_ticks() else {
@@ -101,7 +119,7 @@ impl CheckRun {
                 };
                 info(&format!("presented={}", counts.presented));
                 self.phase = Phase::Resting {
-                    frames: counts.frames(),
+                    frames,
                     cpu_ticks: ticks,
                 };
                 CheckStep::Again {

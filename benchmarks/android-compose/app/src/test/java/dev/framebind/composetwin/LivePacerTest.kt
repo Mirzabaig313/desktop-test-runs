@@ -6,10 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The pacing of one live update's shows: one in flight, the latest waiting. Plain values: each
- * test sends the event that the interval timer raises.
- */
 class LivePacerTest {
     private val pacer = LivePacer<String>()
 

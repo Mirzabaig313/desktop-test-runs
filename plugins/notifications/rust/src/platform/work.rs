@@ -1,10 +1,9 @@
-//! The surface's methods, each on a thread of its own, `framebind-notice-work`, that lives for that
-//! one call. The thread that made the call waits for it at most `MAX_SURFACE_CALL_MS`, so a surface
-//! that hangs keeps its own thread and nothing else.
+//! Runs each method of the surface on a thread of its own, `framebind-notice-work`. The thread that
+//! made the call waits for it at most `MAX_SURFACE_CALL_MS`, so a surface that hangs keeps its own
+//! thread and nothing else.
 //!
-//! **A method that hangs** is given up on: it has failed, and what it does later counts as late.
-//! The others run beside it. Two things keep them right. A post that hangs holds its id, as a late
-//! one does, so no newer one of it can come under it. And a removal that hangs holds every post for
+//! A method that hangs has failed, and the others run beside it. A post that hangs holds its id, as
+//! a late one does, so no newer one can end up under it. A removal that hangs holds every post for
 //! `HUNG_REMOVAL_HOLD_MS`, since it could take a newer one away.
 //!
 //! At most `MAX_HUNG_CALLS` hang at once, and with `MAX_HUNG_BEFORE_POSTS_STOP` only removals are
@@ -25,7 +24,6 @@ use crate::limits::{
 
 const WORK_THREAD: &str = "framebind-notice-work";
 
-/// What a method of the surface is run for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Work {
     Removal,
@@ -33,7 +31,6 @@ pub(super) enum Work {
     Other,
 }
 
-/// A method that runs.
 pub(super) struct Job {
     number: u64,
     work: Work,
@@ -57,8 +54,7 @@ impl<S: NoticeSurface> Shared<S> {
     /// # Errors
     ///
     /// The method's own, and `Failed` when it panicked or hangs, when those that hang are in its
-    /// way, and when the system starts no thread for anything but a removal, which then runs on
-    /// this one.
+    /// way, and when the system starts no thread. A removal then runs on this thread instead.
     pub(super) fn on_surface<T: Send + 'static>(
         self: &Arc<Self>,
         work: Work,
@@ -79,7 +75,7 @@ impl<S: NoticeSurface> Shared<S> {
                 Err(panic) => drop_panic_payload(panic),
             }
             drop(ended);
-            // The last share of the surface can be this one, and its drop is the surface's code.
+            // This can be the last reference to the surface, whose drop is the surface's code.
             drop(shared);
         };
         if let Err(body) = self.start_work_thread(Box::new(body)) {
@@ -88,7 +84,7 @@ impl<S: NoticeSurface> Shared<S> {
                 self.end_job(job);
                 return Err(SurfaceError::Failed);
             }
-            // Text stays on screen without it. One that hangs then holds this thread.
+            // Without it the text stays on screen. A removal that hangs then holds this thread.
             run_caught(body);
         }
         self.wait_for_job(job)?;
@@ -98,13 +94,13 @@ impl<S: NoticeSurface> Shared<S> {
 
     /// # Errors
     ///
-    /// `body`, when the system starts no thread.
+    /// Gives `body` back when the system starts no thread.
     fn start_work_thread(&self, body: Body) -> Result<(), Body> {
         #[cfg(test)]
         if self.refuses_thread() {
             return Err(body);
         }
-        // A thread that was not started drops what it was given, so it gets a share.
+        // A thread that was not started drops what it was given, so it gets only a share.
         let shared = Arc::new(Mutex::new(Some(body)));
         let for_thread = Arc::clone(&shared);
         let take = |shared: &Mutex<Option<Body>>| {
@@ -122,7 +118,7 @@ impl<S: NoticeSurface> Shared<S> {
         }
     }
 
-    /// The number of a new job; `None` while those that hang are in its way.
+    /// `None` while the jobs that hang are in its way.
     fn begin_job(&self, work: Work) -> Option<u64> {
         let mut state = self.lock();
         let now = state.clock.now();
@@ -146,11 +142,9 @@ impl<S: NoticeSurface> Shared<S> {
         Some(state.last_job)
     }
 
-    /// Waits until the job ended.
-    ///
     /// # Errors
     ///
-    /// It hangs, and is given up on.
+    /// The job hangs, and is given up on.
     fn wait_for_job(&self, number: u64) -> Result<(), SurfaceError> {
         let mut state = self.lock();
         loop {
@@ -167,15 +161,13 @@ impl<S: NoticeSurface> Shared<S> {
         }
     }
 
-    /// Whether nobody waits for the job any more.
     pub(super) fn is_given_up(&self, number: u64) -> bool {
         let state = self.lock();
         let mut jobs = state.jobs.iter();
         jobs.any(|job| job.number == number && job.is_given_up)
     }
 
-    /// The job is over. After one that hung the surface answers again, so what is owed is tried at
-    /// once.
+    /// After a job that hung the surface answers again, so what is owed is tried at once.
     fn end_job(self: &Arc<Self>, number: u64) {
         let mut state = self.lock();
         let at = state.jobs.iter().position(|job| job.number == number);
@@ -191,17 +183,15 @@ impl<S: NoticeSurface> Shared<S> {
     }
 }
 
-/// A job's whole run.
 type Body = Box<dyn FnOnce() + Send>;
 
-/// A panic here is one of the surface's drop: `on_surface` catches the method's.
+/// Catches a panic of the surface's drop: `on_surface` catches the method's.
 fn run_caught(body: Body) {
     if let Err(panic) = catch_unwind(AssertUnwindSafe(body)) {
         drop_panic_payload(panic);
     }
 }
 
-/// Ends its job when it drops, by a panic too.
 struct EndOfJob<'a, S: NoticeSurface> {
     shared: &'a Arc<Shared<S>>,
     job: u64,

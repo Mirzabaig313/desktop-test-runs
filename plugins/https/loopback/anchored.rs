@@ -1,5 +1,5 @@
 //! The cases that reach the server through the test-only trust (`with_lab_anchor`), the same for
-//! every half: built only under `cfg(framebind_lab)`.
+//! every half.
 
 use std::sync::Arc;
 
@@ -18,16 +18,14 @@ const IO: i32 = 4;
 const TOO_LARGE: i32 = 5;
 const REFUSED: i32 = 6;
 
-/// A half allowing `server` that trusts its certificate. On Windows, whose half takes no root of a
-/// test's, the certificate goes among the machine's or the user's trusted roots until `server`
-/// drops.
+/// A half allowing `server` that trusts its certificate. The half for Windows takes no root from a
+/// test, so there the certificate goes among the trusted roots until `server` drops.
 pub fn trusting(server: &Server) -> Arc<HttpsHalf> {
     #[cfg(target_os = "windows")]
     server.trust();
     anchored(server, &server.host_port(), server.anchor())
 }
 
-/// A half allowing `server` that trusts `der` for `host_port`.
 fn anchored(server: &Server, host_port: &str, der: &'static [u8]) -> Arc<HttpsHalf> {
     let half = HttpsHalf::new(&[&server.host_port()], DEFAULT_CONCURRENCY)
         .expect("the server's entry passes the grammar")
@@ -110,7 +108,7 @@ fn a_redirect_answers_the_3xx() {
 fn a_401_answers_once_with_no_retry() {
     let server = Server::start();
     let half = trusting(&server);
-    // A body, so a second request would carry it again.
+    // With a body, which a second request would carry again.
     let wire = Wire::post(server.port, "/auth", b"sent once".to_vec()).keep("WWW-Authenticate");
     let reply = Running::send(&half, 1, &wire).reply();
     assert_eq!(reply.status, 401);
@@ -136,7 +134,7 @@ fn a_bearer_401_is_delivered_with_its_body() {
         reply.kept,
         vec![Some("Bearer realm=\"loopback\"".to_owned())]
     );
-    // No platform handles this scheme: the response and its body come as any other.
+    // No platform handles this scheme, so the body comes as with any other response.
     assert_eq!(reply.body, b"denied");
     let count = Running::send(&half, 2, &Wire::get(server.port, "/count?path=/bearer")).reply();
     assert_eq!(count.body, b"1", "no second request reached the server");
@@ -193,7 +191,7 @@ fn a_stalled_server_ends_at_the_deadline() {
 fn a_cancel_mid_body_ends_the_task() {
     let server = Server::start();
     let half = trusting(&server);
-    // A deadline past the hang guard: only the cancel ends the task in time.
+    // A deadline past the time of a hung test: only the cancel ends the task in time.
     let wire = Wire::get(server.port, "/slow").deadline_ms(60_000);
     let call = Running::send(&half, 1, &wire);
     assert_eq!(server.next_line(), "slow-sent");
@@ -232,7 +230,7 @@ fn close_ends_a_running_task_and_later_calls() {
     let call = Running::send(&half, 1, &wire);
     assert_eq!(server.next_line(), "stall-seen");
     half.close();
-    // The host sets no flag in this test, so the half answers 4, which the host drops.
+    // The host sets no flag in this test, so the half answers `Io`, which the host drops.
     assert_eq!(call.code(), IO);
     let later = Running::send(&half, 2, &Wire::get(server.port, "/hello"));
     assert_eq!(later.code(), IO);

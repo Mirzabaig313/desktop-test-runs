@@ -1,22 +1,17 @@
 //! Which scheduled toasts may still reach the notification center after they left the schedule.
 //!
-//! Windows' scheduler brings one that is due by itself, not in line with the program's calls. In
-//! between it is in neither list, and it takes the place of a show that was made meanwhile: an old
-//! text on top of a newer one. So a show waits until it is there.
-//!
-//! Plain values and times. `framebind-notice-center` keeps the same rule for Apple's systems.
+//! Windows' scheduler brings a toast that is due by itself, not in line with the program's calls.
+//! In between it is in neither list, and it replaces a show that was made meanwhile: an old text on
+//! top of a newer one. So a show waits until it is there.
 
 use std::time::{Duration, Instant};
 
 use framebind_plugin_notifications::{MAX_NOTIFICATIONS, NotificationId};
 
-/// How long Windows may take to bring one that is due, in milliseconds. On Windows Server 2022 and
-/// 2025 and on a Windows 11 it was there 510 to 581 ms after its time, and up to 13 ms of those in
-/// neither list.
+/// How long Windows may take to bring a toast that is due. On test machines it took up to 581 ms.
 const ARRIVAL_MS: u32 = 1_000;
 
-/// How much sooner than its time one may come, in milliseconds: one that is removed that shortly
-/// before may come all the same.
+/// A toast that is removed this shortly before its time may come all the same.
 const EARLY_MS: u32 = 100;
 
 /// A toast that the schedule had when it was looked at, and that was asked to leave.
@@ -56,13 +51,12 @@ impl Arrivals {
         &mut self.ids[id.number() as usize]
     }
 
-    /// Windows took a toast of `id` for this time.
     pub(super) fn is_scheduled(&mut self, id: NotificationId, due: Instant) {
         self.id(id).due = Some(due);
     }
 
-    /// A removal of `ids` found these in the schedule, and was over at `looked_at`. One of this run's
-    /// that it did not find any more has come due.
+    /// A removal of `ids` found these in the schedule, and was over at `looked_at`. One of this
+    /// run's that it did not find any more has come due.
     pub(super) fn note(&mut self, ids: &[NotificationId], found: &[Waiting], looked_at: Instant) {
         let soon = looked_at + Duration::from_millis(EARLY_MS.into());
         for id in ids {

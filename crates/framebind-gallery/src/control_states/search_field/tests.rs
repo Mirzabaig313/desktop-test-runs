@@ -1,11 +1,8 @@
-//! The search field's card shows its states.
-
 use accesskit::Role;
 use framebind_test::{Finder, TestApp};
 
 use crate::control_states::tests::card_app;
 
-/// The card alone, in a column as the Widgets page holds it.
 fn app() -> TestApp {
     card_app(super::search_field_card, 3200)
 }

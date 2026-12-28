@@ -15,9 +15,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/** A task's output written, and a failed write reported in the plugin's form. */
 public class TaskFilesTest {
-    /** Where each case writes. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     @Test
@@ -108,7 +106,7 @@ public class TaskFilesTest {
         Files.writeString(new File(locked, "kept.txt").toPath(), "x");
         assertTrue(locked.setWritable(false));
         try {
-            // A user who may write to every folder (root) cannot run this case.
+            // Root can write to every folder.
             assumeFalse(Files.isWritable(locked.toPath()));
             GradleException failure =
                     assertThrows(
@@ -124,7 +122,7 @@ public class TaskFilesTest {
 
     @Test
     public void aFailedWriteNamesTheFileAndTheSetting() throws IOException {
-        // A regular file where the output's folder belongs: nothing can be written below it.
+        // A file in the folder's place, so nothing can be written below it.
         File blocker = folder.newFile("blocker");
         File file = new File(blocker, "report.txt");
         GradleException failure =

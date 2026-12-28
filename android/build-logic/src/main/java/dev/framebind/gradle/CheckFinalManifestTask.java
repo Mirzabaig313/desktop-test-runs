@@ -20,87 +20,54 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.work.DisableCachingByDefault;
 
 /**
- * {@code checkFinalManifest<Variant>}: the merged-manifest rules and the permission check, run
- * on the variant's final merged manifest, after every transform, the ones the app's build file or
- * a later plugin adds included. The plugin makes the AGP tasks that consume that manifest depend
- * on it ({@link ManifestChecks#registerFinalManifestCheck}).
- *
- * <p>As {@code checkTestApkManifest<Variant>} it reads the {@code AndroidTest} APK's final merged
- * manifest instead, with that APK's rules ({@link MergedManifestRules#testApkProblems}) and the
- * same permission check ({@link ManifestChecks#registerTestApkManifestCheck}).
+ * {@code checkFinalManifest<Variant>}: checks the rules and the permissions on the final merged
+ * manifest, after changes that the app's build file or another plugin makes to it. {@code
+ * checkTestApkManifest<Variant>} does the same for the AndroidTest APK, with that APK's rules.
  */
 @DisableCachingByDefault(
         because = "Its output is a marker; rerunning the check is cheaper than a cache entry")
 public abstract class CheckFinalManifestTask extends DefaultTask implements AppLauncherInputs {
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public CheckFinalManifestTask() {}
 
     /**
-     * The variant's final merged manifest. Absolute paths matter: the failures name it.
-     *
-     * @return the file
+     * {@return the final merged manifest} Failures name its path, so the absolute path is part of
+     * the input.
      */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getMergedManifest();
 
-    /**
-     * The app's manifest, whose {@code permission.*} keys are the list. Absolute paths matter: the
-     * failure names it.
-     *
-     * @return the app's manifest
-     */
+    /** {@return the app's manifest, which lists the permissions} */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getAppManifest();
 
-    /**
-     * The files whose presence reading the app's manifest checks
-     * ({@link AppManifest#getFilesChecked}).
-     *
-     * @return the files, present or not
-     */
+    /** {@return the files that the app's manifest refers to, present or not} */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract ConfigurableFileCollection getFilesChecked();
 
-    /**
-     * Whether the variant is debuggable ({@code Component.getDebuggable()}).
-     *
-     * @return the setting
-     */
+    /** {@return whether the variant is debuggable} */
     @Input
     public abstract Property<Boolean> getDebuggable();
 
-    /**
-     * Whether the manifest is the {@code AndroidTest} APK's, checked with that APK's rules.
-     *
-     * @return the setting
-     */
+    /** {@return whether the manifest belongs to the AndroidTest APK} */
     @Input
     public abstract Property<Boolean> getTestApk();
 
-    /**
-     * The folder of AGP's manifest merger reports, named in a failure's hint. Only its path is
-     * used.
-     *
-     * @return the folder
-     */
+    /** {@return the folder of the merger's reports} Failures name it. */
     @Internal
     public abstract DirectoryProperty getMergeReports();
 
-    /**
-     * Written when the check passes, so Gradle can tell the task is up to date.
-     *
-     * @return the marker file
-     */
+    /** {@return a file written when the check passes} Gradle can then skip an unchanged run. */
     @OutputFile
     public abstract RegularFileProperty getPassedMarker();
 
-    /** Runs both checks on the final manifest; every failure is one line. */
+    /** Runs both checks. */
     @TaskAction
     public void check() {
-        // A marker on disk is from a passing run of these inputs, never an older one.
+        // So that a failing run leaves no marker.
         TaskFiles.delete(getPassedMarker().get().getAsFile(), "passedMarker");
         File merged = getMergedManifest().get().getAsFile();
         File appManifest = getAppManifest().get().getAsFile();

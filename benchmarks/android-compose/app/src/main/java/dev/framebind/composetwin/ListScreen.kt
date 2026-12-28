@@ -51,16 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-/**
- * The List page, pushed over a tab (crates/framebind-gallery/src/list.rs, the Soft tree): the
- * standard bar with Back, a search field, four filter chips, and 10,000 rows of 68 dp in a
- * `LazyColumn` keyed by the row's number. A swipe to the right deletes a row and shows a snackbar
- * whose Undo puts it back; a long press selects a row, a tap toggles it while any row is selected,
- * and Back (the system's and the bar's arrow) clears the selection before it pops.
- *
- * The state is a [ListModel] value in this screen's composition, so it is made when the page opens
- * and dropped when Back takes the page away, as the gallery frees a popped screen's scope.
- */
+/** The gallery's List page. */
 @Composable
 fun ListScreen(onBack: () -> Unit) {
     var model by remember { mutableStateOf(ListModel()) }
@@ -69,7 +60,6 @@ fun ListScreen(onBack: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val back = { if (model.selecting) model = model.clearSelection() else onBack() }
-    // This page owns Back: the shell's handler is off while the List shows.
     BackHandler(onBack = back)
     val delete = { id: Int ->
         if (!model.isDeleted(id)) {
@@ -95,7 +85,6 @@ fun ListScreen(onBack: () -> Unit) {
                 )
             }
             FilterChips(model.filter) { model = model.withFilter(it) }
-            // No scrollbar: a LazyColumn draws none, as the gallery.
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                 items(visible.size, key = { visible[it] }) { index ->
                     val id = visible[index]
@@ -114,7 +103,6 @@ fun ListScreen(onBack: () -> Unit) {
     }
 }
 
-/** The chips: one chosen of four, 16 dp from the edge (12 dp and the 4 dp the focus ring takes). */
 @Composable
 private fun FilterChips(chosen: ListFilter, onChoose: (ListFilter) -> Unit) {
     Row(
@@ -130,23 +118,16 @@ private fun FilterChips(chosen: ListFilter, onChoose: (ListFilter) -> Unit) {
     }
 }
 
-/** How a row is drawn: the List page's own values, or the glass page's group. Lengths in dp. */
 @Immutable
 internal class RowLook(
     val height: Float = ListGeometry.rowHeight(twoLines = true),
-    /** The row's fill at rest; null is the page's background. */
     val fill: Color? = null,
     val separatorInset: Float = ListTokens.SEPARATOR_INSET,
     val separator: Boolean = true,
 )
 
-/** The List page's own look, one object for every row. */
 private val PageRow = RowLook()
 
-/**
- * One row: Material's `SwipeToDismissBox` over a Danger-coloured backing, right swipe only,
- * committing past 40% of the width (swipe/mod.rs). The row is deleted once it has slid out.
- */
 @Composable
 internal fun ListRow(
     id: Int,
@@ -160,8 +141,6 @@ internal fun ListRow(
     val state = rememberSwipeToDismissBoxState(
         positionalThreshold = { width -> ListModel.commitDistance(width) },
     )
-    // The settled value, not the current one: the current value follows the closest anchor
-    // while the finger still drags, the settled one changes once the row has slid out.
     val settled = state.settledValue
     LaunchedEffect(settled) {
         if (settled == SwipeToDismissBoxValue.StartToEnd) onDelete(id)
@@ -176,16 +155,6 @@ internal fun ListRow(
     }
 }
 
-/**
- * The gallery's `row_content`: an avatar with the two initials (a check while selected), the
- * title (Body at 500, one line) and the subtitle (Caption, muted, one line), and the time at the
- * end, with 16 dp at the sides, 12 dp between the parts and a 1 dp separator along the bottom from
- * 16 dp in. No fill at rest, the page background; a selected row is on `AccentTint`.
- *
- * To services the row is one node named by its title alone ("Row 3": `compare.sh` finds it by
- * that name), with a Delete action; a click toggles its selection always, a tap only while a row
- * is selected, as the gallery's.
- */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RowContent(

@@ -17,12 +17,9 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.api.tasks.UntrackedTask;
 
 /**
- * {@code checkPluginList}: the plugin crates in the app's Rust library against the manifest's
- * {@code plugin.*} entries. It runs {@code cargo metadata --locked --offline} in the
- * workspace ({@link CargoRun}; in the task, never while Gradle configures), walks the app crate's
- * normal dependencies, and fails on a
- * plugin crate without an entry, an entry without a plugin crate, or plugin metadata at fault. It
- * writes the plugin crates, sorted, to {@code build/framebind/plugins.txt}.
+ * {@code checkPluginList}: compares the plugin crates among the app crate's normal dependencies
+ * with the {@code plugin.*} entries of the app's manifest, and writes them to {@code
+ * build/framebind/plugins.txt}.
  */
 @UntrackedTask(
         because =
@@ -31,43 +28,36 @@ import org.gradle.api.tasks.UntrackedTask;
                         + " runs every build")
 public abstract class CheckPluginListTask extends DefaultTask
         implements FailureOutput.Keeper {
-    /** The task's name, one per app module. */
+    /** The task's name. */
     public static final String NAME = "checkPluginList";
 
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public CheckPluginListTask() {}
 
     /**
-     * The app's manifest. Absolute paths matter: the failure messages name the file.
-     *
-     * @return the manifest's file
+     * {@return the app's manifest} Failures name its path, so the absolute path is part of the
+     * input.
      */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getManifest();
 
-    /**
-     * The files whose presence reading the manifest checks ({@link AppManifest#getFilesChecked}).
-     *
-     * @return the files, present or not
-     */
+    /** {@return the files that the app's manifest refers to, present or not} */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract ConfigurableFileCollection getFilesChecked();
 
     /**
-     * The plugin crates with their metadata, one line each, sorted; written when the check passes.
-     *
-     * @return the list's file
+     * {@return the sorted list of plugin crates with their metadata, written when the check passes}
      */
     @OutputFile
     public abstract RegularFileProperty getPluginList();
 
-    /** Runs {@code cargo metadata}, compares, and writes the list. */
+    /** Compares the crates and writes the list. */
     @TaskAction
     public void check() {
         File list = getPluginList().get().getAsFile();
-        // A list on disk is from a passing run of the current workspace, never an older one.
+        // So that a failing run leaves no list.
         TaskFiles.delete(list, "pluginList");
         FailureOutput failures = clearFailureOutput();
         File file = getManifest().get().getAsFile();
@@ -93,12 +83,11 @@ public abstract class CheckPluginListTask extends DefaultTask
     }
 
     /**
-     * One failure message per plugin crate without an entry and per entry without a plugin crate.
+     * One message for each plugin crate without an entry and each entry without a plugin crate.
      *
      * @param manifest the app's manifest, named in each message
-     * @param entries the crates of the manifest's {@code plugin.*} entries
-     * @param tree the packages reached from the app's crate
-     * @return the messages, empty when the two lists agree
+     * @param entries the crates of the {@code plugin.*} entries
+     * @param tree the packages that the app's crate depends on
      */
     static List<String> listProblems(
             File manifest, Set<String> entries, CargoMetadata.Tree tree) {

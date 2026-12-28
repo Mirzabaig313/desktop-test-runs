@@ -23,12 +23,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/**
- * Background plugins' executors: one pool per plugin, sized by [Plugin.concurrency], and
- * [PluginBridge.shutdown]'s end of them. Main-thread plugins run through a direct executor, as
- * in [PluginBridgeTest]: a main-thread plugin's reply means the pump has handled every earlier
- * message in full.
- */
+/** Main-thread plugins run through a direct executor, as in [PluginBridgeTest]. */
 class PluginExecutorsTest {
     private val direct = Executor { it.run() }
     private val native = FakeNative()
@@ -36,7 +31,7 @@ class PluginExecutorsTest {
     private var bridge: PluginBridge? = null
     private val background = Executors.newSingleThreadExecutor()
 
-    /** Opened in [tearDown], so no plugin thread is left waiting on one after a failed test. */
+    /** Opened in [tearDown], so that a failed test leaves no plugin thread waiting. */
     private val latches = mutableListOf<CountDownLatch>()
 
     @After
@@ -65,17 +60,11 @@ class PluginExecutorsTest {
 
     private fun nextReply(): Reply = native.replies.poll(5, TimeUnit.SECONDS) ?: error("no reply")
 
-    /**
-     * A main-thread plugin that answers at once: its reply means the pump handled everything
-     * before.
-     */
+    /** Answers at once. Its reply means that the pump has handled everything before. */
     private fun marker() =
         TestPlugin("framebind.marker", native.log).apply { onCallDo = { it.reply() } }
 
-    /**
-     * [shutdownSharesOneBudget]'s clock: the whole budget is spent once the pump thread has
-     * ended, and not before.
-     */
+    /** A clock that jumps past the whole budget once the pump thread has ended. */
     private fun clockSpentOncePumpEnds(): () -> Long {
         val pumpThread = AtomicReference<Thread?>()
         native.onWaitNull = { pumpThread.set(Thread.currentThread()) }
@@ -85,7 +74,6 @@ class PluginExecutorsTest {
         }
     }
 
-    /** Waits, at most 5 s, until every executor the bridge made or was given has terminated. */
     private fun assertAllTerminatedSoon(b: PluginBridge) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         assertTrue(
@@ -133,7 +121,7 @@ class PluginExecutorsTest {
         native.messages += call(3, "framebind.serial", 0, ByteArray(0))
         native.messages += call(4, "framebind.marker", 0, ByteArray(0))
         assertEquals(4L, nextReply().id)
-        // Calls 2 and 3 are handed on and wait: a second thread would have been made by now.
+        // Calls 2 and 3 wait. A second thread would have been made by now.
         assertEquals("a second thread was made", 1, b.executors.largestPoolSize(p))
         assertTrue("a call entered while call 1 ran", entered.isEmpty())
         release.countDown()
@@ -187,8 +175,7 @@ class PluginExecutorsTest {
         native.messages += call(3, "framebind.pair", 0, ByteArray(0))
         native.messages += call(4, "framebind.marker", 0, ByteArray(0))
         assertEquals(4L, nextReply().id)
-        // The pump has handed call 3 on; a pool with a third thread would have made it inside
-        // execute, on the pump thread, before the marker's reply.
+        // A third thread would have been made before the marker's reply.
         assertEquals("a third thread was made", 2, b.executors.largestPoolSize(p))
         assertEquals(setOf(1L, 2L), setOf(entered.take(), entered.take()))
         assertTrue("call 3 entered before a call ended", entered.isEmpty())
@@ -258,7 +245,7 @@ class PluginExecutorsTest {
         native.messages += call(2, "framebind.b", 0, ByteArray(0))
         a.calls.poll(5, TimeUnit.SECONDS)!!
         b.calls.poll(5, TimeUnit.SECONDS)!!
-        // Each busy pool waited with a budget of its own would hold shutdown for 60 s.
+        // With a budget for each pool, shutdown would take 60 s.
         bridge.shutdown()
         assertEquals(1L, stuckA.count)
         assertEquals(1L, stuckB.count)
@@ -268,7 +255,7 @@ class PluginExecutorsTest {
         assertFalse(bridge.executors.allTerminated())
         stuckA.countDown()
         stuckB.countDown()
-        // Once the two onCalls return, their threads end: the pools were shut down.
+        // Their threads end once the two onCalls return.
         assertAllTerminatedSoon(bridge)
         assertTrue("the calls were abandoned, not answered", native.replies.isEmpty())
     }
@@ -313,12 +300,12 @@ class PluginExecutorsTest {
     fun anIdleConcurrencyOnePoolThatRanACallEndsAtShutdown() {
         val p = TestPlugin("framebind.one", native.log, runsOnMain = false)
             .apply { onCallDo = { it.reply() } }
-        // A budget no stalled machine runs out of: shutdown returns as soon as the pool ends.
+        // Long, since shutdown returns as soon as the pool ends.
         val bridge = start(p, backgroundFor = null, joinTimeoutMs = 60_000)
         native.messages += call(1, "framebind.one", 0, ByteArray(0))
         assertEquals(1L, nextReply().id)
         assertEquals("the pool's thread was made", 1, bridge.executors.largestPoolSize(p))
-        // Its thread does not time out: it is parked, idle, and still ends with the bridge.
+        // Its thread is parked and still ends with the bridge.
         bridge.shutdown()
         assertTrue(bridge.executors.allTerminated())
     }
@@ -351,7 +338,7 @@ class PluginExecutorsTest {
     fun aConcurrencyOnePoolKeepsArrivalOrderWhenItsIdleThreadWouldRetire() {
         val ran = LinkedBlockingQueue<String>()
         val queue = RetiringWorkerQueue(ran)
-        // A keep-alive of 1 ms lets a pool whose thread may time out retire it at once.
+        // With 1 ms, a thread that may time out ends at once.
         val pool = PluginExecutors.newPool(1, keepAliveMs = 1, queue = queue)
         queue.pool = pool
         try {
@@ -367,7 +354,7 @@ class PluginExecutorsTest {
     @Test
     fun concurrencyIsReadOnceAtStartUp() {
         val reads = AtomicInteger()
-        // Valid on the first read only: a second read would make start throw after open().
+        // A second read would throw after open().
         val p = object : TestPlugin("framebind.once", native.log, runsOnMain = false) {
             override val concurrency: Int
                 get() = if (reads.incrementAndGet() == 1) 1 else 0
@@ -394,7 +381,7 @@ class PluginExecutorsTest {
         assertTrue("onCall never ran", p.calls.isEmpty())
     }
 
-    /** A plugin that records the thread of each hook, as "hook@thread". */
+    /** Records the thread of each hook, as "hook@thread". */
     private open inner class ThreadRecordingPlugin(channel: String, runsOnMain: Boolean = false) :
         TestPlugin(channel, native.log, runsOnMain = runsOnMain) {
         val hookThreads = LinkedBlockingQueue<String>()
@@ -436,7 +423,7 @@ class PluginExecutorsTest {
         p.onCallDo = { c ->
             inOnCall.set(true)
             entered.countDown()
-            // Only onCancel opens it: a cancel that waited for onCall to return would never come.
+            // A cancel that waited for onCall to return would never open it.
             openedByCancel.await(5, TimeUnit.SECONDS)
             inOnCall.set(false)
             returned += c.id
@@ -463,14 +450,14 @@ class PluginExecutorsTest {
         assertEquals("attach", p.next())
         native.messages += call(1, "framebind.ticks", 0, ByteArray(0))
         assertTrue(entered.await(5, TimeUnit.SECONDS))
-        // plugin-control is held, so the three hooks wait in its queue while onCall blocks.
+        // The three hooks wait in the queue of plugin-control while onCall blocks.
         val held = holdControl(p.host!!)
         native.messages += listen("framebind.ticks")
         native.messages += unlisten("framebind.ticks")
         native.messages += listen("framebind.ticks")
         native.messages += call(2, "framebind.marker", 0, ByteArray(0))
         assertEquals(2L, nextReply().id)
-        // The first listen had not started when its unlisten came: both dropped, the last kept.
+        // The first listen had not started when its unlisten came, so both were dropped.
         assertEquals(1, b.executors.control!!.queue.size)
         held.countDown()
         assertEquals("listen", p.next())
@@ -489,14 +476,14 @@ class PluginExecutorsTest {
         val daemon = LinkedBlockingQueue<Boolean>()
         start(bg, onMain, backgroundFor = null)
         native.messages += listen("framebind.bg")
-        // Started before its unlisten arrives, so the pair is not merged.
+        // Started before its unlisten arrives, so the two are not merged.
         assertEquals("listen@plugin-control", bg.hookThreads.poll(5, TimeUnit.SECONDS))
         native.messages += cancel(9, "framebind.bg")
         native.messages += unlisten("framebind.bg")
         native.messages += listen("framebind.main")
         val got = List(2) { bg.hookThreads.poll(5, TimeUnit.SECONDS) }
         assertEquals(listOf("cancel@plugin-control", "unlisten@plugin-control"), got)
-        // A main-thread plugin's hooks stay on the main executor (direct here: the pump thread).
+        // A main-thread plugin's hooks run on the main executor, here the pump thread.
         assertEquals("listen@plugin-pump", onMain.hookThreads.poll(5, TimeUnit.SECONDS))
         bg.host!!.schedule(0) { daemon += Thread.currentThread().isDaemon }
         assertEquals(true, daemon.poll(5, TimeUnit.SECONDS))
@@ -514,11 +501,10 @@ class PluginExecutorsTest {
         val b = host.schedule(0) { ran += "B@${Thread.currentThread().name}" }
         release.countDown()
         b.get(5, TimeUnit.SECONDS)
-        // B, scheduled after A, ran first: the executor orders by due time, not by submission.
+        // Ordered by due time and not by submission.
         assertEquals(listOf("B@plugin-control"), ran.toList())
         assertTrue(b.isDone)
         assertFalse(b.isCancelled)
-        // A is not due: it waits in the control queue, with time left on its delay.
         assertFalse(a.isDone)
         val queued = bridge.executors.control!!.queue.toList()
         assertEquals(1, queued.size)
@@ -534,10 +520,10 @@ class PluginExecutorsTest {
         val plugins = List(2) { TestPlugin("framebind.p$it", native.log, runsOnMain = false) }
         val executors =
             PluginExecutors(plugins, listOf(1, 1), direct, { pools[plugins.indexOf(it)] })
-        // The control executor never started a thread: shut down, it has terminated already.
+        // The control executor never started a thread, so it has already ended.
         executors.shutdownAll()
         assertTrue(executors.awaitAll(10, clock::get))
-        // Each pool spends 4 ns of the 10: the second gets the 6 left, not the full 10 again.
+        // Each pool spends 4 ns of the 10, so the second gets 6.
         assertEquals(setOf(10L, 6L), timeouts.toSet())
         assertEquals(2, timeouts.size)
     }
@@ -555,7 +541,6 @@ class PluginExecutorsTest {
         val late = host.schedule(0) { ran.set(true) }
         assertTrue(late.isCancelled)
         assertTrue(late.isDone)
-        // The control executor has terminated: nothing is left that could run either block.
         assertFalse(ran.get())
     }
 
@@ -565,7 +550,7 @@ class PluginExecutorsTest {
         val p = TestPlugin("framebind.timer", native.log, runsOnMain = false)
         val bridge = start(p, backgroundFor = null)
         val host = p.host!!
-        // The control thread is held, so a block due now waits in the queue.
+        // The control thread is held, so a block that is due waits in the queue.
         val held = CountDownLatch(1)
         val release = latch()
         host.schedule(0) {
@@ -576,8 +561,7 @@ class PluginExecutorsTest {
         val first = host.schedule(0) { ran += "first" }
         assertTrue(first.cancel(false))
         assertEquals("a cancelled block left the queue", 0, bridge.executors.control!!.queue.size)
-        // Queued after the first: had the first not been dropped, it would have run before this
-        // one.
+        // Without the drop the first block would have run before this one.
         host.schedule(0) { ran += "second" }
         release.countDown()
         assertEquals("second", ran.poll(5, TimeUnit.SECONDS))
@@ -595,7 +579,7 @@ class PluginExecutorsTest {
             val ran = CountDownLatch(1)
             executors.schedule(100) { ran.countDown() }
             assertTrue("a block due after the keep-alive never ran", ran.await(5, TimeUnit.SECONDS))
-            // The keep-alive is in effect: with its queue empty, the idle thread then ends.
+            // With its queue empty the idle thread ends.
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (control.poolSize > 0) {
                 assertTrue("the idle control thread never ended", System.nanoTime() < deadline)
@@ -638,9 +622,9 @@ class PluginExecutorsTest {
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         native.messages += unlisten("framebind.slow")
         native.messages += call(1, "framebind.marker", 0, ByteArray(0))
-        // The unlisten is queued on the control thread, behind the stuck onListen.
+        // The unlisten waits behind the stuck onListen.
         assertEquals(1L, nextReply().id)
-        // A control thread waited with a budget of its own would hold shutdown for 60 s.
+        // With a budget of its own, the wait for the control thread would take 60 s.
         bridge.shutdown()
         assertTrue("detached", native.log.contains("detach:framebind.slow"))
         assertFalse(bridge.executors.allTerminated())
@@ -664,9 +648,8 @@ class PluginExecutorsTest {
     }
 
     /**
-     * Gives [b]'s control threads an uncaught-exception handler of the test's own (through the
-     * executor's thread factory; the JVM-wide default is left alone), and returns what it catches
-     * as "thread: error class".
+     * Gives [b]'s control threads an uncaught-exception handler, and returns what it catches as
+     * "thread: error class".
      */
     private fun catchOnControl(b: PluginBridge): LinkedBlockingQueue<String> {
         val control = b.executors.control!!
@@ -682,7 +665,7 @@ class PluginExecutorsTest {
         return caught
     }
 
-    /** Holds the control thread in a block until the returned latch is opened. */
+    /** Blocks the control thread until the returned latch is opened. */
     private fun holdControl(host: PluginHost): CountDownLatch {
         val held = CountDownLatch(1)
         val release = latch()
@@ -707,17 +690,17 @@ class PluginExecutorsTest {
         val caught = catchOnControl(b)
         val release = holdControl(p.host!!)
         native.messages += listen("framebind.oom")
-        // A cancel, not an unlisten: an unlisten would drop the listen still queued with it.
+        // Not an unlisten, which would drop the queued listen.
         native.messages += cancel(9, "framebind.oom")
         native.messages += call(1, "framebind.marker", 0, ByteArray(0))
-        // Both hooks wait in the control queue behind the held block.
+        // Both hooks wait behind the held block.
         assertEquals(1L, nextReply().id)
         release.countDown()
         assertEquals("plugin-control: OutOfMemoryError", caught.poll(5, TimeUnit.SECONDS))
-        // Queued before the error: it runs on the worker that replaced the dead one.
+        // These run on the thread that replaced the dead one.
         val hooks = List(2) { p.hookThreads.poll(5, TimeUnit.SECONDS) }
         assertEquals(listOf("listen@plugin-control", "cancel@plugin-control"), hooks)
-        // The listen ran (it threw after), so its unlisten is queued, not merged.
+        // The listen ran before it threw, so its unlisten is not merged.
         native.messages += unlisten("framebind.oom")
         val after = p.hookThreads.poll(5, TimeUnit.SECONDS)
         assertEquals("a hook after the error", "unlisten@plugin-control", after)
@@ -734,7 +717,7 @@ class PluginExecutorsTest {
         val release = holdControl(host)
         host.schedule(0) { throw StackOverflowError() }
         host.schedule(0) { ran += "queued behind" }
-        // Due after the error whatever the timing: the error waits for the held block.
+        // Always due after the error, which waits for the held block.
         host.schedule(100) { ran += "delayed" }
         release.countDown()
         assertEquals("plugin-control: StackOverflowError", caught.poll(5, TimeUnit.SECONDS))
@@ -769,7 +752,7 @@ class PluginExecutorsTest {
         } finally {
             executors.shutdownAll()
         }
-        // Departure 9: made whenever the bridge has a plugin, even a main-thread one only.
+        // Made even when all plugins are main-thread ones.
         val mainOnly = PluginExecutors(listOf(onMain), listOf(1), direct, null)
         assertNotNull(mainOnly.control)
         mainOnly.shutdownAll()
@@ -778,22 +761,19 @@ class PluginExecutorsTest {
 }
 
 /**
- * Plays the race of a pool's lone idle thread retiring, deterministically. Tasks A and B are
- * handed to [pool] (through `execute`, as the bridge does) from inside the pool thread's own
- * queue calls, at the moments `ThreadPoolExecutor` (JDK 17, Android's copy alike) leaves open:
- * - A thread that may time out polls, gets nothing, then asks [isEmpty] before it retires: A
- *   arrives there and is queued (the thread still counts). As the retired thread exits it asks
- *   [isEmpty] again: B arrives there, finds no thread, and starts a new one with B as its first
- *   task, ahead of A in the queue.
- * - A thread that never times out waits in [take]: A then B arrive there and queue in order.
- * Either way, the tasks append to [ran] as they run.
+ * Plays the race of an idle thread that ends just as two calls arrive. Tasks A and B reach [pool]
+ * from inside the pool thread's own queue calls:
+ * - A thread that may time out polls and gets nothing, then asks [isEmpty] before it ends. A is
+ *   queued there. As the thread exits it asks again, and B starts a new thread that runs B before
+ *   A.
+ * - A thread that never times out waits in [take], where A and B are queued in order.
  */
 private class RetiringWorkerQueue(
     private val ran: LinkedBlockingQueue<String>,
 ) : LinkedBlockingQueue<Runnable>() {
     lateinit var pool: Executor
 
-    /** 0: A not sent yet; 1: A sent, B not; 2: both sent. Touched by pool threads only. */
+    /** How many of A and B were sent. Pool threads only. */
     @Volatile private var sent = 0
 
     private fun onPoolThread() = Thread.currentThread().name == "plugin-bg"
@@ -822,8 +802,8 @@ private class RetiringWorkerQueue(
 }
 
 /**
- * A pool that runs nothing and has terminated: its [awaitTermination] records the timeout it
- * was given, in ns, in [timeouts], then moves [clock] on by 4 ns, as a wait would.
+ * A pool that has already ended. [awaitTermination] records its timeout in ns in [timeouts] and
+ * moves [clock] on by 4 ns.
  */
 private class ClockSpendingExecutor(
     private val clock: AtomicLong,

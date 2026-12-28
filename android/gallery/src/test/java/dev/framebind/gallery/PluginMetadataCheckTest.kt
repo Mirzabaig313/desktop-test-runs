@@ -7,11 +7,8 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 /**
- * The refusals of the check the Gradle plugin generates for the manifest's plugin entries
- * (`FramebindPluginMetadataCheck.assertMatches`), driven with plugin classes of this file. The
- * generated test passes for the real plugins; this one shows that a mismatch fails it. A missing
- * `testImplementation` of JUnit is a build failure and is covered by the plugin's own tests
- * (`PluginMetadataTaskTest`), since it stops the build before a unit test exists.
+ * Runs the generated check (`FramebindPluginMetadataCheck.assertMatches`) on plugin classes that
+ * must be refused. The generated test covers the gallery's real plugins.
  */
 class PluginMetadataCheckTest {
     private fun refusal(className: String): String =
@@ -36,7 +33,7 @@ class PluginMetadataCheckTest {
 
     @Test
     fun aPluginWhoseConstructorTakesAnArgumentPasses() {
-        // The check builds no plugin, so the constructor's shape is of no interest.
+        // The check creates no plugin, so the constructor does not matter.
         FramebindPluginMetadataCheck.assertMatches(
             ConstructorWithArgumentFake::class.java.name,
             CHANNEL,
@@ -98,7 +95,7 @@ class PluginMetadataCheckTest {
 
     @Test
     fun aValueThatIsNotAConstFails() {
-        // A plain `val` in the companion is a private field with a getter, not a constant.
+        // A plain `val` in the companion is a private field with a getter.
         assertEquals(
             PlainValueFake::class.java.name + " has no public CHANNEL; add `const val CHANNEL`" +
                 " to its companion object",
@@ -121,7 +118,6 @@ class PluginMetadataCheckTest {
     }
 }
 
-/** What every fake below needs to be a [Plugin]. */
 abstract class FakePlugin : Plugin {
     override val channel = "unused"
     override val sensitive = false
@@ -129,7 +125,6 @@ abstract class FakePlugin : Plugin {
     override fun onCall(call: PluginCall) = call.unknownMethod()
 }
 
-/** Declares the values the test compares against. */
 class MatchingFake : FakePlugin() {
     companion object {
         const val CHANNEL = "fake.channel"
@@ -138,7 +133,7 @@ class MatchingFake : FakePlugin() {
     }
 }
 
-/** The values the test compares against, on a class with no constructor without a parameter. */
+/** The right values on a class without an empty constructor. */
 @Suppress("unused")
 class ConstructorWithArgumentFake(private val argument: Int) : FakePlugin() {
     companion object {
@@ -148,7 +143,6 @@ class ConstructorWithArgumentFake(private val argument: Int) : FakePlugin() {
     }
 }
 
-/** A different message limit. */
 class WrongLimitFake : FakePlugin() {
     companion object {
         const val CHANNEL = "fake.channel"
@@ -157,7 +151,6 @@ class WrongLimitFake : FakePlugin() {
     }
 }
 
-/** A different sensitive flag. */
 class WrongFlagFake : FakePlugin() {
     companion object {
         const val CHANNEL = "fake.channel"
@@ -166,7 +159,6 @@ class WrongFlagFake : FakePlugin() {
     }
 }
 
-/** A different channel. */
 class WrongChannelFake : FakePlugin() {
     companion object {
         const val CHANNEL = "fake.other"
@@ -175,7 +167,6 @@ class WrongChannelFake : FakePlugin() {
     }
 }
 
-/** Right values on a class that is not a [Plugin]. */
 class NotAPluginFake {
     companion object {
         const val CHANNEL = "fake.channel"
@@ -184,10 +175,8 @@ class NotAPluginFake {
     }
 }
 
-/** A plugin that declares nothing as a constant. */
 class NoConstantsFake : FakePlugin()
 
-/** Plain `val`s, not `const val`s. */
 class PlainValueFake : FakePlugin() {
     companion object {
         val CHANNEL = "fake.channel"
@@ -196,7 +185,6 @@ class PlainValueFake : FakePlugin() {
     }
 }
 
-/** A limit declared as a `Long`. */
 class WrongTypeFake : FakePlugin() {
     companion object {
         const val CHANNEL = "fake.channel"

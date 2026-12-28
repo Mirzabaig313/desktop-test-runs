@@ -1,19 +1,16 @@
-//! What the plugin does with every `PluginError` and with a reply it cannot read.
-
 use framebind_core::plugin::PluginError;
 
 use super::{Phone, fill_the_inbox, show_of, shown, titled_as, titles};
 use crate::wire::{END, END_ALL, SHOW};
 use crate::{LiveState, MAX_BUSY_RETRIES, Promotion, Refusal, end_all, start};
 
-/// The number of sends a Busy answer allows: the first and each retry.
+/// The first send and each retry.
 const SENDS: usize = 1 + MAX_BUSY_RETRIES as usize;
 
 fn busy() -> Result<Vec<u8>, PluginError> {
     Err(PluginError::Busy)
 }
 
-/// The state of a live update whose show the native side answered with `answer`.
 fn state_after(answer: Result<Vec<u8>, PluginError>) -> LiveState {
     let mut phone = Phone::new();
     phone.answer_with(move |_| answer.clone());

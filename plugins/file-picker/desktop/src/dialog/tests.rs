@@ -1,7 +1,6 @@
-//! The calls against a real Windows. Ignored by default: they read the machine's registry and
-//! make the shell's dialog object. Run them on a Windows machine with
-//! `cargo test -p framebind-plugin-file-picker-desktop --lib -- --include-ignored --skip by_hand`.
-//! The tests in `by_hand` show the dialog and wait for a person.
+//! These read a real Windows' registry and make the shell's dialog object, so they are ignored by
+//! default. Run them with `cargo test -p framebind-plugin-file-picker-desktop --lib --
+//! --include-ignored --skip by_hand`. The tests in `by_hand` show the dialog and wait for a person.
 
 use std::fs;
 use std::io::Read;
@@ -43,20 +42,18 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// A folder of this test's own, removed with everything in it when it drops.
 struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Folder {
         let name = format!("framebind-picker-{}-{name}", std::process::id());
-        // The path the file system knows it by, with `\\?\`, so any name can be made in it.
+        // With `\\?\`, so that a file of any name can be made in it.
         let temp = fs::canonicalize(std::env::temp_dir()).expect("the temporary folder");
         let folder = Folder(temp.join(name));
         fs::create_dir(&folder.0).expect("a new folder");
         folder
     }
 
-    /// A file of `bytes` named `name`, by the path the shell would give.
     fn file(&self, name: &[u16], bytes: &[u8]) -> WidePath {
         let path = self.0.join(std::ffi::OsString::from_wide(name));
         fs::write(&path, bytes).expect("the test's file");
@@ -76,19 +73,18 @@ fn wide_path(path: &Path) -> WidePath {
     WidePath::from_shell(&path).expect("a file's path")
 }
 
-/// Puts this thread in the multithreaded apartment and takes it out again; false when it is in
-/// another one.
+/// False when this thread is in an apartment of another kind.
 fn can_be_multithreaded() -> bool {
-    // SAFETY: no reserved pointer is passed, and the entry is taken back below, on this thread.
+    // SAFETY: the reserved pointer is null, and the entry is taken back below, on this thread.
     let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     if result.is_ok() {
-        // SAFETY: one for the entry above.
+        // SAFETY: balances the entry above.
         unsafe { CoUninitialize() };
     }
     result.is_ok()
 }
 
-/// Runs `test` on a thread of its own, whose apartment is nobody else's.
+/// On a new thread, which is in no apartment yet.
 fn on_new_thread(test: impl FnOnce() + Send + 'static) {
     thread::spawn(test).join().expect("the test's thread");
 }
@@ -122,12 +118,12 @@ fn an_apartment_is_left_by_a_panic() {
 #[ignore = "enters COM apartments of this Windows"]
 fn a_thread_in_another_apartment_shows_no_dialog() {
     on_new_thread(|| {
-        // SAFETY: no reserved pointer is passed, and the entry is taken back below.
+        // SAFETY: the reserved pointer is null, and the entry is taken back below.
         let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         assert!(result.is_ok());
         let ending = choose_nothing(&|| panic!("no dialog is made"));
         assert_eq!(ending.err(), Some(RPC_E_CHANGED_MODE.0));
-        // SAFETY: one for the entry above.
+        // SAFETY: balances the entry above.
         unsafe { CoUninitialize() };
     });
 }
@@ -140,7 +136,6 @@ fn choose_nothing(is_wanted: &dyn Fn() -> bool) -> Result<Zeroizing<Vec<u16>>, i
     chooser::choose(Some(&filter), is_wanted)
 }
 
-/// The dialog is made and takes its options and its filter; it does not show.
 #[test]
 #[ignore = "makes the shell's dialog object"]
 fn a_dialog_that_is_not_wanted_does_not_show() {
@@ -155,8 +150,8 @@ fn a_dialog_that_is_not_wanted_does_not_show() {
 fn a_dialog_has_the_five_options() {
     on_new_thread(|| {
         let _apartment = Apartment::enter().expect("a new thread");
-        // SAFETY: the thread is in an apartment, there is no outer object, and the class makes the
-        // interface asked for.
+        // SAFETY: the thread is in an apartment, there is no outer object, and the class implements
+        // the interface asked for.
         let dialog: IFileOpenDialog =
             unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }
                 .expect("the dialog");
@@ -213,10 +208,9 @@ struct Showing {
     windows_left: Vec<String>,
 }
 
-/// A source that shows the shell's own dialog and hands the test what came of it.
+/// A source that shows the shell's own dialog and reports what came of it.
 struct Probe {
     types: &'static [&'static str],
-    /// Whether it waits for the pick's cancel before it shows the dialog.
     waits_for_cancel: bool,
     entered: Mutex<Sender<()>>,
     shown: Mutex<Sender<Showing>>,
@@ -252,11 +246,10 @@ impl PickerSource for Probe {
     }
 }
 
-/// A hang guard only.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(20);
 
-/// Runs one pick through [`WindowsShell`] on a thread of a half's, cancelled before its dialog or
-/// not at all. `wait` bounds the wait for its end.
+/// Runs one pick through [`WindowsShell`], cancelled before its dialog or not at all.
 fn show_dialog(types: &'static [&'static str], is_cancelled: bool, wait: Duration) -> Showing {
     let (entered_to, entered) = mpsc::channel();
     let (shown_to, shown) = mpsc::channel();
@@ -277,14 +270,12 @@ fn show_dialog(types: &'static [&'static str], is_cancelled: bool, wait: Duratio
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
-    /// `DWORD GetCurrentThreadId()` (`processthreadsapi.h`), whose feature of `windows` this crate
-    /// does not turn on.
+    /// From `processthreadsapi.h`. This crate does not turn on its feature of `windows`.
     safe fn GetCurrentThreadId() -> u32;
 }
 
 /// The classes of the windows this thread has. None may be left once a pick is over: the thread
-/// then waits for calls and handles no messages, and a program that sends one to every window
-/// would wait for it.
+/// then handles no messages, and a program that sends one to every window would hang on it.
 fn windows_of_this_thread() -> Vec<String> {
     /// # Safety
     ///
@@ -294,14 +285,13 @@ fn windows_of_this_thread() -> Vec<String> {
         // SAFETY: the call takes any window, and cuts the name to the array.
         let len = unsafe { GetClassNameW(window, &mut class) };
         let class = String::from_utf16_lossy(&class[..usize::try_from(len).unwrap_or_default()]);
-        // SAFETY: the caller's duty.
+        // SAFETY: `found` is valid by this function's contract.
         unsafe { &mut *(found.0 as *mut Vec<String>) }.push(class);
         true.into()
     }
     let mut found: Vec<String> = Vec::new();
     // SAFETY: `add` is called on this thread before the call returns, with the address of `found`,
-    // which lives past it and which nothing else uses meanwhile. False only says that there is
-    // none.
+    // which outlives the call and which nothing else uses meanwhile.
     let _ = unsafe {
         EnumThreadWindows(
             GetCurrentThreadId(),
@@ -323,7 +313,7 @@ fn a_pick_cancelled_before_its_dialog_shows_none() {
 #[test]
 #[ignore = "looks through this desktop's windows"]
 fn a_program_with_no_window_has_no_owner() {
-    // Its console, where it has one, is not taken for its window.
+    // A console window is not taken for the app's.
     assert_eq!(owner::app_window(), None);
 }
 
@@ -340,8 +330,9 @@ impl UserKey {
         let name = HSTRING::from(path);
         let mut key = HKEY::default();
         let mut disposition = Default::default();
-        // SAFETY: the name ends in a NUL and lives past the call; `key` and `disposition` are this
-        // frame's. The key is gone at the next start of Windows, should its removal fail.
+        // SAFETY: the name ends in a NUL and outlives the call, and `key` and `disposition` are
+        // live. The key is volatile, so it is gone at the next start of Windows should its removal
+        // fail.
         let result = unsafe {
             RegCreateKeyExW(
                 HKEY_CURRENT_USER,
@@ -365,8 +356,8 @@ impl UserKey {
 impl Drop for UserKey {
     fn drop(&mut self) {
         if let Some(name) = &self.0 {
-            // SAFETY: the name ends in a NUL and lives past the call, which removes no key that
-            // has another below it.
+            // SAFETY: the name ends in a NUL and outlives the call, which removes no key that has
+            // another below it.
             let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, name) };
         }
     }
@@ -376,7 +367,7 @@ impl Drop for UserKey {
 #[test]
 #[ignore = "adds a key to this user's registry and removes it"]
 fn a_users_own_key_does_not_hide_the_machines_type() {
-    // Dropped in the other order: the key below goes first.
+    // Dropped in the other order, so the key below goes first.
     let _extension = UserKey::make(r"Software\Classes\.txt");
     let _programs = UserKey::make(r"Software\Classes\.txt\OpenWithProgids");
     assert_eq!(type_of(".txt").as_deref(), Some("text/plain"));
@@ -440,12 +431,11 @@ fn a_folder_and_a_missing_file_do_not_open() {
     assert!(file::open(&wide_path(&folder.0.join("missing"))).is_err());
 }
 
-/// Each shows the dialog and waits for a person. Run one at a time:
-/// `cargo test -p framebind-plugin-file-picker-desktop --lib -- --ignored by_hand --test-threads=1`.
+/// Each shows the dialog and waits for a person. Run them one at a time: `cargo test -p
+/// framebind-plugin-file-picker-desktop --lib -- --ignored by_hand --test-threads=1`.
 mod by_hand {
     use super::*;
 
-    /// How long a person has.
     const PERSON: Duration = Duration::from_secs(600);
 
     #[test]

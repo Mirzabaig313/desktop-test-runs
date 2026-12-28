@@ -2,7 +2,6 @@ import XCTest
 
 @testable import TwinModel
 
-/// The Text page's strings against the gallery's `text.rs`, read as text.
 final class TextSamplesTests: XCTestCase {
     private func source() throws -> String {
         try rustSource("crates/framebind-gallery/src/text.rs")
@@ -16,8 +15,6 @@ final class TextSamplesTests: XCTestCase {
             TextSamples.allSamples.map { scalars($0.label) + [0] + scalars($0.text) })
     }
 
-    /// A string as its scalars, so a canonically equal but different spelling (a composed and a
-    /// decomposed Hangul syllable) still differs.
     private func scalars(_ text: String) -> [UInt32] {
         text.unicodeScalars.map(\.value)
     }
@@ -28,7 +25,6 @@ final class TextSamplesTests: XCTestCase {
         let literal = try regexMatches(
             #""((?:[^"\\]|\\[\s\S])*)""#, in: String(body[head.upperBound...]))
         XCTAssertEqual(literal.count, 1)
-        // A backslash at a line's end joins it to the next line without its leading blanks.
         let joined = literal[0][0].replacingOccurrences(
             of: #"\\\n\s*"#, with: "", options: .regularExpression)
         XCTAssertFalse(joined.contains("\\"))

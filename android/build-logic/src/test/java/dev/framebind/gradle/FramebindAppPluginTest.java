@@ -15,12 +15,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * The plugin applied to a one-module Android project ({@link GradleFixture}): the manifest's
- * path, the application id, the NDK version and the module's {@code checkAppManifest}.
- */
+/** Applies the plugin to a project with one module ({@link GradleFixture}). */
 public class FramebindAppPluginTest {
-    /** The fixture project; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private GradleFixture fixture;
@@ -38,8 +34,7 @@ public class FramebindAppPluginTest {
 
     @Test
     public void checkAppManifestRunsOnRequest() throws IOException {
-        // The packaging paths run each variant's own check (PackagingGuardsTest); the module's
-        // task is for running the check by hand.
+        // Every build runs the check of its variant. This task is for running by hand.
         BuildResult result = fixture.runner(":app:checkAppManifest").build();
         assertEquals(TaskOutcome.SUCCESS, result.task(":app:checkAppManifest").getOutcome());
     }
@@ -106,7 +101,7 @@ public class FramebindAppPluginTest {
     @Test
     public void unreadableManifestFailsTheBuild() throws IOException {
         assertTrue(fixture.manifest().setReadable(false));
-        // A user who can read every file (root) cannot run this case.
+        // Root can read every file.
         assumeFalse(fixture.manifest().canRead());
         try {
             assertConfigurationFails("framebindApp.manifest: cannot be read");
@@ -149,7 +144,6 @@ public class FramebindAppPluginTest {
 
     @Test
     public void dynamicFeaturesFail() throws IOException {
-        // No check of the plugin covers a dynamic-feature module, so an app with one is refused.
         fixture.writeAppBuildFile("dynamicFeatures += \":feature\"\n", "");
         String output = fixture.runner("help").buildAndFail().getOutput();
         assertTrue(
@@ -167,7 +161,6 @@ public class FramebindAppPluginTest {
                 ":app:checkAppManifest").getOutcome();
     }
 
-    /** Asserts that configuring the build fails with the manifest's message {@code keyAndWhat}. */
     private void assertConfigurationFails(String keyAndWhat) {
         String output = fixture.runner("help").buildAndFail().getOutput();
         assertTrue(

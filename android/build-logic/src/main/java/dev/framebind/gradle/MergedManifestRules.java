@@ -12,43 +12,30 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 /**
- * The rules a variant's merged Android manifest must meet: one launcher activity as
- * the host needs it, no backup, data extraction rules, no cleartext traffic, a network security
- * config in an app that requests {@code INTERNET}, no exported component but the launcher, no
- * entry point on the launcher but MAIN and LAUNCHER, no provider that grants URI permissions,
- * native libraries kept inside the APK, no debuggable flag in a variant that is not debuggable,
- * no shared user id, and nothing that runs or keeps data before the user's first unlock
- * ({@code directBootAware}, {@code defaultToDeviceProtectedStorage}), and in a release variant a
- * named memory tagging mode ({@code memtagMode}) that no process weakens. No element has an XML
- * namespace: every rule finds its elements by their plain tag name, so a namespaced one would pass
- * them all unseen. The rules read the manifest; they change nothing in it.
+ * The rules for a merged Android manifest, after every library had its say:
+ * - one launcher activity, declared by the app itself and set up as the host needs it;
+ * - no other exported component or entry point, and no access to a provider's data through URIs;
+ * - no backup, no clear text, and a network security config with {@code INTERNET};
+ * - nothing that runs or stores data before the first unlock;
+ * - no debug flag and a chosen memory tagging mode in a release build.
  *
- * <p>Each failure names the merged manifest, the element and the attribute. An element is named
- * by its tag and its {@code android:name} (a class name, not a manifest value), cut to
- * {@link #MAX_NAME_SHOWN} UTF-16 units, then escaped.
+ * <p>Elements with an XML namespace are refused, since the rules look for plain tag names.
  */
 final class MergedManifestRules {
-    /** The longest component name a message shows; a longer one is cut and ends in {@code ...}. */
+    /** Longer component names are cut in a message. */
     static final int MAX_NAME_SHOWN = 200;
 
-    /** The tags of the components an app can export. */
     private static final List<String> COMPONENT_TAGS =
             List.of("activity", "activity-alias", "service", "receiver", "provider");
 
-    /**
-     * The {@code configChanges} names {@code HostActivity} needs (the host's
-     * {@code ManifestCheck}).
-     */
+    /** What {@code HostActivity} needs. The host's {@code ManifestCheck} has the same list. */
     private static final List<String> HOST_CONFIG_CHANGES =
             List.of("orientation", "screenSize", "smallestScreenSize", "screenLayout");
 
     /**
-     * The values {@code android:memtagMode} takes on {@code <application>}, from the weakest
-     * tagging to the strongest: {@code off} checks nothing, {@code default} leaves the application
-     * to the system's setting (tagging stays off unless the user or a policy turns it on),
-     * {@code async} reports a tag fault after the access and {@code sync} at it. On a
-     * {@code <process>} the platform reads {@code default} as "not set": the process runs with the
-     * application's mode.
+     * From weakest to strongest. {@code off} checks nothing. {@code default} leaves it to the
+     * system, where it is usually off. {@code async} reports a fault after the access and {@code
+     * sync} at it. On a {@code <process>} {@code default} means the application's mode.
      */
     private static final List<String> MEMTAG_MODES = List.of("off", "default", "async", "sync");
 
@@ -70,23 +57,16 @@ final class MergedManifestRules {
 
     private MergedManifestRules() {}
 
-    /** {@link #check(File, boolean, File, Set, List)} on the merged manifest alone. */
     static void check(
             File mergedManifest, boolean debuggable, File mergeReports, Set<String> appLaunchers) {
         check(mergedManifest, debuggable, mergeReports, appLaunchers, null);
     }
 
     /**
-     * Fails when the merged manifest breaks a rule.
+     * Fails when the merged manifest breaks a rule. For the parameters see {@link #problems(File,
+     * boolean, File, Set, List)}.
      *
-     * @param mergedManifest the variant's merged {@code AndroidManifest.xml}
-     * @param debuggable whether the variant is debuggable
-     * @param mergeReports the folder of AGP's manifest merger reports, named in a hint
-     * @param appLaunchers the launcher activities the app module's own manifests declare
-     *     ({@link #declaredLaunchers})
-     * @param appManifests the app module's own source manifests ({@code Sources.getManifests()}),
-     *     or null to read the merged manifest alone
-     * @throws GradleException with one line per broken rule
+     * @throws GradleException with one line for each broken rule
      */
     static void check(
             File mergedManifest,
@@ -101,36 +81,20 @@ final class MergedManifestRules {
         }
     }
 
-    /**
-     * The rules the merged manifest breaks.
-     *
-     * @param mergedManifest the variant's merged {@code AndroidManifest.xml}
-     * @param debuggable whether the variant is debuggable ({@code Component.getDebuggable()})
-     * @param mergeReports the folder of AGP's manifest merger reports, named in a hint
-     * @param appLaunchers the launcher activities the app module's own manifests declare
-     *     ({@link #declaredLaunchers})
-     * @return one message per broken rule, sorted; empty when it meets every rule
-     * @throws GradleException naming the file when it cannot be parsed
-     */
     static List<String> problems(
             File mergedManifest, boolean debuggable, File mergeReports, Set<String> appLaunchers) {
         return problems(mergedManifest, debuggable, mergeReports, appLaunchers, null);
     }
 
     /**
-     * The rules the merged manifest breaks, and, in a variant that is not debuggable, the one
-     * the merged manifest cannot decide: the app module's own manifests must set
-     * {@code memtagMode} themselves ({@link #checkMemtagMode}).
+     * One message for each rule that the merged manifest breaks, sorted.
      *
      * @param mergedManifest the variant's merged {@code AndroidManifest.xml}
-     * @param debuggable whether the variant is debuggable ({@code Component.getDebuggable()})
-     * @param mergeReports the folder of AGP's manifest merger reports, named in a hint
-     * @param appLaunchers the launcher activities the app module's own manifests declare
-     *     ({@link #declaredLaunchers})
-     * @param appManifests the app module's own source manifests ({@code Sources.getManifests()}),
-     *     or null to read the merged manifest alone
-     * @return one message per broken rule, sorted; empty when it meets every rule
-     * @throws GradleException naming the file when it cannot be parsed
+     * @param debuggable whether the variant is debuggable
+     * @param mergeReports the folder of the merger's reports, named in a hint
+     * @param appLaunchers the app's own launchers ({@link #declaredLaunchers})
+     * @param appManifests the app module's own manifests, which must choose the memory tagging
+     *     mode, or null to leave that out
      */
     static List<String> problems(
             File mergedManifest,
@@ -179,12 +143,6 @@ final class MergedManifestRules {
         return problems;
     }
 
-    /**
-     * No element has an XML namespace. Every rule finds its elements by their plain tag name, so
-     * an {@code <x:activity>}, {@code <x:uses-permission>}, {@code <x:provider>},
-     * {@code <x:grant-uri-permission>}, {@code <x:intent-filter>} or {@code <x:application>} would
-     * pass them all unseen, and AGP's later steps may still read it.
-     */
     private static void checkNamespaces(
             File file, Document document, String hint, List<String> problems) {
         String problem = SafeXml.namespacedElementsProblem(file, document, hint);
@@ -193,13 +151,7 @@ final class MergedManifestRules {
         }
     }
 
-    /**
-     * Nothing runs, and no data is kept, before the user's first unlock after a restart: no
-     * {@code directBootAware} on {@code <application>} (the default for every component) or on any
-     * component, the launcher included, and no {@code defaultToDeviceProtectedStorage}. Each must
-     * be absent or the literal {@code false}; any other value ({@code @bool/x}, {@code True}) is
-     * refused.
-     */
+    /** {@code directBootAware} on the application is the default for each component. */
     private static void checkDirectBoot(
             File file, Document document, String hint, List<String> problems) {
         NodeList applications = document.getElementsByTagName("application");
@@ -242,11 +194,7 @@ final class MergedManifestRules {
         return value != null && !"false".equals(value);
     }
 
-    /**
-     * The launcher is the one the app module declares in its own manifests, so a library can
-     * neither add the launcher nor replace it. An app module that declares none fails on its own;
-     * the launcher-count rule covers more than one launcher.
-     */
+    /** A library can neither add the launcher nor replace it. */
     private static void checkLauncherIsTheAppsOwn(
             File file,
             List<Element> launchers,
@@ -274,18 +222,12 @@ final class MergedManifestRules {
     }
 
     /**
-     * The launcher activities the app module's own source manifests declare (not its libraries'),
-     * each name resolved against the namespace as the manifest merger resolves it: {@code .Main}
-     * and {@code Main} become {@code <namespace>.Main}. A listed file that does not exist is
-     * skipped: AGP lists a variant's source manifests whether or not each is present. A launcher
-     * named by a placeholder ({@code ${applicationId}.Main}) is refused, since the manifest merger
-     * resolves it and this method does not.
+     * The launcher activities that the app module's own manifests declare, by full class name.
      *
-     * @param sourceManifests the module's source manifests ({@code Sources.getManifests()})
-     * @param namespace the module's namespace
-     * @return the full class names
-     * @throws GradleException naming a file that cannot be parsed, or one that names a launcher by
-     *     a placeholder
+     * @param sourceManifests the module's manifests, of which some may not exist
+     * @param namespace the module's namespace, which completes a short name
+     * @throws GradleException for a file that cannot be parsed, or a launcher named with a
+     *     placeholder, which only the manifest merger could resolve
      */
     static Set<String> declaredLaunchers(List<File> sourceManifests, String namespace) {
         Set<String> names = new HashSet<>();
@@ -315,17 +257,8 @@ final class MergedManifestRules {
     }
 
     /**
-     * The rules the {@code AndroidTest} APK's merged manifest breaks. That APK has no launcher and
-     * no backup settings, and AGP makes it debuggable; it can still be installed on a test device,
-     * so it exports no component, adds no launcher alias, grants no URI permission, shares no
-     * user id, sends nothing unencrypted, keeps its native libraries in the APK and runs nothing
-     * before the user's first unlock (the app's direct-boot rules). Its permissions
-     * are checked against the app's list by the task.
-     *
-     * @param mergedManifest the test APK's merged {@code AndroidManifest.xml}
-     * @param mergeReports the folder of AGP's manifest merger reports, named in a hint
-     * @return one message per broken rule, sorted; empty when it meets every rule
-     * @throws GradleException naming the file when it cannot be parsed
+     * The rules for the AndroidTest APK, which can be installed on a phone as well. It has no
+     * launcher and no backup settings, and it is always debuggable.
      */
     static List<String> testApkProblems(File mergedManifest, File mergeReports) {
         Document document = SafeXml.parse(mergedManifest);
@@ -342,13 +275,6 @@ final class MergedManifestRules {
         return problems;
     }
 
-    /**
-     * The test APK sends nothing unencrypted ({@code usesCleartextTraffic} absent or
-     * {@code false}) and keeps its native libraries inside the APK ({@code extractNativeLibs} the
-     * literal {@code false}, as for the app). AGP 9.5.1's own test manifest for the gallery sets
-     * {@code extractNativeLibs="false"} and no {@code usesCleartextTraffic}, so both rules hold for
-     * it.
-     */
     private static void checkTestApkApplication(
             File file, Document document, List<String> problems) {
         for (Element application : components(document, "application")) {
@@ -364,9 +290,8 @@ final class MergedManifestRules {
     }
 
     /**
-     * {@code extractNativeLibs} is the literal {@code false}: an absent attribute means
-     * {@code true}, and AGP writes the attribute itself at the app's minimum SDK unless legacy
-     * packaging is on. Used for the app and for the test APK.
+     * A missing attribute means {@code true}. The Android plugin sets it to {@code false} unless
+     * legacy packaging is on.
      */
     private static void checkExtractNativeLibs(
             File file, Element application, List<String> problems) {
@@ -399,7 +324,7 @@ final class MergedManifestRules {
                                     + " backups and device transfers"));
         }
         String cleartext = attribute(application, "usesCleartextTraffic");
-        // Fails closed: "@bool/x", "True" or " true" may all mean true.
+        // "@bool/x", "True" or " true" could mean true as well.
         if (cleartext != null && !"false".equals(cleartext)) {
             problems.add(
                     applicationFailure(
@@ -426,17 +351,9 @@ final class MergedManifestRules {
     }
 
     /**
-     * A release variant names its memory tagging mode: {@code memtagMode} on {@code <application>}
-     * is one of {@link #MEMTAG_MODES}, {@code off} included, so an app may turn the protection
-     * off but not by forgetting it. The manifest merger copies a library's value in when the
-     * app's own manifests set none, so the app module's own manifests must set it too: the
-     * merged manifest cannot tell the app's choice from a library's. A debuggable variant may
-     * leave it out. A value that is set must be an exact name in every variant: a resource, a
-     * placeholder or another case may mean anything to the platform; the own manifests may use a
-     * placeholder, which the merged manifest resolves. A {@code <process>} may name a mode of its
-     * own; it may not be weaker than the application's, so a process cannot lower the tagging
-     * behind the app's choice. A process with no {@code memtagMode}, or with {@code default},
-     * runs with the application's.
+     * A release build has to name its memory tagging mode, even if that is {@code off}. The merged
+     * manifest does not tell whether a value came from a library, so the app's own manifests must
+     * set one too. A {@code <process>} may not have a weaker mode than the application.
      */
     private static void checkMemtagMode(
             File file,
@@ -459,7 +376,7 @@ final class MergedManifestRules {
         } else if (mode != null && applicationStrength < 0) {
             problems.add(applicationFailure(file, "memtagMode", MEMTAG_UNKNOWN));
         }
-        // With none in the merged manifest the line above already says so.
+        // Without one in the merged manifest, the message above says it already.
         if (mode != null && !debuggable && appManifests != null && !setsMemtagMode(appManifests)) {
             problems.add(
                     FailureMessage.of(
@@ -495,7 +412,7 @@ final class MergedManifestRules {
                                 + " strongest off, default, async, sync: a process with less"
                                 + " tagging than the app is a gap in it";
             }
-            // One line however many processes break it: the key names no process.
+            // One line for all processes, since the key names none.
             String message =
                     what == null
                             ? null
@@ -506,7 +423,6 @@ final class MergedManifestRules {
         }
     }
 
-    /** Whether any of the own manifests that exist sets {@code memtagMode} on its application. */
     private static boolean setsMemtagMode(List<File> appManifests) {
         for (File manifest : appManifests) {
             if (!manifest.isFile()) {
@@ -522,7 +438,7 @@ final class MergedManifestRules {
         return false;
     }
 
-    /** The first of the own manifests that exists, the one a failure names; else {@code other}. */
+    /** For a failure to name. */
     private static File firstExisting(List<File> appManifests, File other) {
         for (File manifest : appManifests) {
             if (manifest.isFile()) {
@@ -533,11 +449,7 @@ final class MergedManifestRules {
     }
 
     /**
-     * The flags a build or a library can set that make a shipped app easier to inspect or share:
-     * {@code debuggable} in a variant that is not debuggable, and a shared user id. AGP writes
-     * {@code debuggable="true"} into a debuggable variant's manifest itself. {@code testOnly} is
-     * not checked: AGP writes {@code testOnly="true"} itself when the build is given
-     * {@code -Pandroid.injected.testOnly=true}, the property an IDE passes when it deploys.
+     * {@code testOnly} is not checked, since IDEs have the Android plugin set it when they deploy.
      */
     private static void checkBuildFlags(
             File file,
@@ -581,7 +493,7 @@ final class MergedManifestRules {
                             file, elementKey(launcher) + ".intent-filter", LAUNCHER_FILTER_ONLY));
         }
         String configChanges = attribute(launcher, "configChanges");
-        // A HashSet, not Set.of: a flag written twice is legal and Set.of throws on it.
+        // A flag may be repeated, which Set.of refuses.
         Set<String> present =
                 new HashSet<>(
                         List.of(
@@ -603,11 +515,8 @@ final class MergedManifestRules {
     }
 
     /**
-     * Every component but the launcher candidates is not exported. It fails closed: an
-     * {@code exported} that is present and not the text {@code false} is refused ({@code @bool/x},
-     * {@code True}), and so is a missing one on a component with an intent-filter, which is
-     * exported when the app's target SDK is below 31. The launcher candidates are left to the
-     * launcher rule, which fails when there is not exactly one.
+     * Refuses any {@code exported} but the text {@code false}. A missing one is refused too where
+     * an old target SDK exports the component. Launchers have rules of their own.
      */
     private static void checkExported(
             File file,
@@ -629,7 +538,7 @@ final class MergedManifestRules {
                             "is missing on a component with an intent-filter, which exports it"
                                     + " when the target SDK is below 31; set it to \"false\"";
                 } else if (exported == null && "provider".equals(tag)) {
-                    // Closes the old default without reading the target SDK.
+                    // Without a look at the target SDK.
                     what =
                             "is missing on a provider, which exports it when the target SDK is 16"
                                     + " or lower; set it to \"false\"";
@@ -645,11 +554,7 @@ final class MergedManifestRules {
         }
     }
 
-    /**
-     * No provider lets the app hand out access to its data: {@code grantUriPermissions} absent or
-     * {@code false}, and no {@code <grant-uri-permission>} child. A grant reaches other apps even
-     * from a provider that is not exported.
-     */
+    /** A granted URI reaches other apps even from a provider that is not exported. */
     private static void checkProviderGrants(
             File file, Document document, String hint, List<String> problems) {
         for (Element provider : components(document, "provider")) {
@@ -672,9 +577,8 @@ final class MergedManifestRules {
     }
 
     /**
-     * Whether the launcher's one intent-filter holds the action MAIN and the category LAUNCHER and
-     * nothing else. Any other filter, action, category or {@code <data>} is a further entry point
-     * (a deep link) that other apps and web pages can start.
+     * Any further filter, action, category or {@code <data>} is an entry point for other apps and
+     * web pages, such as a deep link.
      */
     private static boolean hasOnlyTheLauncherFilter(Element launcher) {
         List<Element> filters = children(launcher, "intent-filter");
@@ -697,11 +601,7 @@ final class MergedManifestRules {
         return true;
     }
 
-    /**
-     * An {@code <activity-alias>} with MAIN and LAUNCHER in one intent-filter adds a second
-     * launcher entry beside the app's own launcher activity, whatever activity it targets; it is
-     * refused as that, not by the exported rule.
-     */
+    /** Such an alias is a second launcher, whatever activity it targets. */
     private static void checkLauncherAliases(
             File file, Document document, String hint, List<String> problems) {
         for (Element alias : components(document, "activity-alias")) {
@@ -723,9 +623,8 @@ final class MergedManifestRules {
     }
 
     /**
-     * The {@code tag} elements at any depth, except those whose parent is {@code <queries>}: there
-     * a {@code <provider>} names another app's provider the app may see, not a component of its
-     * own.
+     * The elements at any depth, but not those in {@code <queries>}, which name other apps'
+     * components.
      */
     private static List<Element> components(Document document, String tag) {
         List<Element> found = new ArrayList<>();
@@ -740,7 +639,6 @@ final class MergedManifestRules {
         return found;
     }
 
-    /** The {@code <activity>} elements with MAIN and LAUNCHER in one intent-filter. */
     private static List<Element> launcherActivities(Document document) {
         List<Element> launchers = new ArrayList<>();
         for (Element activity : components(document, "activity")) {
@@ -776,35 +674,19 @@ final class MergedManifestRules {
         return found;
     }
 
-    /** {@code tag[android:name]}, the name cut by {@link #shownName}. */
     private static String elementKey(Element element) {
         String name = attribute(element, "name");
         return element.getTagName() + "[" + (name == null ? "" : shownName(name)) + "]";
     }
 
-    /**
-     * A name from a merged manifest (a component's class, a permission) as a failure's key shows
-     * it: cut to {@link #MAX_NAME_SHOWN} UTF-16 units by {@link FailureMessage#cut}, ending in
-     * {@code ...} when cut. {@link FailureMessage} escapes it.
-     *
-     * @param name the name
-     * @return the name to show
-     */
+    /** A name as a message shows it. */
     static String shownName(String name) {
         return name.length() > MAX_NAME_SHOWN
                 ? FailureMessage.cut(name, MAX_NAME_SHOWN) + "..."
                 : name;
     }
 
-    /**
-     * The hint added to a failure about an element a library may have declared. AGP writes one
-     * report per variant into this folder (for the debug variant,
-     * {@code manifest-merger-debug-report.txt}), naming the manifest each element and attribute
-     * came from.
-     *
-     * @param mergeReports the folder, {@code build/outputs/logs} of the app module
-     * @return the hint, starting with {@code "; "}
-     */
+    /** Points to the merger's report, which names the manifest that each element came from. */
     static String reportHint(File mergeReports) {
         return "; the merge report in "
                 + FailureMessage.printable(mergeReports.getPath())
@@ -815,7 +697,7 @@ final class MergedManifestRules {
         return FailureMessage.of(file, "application.android:" + attribute, what);
     }
 
-    /** The {@code android:} attribute's value, or null when the element does not have it. */
+    /** The {@code android:} attribute's value, or null. */
     private static String attribute(Element element, String name) {
         return element.hasAttributeNS(SafeXml.ANDROID_NAMESPACE, name)
                 ? element.getAttributeNS(SafeXml.ANDROID_NAMESPACE, name)

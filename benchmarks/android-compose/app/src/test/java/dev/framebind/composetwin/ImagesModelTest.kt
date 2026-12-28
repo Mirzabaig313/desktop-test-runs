@@ -8,13 +8,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The Images page's plain parts against the gallery's Images page (`crates/framebind-gallery/
- * src/images/`), the image cache's bounds, statistics and rules (`framebind-core/src/image/`),
- * the decode sizes the cache's and the Android decoder's own tests expect (`cache/tests/jobs.rs`,
- * `framebind-android/src/image_decoder/tests.rs`: the same inputs, both apps) and the host's
- * `images=` line (`framebind-host/src/statistics/`).
- */
 class ImagesModelTest {
     private val photos = FrameworkSource.read("crates/framebind-gallery/src/images/photos.rs")
     private val sources = FrameworkSource.read("crates/framebind-gallery/src/images/sources.rs")
@@ -24,13 +17,12 @@ class ImagesModelTest {
     private val cacheTests =
         FrameworkSource.read("crates/framebind-core/src/image/cache/tests/jobs.rs")
     private val planTests =
-        FrameworkSource.read("crates/framebind-android/src/image_decoder/tests.rs")
+        FrameworkSource.read("crates/framebind-host/src/picture_size/tests.rs")
     private val page = FrameworkSource.read("crates/framebind-gallery/src/images/mod.rs")
     private val stats = FrameworkSource.read("crates/framebind-core/src/image/cache/stats.rs")
     private val host = FrameworkSource.read("crates/framebind-host/src/statistics/mod.rs")
     private val icons = FrameworkSource.read("crates/framebind-widgets/src/icons/mod.rs")
 
-    /** The folder [path] (relative to the repository's root), found by walking up from the working folder. */
     private fun folder(path: String): File {
         var dir: File? = File("").absoluteFile
         while (dir != null) {
@@ -68,7 +60,6 @@ class ImagesModelTest {
 
     @Test
     fun everyPhotoIsInTheGallerysAssets() {
-        // The twin's build takes its assets from this folder.
         val gallery = folder("android/gallery/src/main/assets/images")
         val names = gallery.listFiles()!!.map { it.name }.sorted()
         assertEquals(ImagesModel.PHOTOS.map { it.file }.sorted(), names - "SOURCES.txt")
@@ -149,12 +140,10 @@ class ImagesModelTest {
         assertEquals(4_096, ImagesModel.askSide(10_000f))
     }
 
-    /** The int of a Rust literal such as `4_096`. */
     private fun int(literal: String) = literal.replace("_", "").toInt()
 
     @Test
     fun aCoverPictureDecodesAtTheGallerysSize() {
-        // The cases of the image cache's own test of `covering`: the same inputs, its sizes.
         val cases = Regex(
             """covering\(header\(([\d_]+), ([\d_]+)\), DecodeAsk::new\(([\d_]+), ([\d_]+)\)\);""" +
                 """[\s\S]*?assert_eq!\(\(ask\.max_width_px\(\), ask\.max_height_px\(\)\), """ +
@@ -165,13 +154,11 @@ class ImagesModelTest {
             val ask = PictureAsk(askW, askH, cover = true)
             assertEquals("$w x $h in $askW x $askH", toW to toH, ImagesModel.decodeSize(w, h, ask))
         }
-        // A landscape photo in a square thumbnail: as tall as the box, wider than it.
         assertEquals(577 to 384, ImagesModel.decodeSize(640, 426, PictureAsk(384, 384, true)))
     }
 
     @Test
     fun aContainedPictureDecodesAtTheGallerysSize() {
-        // The cases of the Android decoder's own tests of `Plan::new`.
         val cases = Regex(
             """assert_eq!\(target\(\(([\d_]+), ([\d_]+)\), \(([\d_]+), ([\d_]+)\)\), """ +
                 """\(([\d_]+), ([\d_]+)\)\);""",
@@ -184,7 +171,6 @@ class ImagesModelTest {
         assertEquals(384 to 256, ImagesModel.decodeSize(640, 426, PictureAsk(384, 384, false)))
     }
 
-    /** A picture's sides, the ask's and the size it decodes at. */
     private data class Case(
         val w: Int,
         val h: Int,
@@ -204,7 +190,6 @@ class ImagesModelTest {
         assertNotNull(job)
         assertNull(requests.join("a", PictureAsk(128, 640, true)) { got += it })
         assertNotNull(requests.join("b", PictureAsk(64, 64, false)) { got += "b" })
-        // The rule is the cache's: a waiting entry's ask grows, a running decode's does not.
         assertTrue(cache.contains("entry.ask = wider(entry.ask, ask);"))
         assertTrue(cache.contains("entry.cover |= cover;"))
         assertEquals(PictureAsk(384, 640, true), job!!.start())
@@ -225,7 +210,6 @@ class ImagesModelTest {
         assertTrue(requests.hasFailed("a"))
         assertNull(requests.join("a", PictureAsk(64, 64, false)) { got += it })
         assertEquals(listOf<String?>(null, null), got)
-        // A full queue is no answer about the picture: it may be asked for again.
         assertNotNull(requests.join("b", PictureAsk(64, 64, false)) { got += it })
         requests.refuse("b")
         assertFalse(requests.hasFailed("b"))
@@ -237,7 +221,6 @@ class ImagesModelTest {
         val s = ImageStats()
         assertNull(s.line(0))
         for (us in 1..100) s.decoded(us.toLong())
-        // The last 64 are 37..100: the 32nd is 68, the 61st is 97.
         assertEquals(
             "images=100 decode_p50_us=68 decode_p95_us=97 bytes_held=4096 evictions=0",
             s.line(4096),

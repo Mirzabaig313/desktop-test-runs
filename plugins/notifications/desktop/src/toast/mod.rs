@@ -1,10 +1,10 @@
-//! The calls to Windows behind the notifications: toasts of `Windows.UI.Notifications`, the app's
-//! id and window, the user's registry and the settings page.
+//! The calls to Windows behind the notifications: toasts, the app's id and window, the user's
+//! registry and the settings page.
 //!
-//! Every call is made by the thread that asks, never the UI thread, and is over when it returns. What
-//! stays is the process's use of COM ([`apartment::keep_com`]) and, until it is revoked, the class
-//! that Windows calls for a tap ([`activator`]). An error of Windows is dropped where it comes up, since its message
-//! could quote what was posted.
+//! Every call is made by the thread that asks, never the UI thread, and is over when it returns.
+//! What stays is the process's use of COM ([`apartment::keep_com`]) and, until it is revoked, the
+//! class that Windows calls for a tap ([`activator`]). An error of Windows is dropped where it
+//! comes up, since its message could quote what was posted.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,10 +25,8 @@ mod registry;
 mod settings;
 mod window;
 
-/// The plugin's surface on Windows.
 pub(crate) type WindowsSurface = ToastSurface<WindowsToasts>;
 
-/// This Windows. It holds nothing.
 pub(crate) struct WindowsToasts;
 
 impl From<windows::core::Error> for NoToast {

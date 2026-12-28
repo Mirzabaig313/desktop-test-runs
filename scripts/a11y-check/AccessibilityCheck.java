@@ -20,14 +20,13 @@ import java.util.Locale;
 import java.util.function.Supplier;
 
 /**
- * Asks the gallery's screen what a screen reader asks and performs a screen reader's actions.
- * scripts/a11y-check.sh starts the gallery on the page a part needs, then runs that part
- * ({@code -e part fields} or {@code -e part list}). Each check is one status line,
- * {@code check=<ok|FAIL|SKIP> <name> <detail>}; a detail holds fixed words and numbers, never a text
- * from the screen. The script holds the list of names and fails a name that never came.
+ * Performs a screen reader's requests and actions on the gallery. scripts/a11y-check.sh opens the
+ * page a part needs and runs it with {@code -e part fields} or {@code -e part list}. Each check
+ * is one status line, {@code check=<ok|FAIL|SKIP> <name> <detail>}. A detail never holds a text
+ * from the screen.
  */
 public final class AccessibilityCheck extends Instrumentation {
-    /** A check this phone gives no way to run. */
+    /** A check that this phone cannot run. */
     private static final class NotPossible extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
@@ -37,11 +36,11 @@ public final class AccessibilityCheck extends Instrumentation {
     }
 
     private static final long PART_LIMIT_MS = 40_000;
-    /** Fewer nodes than the Fields page shows on the smallest phone: a title, fields, buttons. */
+    /** Fewer nodes than the Fields page shows on the smallest phone. */
     private static final int MIN_NODES = 12;
     private static final int MIN_ROWS = 1_000;
     private static final String TYPED = "ab cd";
-    /** Made up for this check; it is no one's password. */
+    /** Made up for this check. */
     private static final String MADE_UP_SECRET = "qz7kw9xv";
     /** This many of the secret's characters in a row count as a leak. */
     private static final int LEAK_CHARS = 3;
@@ -103,7 +102,7 @@ public final class AccessibilityCheck extends Instrumentation {
         check("click-checkbox", this::clickCheckbox);
     }
 
-    /** Runs one check and reports it. An exception's message is not reported: it can hold text. */
+    /** Runs one check and reports it. An exception's message can hold text, so it is left out. */
     private void check(String name, Supplier<String> body) {
         String result;
         try {
@@ -122,14 +121,12 @@ public final class AccessibilityCheck extends Instrumentation {
         sendStatus(0, status);
     }
 
-    // --- The tree ---
-
     private String fieldsWindow() {
         awaitWindow(() -> screen.look("Name", AccessibilityNodeInfo::isEditable) != null);
         return "the Fields page is in front";
     }
 
-    /** Waits for the page {@code shows} tells of, then until two readings are the same size. */
+    /** Waits until {@code shows} is true, then until two readings have the same size. */
     private void awaitWindow(Supplier<Boolean> shows) {
         boolean shown =
                 screen.within(
@@ -223,12 +220,10 @@ public final class AccessibilityCheck extends Instrumentation {
         }
         Screen.require(tree.missing == 0, tree.missing + " children gave no answer");
         Screen.require(wrong == 0, wrong + " nodes name another parent");
-        // The adapter names no parent for the app's view itself, the root of its own tree.
+        // The adapter names no parent for the app's view, the root of its own tree.
         Screen.require(noParent <= 1, noParent + " nodes name no parent");
         return "each child names its parent, " + noParent + " without one";
     }
-
-    // --- Focus, hit test and refusals ---
 
     private String readerFocus() {
         AccessibilityNodeInfo name = screen.find("Name", AccessibilityNodeInfo::isEditable);
@@ -268,10 +263,7 @@ public final class AccessibilityCheck extends Instrumentation {
         return screen.find("Continue", node -> !node.isEditable());
     }
 
-    /**
-     * A finger over a button, sent as the hover touch exploration sends. Touch exploration is on for
-     * this check alone; Android turns it off by itself if this process dies.
-     */
+    /** Touch exploration is on for this check alone. Android turns it off if this process dies. */
     private String hitTest() {
         AccessibilityNodeInfo button = disabledButton();
         int mark = screen.mark();
@@ -341,8 +333,6 @@ public final class AccessibilityCheck extends Instrumentation {
         screen.await("the field is not focused", () -> Screen.again(field).isFocused());
         return field;
     }
-
-    // --- Text ---
 
     private String typeText() {
         AccessibilityNodeInfo name = focusField("Name");
@@ -430,8 +420,6 @@ public final class AccessibilityCheck extends Instrumentation {
         return "false twice, and the caret stayed";
     }
 
-    // --- The password ---
-
     private int passwordMark = -1;
 
     private String passwordMasked() {
@@ -469,7 +457,7 @@ public final class AccessibilityCheck extends Instrumentation {
     private String eventsHoldNoPassword() {
         Screen.require(passwordMark >= 0, "the password was not typed");
         int mark = passwordMark;
-        // Without the field's own events this check would hold for nothing.
+        // Without the field's own events this check would prove nothing.
         screen.awaitEvent(
                 "password text",
                 mark,
@@ -481,8 +469,6 @@ public final class AccessibilityCheck extends Instrumentation {
         }
         return "none of " + events.size() + " events holds it";
     }
-
-    // --- Controls ---
 
     private String clickButton() {
         AccessibilityNodeInfo button = screen.find("Disable", Screen::isClickable);
@@ -530,8 +516,6 @@ public final class AccessibilityCheck extends Instrumentation {
                                     .equals(Integer.toString(value));
                 });
     }
-
-    // --- The list ---
 
     private String listWindow() {
         awaitWindow(() -> list(screen.read()) != null);
@@ -604,7 +588,7 @@ public final class AccessibilityCheck extends Instrumentation {
         return "row 0 again";
     }
 
-    /** On the Widgets page: the wide layout shows its row beside the list, a phone after Back. */
+    /** The wide layout shows the Widgets row beside the list, a phone only after Back. */
     private String clickCheckbox() {
         if (screen.look("Widgets", Screen::isClickable) == null) {
             screen.back();

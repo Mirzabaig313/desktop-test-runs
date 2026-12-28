@@ -1,5 +1,5 @@
 //! A `clear` that a full queue refused is owed until the platform half takes it, and holds back
-//! what the app posts after it. The wait before it is sent again ends when a test says so.
+//! what the app posts after it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -85,7 +85,6 @@ impl Full {
             .collect()
     }
 
-    /// The wait is over; what it woke went out.
     fn sent_after_the_wait(&mut self) -> Vec<(u32, u32)> {
         self.timer.end_wait();
         self.sent()

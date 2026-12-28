@@ -12,35 +12,28 @@ import java.util.regex.Pattern;
 import org.gradle.api.GradleException;
 
 /**
- * The Kotlin that {@code generatePluginMetadata<Variant>} writes into the app's unit-test
- * sources: one object holding, for each plugin entry of the manifest, the class name and the
- * channel, sensitive flag and message limit the plugin's crate declares in its {@code
- * [package.metadata.framebind]}; an object with the comparison, {@code assertMatches}, which
- * reads the three values off the plugin's class as the companion constants {@code CHANNEL},
- * {@code SENSITIVE} and {@code MAX_MESSAGE_BYTES}, without building the plugin; and a JUnit
- * test that calls it for each entry. A module with no plugin entry gets none of the three files.
- * The text is a pure function of the entries, so the tests read it without a build.
+ * The Kotlin that {@code generatePluginMetadata<Variant>} adds to the app's unit tests: the
+ * metadata of each plugin crate as constants, a check that compares it with the constants of the
+ * plugin's Kotlin class, and a test that runs the check for each plugin.
  *
- * <p>Every value written comes from the manifest, whose class names the reader checks, or from
- * the plugin list, whose fields {@link PluginCrate#fromListLine} checks, so none needs more than
- * Kotlin's string and identifier escapes, which this class applies.
+ * <p>The values were checked when the manifest and the plugin list were read, so they need only
+ * Kotlin's own escapes.
  */
 final class PluginMetadataSource {
-    /** The object's name and the test class's prefix. */
+    /** The object with the constants. */
     static final String OBJECT_NAME = "FramebindPluginMetadata";
 
-    /** The test class's name. */
     static final String TEST_NAME = OBJECT_NAME + "Test";
 
-    /** The name of the object that holds the comparison. */
+    /** The object with the check. */
     static final String CHECK_NAME = OBJECT_NAME + "Check";
 
-    /** The JUnit the generated test needs, as the line a developer writes. */
+    /** The dependency that the generated test needs. */
     static final String JUNIT_DEPENDENCY = "testImplementation(\"junit:junit:4.13.2\")";
 
     private static final String JUNIT_MODULE = "junit:junit";
     private static final Pattern PLAIN_IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
-    /** Kotlin's hard keywords: a class named like one needs quoting to be an identifier. */
+    /** Kotlin's hard keywords, which need backticks as a name. */
     private static final Set<String> KEYWORDS =
             Set.of(
                     "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if",
@@ -48,7 +41,6 @@ final class PluginMetadataSource {
                     "this", "throw", "true", "try", "typealias", "typeof", "val", "var", "when",
                     "while");
 
-    /** The test's imports and the comment that says what it compares. */
     private static final String TEST_PREAMBLE =
             """
             import org.junit.Test
@@ -60,10 +52,7 @@ final class PluginMetadataSource {
              */
             """;
 
-    /**
-     * The check's text. The dollars in the messages are Kotlin's own templates, so the text block
-     * holds them as written.
-     */
+    /** The dollar signs belong to Kotlin's string templates. */
     private static final String CHECK_BODY =
             """
             import dev.framebind.host.plugin.Plugin
@@ -132,31 +121,29 @@ final class PluginMetadataSource {
     private PluginMetadataSource() {}
 
     /**
-     * One plugin: the manifest's class and its crate's metadata.
+     * One plugin.
      *
      * @param crate the plugin crate's name
-     * @param className the Kotlin class, from {@code plugin.<crate>.class}
+     * @param className the Kotlin class from {@code plugin.<crate>.class}
      * @param channel the crate's {@code channel}
      * @param sensitive the crate's {@code sensitive} flag
-     * @param maxMessage the crate's {@code max-message}, in bytes
+     * @param maxMessage the crate's {@code max-message} in bytes
      */
     record Plugin(
             String crate, String className, String channel, boolean sensitive, int maxMessage) {
-        /** The class's name without its package; a nested class keeps its outer class's name. */
+        /** The class's name without its package. */
         String simpleName() {
             return className.substring(className.lastIndexOf('.') + 1);
         }
     }
 
     /**
-     * Joins the manifest's entries with the plugin list.
+     * Joins the manifest's entries with the list of plugin crates.
      *
      * @param manifest the manifest, named in failures
-     * @param classes the Kotlin class of each entry, by crate, in the order to generate
-     * @param crates the plugin crates {@code checkPluginList} wrote
-     * @return one plugin per entry, in the entries' order
-     * @throws GradleException when an entry has no listed crate, or two entries' classes have one
-     *     simple name
+     * @param classes the Kotlin class of each entry, by crate
+     * @param crates the plugin crates from {@code checkPluginList}
+     * @throws GradleException when an entry has no crate, or two classes have the same simple name
      */
     static List<Plugin> join(File manifest, Map<String, String> classes, List<PluginCrate> crates) {
         Map<String, PluginCrate> byName = new HashMap<>();
@@ -197,14 +184,13 @@ final class PluginMetadataSource {
     }
 
     /**
-     * Refuses an app that has plugin entries but no JUnit for the generated test: a silent skip
-     * would leave the two halves able to drift.
+     * Refuses an app with plugins but without JUnit. Leaving the test out would let the two halves
+     * of a plugin drift apart unnoticed.
      *
      * @param manifest the manifest, named in the failure
      * @param module the app module's Gradle path
-     * @param plugins the plugins to generate for
-     * @param unitTestDependencies {@code group:name} of every module on the unit tests' classpath
-     * @throws GradleException when there are plugins and JUnit is not among the dependencies
+     * @param plugins the plugins
+     * @param unitTestDependencies the {@code group:name} of each dependency of the unit tests
      */
     static void requireJunit(
             File manifest,
@@ -225,13 +211,8 @@ final class PluginMetadataSource {
     }
 
     /**
-     * The object of constants, or null when there is no plugin: a unit-test source set with a
-     * file and no test makes Gradle 9's test task fail, so a module without a plugin entry gets
-     * no file.
-     *
-     * @param packageName the package of the generated files, the module's namespace
-     * @param plugins the plugins
-     * @return the Kotlin source, or null for none
+     * The object with the constants, or null without plugins. Gradle 9 fails a test task that has
+     * sources but no test, so nothing is generated then.
      */
     static String metadataSource(String packageName, List<Plugin> plugins) {
         if (plugins.isEmpty()) {
@@ -260,13 +241,7 @@ final class PluginMetadataSource {
         return source.append("}\n").toString();
     }
 
-    /**
-     * The JUnit test, or null when there is no plugin.
-     *
-     * @param packageName the package of the generated files
-     * @param plugins the plugins
-     * @return the Kotlin source, or null for none
-     */
+    /** The JUnit test, or null without plugins. */
     static String testSource(String packageName, List<Plugin> plugins) {
         if (plugins.isEmpty()) {
             return null;
@@ -280,15 +255,7 @@ final class PluginMetadataSource {
         return source.append("}\n").toString();
     }
 
-    /**
-     * The object that compares a plugin class with its crate's values, or null when there is no
-     * plugin. It is the same text for every app apart from the package line; a unit test of the
-     * app can call it with classes of its own to see each refusal.
-     *
-     * @param packageName the package of the generated files
-     * @param plugins the plugins
-     * @return the Kotlin source, or null for none
-     */
+    /** The object with the check, or null without plugins. */
     static String checkSource(String packageName, List<Plugin> plugins) {
         if (plugins.isEmpty()) {
             return null;
@@ -296,13 +263,7 @@ final class PluginMetadataSource {
         return header(packageName).append(CHECK_BODY).toString();
     }
 
-    /**
-     * Every file to write, by name without the extension; empty when there is no plugin.
-     *
-     * @param packageName the package of the generated files
-     * @param plugins the plugins
-     * @return the Kotlin sources by file name
-     */
+    /** Every file by its name without {@code .kt}. Empty without plugins. */
     static Map<String, String> sources(String packageName, List<Plugin> plugins) {
         Map<String, String> sources = new LinkedHashMap<>();
         if (!plugins.isEmpty()) {
@@ -349,12 +310,12 @@ final class PluginMetadataSource {
                         + "\n\n");
     }
 
-    /** A Kotlin string literal; a dollar is escaped so it does not start a template. */
+    /** A Kotlin string literal. An escaped dollar starts no template. */
     private static String literal(String text) {
         return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$") + "\"";
     }
 
-    /** {@code name} as a Kotlin identifier: quoted when it is a keyword or has a dollar. */
+    /** {@code name} as a Kotlin identifier, in backticks when needed. */
     private static String identifier(String name) {
         if (PLAIN_IDENTIFIER.matcher(name).matches() && !KEYWORDS.contains(name)) {
             return name;

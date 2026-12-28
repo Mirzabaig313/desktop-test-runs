@@ -1,10 +1,8 @@
-//! What the engine still has to remove, id by id. Plain values: the lock around them, the threads
-//! and the calls are `shared`'s.
+//! What the engine still has to remove, id by id.
 //!
 //! **A debt is there before its removal is made, and goes only with the proof that it held.** A
 //! removal that fails, hangs or panics leaves it. A show that was taken pays the debt of its id for
-//! what is on screen, since it stands in the place of what had to go; so no removal that is made
-//! later reaches it.
+//! what is on screen, since it replaced what had to go, so no later removal reaches it.
 //!
 //! **A removal is made twice** where the first proves too little: the system was only asked, or the
 //! id was posted in this run, and that post may still be on its way. What is on screen and what is
@@ -19,7 +17,6 @@ use crate::{MAX_NOTIFICATIONS, NotificationId};
 
 const IDS: usize = MAX_NOTIFICATIONS as usize;
 
-/// Every id there is.
 pub(super) fn every_id() -> Vec<NotificationId> {
     (0..MAX_NOTIFICATIONS)
         .filter_map(NotificationId::try_new)
@@ -32,7 +29,7 @@ pub(super) struct Debts {
     last_number: u64,
     /// The pace thread makes what is owed now.
     is_due: bool,
-    /// When it makes again what failed.
+    /// When it repeats what failed.
     retry_at: Option<Duration>,
     /// The wait after the next failure.
     retry_wait_ms: u32,
@@ -58,7 +55,7 @@ struct Account {
     /// This run posted, and no second removal was made since: a removal can have overtaken the
     /// post.
     was_posted: bool,
-    /// The removal before the second one proved nothing.
+    /// The system was only asked for the removal before the second one.
     was_only_asked: bool,
 }
 
@@ -67,7 +64,7 @@ struct Account {
 struct Debt {
     /// Its own, so that one which came during a removal outlives it.
     number: u64,
-    /// The second removal, which no third follows.
+    /// No third removal follows a second one.
     is_second: bool,
 }
 
@@ -87,7 +84,6 @@ impl Account {
     }
 }
 
-/// What a removal is made for.
 pub(super) struct Owed {
     shown: Vec<(NotificationId, Debt)>,
     scheduled: Vec<(NotificationId, Debt)>,
@@ -98,12 +94,10 @@ fn ids_of(debts: &[(NotificationId, Debt)]) -> Vec<NotificationId> {
 }
 
 impl Owed {
-    /// The ids whose notifications on screen go.
     pub(super) fn shown(&self) -> Vec<NotificationId> {
         ids_of(&self.shown)
     }
 
-    /// The ids whose scheduled ones go.
     pub(super) fn scheduled(&self) -> Vec<NotificationId> {
         ids_of(&self.scheduled)
     }
@@ -149,8 +143,8 @@ impl Debts {
         }
     }
 
-    /// The app removes `ids`. Its first failure is tried again soon. A try that is planned already
-    /// stays, so that an app that removes often puts off no clear.
+    /// The app removes `ids`. A failure is repeated soon. A try that is planned already stays, so
+    /// that an app that removes often puts off no clear.
     pub(super) fn begin_removal(&mut self, ids: &[NotificationId]) {
         for id in ids {
             self.id(*id).removals += 1;
@@ -159,7 +153,8 @@ impl Debts {
         self.retry_wait_ms = FIRST_CLEAR_RETRY_MS;
     }
 
-    /// A post of `id` starts, unless an earlier one is not over: the number of removals before it.
+    /// Returns the number of removals before the post, or `None` while an earlier post of `id` is
+    /// not over.
     pub(super) fn begin_post(&mut self, id: NotificationId, is_show: bool) -> Option<u64> {
         let state = self.id(id);
         if std::mem::replace(&mut state.is_held, true) {
@@ -174,13 +169,13 @@ impl Debts {
         Some(state.removals)
     }
 
-    /// The post of `id` is over: the surface's call returned, and nothing comes behind it.
+    /// The surface's call returned, and nothing comes behind it.
     pub(super) fn end_post(&mut self, id: NotificationId) {
         self.id(id).is_held = false;
     }
 
-    /// The system took a post of `id` that was made after `removals` of them. Whether it has to go,
-    /// since another came meanwhile.
+    /// The system took a post of `id` that was made after `removals` of them. Returns whether it
+    /// has to go, since another removal came meanwhile.
     pub(super) fn post_landed(&mut self, id: NotificationId, removals: u64) -> bool {
         if self.id(id).removals == removals {
             return false;
@@ -190,7 +185,7 @@ impl Debts {
         true
     }
 
-    /// A show of `id`, made after `removals` of them, was taken at `now`, behind a removal of what
+    /// A show of `id`, made after `removals` of them, was taken at `now`, after a removal of what
     /// the id had scheduled. The system works, so what else is owed is tried at once.
     pub(super) fn show_taken(&mut self, id: NotificationId, removals: u64, now: Duration) {
         let state = self.id(id);
@@ -207,7 +202,7 @@ impl Debts {
     }
 
     /// Whether something of `id` that was removed less than a second ago can still come on screen,
-    /// on top of a show made now: the system was only asked. Never for an id that was not removed.
+    /// on top of a show made now: the system was only asked.
     pub(super) fn can_be_overtaken(&self, id: NotificationId) -> bool {
         let shown = &self.ids[id.number() as usize].shown;
         shown.second_at.is_some() && shown.was_only_asked
@@ -224,7 +219,7 @@ impl Debts {
         self.begin_seconds(id, |_| true);
     }
 
-    /// Has the second removals of `id` made whose time `has_come`. Whether there is any.
+    /// Has the second removals of `id` made whose time `has_come`. Returns whether there is any.
     fn begin_seconds(&mut self, id: NotificationId, has_come: impl Fn(Duration) -> bool) -> bool {
         let debt = self.next_debt(true);
         let state = self.id(id);
@@ -238,7 +233,7 @@ impl Debts {
         has_any
     }
 
-    /// What is owed for `ids`; `None` for nothing.
+    /// `None` for nothing.
     pub(super) fn owed(&self, ids: &[NotificationId]) -> Option<Owed> {
         let debts = |account: fn(&IdState) -> &Account| {
             let debt = |id: &NotificationId| {
@@ -318,7 +313,7 @@ impl Debts {
         self.retry_wait_ms = self.retry_wait_ms.saturating_mul(2).min(MAX_CLEAR_RETRY_MS);
     }
 
-    /// The app ends: what is owed or has a second removal gets its last try now.
+    /// What is owed or has a second removal gets its last try now.
     pub(super) fn begin_close(&mut self) {
         self.retry_at = None;
         for id in every_id() {
@@ -327,7 +322,6 @@ impl Debts {
         self.hurry();
     }
 
-    /// Whether removals are to be made at `now`.
     pub(super) fn take_due(&mut self, now: Duration) -> bool {
         for id in every_id() {
             self.is_due |= self.begin_seconds(id, |at| at <= now);

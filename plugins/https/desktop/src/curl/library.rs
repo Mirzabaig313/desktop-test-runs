@@ -1,8 +1,8 @@
-//! `libcurl`'s C functions, found at run time with `dlopen`, so a machine without the library runs
-//! the app and has no HTTPS, not an app that does not load.
+//! libcurl's C functions, found at run time with `dlopen`, so that an app still starts on a machine
+//! without the library.
 //!
-//! Signatures and layouts are those of `curl/curl.h` and `curl/easy.h` (read in 8.14.1, whose
-//! lines are named; the same in 7.81.0). libcurl keeps them for every `libcurl.so.4`.
+//! Signatures and layouts are those of `curl/curl.h` and `curl/easy.h`, which libcurl keeps for
+//! every `libcurl.so.4`.
 
 use std::ffi::{CStr, c_char, c_int, c_long, c_uint, c_void};
 use std::ptr::NonNull;
@@ -13,35 +13,36 @@ use crate::curl_rules::load::{Loader, Version};
 unsafe extern "C" {
     /// `void *dlopen(const char *filename, int flags)`, `dlfcn.h`.
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    /// `void *dlsym(void *handle, const char *symbol)`, `dlfcn.h`: the symbol's address, or null.
+    /// `void *dlsym(void *handle, const char *symbol)`, `dlfcn.h`. Returns the symbol's address, or
+    /// null.
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
-/// `RTLD_NOW`, `bits/dlfcn.h`: bind every symbol when the library is opened.
+/// Bind every symbol when the library is opened (`bits/dlfcn.h`).
 const RTLD_NOW: c_int = 2;
 
-/// `CURL_GLOBAL_ALL` (`curl/curl.h:3023`).
+/// `CURL_GLOBAL_ALL`.
 const GLOBAL_ALL: c_long = 3;
-/// `CURLVERSION_FIRST` (`curl/curl.h:3098`): the fields [`VersionInfo`] names are in every one.
+/// `CURLVERSION_FIRST`. The fields that [`VersionInfo`] names are in every version.
 const VERSION_FIRST: c_int = 0;
-/// `CURL_VERSION_THREADSAFE` (`curl/curl.h:3219`).
+/// `CURL_VERSION_THREADSAFE`.
 const THREAD_SAFE: c_int = 1 << 30;
 
-/// Where the system lists the process's threads, one entry each (`proc_pid_task(5)`).
+/// Holds one entry for each thread of the process (`proc_pid_task(5)`).
 const THREADS: &str = "/proc/self/task";
 
-/// `CURL`, opaque (`curl/curl.h:111`).
+/// `CURL`, opaque.
 #[repr(C)]
 pub(super) struct Curl([u8; 0]);
 
-/// `struct curl_slist` (`curl/curl.h:2801`).
+/// `struct curl_slist`.
 #[repr(C)]
 pub(super) struct CurlSlist {
     pub(super) data: *mut c_char,
     pub(super) next: *mut CurlSlist,
 }
 
-/// The first fields of `struct curl_version_info_data` (`curl/curl.h:3120`).
+/// The first fields of `struct curl_version_info_data`.
 #[repr(C)]
 struct VersionInfo {
     age: c_int,
@@ -51,42 +52,32 @@ struct VersionInfo {
     features: c_int,
 }
 
-/// The functions used, each with its C signature.
 #[derive(Clone, Copy)]
 pub(super) struct Library {
-    /// `curl/curl.h:2754`.
     global_init: unsafe extern "C" fn(c_long) -> c_int,
-    /// `curl/curl.h:3229`.
     version_info: unsafe extern "C" fn(c_int) -> *const VersionInfo,
-    /// `curl/easy.h:41`.
     pub(super) easy_init: unsafe extern "C" fn() -> *mut Curl,
-    /// `curl/easy.h:42`, C-variadic: its third argument has the type the option's page names.
+    /// C-variadic: the type of its third argument depends on the option.
     pub(super) easy_setopt: unsafe extern "C" fn(*mut Curl, c_int, ...) -> c_int,
-    /// `curl/easy.h:43`.
     pub(super) easy_perform: unsafe extern "C" fn(*mut Curl) -> c_int,
-    /// `curl/easy.h:87`.
     pub(super) easy_reset: unsafe extern "C" fn(*mut Curl),
-    /// `curl/easy.h:44`.
     pub(super) easy_cleanup: unsafe extern "C" fn(*mut Curl),
-    /// `curl/curl.h:2856`.
     pub(super) slist_append: unsafe extern "C" fn(*mut CurlSlist, *const c_char) -> *mut CurlSlist,
-    /// `curl/curl.h:2866`.
     pub(super) slist_free_all: unsafe extern "C" fn(*mut CurlSlist),
 }
 
 impl Library {
-    /// The library `name` with every function found, or `None` when it is not installed or lacks
-    /// one.
+    /// `None` when `name` is not installed or lacks a function.
     pub(super) fn open(name: &CStr) -> Option<Library> {
         // SAFETY: `name` is NUL-terminated. The handle is never closed, so the library stays
         // loaded, and every address found in it valid, for the life of the process. Loading runs
-        // the initialisers of the system's libcurl and of the libraries it links, trusted as
-        // every program on the system trusts them.
+        // the initialisers of the system's libcurl and of the libraries it links, which are trusted
+        // as system code.
         let handle = NonNull::new(unsafe { dlopen(name.as_ptr(), RTLD_NOW) })?;
         // SAFETY: `handle` is live and never closed, and each name is NUL-terminated.
         let address = |name: &CStr| unsafe { dlsym(handle.as_ptr(), name.as_ptr()) };
-        // SAFETY: each field's type is the C signature libcurl's headers give the function of
-        // that name, and the address is null or that function's, for the life of the process.
+        // SAFETY: each field's type is the C signature libcurl's headers give the function of that
+        // name, and the address is null or that function's, for the life of the process.
         unsafe {
             Some(Library {
                 global_init: function(address(c"curl_global_init"))?,
@@ -102,24 +93,24 @@ impl Library {
         }
     }
 
-    /// The library's version; 0, which is under every floor, when it names none. For the load
-    /// only.
+    /// The number is 0, which is below [`MIN_VERSION`](crate::curl_rules::load::MIN_VERSION), when
+    /// the library names none. Only the load may call this.
     pub(super) fn version(&self) -> Version {
         let missing = Version {
             number: 0,
             is_thread_safe: false,
         };
-        // SAFETY: `curl_version_info` takes a number and answers a pointer to the library's own
-        // static struct, or null. Each call writes that struct, so no other call may run: the one
-        // caller is the load, once in the process under its `OnceLock` (`super::LIBRARY`), before
-        // any handle is made. It comes before the global init because its answer says whether the
-        // init may run beside other threads.
+        // SAFETY: `curl_version_info` takes a number and returns null or a pointer to the library's
+        // own static struct. Each call writes that struct, so no other call may run. The only
+        // caller is the load, which runs once in the process under its `OnceLock`
+        // (`super::LIBRARY`), before any handle is made. It comes before the global init, as its
+        // answer says whether the init may run beside other threads.
         let info = unsafe { (self.version_info)(VERSION_FIRST) };
         if info.is_null() {
             return missing;
         }
-        // SAFETY: `info` points to the library's live struct, whose first fields are these in
-        // every version. Both are copied out, with no reference to memory libcurl can write.
+        // SAFETY: `info` points to the library's live struct, whose first fields are these in every
+        // version. Both are copied out, with no reference to memory libcurl can write.
         let (number, features) = unsafe {
             (
                 (&raw const (*info).version_num).read(),
@@ -136,8 +127,9 @@ impl Library {
 /// The function at `address`, or `None` for null.
 ///
 /// # Safety
-/// `address` is null or the address of a function whose `extern "C"` function pointer type is
-/// `F`, valid for the life of the process.
+///
+/// `address` is null or the address of a function whose `extern "C"` function pointer type is `F`,
+/// valid for the life of the process.
 unsafe fn function<F: Copy>(address: *mut c_void) -> Option<F> {
     const {
         assert!(size_of::<F>() == size_of::<*mut c_void>());
@@ -145,12 +137,11 @@ unsafe fn function<F: Copy>(address: *mut c_void) -> Option<F> {
     if address.is_null() {
         return None;
     }
-    // SAFETY: `address` is not null and is a function of type `F` (the caller's duty); the two
-    // have one size, checked above.
+    // SAFETY: `address` is not null and is a function of type `F`, by this function's contract. The
+    // two have one size, checked above.
     Some(unsafe { std::mem::transmute_copy::<*mut c_void, F>(&address) })
 }
 
-/// This process and its system.
 pub(super) struct System;
 
 impl Loader for System {
@@ -174,7 +165,7 @@ impl Loader for System {
 
     fn init(&self, library: &Library) -> bool {
         // SAFETY: `curl_global_init` needs a thread-safe library or a process with one thread,
-        // which `load` checked, and runs once, under the `OnceLock` of the only caller.
+        // which `load` checked. It runs once, under the `OnceLock` of the only caller.
         unsafe { (library.global_init)(GLOBAL_ALL) == OK }
     }
 }

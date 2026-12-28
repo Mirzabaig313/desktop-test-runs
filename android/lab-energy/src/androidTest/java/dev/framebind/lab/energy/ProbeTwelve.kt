@@ -7,27 +7,10 @@ import android.os.Trace
 import kotlin.math.abs
 
 /**
- * Probe 12: the Live Updates measure (design section 12), built on probe 10's answer
- * for what a Test Lab Pixel's user build puts in a trace. Two arms, the gallery (its Plugins page)
- * and the Compose twin (`open` extra `live-update`), release builds. The first arm compiles both
- * apps (`cmd package compile -m speed -f`, as the arm probes do, so neither app's JIT warm-up is
- * in the timing). Each arm: grant the notification permission where it is lacking, open the page,
- * and run one unmeasured round with accessibility on, which finds where Start and Advance are
- * when each is tapped. Then accessibility goes off, as in a measured window of the arm probes
- * (the app answers no accessibility queries during a round), and [ROUNDS] rounds run. A round is
- * its own Perfetto trace ([startTrace]; scheduling, binder, the `aidl` slices, the process
- * list): Start, [POST_WAIT_MS] later Advance (the plugin's pacing is one second, so neither tap
- * waits on it), [AFTER_ADVANCE_MS] more, stop. Each tap is preceded by a marker the test writes
- * with `android.os.Trace` (a slice of this process, named in the config's `atrace_apps`) and by the
- * test's own `elapsedRealtimeNanos` stamp, kept in the arm's meta file. The click fires on the up
- * event, 50 ms after the down event `ProbeInput.tap` sends right after the marker; both apps get
- * the same hold. Starting a new live update replaces the one the round before left running, in
- * both apps (the gallery ends it before it starts, the twin's `endRun` does the same), so no round
- * taps End; the end of that update is inside Start's window, in both apps. After the last round
- * accessibility goes on and Start and Advance are found again (`start_moved`, `advance_moved`).
- * `scripts/lab-energy-live-report.ts` reads the traces. An arm that would start a round after
- * [MAX_TEST_MS] stops there, so [cleanup] runs inside Test Lab's 15 minutes. The log lines hold
- * fixed words and numbers only.
+ * The Live Updates measure: [ROUNDS] rounds of a Start and an Advance tap in the gallery and the
+ * Compose twin, each with its own Perfetto trace. Positions are found in a first round with
+ * accessibility on; the measured rounds run with it off. A marker slice and a clock stamp precede
+ * each tap. `scripts/lab-energy-live-report.ts` reads the traces.
  */
 internal class ProbeTwelve(
     private val instrumentation: Instrumentation,
@@ -38,24 +21,17 @@ internal class ProbeTwelve(
     private val page = LiveUpdatePage(instrumentation, shell, automation, OUTPUT_DIR)
     private val startedAtMs = SystemClock.elapsedRealtime()
 
-    /** The packages the probe granted the permission to: [cleanup] revokes exactly these. */
     private val grantedByProbe = mutableSetOf<String>()
 
-    /** The prefix of the round trace that is running, so [cleanup] ends it when a round threw. */
     private var runningTrace: String? = null
 
     private var compiled = false
 
-    /** The two arms. */
     fun cases(): List<ProbeCase> = listOf(
         ProbeCase("p12a1", "armGallery") { runArm(1, GALLERY_APP) },
         ProbeCase("p12a2", "armCompose") { runArm(2, COMPOSE_APP) },
     )
 
-    /**
-     * Runs after the arms, also after one threw: ends a trace that is still running, stops the
-     * apps, revokes the permission where the probe granted it, and clears the lab property.
-     */
     fun cleanup(): String {
         val log = StringBuilder()
         runningTrace?.let { log.appendLine(stopTrace(it)) }
@@ -81,7 +57,6 @@ internal class ProbeTwelve(
             }
             completed = true
         } finally {
-            // Also after an arm threw: the round traces it left are listed by the report.
             meta.add("completed=${flag(completed)}")
             shell.writeText(OUTPUT_DIR, "$prefix-meta.txt", meta.joinToString("\n"))
         }
@@ -107,13 +82,8 @@ internal class ProbeTwelve(
         }
     }
 
-    /** True after [MAX_TEST_MS]: no new arm or round starts, so [cleanup] still runs. */
     private fun pastDeadline() = SystemClock.elapsedRealtime() - startedAtMs > MAX_TEST_MS
 
-    /**
-     * Compiles both apps the way `compare.sh` and the arm probes do; one line per app goes to
-     * `00-compile.txt` (`<package>=<status>`). A failed compile is recorded and the run goes on.
-     */
     private fun compileApps(): String {
         val lines = listOf(GALLERY, COMPOSE).map { packageName ->
             val output = shell.runPlain("cmd package compile -m speed -f $packageName")
@@ -123,7 +93,6 @@ internal class ProbeTwelve(
         return "compile_apps=${lines.size} compile_failed=${lines.count { !it.endsWith("=0") }}"
     }
 
-    /** Grants the permission when it is missing and stops the apps; true when it is held. */
     private fun prepareApp(
         app: LiveUpdateApp,
         prefix: String,
@@ -145,9 +114,8 @@ internal class ProbeTwelve(
     }
 
     /**
-     * Opens the page and runs one Start and one Advance with accessibility on and no trace. It
-     * finds Start where a round taps it (after an Advance) and Advance where a round taps it (after
-     * a Start), which the layout may not keep. Null when a button was not found.
+     * Finds Start where a round taps it (after an Advance) and Advance likewise, as the layout may
+     * move them. Null if not found.
      */
     private fun openAndRehearse(
         app: LiveUpdateApp,
@@ -179,7 +147,6 @@ internal class ProbeTwelve(
         }
     }
 
-    /** Accessibility off, then [ROUNDS] rounds, then the service's records for the app. */
     private fun runRounds(
         app: LiveUpdateApp,
         prefix: String,
@@ -205,11 +172,7 @@ internal class ProbeTwelve(
         log.appendLine(recordNotifications(prefix, app, "last"))
     }
 
-    /**
-     * Turns accessibility on and finds Start and Advance again: the rounds tapped the positions
-     * the rehearsal found, so this says whether the layout kept them. The meta file gets
-     * `start_moved` and `advance_moved` (1 also when the button is not found any more).
-     */
+    /** Records `start_moved` and `advance_moved`: whether the rounds' positions still held. */
     private fun checkButtonsAfterRounds(
         buttons: LiveUpdateButtons,
         meta: MutableList<String>,
@@ -228,7 +191,6 @@ internal class ProbeTwelve(
     private fun moved(now: PointF, before: PointF) =
         abs(now.x - before.x) > MOVED_PX || abs(now.y - before.y) > MOVED_PX
 
-    /** One round, in a trace of its own; the trace is stopped in a `finally`. */
     private fun oneRound(
         app: LiveUpdateApp,
         prefix: String,
@@ -258,11 +220,7 @@ internal class ProbeTwelve(
         }
     }
 
-    /**
-     * Writes the marker (a slice that opens and closes at once, so the trace holds its time), then
-     * injects the tap; the test's own clock stamp before the marker goes to the meta file under
-     * [stampKey], after the tap, so no work sits between the marker and the tap.
-     */
+    /** The stamp is written after the tap, so nothing runs between marker and tap. */
     private fun tapWithMarker(
         marker: String,
         at: PointF,
@@ -294,7 +252,6 @@ internal class ProbeTwelve(
         )
     }
 
-    /** Ends the trace (SIGINT, then SIGTERM) and copies it out; probe 7's scripts do both. */
     private fun stopTrace(round: String): String {
         runningTrace = null
         val vars = mapOf("PREFIX" to round, "SKIP_WM_SIZE" to "1")
@@ -306,7 +263,6 @@ internal class ProbeTwelve(
         )
     }
 
-    /** Whether the notification service holds a record for the app, outside any trace window. */
     private fun recordNotifications(prefix: String, app: LiveUpdateApp, stage: String): String {
         val vars = mapOf(
             "PREFIX" to prefix,
@@ -317,7 +273,6 @@ internal class ProbeTwelve(
         return shell.run(assets.script(OUTPUT_DIR, "probe10-notifications.sh", vars = vars))
     }
 
-    /** The records the notification service still holds for either app, after the revoke. */
     private fun notificationRecordsAfterCleanup(): String {
         val vars = mapOf(
             "PREFIX" to "99",
@@ -349,36 +304,30 @@ internal class ProbeTwelve(
         const val GALLERY = "dev.framebind.gallery"
         const val COMPOSE = "dev.framebind.composetwin"
 
-        /** The gallery sets `report=0` as every arm probe does; the twin reads no property. */
         val GALLERY_APP = LiveUpdateApp("G", GALLERY, "report=0", null, viaPlugins = true)
         val COMPOSE_APP = LiveUpdateApp("C", COMPOSE, "", "live-update", viaPlugins = false)
 
-        /** The slice names the reader (`scripts/lab-energy-live.ts`) looks for. */
         const val MARKER_START = "fb_tap_start"
         const val MARKER_ADVANCE = "fb_tap_advance"
 
-        /** Rounds per app, each one Start and one Advance (design section 12: 20 rounds each). */
+        /** Per app. */
         const val ROUNDS = 20
 
-        /**
-         * Start to Advance. Advance must come at least 2 s after Start's post (measure 2); the tap
-         * itself takes 50 ms, so a Start post slower than about 1.5 s would still cost the round.
-         */
+        /** Advance must come at least 2 s after Start's post. */
         const val POST_WAIT_MS = 3_500L
 
-        /** After Advance: the post, the 1 s window after it, and the platform's own settling. */
+        /** The post, the second after it, and settling. */
         const val AFTER_ADVANCE_MS = 2_500L
 
-        /** A position that differs from the rehearsal's by more than this counts as moved. */
         const val MOVED_PX = 1f
 
         const val A11Y_SETTLE_MS = 1_000L
         const val STOP_SETTLE_MS = 500L
 
-        /** A bound only: a round stops its trace itself, about 9 seconds after it starts. */
+        /** An upper bound. */
         const val TRACE_BOUND_MS = 30_000L
 
-        /** No arm or round starts after this: Test Lab stops at 15 minutes, [cleanup] must run. */
+        /** Test Lab stops at 15 minutes. */
         const val MAX_TEST_MS = 720_000L
     }
 }

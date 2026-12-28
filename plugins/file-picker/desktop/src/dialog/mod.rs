@@ -1,11 +1,10 @@
 //! The calls to Windows behind the picker: the common item dialog (`IFileOpenDialog`), the window
 //! it is shown over, the registry's file types, and the chosen file's handle.
 //!
-//! A pick runs on one thread from the start to the end: `chooser` makes that thread a
-//! single-threaded COM apartment, shows the dialog, copies the path out, releases every COM object
-//! and leaves the apartment, all before it returns, by a panic too. The file is read after that,
-//! and no COM is used for it. Nothing here is called from another thread, so a cancel makes no call
-//! to the dialog.
+//! A pick runs on one thread from start to end. `chooser` makes that thread a single-threaded COM
+//! apartment, shows the dialog, copies the path out, and releases every COM object and the
+//! apartment before it returns. The read uses no COM. Nothing here is called from another thread,
+//! so a cancel cannot close the dialog.
 
 use std::io;
 
@@ -22,10 +21,8 @@ mod file;
 mod owner;
 mod registry;
 
-/// The plugin's picker source on Windows.
 pub(crate) type DialogSource = ShellSource<WindowsShell>;
 
-/// This Windows. It holds nothing.
 pub(crate) struct WindowsShell;
 
 impl Classes for WindowsShell {

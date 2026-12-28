@@ -2,7 +2,6 @@
 
 use std::time::{Duration, Instant};
 
-/// The time since the engine was made.
 pub(super) struct Clock {
     started: Instant,
     /// The time of a clock that only a test moves ([`testing`](super::testing)).

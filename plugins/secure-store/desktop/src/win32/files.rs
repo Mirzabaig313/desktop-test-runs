@@ -1,24 +1,20 @@
-//! The file that a put writes, by its handle.
+//! The file that a put writes, renamed and deleted through its handle.
 //!
-//! **Why not `std`:** `fs::rename` and `fs::remove_file` open a file by its name and act on it in a
-//! second step. Between the two the name can come to mean another file, or the file another name. A
-//! clean-up that opened a temporary file so could delete it after another process had renamed it to
-//! a secret. Here the file is open, and shared with nobody, from the moment it is made until it has
-//! its last name, so nothing else opens it at all.
+//! `fs::rename` and `fs::remove_file` open a file by its name and act on it in a second step.
+//! Between the two the name can come to mean another file: a clean-up could delete a temporary file
+//! after another process had renamed it to a secret. Here the file is open, and shared with nobody,
+//! from the moment it is made until it has its last name.
 //!
-//! What Microsoft's pages say of the parts:
+//! What Microsoft's pages say:
 //!
-//! - `CreateFileW`: a write-through request "also causes NTFS to flush any metadata changes, such
-//!   as a time stamp update or a rename operation, that result from processing the request"; "Not
-//!   all hard disk hardware supports this write-through capability". Another file system says
-//!   nothing.
-//! - `FILE_RENAME_INFORMATION`: with POSIX semantics a file is replaced "even if there are existing
-//!   handles to it", and these stay valid. Without them it is not replaced while it is open.
+//! - `CreateFileW`: a write-through request makes NTFS flush a rename too, but not all disks
+//!   support it. Another file system promises nothing.
+//! - `FILE_RENAME_INFORMATION`: with POSIX semantics a file is replaced even while it is open.
 //! - `FILE_DISPOSITION_INFORMATION_EX`: with POSIX semantics a name is gone once the handle that
 //!   deleted it is closed.
 //!
-//! The headers give both classes from Windows 10, version 1607. A file system that has no POSIX
-//! semantics refuses the class, and the older one is asked then.
+//! Both classes need Windows 10, version 1607. A file system without POSIX semantics refuses them,
+//! and the older class is asked then.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -45,10 +41,10 @@ const RENAME_REPLACE: u32 = 1;
 const RENAME_POSIX: u32 = 2;
 
 /// Windows' codes for a class that this file system does not have: `ERROR_INVALID_FUNCTION`,
-/// `ERROR_NOT_SUPPORTED` and `ERROR_INVALID_PARAMETER`, as `std` takes them.
+/// `ERROR_NOT_SUPPORTED` and `ERROR_INVALID_PARAMETER`.
 const NOT_KNOWN: [i32; 3] = [1, 50, 87];
 
-/// Makes the file `path`, which must not exist, and shares it with nobody.
+/// The file must not exist. It is shared with nobody.
 pub(crate) fn create(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .write(true)
@@ -59,7 +55,7 @@ pub(crate) fn create(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Opens the file `path` to delete it, and shares it with nobody: refused while anyone has it open.
+/// Shared with nobody, so it is refused while anyone has the file open.
 pub(crate) fn open_to_delete(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .access_mode(DELETE.0)
@@ -68,10 +64,7 @@ pub(crate) fn open_to_delete(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Gives the open `file` the name `to`, in the place of the file that has it.
-///
-/// This is `std`'s second way for `ERROR_ACCESS_DENIED`, taken first and through a handle that was
-/// open before. Its first way, `MoveFileExW`, is not needed: it opens by name.
+/// Gives the open `file` the name `to`, replacing the file that has it.
 pub(crate) fn rename(file: &File, to: &Path) -> io::Result<()> {
     let to = verbatim(&path::absolute(to)?);
     match set_name(file, FileRenameInfoEx, RENAME_REPLACE | RENAME_POSIX, &to) {
@@ -114,7 +107,7 @@ fn set_name(
     set.map_err(|error| io_error(&error))
 }
 
-/// Deletes the open `file`: its name is gone once the handle is closed.
+/// The name is gone once the handle is closed.
 pub(crate) fn delete(file: &File) -> io::Result<()> {
     let flags = FILE_DISPOSITION_FLAG_DELETE.0 | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0;
     let posix = FILE_DISPOSITION_INFO_EX {
@@ -129,7 +122,6 @@ pub(crate) fn delete(file: &File) -> io::Result<()> {
     }
 }
 
-/// Sets what `class` stands for to `info`, the struct that belongs to it.
 fn set<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> io::Result<()> {
     let size = u32::try_from(size_of::<T>()).map_err(io::Error::other)?;
     // SAFETY: `file` is an open handle for the call, and `info` a live value of `size` bytes, so

@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// The Text page (crates/framebind-gallery/src/text.rs) as a grouped `Form`: the Scripts, Emoji
-/// and Mixed sections, every run drawn by the system's own font fallback. The strings are
-/// `TextSamples`, which a test reads against text.rs.
+/// The gallery's Text page, with the system's font fallback.
 struct TextPage: View {
     var body: some View {
         Form {
@@ -14,7 +12,6 @@ struct TextPage: View {
     }
 }
 
-/// A section of samples: each is a secondary Caption naming it, then the sample in Body type.
 private struct SamplesSection: View {
     let header: (String, String)
     let samples: [TextSample]

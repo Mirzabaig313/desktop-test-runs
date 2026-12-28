@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# Tests check-target-deps.sh with a stub `cargo`: the stub prints the fixture in
-# scripts/fixtures/check-target-deps/ chosen for the requested --target, or exits 101, and records
-# the arguments it got. Needs no device and no build. The script finds the stub through CARGO.
-# CHECK_TARGET_DEPS_SCRIPT points the test at another copy of the script (to break a line of it
-# and see its case fail).
+# Tests check-target-deps.sh with a stub `cargo` that prints a fixture from
+# scripts/fixtures/check-target-deps/ for each target and records its arguments. No build.
+# CHECK_TARGET_DEPS_SCRIPT names another copy of the script to test.
 # Usage: scripts/check-target-deps-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixtures="$here/fixtures/check-target-deps"
 script="${CHECK_TARGET_DEPS_SCRIPT:-$here/check-target-deps.sh}"
-# The system bash on macOS is 3.2, the oldest the script has to run under.
+# bash 3.2 on macOS is the oldest the script has to run under.
 shell=/bin/bash
 if [ ! -x "$shell" ]; then shell=bash; fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/check-target-deps-test.XXXXXX")"
@@ -31,10 +29,10 @@ wina=aarch64-pc-windows-msvc
 linx=x86_64-unknown-linux-gnu
 lina=aarch64-unknown-linux-gnu
 
-# The stub: for the target after `--target`, prints the fixture named by STUB_FIXTURE_<arch> (arch
-# is "arm", "x86", "ios", "mac", "sim", "xios", "winx", "wina", "linx" or "lina") or exits with STUB_EXIT_<arch> when that is set; appends its
-# arguments, one line per call, to STUB_LOG. The tree of a desktop app without its default features
-# is the fixture STUB_FIXTURE_lean, and with them STUB_FIXTURE_app, for every target.
+# Prints the fixture named by STUB_FIXTURE_<arch>, or exits with STUB_EXIT_<arch> when that is set,
+# and appends its arguments to STUB_LOG. <arch> is "arm", "x86", "ios", "mac", "sim", "xios",
+# "winx", "wina", "linx" or "lina". A desktop app's tree is STUB_FIXTURE_app, without default
+# features STUB_FIXTURE_lean.
 cat >"$work/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -76,22 +74,15 @@ check() {
   fi
 }
 
-# yes when text $1 contains $2, else no.
 has() {
   if [[ $1 == *"$2"* ]]; then echo yes; else echo no; fi
 }
 
-# Runs the script with the stub, the fixture $1 for the arm target and $2 for the x86 target
-# (fixture names without .txt), and the exit status $3 for the arm target and $4 for the x86
-# target when given: sets $out, $err, $status and $log (the stub's recorded arguments). The two
-# iOS targets get the fixtures $5 (iOS) and $6 (Mac Catalyst), `ios-clean` when not given, and
-# the exit statuses $7 and $8 when given. The two simulator targets (iOS Simulator on Apple Silicon
-# and on Intel) read the fixtures SIM_FIXTURE and XIOS_FIXTURE (`ios-clean` when unset) and the
-# exit statuses SIM_EXIT and XIOS_EXIT. The four desktop targets read the fixtures WINX_FIXTURE,
-# WINA_FIXTURE (`windows-clean` when unset), LINX_FIXTURE and LINA_FIXTURE (`linux-clean` when
-# unset) and the exit statuses WINX_EXIT, WINA_EXIT, LINX_EXIT and LINA_EXIT. The desktop app
-# without its default features reads the fixture LEAN_FIXTURE (`clean` when unset), and with them
-# APP_FIXTURE (`desktop-app` when unset).
+# run <arm fixture> <x86 fixture> [<arm exit> <x86 exit> <iOS fixture> <Catalyst fixture>
+#     <iOS exit> <Catalyst exit>]
+# Runs the script with the stub and sets $out, $err, $status and $log. The other targets take SIM_,
+# XIOS_, WINX_, WINA_, LINX_ and LINA_ with FIXTURE or EXIT from the environment, a desktop app's
+# tree LEAN_FIXTURE and APP_FIXTURE. A fixture that is not given is a clean one.
 run() {
   status=0
   : >"$work/log"
@@ -122,17 +113,14 @@ run() {
   log="$(command cat "$work/log")"
 }
 
-# --- Both targets clean ------------------------------------------------------------------------
 run clean clean
 check clean-status "$status" 0
 check clean-says-both-targets "$(has "$out" "$arm")$(has "$out" "$x86")" yesyes
 check clean-says-the-ios-targets "$(has "$out" "$ios,")$(has "$out" "$mac,")$(has "$out" "$sim or $xios")" yesyesyes
 check clean-is-one-line "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 1
 check clean-prints-no-error "$err" ""
-# the success line names ten targets
 check the-success-line-names-ten-targets "$(has "$out" "$winx")$(has "$out" "$wina")$(has "$out" "$linx")$(has "$out" "$lina")" yesyesyesyes
 
-# --- A crate on one target ---------------------------------------------------------------------
 run objc2 clean
 check objc2-on-arm-status "$status" 1
 check objc2-on-arm-names-target "$(has "$err" "$arm")" yes
@@ -150,12 +138,11 @@ check feature-edge-status "$status" 1
 check feature-edge-names-crate "$(has "$err" "objc2-metal")" yes
 check feature-edge-says-no-feature-text "$(has "$err" "MTLDevice")" no
 
-# Both targets bad: both are reported, not only the first.
+# Both are reported, not only the first.
 run objc2 block2
 check both-bad-status "$status" 1
 check both-bad-names-both "$(has "$err" "$arm")$(has "$err" "$x86")" yesyes
 
-# --- ash on an iOS target ------------------------------------------------------------------------
 run clean clean "" "" ios-ash
 check ash-on-ios-status "$status" 1
 check ash-on-ios-names-target "$(has "$err" "$ios:")" yes
@@ -173,7 +160,7 @@ run clean clean "" "" ios-ash ios-ash
 check ash-on-both-ios-status "$status" 1
 check ash-on-both-ios-names-both "$(has "$err" "$ios:")$(has "$err" "$mac:")" yesyes
 
-# The two simulator targets have target_os = "ios" too, so ash is refused there.
+# The simulator targets have target_os = "ios" too.
 SIM_FIXTURE=ios-ash run clean clean
 check ash-on-sim-status "$status" 1
 check ash-on-sim-names-target "$(has "$err" "$sim:")" yes
@@ -192,13 +179,10 @@ check ash-on-all-four-ios-status "$status" 1
 check ash-on-all-four-ios-names-all "$(has "$err" "$ios:")$(has "$err" "$mac:")$(has "$err" "$sim:")$(has "$err" "$xios:")" yesyesyesyes
 unset SIM_FIXTURE XIOS_FIXTURE
 
-# `ash` is allowed on Android and `objc2` on iOS: each rule binds its own targets. The clean
-# fixtures hold the crate the other platform refuses, so the clean cases above test this.
+# Each rule binds its own targets: the clean fixtures hold the crate the other platform refuses.
 check android-fixture-holds-ash "$(has "$(command cat "$fixtures/clean.txt")" "ash v")" yes
 check ios-fixture-holds-objc2 "$(has "$(command cat "$fixtures/ios-clean.txt")" "objc2 v")" yes
 
-# --- The picture decoders' packages on a phone -----------------------------------------------------
-# Android and Apple decode with the system, so none of the four packages is in their trees.
 run pictures clean
 check pictures-on-arm-status "$status" 1
 check pictures-on-arm-names-all-four "$(has "$err" "$arm: depends on gif;")$(has "$err" "$arm: depends on image-webp;")$(has "$err" "$arm: depends on png;")$(has "$err" "$arm: depends on zune-jpeg;")" yesyesyesyes
@@ -221,26 +205,23 @@ SIM_FIXTURE=ios-pictures XIOS_FIXTURE=ios-pictures run clean clean
 check pictures-on-both-sims-names-both "$status$(has "$err" "$sim: depends on png;")$(has "$err" "$xios: depends on png;")" 1yesyes
 unset SIM_FIXTURE XIOS_FIXTURE
 
-# The desktop hosts carry the decoder: the clean desktop trees hold the four and pass above.
+# The clean desktop trees hold the four packages and pass above.
 check linux-fixture-holds-png "$(has "$(command cat "$fixtures/linux-clean.txt")" "png v")" yes
 check windows-fixture-holds-zune-jpeg "$(has "$(command cat "$fixtures/windows-clean.txt")" "zune-jpeg v")" yes
 
-# A desktop app that turned the feature `pictures` off has none of them.
 LEAN_FIXTURE=pictures run clean clean
 check pictures-without-the-feature-status "$status" 1
 check pictures-without-the-feature-name-both-systems "$(has "$err" "$winx: depends on png;")$(has "$err" "$linx: depends on png;")" yesyes
 check pictures-without-the-feature-say-why "$(has "$err" "without the feature pictures")" yes
 unset LEAN_FIXTURE
 
-# A desktop app as it is by default has the decoder: a tree without it fails on every one of the four.
+# A tree without the decoder fails on each of the four desktop targets.
 APP_FIXTURE=clean run clean clean
 check no-decoder-in-the-app-status "$status" 1
 check no-decoder-in-the-app-names-all-four "$(has "$err" "$winx: no framebind-image-decoder;")$(has "$err" "$wina: no framebind-image-decoder;")$(has "$err" "$linx: no framebind-image-decoder;")$(has "$err" "$lina: no framebind-image-decoder;")" yesyesyesyes
 check no-decoder-in-the-app-is-four-lines "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" 4
 unset APP_FIXTURE
 
-# --- The four desktop targets -------------------------------------------------------------------
-# a wayland crate in a windows tree fails
 WINX_FIXTURE=windows-wayland run clean clean
 check wayland-on-windows-status "$status" 1
 check wayland-on-windows-names-target "$(has "$err" "$winx:")" yes
@@ -257,7 +238,6 @@ check x11-zbus-on-arm-windows-spares-x11rb-protocol "$(has "$err" "x11rb-protoco
 check x11-zbus-on-arm-windows-spares-x86-windows "$(has "$err" "$winx:")" no
 unset WINA_FIXTURE
 
-# a windows crate in a linux tree fails
 LINX_FIXTURE=linux-windows run clean clean
 check windows-on-linux-status "$status" 1
 check windows-on-linux-names-target "$(has "$err" "$linx:")" yes
@@ -271,12 +251,10 @@ check windows-on-arm-linux-status "$status" 1
 check windows-on-arm-linux-names-target "$(has "$err" "$lina:")" yes
 unset LINA_FIXTURE
 
-# windows-sys in a linux tree passes
 LINX_FIXTURE=linux-windows-sys LINA_FIXTURE=linux-windows-sys run clean clean
 check windows-sys-on-linux-status "$status" 0
 check windows-sys-on-linux-prints-no-error "$err" ""
 
-# objc2 in a desktop tree fails, on every one of the four
 for desktop in WINX WINA LINX LINA; do
   export "${desktop}_FIXTURE=desktop-objc2"
   run clean clean
@@ -286,8 +264,7 @@ for desktop in WINX WINA LINX LINA; do
   check "objc2-on-$desktop-is-three-lines" "$(printf '%s\n' "$err" | wc -l | tr -d ' ')" 3
 done
 
-# Each desktop rule binds its own targets: the clean fixtures hold the crates the other desktop
-# refuses, so the clean cases above test this.
+# Each desktop rule binds its own targets: the clean fixtures hold the crates the other refuses.
 check windows-fixture-holds-windows "$(has "$(command cat "$fixtures/windows-clean.txt")" "windows v")" yes
 check linux-fixture-holds-wayland "$(has "$(command cat "$fixtures/linux-clean.txt")" "wayland-client v")" yes
 
@@ -303,7 +280,6 @@ check cargo-failure-on-linux-status "$status" 2
 check cargo-failure-on-linux-names-target "$(has "$err" "$linx:")" yes
 unset LINX_EXIT
 
-# --- cargo tree fails ----------------------------------------------------------------------------
 run clean clean 101
 check cargo-failure-status "$status" 2
 check cargo-failure-names-target "$(has "$err" "$arm")" yes
@@ -333,11 +309,10 @@ check cargo-failure-on-x86-ios-status "$status" 2
 check cargo-failure-on-x86-ios-names-target "$(has "$err" "$xios:")" yes
 unset XIOS_EXIT
 
-# A tree that cannot be read must not pass for a clean one, even when the other target holds a crate.
+# An unreadable tree must not pass for a clean one, even when the other target holds a crate.
 run objc2 clean 101
 check cargo-failure-beats-a-finding-status "$status" 2
 
-# --- What the script asks cargo ------------------------------------------------------------------
 run clean clean
 check asks-for-arm "$(has "$log" "tree --locked --target $arm -e all")" yes
 check asks-for-x86 "$(has "$log" "tree --locked --target $x86 -e all")" yes
@@ -348,7 +323,7 @@ check asks-for-x86-ios "$(has "$log" "tree --locked --target $xios -e all")" yes
 check asks-for-windows "$(has "$log" "tree --locked --target $winx -e all")$(has "$log" "tree --locked --target $wina -e all")" yesyes
 check asks-for-linux "$(has "$log" "tree --locked --target $linx -e all")$(has "$log" "tree --locked --target $lina -e all")" yesyes
 # The decoder's own crate is a workspace member and builds everywhere, so a phone's tree is read
-# without it and holds its packages only when a crate of the phone's own pulls them in.
+# without it.
 without="-e all --workspace --exclude framebind-image-decoder"
 for target in "$arm" "$x86" "$ios" "$mac" "$sim" "$xios"; do
   check "leaves-the-decoder-out-for-$target" "$(has "$log" "--target $target $without")" yes

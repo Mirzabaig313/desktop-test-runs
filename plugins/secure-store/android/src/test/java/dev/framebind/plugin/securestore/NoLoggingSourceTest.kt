@@ -5,11 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Reads every source file of the module's `src/main` and checks that none logs, and that none
- * takes the text of an exception, which can name a key, a file or a path. The build file declares
- * `src/main` as an input of the test task, so an edit of a source runs this test again.
- */
+/** No source logs or reads an exception's text, which can name a key or path. */
 class NoLoggingSourceTest {
     @Test
     fun noLoggingInTheModule() {

@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The gallery's network rules in every normal build: no clear text, and the system's CAs
-     only, in debug builds too (no debug-overrides block, so a user CA on the phone sees none of
-     its traffic). No domain-config and no pin-set. A measure build, one given the measure
-     server's certificate through scripts/build-android.sh, names a generated config in place of
-     this one (build.gradle.kts). -->
+<!-- No clear text, and the system's CAs only, in debug builds too: a CA that the user installed is
+     not trusted. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>

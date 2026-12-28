@@ -10,11 +10,11 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 
 /**
- * A bridge on the fakes for the queue-bound tests. Main-thread plugins run through a direct
- * executor, as in [PluginBridgeTest]: a main-thread plugin's reply means the pump has handled
- * every earlier message in full.
+ * A bridge on the fakes. Main-thread plugins run through a direct executor, as in
+ * [PluginBridgeTest].
  */
 internal class QueueHarness {
     val direct = Executor { it.run() }
@@ -22,7 +22,7 @@ internal class QueueHarness {
     val platform = FakePlatform()
     var bridge: PluginBridge? = null
 
-    /** Opened in [tearDown], so no plugin thread is left waiting on one after a failed test. */
+    /** Opened in [tearDown], so that a failed test leaves no plugin thread waiting. */
     private val latches = mutableListOf<CountDownLatch>()
 
     fun tearDown() {
@@ -31,6 +31,18 @@ internal class QueueHarness {
     }
 
     fun latch(): CountDownLatch = CountDownLatch(1).also { latches += it }
+
+    /** Blocks `plugin-control` until the returned latch is opened. */
+    fun holdControl(host: PluginHost): CountDownLatch {
+        val held = CountDownLatch(1)
+        val release = latch()
+        host.schedule(0) {
+            held.countDown()
+            release.await(25, TimeUnit.SECONDS)
+        }
+        assertTrue(held.await(5, TimeUnit.SECONDS))
+        return release
+    }
 
     fun start(
         vararg plugins: Plugin,
@@ -48,12 +60,12 @@ internal class QueueHarness {
 
     fun nextReply(): Reply = native.replies.poll(5, TimeUnit.SECONDS) ?: error("no reply")
 
-    /** A main-thread plugin that answers at once: its reply means the pump handled all before. */
+    /** Answers at once. Its reply means that the pump has handled everything before. */
     fun marker() = TestPlugin(MARKER, native.log).apply { onCallDo = { it.reply() } }
 
     /**
-     * A background plugin on [CHANNEL] whose calls with an id up to [blocking] wait for
-     * [release]; every call records its id in [order] as its onCall starts, then replies.
+     * A background plugin whose calls with an id up to [blocking] wait for [release]. Each call
+     * adds its id to [order] as it starts.
      */
     fun blockingPlugin(
         blocking: Long,
@@ -71,8 +83,8 @@ internal class QueueHarness {
             order += c.id
             if (c.id <= blocking) {
                 entered.countDown()
-                // A hang guard only, longer than filling the queue can take on a slow machine:
-                // a release by timeout would drain the queue before the refusal is checked.
+                // Longer than filling the queue takes on a slow machine. A timeout would empty the
+                // queue before the refusal is checked.
                 release.await(25, TimeUnit.SECONDS)
             }
             c.reply()
@@ -80,9 +92,8 @@ internal class QueueHarness {
     }
 
     /**
-     * Sends calls [ids] to [CHANNEL], each with a payload of [size] bytes, then a marker call
-     * [markerId]; waits for the marker's reply, so the pump has handed every call on.
-     * [sensitive] is the flag of the plugin on [CHANNEL].
+     * Sends the calls [ids] and then a marker, and waits for the marker's reply. [sensitive] is the
+     * flag of the plugin on [CHANNEL].
      */
     fun sendThenMark(
         ids: LongRange,
@@ -98,8 +109,7 @@ internal class QueueHarness {
     }
 
     /**
-     * Sends call [id] past a bound, then a marker: the refusal comes first, from the pump, as
-     * [status] with no payload: [PluginBridge.REPLY_BUSY] for a full queue, the default.
+     * Sends call [id] past a limit and then a marker, and checks that the refusal comes first.
      * [sensitive] is the flag of the plugin on [CHANNEL].
      */
     fun assertRefused(
@@ -118,7 +128,7 @@ internal class QueueHarness {
         assertEquals(markerId, nextReply().id)
     }
 
-    /** Hands every task to [pool], recording it in [handed] first, refused or not. */
+    /** Records every task in [handed] before [pool] takes or refuses it. */
     class RecordingExecutor(
         private val pool: ThreadPoolExecutor,
         private val handed: LinkedBlockingQueue<Runnable>,

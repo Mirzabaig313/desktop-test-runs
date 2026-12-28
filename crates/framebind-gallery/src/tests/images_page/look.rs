@@ -1,6 +1,3 @@
-//! The Images page's look: the illustrations read on the card in both modes, and the page as a
-//! screen of its own puts its large title where every root page puts it.
-
 use accesskit::{Role, TreeUpdate};
 use framebind_render::color::to_linear_premul;
 use framebind_test::{TestApp, TestAppConfig};
@@ -9,10 +6,10 @@ use framebind_widgets::{SOFT, contrast_ratio_linear, default_theme};
 use crate::images::{TITLE, cards, photos};
 use crate::tests::{node_box, phone};
 
-/// The least contrast a layer has on the card: 3:1, the bar for graphics that carry meaning.
+/// WCAG asks 3:1 of graphics that carry meaning.
 const MIN_LAYER_CONTRAST: f32 = 3.0;
 
-/// The side under which a glyph is text, not an illustration's layer, in dp.
+/// In dp. A smaller glyph is text and not a layer of an illustration.
 const MAX_TEXT_GLYPH_DP: f32 = 32.0;
 
 #[test]
@@ -37,14 +34,12 @@ fn illustrations_read_on_the_card_in_both_modes() {
                 "dark {dark}: layer {i} {layer:?} is {ratio:.2}:1 on the card"
             );
         }
-        // Several colours: each picture's two layers differ.
         for pair in layers.chunks(2) {
             assert_ne!(pair[0], pair[1], "dark {dark}: one picture, two colours");
         }
     }
 }
 
-/// The x of the node of `role` named `label` in `u`, in dp.
 fn x_of(u: &TreeUpdate, role: Role, label: &str) -> f64 {
     u.nodes
         .iter()
@@ -56,7 +51,7 @@ fn x_of(u: &TreeUpdate, role: Role, label: &str) -> f64 {
 
 #[test]
 fn the_title_sits_at_the_page_margin() {
-    // A root page's large title, the Fields tab's: where a page with no Back puts its title.
+    // The Fields tab shows where a root page puts its title.
     let mut root = phone();
     root.settle();
     let tab = node_box(&mut root, Role::Tab, "Fields");
@@ -73,8 +68,7 @@ fn the_title_sits_at_the_page_margin() {
     let tree = app.tree();
     let title_x = x_of(tree, Role::Heading, TITLE);
     assert_eq!(title_x, root_x, "the title sits where a root page's does");
-    // Inset from the edge, at least as far as the page's content: the hero, the list's first
-    // row, sits at the side margin of every card below it.
+    // The hero is the first row and sits at the page's side margin.
     assert!(
         title_x >= x_of(tree, Role::Image, photos::HERO_LABEL),
         "the title is inset: {title_x}"

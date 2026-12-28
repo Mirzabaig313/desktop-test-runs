@@ -5,13 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * What the Live update page decides before a post and after its answer, against the Live Updates
- * plugin's `show`, `end`, `endAll` and `onDetach`: which reads Android gets and in what order,
- * the removed rule, the one-show-in-flight rule, the ids a cancel names, and when "Advance every
- * second" goes off. The notification calls are a recording fake and the timers a list the test
- * runs by hand, so nothing waits and nothing touches Android.
- */
 class LiveFlowTest {
     private class FakeNotifications : LiveNotifications {
         val calls = mutableListOf<String>()
@@ -70,7 +63,6 @@ class LiveFlowTest {
             { autos += it },
         )
 
-        /** Runs the timer that fires first. */
         fun fire() = jobs.removeFirst().second.run()
 
         fun fireAll(limit: Int = 200) {
@@ -82,7 +74,6 @@ class LiveFlowTest {
 
         fun lastAuto() = autos.last()
 
-        /** The calls since [mark]. */
         fun callsSince(mark: Int) = notifications.calls.drop(mark)
     }
 
@@ -446,9 +437,7 @@ class LiveFlowTest {
         val rig = Rig(36)
         rig.flow.start(Sample.PROGRESS, LockChoice.HIDDEN)
         rig.flow.startAuto()
-        // 100 steps of 1% schedule more than fireAll's default guard of 200 jobs.
         rig.fireAll(limit = 1_000)
-        // The start and 100 steps of 1%.
         assertEquals(101, rig.notifications.posted.size)
         assertEquals("100%", rig.notifications.posted.last().chipText)
         assertFalse(rig.lastAuto())

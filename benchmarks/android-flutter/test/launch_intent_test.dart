@@ -3,8 +3,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluttertwin/main.dart';
 
-/// `MainActivity.kt` hands Dart a route for the intent's `open` extra; the Dart side must know
-/// every route it hands over, and nothing guards the Kotlin file but this test.
 void main() {
   final source = File(
     'android/app/src/main/kotlin/dev/framebind/fluttertwin/MainActivity.kt',

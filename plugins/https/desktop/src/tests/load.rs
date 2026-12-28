@@ -1,11 +1,9 @@
-//! The steps of the load with a fake loader: what is read, in which order, and what stops it.
-
 use std::cell::RefCell;
 use std::ffi::CStr;
 
 use crate::curl_rules::load::{LIBRARIES, Loader, MIN_VERSION, Unavailable, Version, load};
 
-/// A machine with a libcurl as the fields say; `steps` records what the load asked of it.
+/// `steps` records what the load asked of it.
 struct Machine {
     key_log: bool,
     libraries: Vec<(&'static CStr, Version)>,

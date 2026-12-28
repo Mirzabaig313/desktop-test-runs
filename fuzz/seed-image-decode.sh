@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Writes the seeds of the image_decode target into fuzz/corpus/image_decode/<format>/, which is
-# git-ignored: the files framebind-image-decoder's tests make, each behind the byte the target reads
-# the format and the ask from (see fuzz_targets/image_decode.rs). A run takes the folder of one
-# format. Runs from any folder; needs cargo on the PATH.
+# Writes the seeds of `image_decode` into fuzz/corpus/image_decode/<format>/: the files that the
+# tests of framebind-image-decoder make, each after the byte that selects the format and the ask. A
+# run takes the folder of one format.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
 corpus="$PWD/corpus/image_decode"
 mkdir -p "$corpus"
-# `--exact` and the check below: a filter that matches nothing passes with no test run.
+# A filter that matches nothing also passes, so the files are checked below.
 (cd .. && IMAGE_DECODE_FUZZ_SEEDS="$corpus" cargo test -p framebind-image-decoder --lib \
   -- --exact tests::fuzz_seeds::decode_fuzz_seeds_are_answered_and_written)
 for format in png jpeg webp gif; do
@@ -18,7 +17,7 @@ for format in png jpeg webp gif; do
     exit 1
   fi
 done
-# A seed of one byte has no file behind it.
+# A seed of one byte has no picture in it.
 if [ -n "$(find "$corpus" -type f -size -2c -print -quit)" ]; then
   echo "seed-image-decode: a seed is empty" >&2
   exit 1

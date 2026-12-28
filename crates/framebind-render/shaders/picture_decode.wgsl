@@ -1,12 +1,11 @@
-// Form U's decode: build.rs prepends this file before picture_shade.wgsl to the form U picture
-// shaders only (compose.rs, `picture_source`). Their slot texture is `R8G8B8A8_UNORM` and holds
-// premultiplied sRGB-encoded bytes, which the sampler filters as they are, so a transparent texel
-// does not darken its neighbour; the fragment then divides by the alpha, decodes and multiplies
-// again. Form S's `_SRGB` texture decodes before the filter, and its shaders have no such file.
-// The CPU replica copies `srgb_decode` (as `color::srgb_to_linear`, the formula the decode table
-// of `blend.rs` is made with) and `picture_decode` (as `unpremultiplied_decode` in
-// `src/testing/reference/shaders.rs`); the snapshot test in `src/shaders/pictures/tests.rs`
-// fails when they change.
+// Form U's decode, put before picture_shade.wgsl (compose.rs, `picture_source`). The slot texture
+// holds premultiplied sRGB-encoded bytes, which the sampler filters as they are, so a transparent
+// texel does not darken its neighbour. The fragment then divides by alpha, decodes and multiplies
+// again.
+// The CPU replica copies `srgb_decode` (as `color::srgb_to_linear`, which builds the decode table
+// of the reference blend) and `picture_decode` (as `unpremultiplied_decode` in
+// `src/testing/reference/shaders.rs`). A snapshot test in `src/shaders/pictures/tests.rs` fails
+// when they change.
 
 // One sRGB-encoded channel to linear.
 fn srgb_decode(c: f32) -> f32 {
@@ -16,9 +15,8 @@ fn srgb_decode(c: f32) -> f32 {
     return pow((c + 0.055) / 1.055, 2.4);
 }
 
-// A filtered sample `s` of premultiplied encoded channels as premultiplied linear: the straight
-// encoded colour (held to 1 at most, so a channel above its alpha reads as full), decoded and
-// multiplied by the alpha again. Alpha 0 is transparent black.
+// A filtered premultiplied encoded sample as premultiplied linear. A channel above its alpha is
+// held to 1. Alpha 0 is transparent black.
 fn picture_decode(s: vec4<f32>) -> vec4<f32> {
     if s.a <= 0.0 {
         return vec4<f32>(0.0);

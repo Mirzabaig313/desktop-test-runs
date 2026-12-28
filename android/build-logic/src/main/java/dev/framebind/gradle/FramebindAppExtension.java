@@ -2,18 +2,14 @@ package dev.framebind.gradle;
 
 import org.gradle.api.file.RegularFileProperty;
 
-/**
- * The {@code framebindApp {}} block of an app module. The plugin reads it once the module's
- * build file has run.
- */
+/** The {@code framebindApp {}} block of an app module. */
 public abstract class FramebindAppExtension {
-    /** Creates the extension; Gradle instantiates it. */
+    /** Called by Gradle. */
     public FramebindAppExtension() {}
 
     /**
-     * The app's manifest. The default is {@code framebind-app.properties} in the module's folder.
-     *
-     * @return the manifest's file
+     * {@return the app's manifest} The default is {@code framebind-app.properties} in the module's
+     * folder.
      */
     public abstract RegularFileProperty getManifest();
 }

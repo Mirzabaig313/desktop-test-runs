@@ -10,10 +10,8 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 /**
- * Reads the Android code and the manifest, which the JVM tests cannot run, for what a mistake would
- * give away: who can reach the receiver and the activity, what an intent can be changed into, and
- * what the notification is built with. The build file declares `src/main` as an input of the test
- * task, so an edit of these files runs the tests again.
+ * Checks the sources and manifest the JVM cannot run: who can reach the components, whether an
+ * intent can be changed, and how the notification is built.
  */
 class AndroidSourcesTest {
     private fun code(name: String): String = MainSources.stripComments(

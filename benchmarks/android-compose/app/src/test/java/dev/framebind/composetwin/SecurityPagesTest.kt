@@ -4,10 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/**
- * The `open` extra of the two pages the part S comparison adds, and the overlay page's fixed
- * texts. `StartScreen` keeps its own values.
- */
 class SecurityPagesTest {
     @Test
     fun openClipboardShowsTheClipboardPage() {

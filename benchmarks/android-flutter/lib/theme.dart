@@ -2,12 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'push_dim.dart';
 
-// The gallery's default look, Soft: its colour roles and type scale (crates/framebind-widgets/
-// src/soft.rs, `Touch` density), the same values as the Compose twin's Tokens.kt, and Material 3
-// themes built from them. test/theme_test.dart reads soft.rs and theme.rs and fails when a value
-// here differs.
-
-/// One colour per role of the gallery's `ColorRole` that the twin draws.
 class AppColors {
   const AppColors({
     required this.background,
@@ -152,12 +146,10 @@ class AppColors {
   );
 
 
-  /// The colours of the theme on screen.
   static AppColors of(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? dark : light;
 }
 
-/// Spacing steps and radii in dp (theme.rs `SPACE` and `RADIUS`), the smallest touch target.
 abstract final class Space {
   static const double xs = 4;
   static const double s = 8;
@@ -171,8 +163,6 @@ abstract final class Space {
   static const double minTouch = 48;
 }
 
-/// A type role: size in logical pixels (sp at font scale 1.0), the line height in dp and the
-/// weight, as soft.rs's `style(size, line, weight)`.
 class TypeSpec {
   const TypeSpec(this.size, this.line, this.weight);
 
@@ -180,8 +170,6 @@ class TypeSpec {
   final double line;
   final int weight;
 
-  /// The style: the line height as a factor of the size, no letter spacing, the platform's
-  /// default family.
   TextStyle get style => TextStyle(
     fontSize: size,
     height: line / size,
@@ -190,7 +178,6 @@ class TypeSpec {
   );
 }
 
-/// Soft's `Touch` type scale and its two extra roles.
 abstract final class AppType {
   static const title = TypeSpec(20, 26, 600);
   static const headline = TypeSpec(16, 22, 600);
@@ -198,20 +185,13 @@ abstract final class AppType {
   static const label = TypeSpec(15, 20, 500);
   static const caption = TypeSpec(13, 18, 400);
 
-  /// A page's large title (`DISPLAY_TOUCH`).
   static const display = TypeSpec(28, 34, 600);
 
-  /// A large figure (`NUMBER_TOUCH`).
   static const number = TypeSpec(32, 36, 600);
 
-  /// The five roles of `TYPE_TOUCH`, title first.
   static const scale = [title, headline, body, label, caption];
 }
 
-/// The gallery's roles in Material's slots, as the Compose twin maps them: Display as
-/// headlineMedium (the slot Material's large app bar sets its expanded title in), Title as
-/// titleLarge, Headline as titleMedium, Body as bodyLarge, Label as labelLarge, Caption as
-/// bodySmall.
 final TextTheme _textTheme = TextTheme(
   headlineMedium: AppType.display.style,
   titleLarge: AppType.title.style,
@@ -221,7 +201,6 @@ final TextTheme _textTheme = TextTheme(
   bodySmall: AppType.caption.style,
 );
 
-/// Material 3 with the gallery's colours and type, light or dark.
 ThemeData appTheme(Brightness brightness) {
   final c = brightness == Brightness.dark ? AppColors.dark : AppColors.light;
   final scheme = ColorScheme(

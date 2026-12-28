@@ -7,14 +7,7 @@ import 'placeholder_page.dart';
 import 'shell_model.dart';
 import 'soft_tab_bar.dart';
 
-/// The tab shell (the gallery's tab_form.rs): the bottom bar under one navigator for each tab,
-/// whose root is the tab's page. One navigator is alive at a time, so a tab switch drops the
-/// pages pushed on the tab left. A page opened from a row is pushed on the shown tab's navigator
-/// and the bar stays; tapping the chosen tab pops to its root; the bar goes while the keyboard
-/// is up (`viewInsets`, where the gallery uses the focus in a text field as its stand-in).
-///
-/// System Back is the shell's through one `PopScope` over both: [ShellModel.backAction] says
-/// whether it pops a page, shows Home, or lets the app leave (`canPop` is true only then).
+/// The gallery's tab shell.
 class TabShell extends StatefulWidget {
   const TabShell({required this.state, super.key});
 
@@ -39,7 +32,6 @@ class _TabShellState extends State<TabShell> {
     final tab = AppTab.values[index];
     switch (_model.select(tab)) {
       case TabTap.switched:
-        // A new navigator, so the pages pushed on the tab left are dropped.
         _navKey = GlobalKey<NavigatorState>();
         _observer = _DepthObserver(_model);
       case TabTap.poppedToRoot:
@@ -105,8 +97,6 @@ class _TabShellState extends State<TabShell> {
   }
 }
 
-/// Reports the pages pushed on and popped off a tab's navigator to the model (the tab's own
-/// root route, pushed with no route below it, is not a page).
 class _DepthObserver extends NavigatorObserver {
   _DepthObserver(this._model);
 

@@ -44,7 +44,6 @@ fn nobody_takes_a_puts_file_away() {
     let folder = made(&base);
     let mut files = files(&base);
     files.on_step(move |step| {
-        // From its making to its rename.
         let is_there = [Step::Created, Step::Written, Step::Synced, Step::Rename];
         if is_there.contains(&step) {
             let names = names_in(&folder);
@@ -180,11 +179,10 @@ fn a_long_folder_is_no_hindrance() {
     assert_eq!(read(&files, "token"), found(NEW));
 }
 
-/// How long the test below looks for the fault.
 const LOOKS_FOR_THE_FAULT: Duration = Duration::from_secs(60);
 
-/// What a put did before its file was renamed by its handle: closed, renamed and swept by name. It
-/// notes how often a stored file was gone, and holds nothing: a machine may never show it.
+/// A sweep by name, closed and renamed by name, against a put. It notes how often a stored file was
+/// gone and asserts nothing: a machine may never show it.
 #[test]
 #[ignore = "a measurement of a minute: how often a sweep by name takes a stored file"]
 fn a_sweep_by_name_can_take_a_file() {

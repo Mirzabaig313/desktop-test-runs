@@ -1,5 +1,5 @@
-//! The app's items: what is asked of the keychain for each call, and what its answers mean. All of
-//! it is plain values over the trait [`Keychain`], so it is tested on every host.
+//! The app's items: what each call asks the keychain, and what its answers mean, over the trait
+//! [`Keychain`] so that every host can test it.
 
 mod query;
 mod status;
@@ -18,7 +18,6 @@ pub(crate) use status::Status;
 /// No secret has this name: a name has no space.
 const NO_NAME: &str = "no name";
 
-/// The keychain's four functions, with what each call asks of the first one named apart.
 pub(crate) trait Keychain: Send + Sync + 'static {
     /// `SecItemCopyMatching` that returns nothing but whether an item matches. It opens none.
     fn find(&self, query: &Query<'_>) -> Status;
@@ -26,7 +25,7 @@ pub(crate) trait Keychain: Send + Sync + 'static {
     /// `SecItemCopyMatching` of one item's data.
     fn read(&self, query: &Query<'_>) -> Result<Zeroizing<Vec<u8>>, Status>;
 
-    /// `SecItemCopyMatching` of every match; how many there are.
+    /// `SecItemCopyMatching` of every match.
     fn count(&self, query: &Query<'_>) -> Result<usize, Status>;
 
     /// `SecItemAdd`.
@@ -42,10 +41,10 @@ pub(crate) trait Keychain: Send + Sync + 'static {
 /// The items of one app. Every query names its service.
 ///
 /// **"Not found" is believed only of an app that has access.** On a Mac an app with no provisioning
-/// profile is told "not found" by a search, and [`Status::MISSING_ENTITLEMENT`] by a write alone.
-/// An app reads "none" as a lost secret, so a search that finds nothing asks for the access too,
-/// until the keychain has said once in this process that the app has it: a signature does not
-/// change while the app runs.
+/// profile is told "not found" by a search, and only a write says [`Status::MISSING_ENTITLEMENT`].
+/// Since an app reads "none" as a lost secret, a search that finds nothing asks for the access too,
+/// until the keychain has confirmed it once in this process: a signature does not change while the
+/// app runs.
 #[derive(Clone, Copy)]
 pub(crate) struct Items<'a> {
     keychain: &'a dyn Keychain,
@@ -54,7 +53,6 @@ pub(crate) struct Items<'a> {
 }
 
 impl<'a> Items<'a> {
-    /// `has_access` is the process's: whether the keychain has said that the app has access.
     pub(crate) fn new(
         keychain: &'a dyn Keychain,
         service: &'a Service,
@@ -67,7 +65,7 @@ impl<'a> Items<'a> {
         }
     }
 
-    /// Asks whether the app has access to the keychain: an update of an item that never is.
+    /// Asks whether the app has access, by an update of an item that never exists.
     pub(crate) fn check_access(&self) -> Result<(), ErrorCode> {
         let never = Query::one(self.service, NO_NAME);
         match self.keychain.update(&never, &Changes::none()) {
@@ -140,18 +138,16 @@ impl<'a> Items<'a> {
         }
     }
 
-    /// Deletes every item of the app's service, and says what the keychain answered.
     pub(crate) fn delete_every_item(&self) -> Status {
         self.keychain.delete(&Query::every(self.service))
     }
 
-    /// Whether the first-run rule's note is there.
     #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), test))]
     pub(crate) fn find_note(&self) -> Status {
         self.keychain.find(&Query::note(self.service))
     }
 
-    /// Leaves the first-run rule's note. One that is there is as good.
+    /// A note that is there already is as good.
     #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), test))]
     pub(crate) fn leave_note(&self) -> Result<(), ErrorCode> {
         let content = Secret::new(b"keep".to_vec().into());

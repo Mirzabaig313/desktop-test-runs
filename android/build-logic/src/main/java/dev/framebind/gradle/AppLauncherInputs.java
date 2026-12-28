@@ -12,41 +12,25 @@ import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
 
 /**
- * The inputs a check needs to pin the merged manifest's launcher and memory tagging mode to the
- * ones the app module declares itself: the module's own source manifests and its namespace.
+ * What a check needs to know of the app module's own manifests, to tell the app's launcher and
+ * memory tagging mode from those of a library.
  */
 public interface AppLauncherInputs {
-    /**
-     * The app module's own source manifests ({@code Sources.getManifests()}), not its libraries'.
-     *
-     * @return the files, present or not
-     */
+    /** {@return the app module's own manifests, present or not} */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     ConfigurableFileCollection getSourceManifests();
 
-    /**
-     * The module's namespace, against which a relative activity name resolves.
-     *
-     * @return the namespace
-     */
+    /** {@return the module's namespace, which completes a short activity name} */
     @Input
     Property<String> getNamespace();
 
-    /**
-     * The app module's own source manifests, as the merged-manifest rules read them.
-     *
-     * @return the files, present or not
-     */
+    /** {@return the app module's own manifests as a list} */
     default List<File> appManifests() {
         return new ArrayList<>(getSourceManifests().getFiles());
     }
 
-    /**
-     * The launcher activities the app module declares, read when the task runs.
-     *
-     * @return the full class names
-     */
+    /** {@return the full class names of the launchers that the app module declares} */
     default Set<String> appLaunchers() {
         return MergedManifestRules.declaredLaunchers(appManifests(), getNamespace().get());
     }

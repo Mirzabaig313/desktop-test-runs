@@ -1,5 +1,3 @@
-//! The half itself: its channel, its order, and what it is with no system.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::{HalfCall, HalfReply, PlatformHalf, PluginError};
@@ -64,8 +62,8 @@ fn a_close_and_a_drop_are_told_at_once() {
     }
 }
 
-/// The host hands an end that no thread took to the half at its close, with no call. What an earlier
-/// run left goes with it.
+/// The host hands an end that no thread took to the half at its close, with no call. What an
+/// earlier run left goes with it.
 #[test]
 fn an_end_that_waits_at_the_close_is_made() {
     let center = Arc::new(FakeCenter::with(|state| {

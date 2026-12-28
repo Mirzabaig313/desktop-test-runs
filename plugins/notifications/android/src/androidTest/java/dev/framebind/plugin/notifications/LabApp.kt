@@ -13,7 +13,6 @@ import android.os.Process
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** The app's one activity: it has the plugins from its start to its end, as a `HostActivity`. */
 class LabActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +35,7 @@ class LabActivity : Activity() {
     }
 }
 
-/** What the app's process knows. A new process starts from nothing. */
+/** Lasts as long as the process. */
 internal object LabProcess {
     private val lock = Any()
     private var activity: Activity? = null
@@ -47,13 +46,12 @@ internal object LabProcess {
 
     @Volatile var isResumed = false
 
-    /** Main thread. */
     fun created(by: Activity) {
         synchronized(lock) { creations++ }
         begin(by)
     }
 
-    /** Main thread. One that another activity has replaced has nothing left to close. */
+    /** A replaced activity has nothing left to close. */
     fun destroyed(by: Activity) {
         if (synchronized(lock) { activity !== by }) return
         end(synchronized(lock) { session.also { session = null } })
@@ -74,8 +72,8 @@ internal object LabProcess {
     }
 
     /**
-     * Main thread. The plugins' part of an activity that ends and starts again; [isNewFirst] says
-     * in which order, since Android has both. True when a call of the old one was still running.
+     * Ends the plugins of one activity and starts the next, in either order, as Android does both.
+     * True if a call of the old one was still running.
      */
     fun restart(isNewFirst: Boolean): Boolean {
         val here = synchronized(lock) { activity } ?: return false
@@ -85,7 +83,6 @@ internal object LabProcess {
         return end(old)
     }
 
-    /** Waits for the calls of the sessions that were closed. */
     fun haveEnded(waitMs: Long): Boolean {
         val all = synchronized(lock) { closed.toList().also { closed.clear() } }
         return all.all { it.hasEnded(waitMs) }
@@ -108,10 +105,7 @@ internal object LabProcess {
     }
 }
 
-/**
- * The way from the instrumentation's process to the app's. It offers no data. What it is given and
- * what it says go through no log.
- */
+/** The instrumentation's way into the app's process. Offers no data and logs nothing. */
 class LabApp : ContentProvider() {
     override fun onCreate() = true
 
@@ -127,7 +121,7 @@ class LabApp : ContentProvider() {
         }
     }
 
-    /** The calls run one after the other with nothing between, and none is waited for at first. */
+    /** Calls run one after another, none waited for at first. */
     private fun send(extras: Bundle): Bundle {
         val session = LabProcess.current()
         val plugins = checkNotNull(extras.getIntArray(PLUGINS))
@@ -200,14 +194,10 @@ class LabApp : ContentProvider() {
         const val ANSWER = "answer"
         const val ANSWERS = "answers"
 
-        /** The wait of a send that returns before the plugin does. */
         const val SENT_ONLY = -1L
         private const val ENDED_MS = 10_000L
 
-        /**
-         * From another process of the app. The client is an unstable one: with a stable one Android
-         * ends the caller too when the app's process is killed.
-         */
+        /** An unstable client: a stable one would kill the caller along with the app's process. */
         fun ask(context: Context, method: String, arg: String?, extras: Bundle?): Bundle {
             val uri = Uri.parse("content://${context.packageName}.lab")
             val resolver = context.contentResolver

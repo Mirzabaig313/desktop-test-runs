@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** [DelayedReply]: one answer, after its interval, and at once when nothing can be delayed. */
 class DelayedReplyTest {
     private val answers = ArrayList<PluginAnswer>()
 
@@ -31,7 +30,7 @@ class DelayedReplyTest {
 
     @Test
     fun aRefusedDelayStillAnswers() {
-        // It throws nothing: on the gate's thread that would end the app.
+        // A throw on the gate's thread would end the app.
         replyThrough(TestPluginHost(scheduleLimit = 0))
         assertEquals(listOf<PluginAnswer>(PluginAnswer.Reply(byteArrayOf(7))), answers)
     }

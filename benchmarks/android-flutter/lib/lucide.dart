@@ -1,9 +1,3 @@
-// The Lucide icons the pages draw, copied from crates/framebind-widgets/src/icons/mod.rs
-// (generated from Lucide 1.73.0, ISC licence). The twin has no icon library, and none is added:
-// lucide_icon.dart draws these paths. test/lucide_test.dart reads icons/mod.rs and fails when a
-// path differs.
-
-/// An icon's name and its SVG path data, as the gallery's `IconData` holds them.
 class IconPaths {
   const IconPaths(this.name, this.paths);
 
@@ -12,7 +6,6 @@ class IconPaths {
 }
 
 abstract final class Lucide {
-  /// Every icon is drawn on a 24 x 24 view box with a 2 unit round stroke.
   static const double viewbox = 24;
   static const double strokeWidth = 2;
 

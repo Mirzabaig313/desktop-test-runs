@@ -4,11 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The twin's icon paths against the gallery's own (`icons/mod.rs`, generated from Lucide). */
 class LucideIconsTest {
     private val source by lazy { FrameworkSource.read("crates/framebind-widgets/src/icons/mod.rs") }
 
-    /** The text of `pub const NAME: IconData = IconData::new(...);` for the icon [name]. */
     private fun constantOf(name: String): String {
         val rustName = name.uppercase().replace('-', '_')
         val start = Regex("""pub const $rustName: IconData\s*=\s*IconData::new\(""").find(source)

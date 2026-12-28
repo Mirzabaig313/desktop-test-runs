@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
-# Runs the notifications and the Live Updates plugins' Android halves over a real Android on an
-# emulator, with no person: the test app of plugins/notifications/android/src/androidTest. Every row
-# prints `row=<name> ok`, `failed` or `skipped`, and the numbers its steps read.
+# Tests the Android halves of the notifications and Live Updates plugins on an emulator with the
+# test app in plugins/notifications/android/src/androidTest. Each row prints `row=<name> ok`,
+# `failed` or `skipped`.
 # Usage: lab-notifications.sh --serial emulator-<port> [--no-build] [--apk <file>] [row...]
-#   rows, all of them by default, in this order:
-#     one-run     what one run of the test app holds: shows and clears, forced idle, the lock
-#                 screen's part, taps, a late post, texts in the system's dumps, schedules, snoozes
-#                 and live updates
-#     updated     the app installed again between a schedule and its time: it comes
-#     stopped     the app force stopped between them: nothing comes, as Android drops the alarm
-#     restarted   the emulator restarted between them: nothing comes, for the same reason
-# Images: API 30, 34, 36, 36 QPR2 and 37. It takes no other device: the serial has to be an
-# emulator's, since a row restarts it. It installs and removes the test app alone.
-# On a phone in Firebase Test Lab `one-run` needs no script: the APK is an instrumentation of its
-# own, and Test Lab takes any app beside it.
-# For tests: LAB_NOTICE_SECONDS (default 60) is the wait for a schedule's time, which is 25 s, with
-# the 19 s that Android may add to it.
+#   one-run    what one run of the test app holds: shows and clears, forced idle, the lock screen,
+#              taps, texts in the system's dumps, schedules, snoozes and live updates
+#   updated    the app is installed again before a scheduled notification: it comes
+#   stopped    the app is force stopped before it: nothing comes, as Android drops the alarm
+#   restarted  the emulator restarts before it: nothing comes, for the same reason
+#
+# Takes emulators only, since a row restarts the device. On a phone, `one-run` can run in Firebase
+# Test Lab without this script: the APK instruments itself. LAB_NOTICE_SECONDS (default 60) is the
+# wait for a scheduled notification: 25 s and up to 19 s that Android may add.
 set -euo pipefail
 
 package=dev.framebind.plugin.notifications.test
@@ -47,10 +43,9 @@ done
 
 device() { adb -s "$serial" "$@"; }
 
-# Runs steps of the test app and says whether they passed.
 steps() { # [-e key value]...
   local said
-  # A run that is stopped from outside ends with an error of adb's or with no verdict.
+  # A run that is stopped from outside ends with an adb error or without a verdict.
   said="$(device shell am instrument -w "$@" "$runner" </dev/null 2>&1)" || true
   said="${said//$'\r'/}"
   sed -n 's/^INSTRUMENTATION_RESULT: /  /p' <<<"$said"

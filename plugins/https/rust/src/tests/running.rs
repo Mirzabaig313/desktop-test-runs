@@ -1,5 +1,3 @@
-//! `platform::RunningCalls`, the table of the calls a half runs, and the concurrency's check.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, OnceLock, Weak};
 

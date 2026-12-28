@@ -1,5 +1,5 @@
-//! The tests' clock and seams: time that only a test moves, a gate that parks a show before the
-//! engine looks at it, and waits for what the engine's threads did.
+//! What this crate's own tests change in the engine and wait for: a clock that only a test moves, a
+//! gate that parks a show, and waits for what the engine's threads did.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{MutexGuard, PoisonError};
@@ -8,10 +8,9 @@ use std::time::Duration;
 use super::shared::{Shared, State};
 use super::{LiveSurface, LiveUpdateEngine};
 
-/// A hang guard only.
+/// Only stops a hang.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// A clock that stands still until a test moves it.
 #[derive(Default)]
 pub(crate) struct FakeTime {
     pub(super) now: Duration,
@@ -21,12 +20,10 @@ pub(crate) struct FakeTime {
     looked_at: Duration,
 }
 
-/// What a test changes in the engine's way.
 #[derive(Default)]
 pub(crate) struct Seams {
     /// Where the next show says that it came, and what it waits for before the engine looks at it.
     show_gate: Option<(Sender<()>, Receiver<()>)>,
-    /// The OS starts no pace thread.
     pub(super) refuses_thread: bool,
 }
 
@@ -77,7 +74,6 @@ impl<S: LiveSurface> LiveUpdateEngine<S> {
         engine
     }
 
-    /// Moves the clock and tells every wait.
     pub(crate) fn advance(&self, millis: u32) {
         let mut state = self.shared.lock();
         let fake = state.clock.fake.as_mut().expect("a fake clock");
@@ -86,8 +82,8 @@ impl<S: LiveSurface> LiveUpdateEngine<S> {
         self.shared.changed.notify_all();
     }
 
-    /// Moves the clock and waits until the one thread that waits looked at the new time and
-    /// waits again, so a test can say that it did nothing.
+    /// Moves the clock and waits until the one thread that waits looked at the new time and waits
+    /// again.
     pub(crate) fn advance_and_look(&self, millis: u32) {
         self.advance(millis);
         let what = "a thread looks at the new time";
@@ -97,8 +93,8 @@ impl<S: LiveSurface> LiveUpdateEngine<S> {
         });
     }
 
-    /// Parks the next show before the engine looks at it: it says so on the first channel and
-    /// waits for the second.
+    /// Parks the next show before the engine looks at it: it says so on the first channel and waits
+    /// for the second.
     pub(crate) fn park_next_show(&self) -> (Receiver<()>, Sender<()>) {
         let (came_to, came) = mpsc::channel();
         let (go, go_from) = mpsc::channel();
@@ -121,7 +117,6 @@ impl<S: LiveSurface> LiveUpdateEngine<S> {
             });
     }
 
-    /// Whether no removal holds the close.
     pub(crate) fn is_removal_over(&self) -> bool {
         !self.shared.lock().pace.is_busy()
     }

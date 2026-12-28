@@ -5,18 +5,16 @@ import android.os.Build
 import android.view.Choreographer
 
 /**
- * One frame of Java's choreographer with its present times, all on the frame clock: when the
- * vsync's frame is expected on the screen, and when the next refresh's is (0 for none known).
+ * A frame of Java's choreographer: when it is expected on the screen, and when the refresh after it
+ * is, or 0 when unknown. All times are on the frame clock.
  */
 internal fun interface TimedFrame {
     fun run(frameTimeNanos: Long, presentNanos: Long, nextPresentNanos: Long)
 }
 
 /**
- * Java's vsync callback (`Choreographer.VsyncCallback`, API 33) for the frames of a finger's
- * drag: it runs after the input of the same vsync ([FrameScheduling]) and, unlike
- * `Choreographer.FrameCallback`, has the frame's present times. Made once per activity, and
- * only on API 33 and later: older phones never load the class. A frame allocates nothing.
+ * Runs frames while a finger is down ([FrameScheduling]). Unlike `Choreographer.FrameCallback` it
+ * gets the present times. API 33 and later only, since older phones cannot load the class.
  */
 @TargetApi(Build.VERSION_CODES.TIRAMISU)
 internal class TimedVsync(private val frame: TimedFrame) : Choreographer.VsyncCallback {
@@ -34,7 +32,7 @@ internal class TimedVsync(private val frame: TimedFrame) : Choreographer.VsyncCa
     }
 }
 
-/** The earliest of [count] present times after [present], or 0 when none is later. */
+/** The earliest of [count] present times after [present], or 0. */
 internal inline fun nextPresent(present: Long, count: Int, at: (Int) -> Long): Long {
     var next = 0L
     for (i in 0 until count) {

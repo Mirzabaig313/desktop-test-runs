@@ -1,9 +1,9 @@
 //! The thread `framebind-live-ends`: it waits before the ends that a full queue refused are sent
 //! again, and then wakes the plugin.
 //!
-//! It is one-shot: it is started when an end is owed and none runs, waits once, sends one
-//! [`Wake::SendOwed`] and leaves. It is no frame timer, so it works while the app is in the
-//! background, and it holds the app weakly, through the `UiSender`.
+//! It runs only while an end is owed: it waits once, sends one [`Wake::SendOwed`] and leaves. It is
+//! no frame timer, so it works while the app is in the background, and it holds the app weakly,
+//! through the `UiSender`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -21,7 +21,7 @@ mod fake_wait;
 
 const END_THREAD: &str = "framebind-live-ends";
 
-/// The wait of the ends that are owed. One lock guards it, and no other code runs under it.
+/// One lock guards it, and no other code runs under it.
 pub(crate) struct EndTimer {
     state: Mutex<TimerState>,
     /// Told of a stop, and in tests of every change.
@@ -92,8 +92,8 @@ impl EndTimer {
         self.changed.notify_all();
     }
 
-    /// The thread's life. A panic comes from the host's wake hook; the wake is queued then, or the
-    /// next start sends another.
+    /// A panic comes from the host's wake hook. The wake is queued then, or the next start sends
+    /// another.
     fn run(&self, wake: &UiSender<Wake>) {
         let woken = catch_unwind(AssertUnwindSafe(|| {
             while self.wait() {
@@ -118,7 +118,7 @@ impl EndTimer {
         state.has_thread
     }
 
-    /// Waits for the next wait's time, which doubles up to its bound. False once stopped.
+    /// The wait doubles up to its bound. False once stopped.
     fn wait(&self) -> bool {
         let mut state = self.lock();
         let wait_ms = state.next_wait_ms;

@@ -5,8 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'support/app_harness.dart';
 
-/// The tab shell: Home, Pages, Fields and Lab on a `NavigationBar`, one navigator for each tab
-/// (the gallery's `tab_form.rs`).
 void main() {
   Finder bar() => find.byType(NavigationBar);
   int chosen(WidgetTester t) => t.widget<NavigationBar>(bar()).selectedIndex;
@@ -105,7 +103,6 @@ void main() {
     expect(find.byType(ListPage), findsNothing);
     expect(largeBar('Pages'), findsOneWidget);
     expect(chosen(t), 1);
-    // At the root a second tap does nothing.
     await tapTab(t, 'Pages');
     expect(largeBar('Pages'), findsOneWidget);
   });
@@ -131,8 +128,6 @@ void main() {
   });
 
   testWidgets('the engine is told when Back is the apps', (t) async {
-    // On Android 16 the engine sends Back to Dart only while the framework's last word was
-    // `setFrameworkHandlesBack(true)`; a nested navigator at its root says false.
     final words = <bool>[];
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'SystemNavigator.setFrameworkHandlesBack') words.add(call.arguments as bool);

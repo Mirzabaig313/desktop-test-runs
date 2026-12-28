@@ -1,8 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- As the Compose twin: androidx.core (through the Flutter embedding) declares and requests
-         a signature permission for receivers registered as not exported on API 30 to 32; this
-         app registers none, so both entries are removed from the merged manifest. -->
     <permission
         android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         tools:node="remove" />
@@ -10,9 +7,6 @@
         android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         tools:node="remove" />
 
-    <!-- No permissions in release (the debug and profile manifests add INTERNET for the
-         Flutter tool only). As the Compose twin: no backup or transfer, no launcher icon of
-         its own, the back callback the system's predictive back uses. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -28,7 +22,6 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
-            <!-- The window theme behind the Flutter UI once it has drawn. -->
             <meta-data
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
@@ -38,12 +31,10 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <!-- Used by the Flutter tool to generate GeneratedPluginRegistrant.java. -->
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
-    <!-- From Flutter's template: lets the engine's ProcessTextPlugin find text actions. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

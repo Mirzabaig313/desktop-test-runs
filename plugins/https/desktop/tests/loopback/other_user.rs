@@ -1,6 +1,6 @@
 //! Another user of WinHTTP in the process, which keeps its connections, beside the half's writes.
-//! Where WinHTTP shares connections between sessions (measured on Windows Server 2019), a write can
-//! be given one: the half has to close it before it goes out. Elsewhere every write is answered.
+//! Where WinHTTP shares connections between sessions, as on Windows Server 2019, a write can be
+//! given one, and the half has to close it before it goes out. Elsewhere every write is answered.
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -12,10 +12,9 @@ use windows::core::{PCWSTR, w};
 use super::anchored::trusting;
 use super::once::{Counts, ENDS, Over, Watch, arrived, count, send, server, write};
 
-/// A handle, closed when it drops.
 struct Handle(*mut c_void);
 
-// SAFETY: a WinHTTP handle belongs to no thread; this value closes it once.
+// SAFETY: a WinHTTP handle belongs to no thread. This value closes it once.
 unsafe impl Send for Handle {}
 // SAFETY: threads share a session only to make connections from it, as the half's own do.
 unsafe impl Sync for Handle {}
@@ -59,7 +58,7 @@ fn session() -> Handle {
     session
 }
 
-/// A `GET` of `path` whose connection stays open after; whether it was answered.
+/// A `GET` of `path` whose connection stays open. Returns whether it was answered.
 fn get(session: &Handle, port: u16, path: &str) -> bool {
     let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
     // SAFETY: the session is live and the name NUL-terminated.
@@ -101,7 +100,8 @@ fn get(session: &Handle, port: u16, path: &str) -> bool {
     answered
 }
 
-/// A write that did not arrive was given up; one that did was once, and on a connection of its own.
+/// A write that did not arrive was given up. One that did arrived once, and on a connection of its
+/// own.
 fn check(what: &str, counts: &Counts) {
     println!(
         "{what}: {counts:?}, given up {}",

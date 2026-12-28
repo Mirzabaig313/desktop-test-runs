@@ -4,13 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * `HostActivity`'s request and back codes and request slots, against the list both sides
- * share: `src/test/resources/request-and-back-codes.txt`, which the Rust test
- * `framebind-android/src/ime/tests/request_codes.rs` reads against `ime/request.rs` and
- * `framebind-host/src/host/mod.rs`.
+ * Compares `HostActivity`'s codes and slots with `request-and-back-codes.txt`. The Rust test
+ * `ime/tests/request_codes.rs` in `framebind-android` compares Rust's with the same file.
  */
 class RequestAndBackCodesTest {
-    /** The shared list as name and value; fails on a malformed line or a name written twice. */
+    /** Fails on a malformed line or a repeated name. */
     private fun sharedList(): Map<String, Long> {
         val text = javaClass.getResource("/request-and-back-codes.txt")?.readText()
             ?: error("request-and-back-codes.txt is not on the test classpath")
@@ -25,7 +23,6 @@ class RequestAndBackCodesTest {
         return codes
     }
 
-    /** Every Kotlin constant the shared list names, with its value. */
     private val kotlinCodes: Map<String, Long> = mapOf(
         "REQUEST_ARRAY_LENGTH" to HostActivity.REQUEST_ARRAY_LENGTH,
         "REQUEST_NONE" to HostActivity.REQUEST_NONE,
@@ -89,10 +86,7 @@ class RequestAndBackCodesTest {
         "android/host/src/main/java/dev/framebind/host/HostActivity.kt",
     )
 
-    /**
-     * A code added to `HostActivity` without the shared list fails here, so a code cannot
-     * cross JNI unchecked.
-     */
+    /** A code added to `HostActivity` alone fails here. */
     @Test
     fun everyRequestSlotAndBackCodeIsInTheSharedList() {
         val declared = Regex("""^\s*(?:private |internal )?const val (\w+) =""")
@@ -108,8 +102,8 @@ class RequestAndBackCodesTest {
     }
 
     /**
-     * `handleRequest` reads each kind's numbers from the slots Rust writes them to, in the
-     * order its calls take them, and no number by a literal index.
+     * Each kind reads the slots that Rust writes, in the order of the arguments and never by a
+     * literal index.
      */
     @Test
     fun eachRequestKindReadsItsOwnSlots() {
@@ -156,7 +150,6 @@ class RequestAndBackCodesTest {
         assertEquals(want, reads)
     }
 
-    /** The host actions' started gate runs before their arms, so a start after `onStop` drops. */
     @Test
     fun theStartedGateComesBeforeTheActionArms() {
         val body = activity.text.substringAfter("private fun handleRequest(", "")

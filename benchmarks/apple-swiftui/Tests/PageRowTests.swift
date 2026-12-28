@@ -2,14 +2,11 @@ import XCTest
 
 @testable import TwinModel
 
-/// The rows of the Pages groups (Home's and the Pages page's) against `Page`'s table in the
-/// gallery's `lib.rs`: the tile colour of each page and the count of the pages that have one.
 final class PageRowTests: XCTestCase {
     private func lib() throws -> String {
         try rustSource("crates/framebind-gallery/src/lib.rs")
     }
 
-    /// The body of `Page`'s method `name`, up to the next method.
     private func method(_ name: String, in source: String) throws -> String {
         let start = try XCTUnwrap(source.range(of: "fn \(name)(self)"), name)
         let rest = source[start.upperBound...]
@@ -42,7 +39,7 @@ final class PageRowTests: XCTestCase {
         XCTAssertEqual(label.count, 1)
         XCTAssertEqual(SidebarPage.list.count, label[0][0])
         let plugins = try regexMatches(
-            #"const PLUGIN_NAMES: \[&str; (\d+)\]"#,
+            #"const PLUGIN_COUNT: usize = (\d+)"#,
             in: try rustSource("crates/framebind-gallery/src/plugins/mod.rs"))
         XCTAssertEqual(plugins.count, 1)
         XCTAssertEqual(SidebarPage.plugins.count, plugins[0][0])

@@ -13,10 +13,7 @@ import dev.framebind.nativetwin.Tokens
 import dev.framebind.nativetwin.TypeRole
 import dev.framebind.nativetwin.Ui
 
-/**
- * The home screen (crates/framebind-gallery/src/home.rs): the header, then the Pages, Counter,
- * Buttons, Type and Theme cards in a scroll view, 16 dp padding, 12 dp between cards.
- */
+/** The gallery's Home screen. */
 class HomePage(private val app: MainActivity, ui: Ui) : Page(ui) {
     override val view: ScrollView = ScrollView(app)
 
@@ -32,7 +29,6 @@ class HomePage(private val app: MainActivity, ui: Ui) : Page(ui) {
         column.addView(buttonsCard())
         column.addView(typeCard())
         column.addView(themeCard())
-        // No scrollbar: the gallery draws none (parity; see benchmarks/README.md).
         view.isVerticalScrollBarEnabled = false
         view.addView(
             column,
@@ -72,8 +68,6 @@ class HomePage(private val app: MainActivity, ui: Ui) : Page(ui) {
         when (title) {
             "List" -> app.push { ListPage(app, it) }
             "Fields" -> app.push { FieldsPage(app, it) }
-            // The pages of plan tasks 6a to 6d (and the Text half of 6b) are not built: each
-            // opens a page with its top bar only.
             else -> app.push { PendingPage(app, it, title) }
         }
     }
@@ -152,13 +146,10 @@ class HomePage(private val app: MainActivity, ui: Ui) : Page(ui) {
         )
         for ((name, mode) in modes) {
             val b = ui.button(name, ButtonVariant.TONAL) { app.chooseTheme(mode) }
-            // Selected is for accessibility services only, as in the gallery: the button's
-            // background has no selected state, so nothing changes on screen.
             ui.bind { b.isSelected = app.themeMode == mode }
             row.addView(b)
         }
         card.addView(row)
-        // Re-run on every theme change (a choice here, or the system's).
         ui.bind {
             val shown = if (app.dark) "dark" else "light"
             val system = if (app.systemDark) "dark" else "light"

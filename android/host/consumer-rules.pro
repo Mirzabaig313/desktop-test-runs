@@ -1,4 +1,4 @@
-# The app's native library binds to these by their JNI names (Java_dev_framebind_host_RustBridge_*).
+# The app's native library finds these by their JNI names.
 -keep class dev.framebind.host.RustBridge {
     native <methods>;
 }

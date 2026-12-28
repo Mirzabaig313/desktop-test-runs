@@ -12,9 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * One call's claim and wipe, through the `internal` constructor with a recording sink. These
- * carry the wipe assertions: a bridge test cannot reach the payload of a call whose onCall never
- * ran. Each wipe path asserts the bytes and that the payload was zero-filled exactly once.
+ * Checks when a payload is wiped, and that it happens once. The bridge tests cannot see the payload
+ * of a call that never ran.
  */
 class PluginCallTest {
     private val sent = LinkedBlockingQueue<Long>()
@@ -22,7 +21,7 @@ class PluginCallTest {
 
     private fun secret() = byteArrayOf(1, 2, 3, 4)
 
-    /** A sensitive call; [background] picks the background rule (payload wiped on the answer). */
+    /** A sensitive call of a background or main-thread plugin. */
     private fun call(background: Boolean = true) =
         PluginCall(
             7, 0, secret(), sensitive = true, channel = "framebind.t",
@@ -67,7 +66,7 @@ class PluginCallTest {
         val c = call(background = true)
         assertTrue(c.beginOnCall())
         c.onCallReturned()
-        // A background call's payload waits for its answer; none came.
+        // A background call's payload waits for the answer.
         assertArrayEquals(secret(), c.payload)
         c.abandon()
         assertTrue(isZeroFilled(c.payload))
@@ -111,7 +110,7 @@ class PluginCallTest {
         assertTrue(isZeroFilled(c.payload))
         assertEquals(1, c.payloadWipes)
         c.onCallReturned()
-        // Shutdown abandons what is still pending; an answered call is wiped no more.
+        // An answered call is not wiped again.
         c.abandon()
         assertEquals(1, c.payloadWipes)
     }
@@ -154,7 +153,7 @@ class PluginCallTest {
     @Test
     fun aCallDroppedAtShutdownBeforeItStartedIsWipedOnce() {
         val c = call()
-        // Shutdown's sweep, then runCall's own `shut` path: both abandon.
+        // Shutdown and runCall both abandon it.
         c.abandon()
         c.abandon()
         assertFalse(c.beginOnCall())
@@ -165,7 +164,7 @@ class PluginCallTest {
 
     @Test(timeout = 60_000)
     fun aCancelRacingTheStartEitherRefusesTheStartOrWaitsForTheReturn() {
-        // The path taken varies with the scheduling; the asserted property does not.
+        // Which side wins varies from run to run.
         repeat(500) {
             val c = call()
             val barrier = CyclicBarrier(2)
@@ -175,7 +174,6 @@ class PluginCallTest {
                 barrier.await(5, TimeUnit.SECONDS)
                 if (c.beginOnCall()) {
                     started.set(true)
-                    // onCall reads the payload; a cancel must not have zeroed it.
                     if (!c.payload.contentEquals(secret())) wipedUnderOnCall.set(true)
                     c.onCallReturned()
                 }

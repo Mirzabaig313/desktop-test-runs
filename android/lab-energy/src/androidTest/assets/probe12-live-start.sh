@@ -1,10 +1,5 @@
-# Probe 12, one round, before the first tap: starts the round's trace in the background the way
-# probe 10 starts its source trace (config on stdin, perfetto's own output, which holds its pid, in
-# a file on /sdcard). The caller sets PREFIX (the round: `arm-01-r03`), PKG and LIVE_MS (a bound; the
-# round stops the trace itself). The trace and the pid file carry probe 7's names
-# (`fb-task-$PREFIX.perfetto-trace`, `$PREFIX-task-pid.txt`), so probe7-task-stop.sh and
-# probe7-task-copy.sh end it and copy it out as `$PREFIX-task.perfetto-trace`. Waits a second for
-# ftrace to start, then records the app's process id in `$PREFIX-app-pid.txt`.
+# Starts one round's trace before the first tap, under probe 7's file names, and records the app's
+# pid.
 trace="$TRACE_DIR/fb-task-$PREFIX.perfetto-trace"
 rm -f "$trace"
 LIVE_DURATION_MS="$LIVE_MS"

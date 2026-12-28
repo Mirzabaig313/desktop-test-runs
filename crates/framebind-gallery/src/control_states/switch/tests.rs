@@ -1,5 +1,3 @@
-//! The switch card builds, names its parts once, and its switches toggle or refuse a tap.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -55,7 +53,6 @@ fn a_tap_toggles_an_enabled_switch_and_not_a_disabled_one() {
     }
 }
 
-/// The left edge, in dp, of the one text that reads `line`.
 fn text_x(app: &mut TestApp, line: &str) -> f64 {
     let found: Vec<_> = app
         .tree()

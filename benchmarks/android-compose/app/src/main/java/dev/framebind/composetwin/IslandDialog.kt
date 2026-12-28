@@ -39,16 +39,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-/**
- * The island dialog in the app's own window (the gallery's `DialogMotion::Island`, design
- * 2026-12-03-island-dialog): the card grows out of a pill at the top centre of the
- * safe area on the gallery's default spring (stiffness 60, damping ratio 0.7), drawn by
- * `drawBehind` over a scrim with the card's shadow cast by a layer of the same outline, its
- * content fading in once the shape covers it. Nothing on the card moves or scales. At rest the
- * card and the scrim draw themselves, as the platform dialog's do. [open] opens and closes it; a
- * close during the motion turns it round from where it is. A tap on the scrim and Back call
- * [onDismiss].
- */
+/** The gallery's island dialog, in the app's own window. */
 @Composable
 fun BoxScope.IslandDialog(open: Boolean, onDismiss: () -> Unit) {
     val motion = remember { IslandMotion() }
@@ -84,7 +75,6 @@ fun BoxScope.IslandDialog(open: Boolean, onDismiss: () -> Unit) {
     }
 }
 
-/** The pill for this window: centred on the safe area's line, below its top. */
 @Composable
 private fun pillRect(density: Density): DpRect {
     val d = density.density
@@ -99,10 +89,6 @@ private fun pillRect(density: Density): DpRect {
     )
 }
 
-/**
- * Takes every pointer event on the card before its parts see them, as the gallery's shield does
- * before the content shows and while the dialog leaves.
- */
 private fun Modifier.takeTouches(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) {
@@ -117,7 +103,6 @@ private fun LayoutCoordinates.toDpRect(density: Float): DpRect {
     return DpRect(r.left / density, r.top / density, r.right / density, r.bottom / density)
 }
 
-/** The scrim and the shape of this frame; nothing once the card and scrim draw themselves. */
 private fun DrawScope.drawIsland(motion: IslandMotion, scrim: Color, surface: Color, d: Float) {
     if (motion.settled) return
     val pill = motion.pill ?: return
@@ -133,7 +118,6 @@ private fun DrawScope.drawIsland(motion: IslandMotion, scrim: Color, surface: Co
     )
 }
 
-/** An outline of this frame's shape, so a layer's shadow follows the moving rounded rect. */
 private data class IslandShape(val rect: DpRect, val radiusDp: Float) : Shape {
     override fun createOutline(
         size: Size,
@@ -153,11 +137,6 @@ private data class IslandShape(val rect: DpRect, val radiusDp: Float) : Shape {
     }
 }
 
-/**
- * The card's shadow while the shape moves: an empty layer over the window whose outline is the
- * shape of this frame and whose elevation is the settled card's, so nothing pops at the settle.
- * The layer block reads the progress, so a frame updates the outline and recomposes nothing.
- */
 @Composable
 private fun IslandShadow(motion: IslandMotion, shadowColor: Color) {
     Box(

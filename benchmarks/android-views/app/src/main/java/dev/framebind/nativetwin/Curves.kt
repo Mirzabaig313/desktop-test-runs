@@ -3,11 +3,6 @@ package dev.framebind.nativetwin
 import kotlin.math.abs
 import kotlin.math.pow
 
-/**
- * The easing curves of framebind-core (`Easing::ease` in animation/mod.rs), as plain functions:
- * progress in 0..1 to eased progress, clamped, NaN as 0, the ends exact. [Easing] turns them into
- * interpolators; the JVM tests check them against the core's values.
- */
 object Curves {
     private fun clamp(t: Float): Float = if (t.isNaN()) 0f else t.coerceIn(0f, 1f)
 
@@ -24,7 +19,6 @@ object Curves {
         return if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f).pow(3) / 2f
     }
 
-    /** cubic-bezier(0.2, 0, 0, 1), solved as the core solves it. */
     fun standard(t: Float): Float {
         val x = clamp(t)
         if (x == 0f || x == 1f) return x

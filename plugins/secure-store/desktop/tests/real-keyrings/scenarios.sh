@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The scenarios of `run.sh`, inside the container: each in a new empty home folder, on a bus of its
-# own that ends with it. Those that need nobody at a window ran on 2026-12-28, with the versions of
-# Debian 13. **Those marked `by hand` are written from the programs' sources and have not run.**
+# own that ends with it. Those marked `by hand` are written from the programs' sources and have not
+# run.
 #
 # Usage: scenarios.sh [--list] [scenario ...]    (`--one <bus> <scenario>` is the script's own)
 # shellcheck disable=SC2329 # each scenario is called by its name, which is a variable
@@ -10,8 +10,6 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 password=a-test-password
 started=()
-
-# --- The bus ------------------------------------------------------------------------------------
 
 new_home() {
   HOME="$(mktemp -d)"
@@ -62,8 +60,6 @@ wait_for_service() {
   return 1
 }
 
-# --- The keyrings -------------------------------------------------------------------------------
-
 start_gnome() {
   printf '%s' "$password" \
     | gnome-keyring-daemon --foreground --unlock --components=secrets >/dev/null &
@@ -101,8 +97,7 @@ start_keepassxc() { # databases; the first one is opened with the password
   local name open=1
   keepassxc --config "$HOME/keepassxc.ini" --localconfig "$HOME/local.ini" &
   keep
-  # Not with `--pw-stdin`: with it KeePassXC 2.7.10 crashes as it shows its window, also with a
-  # database of its own making (2026-12-28).
+  # Not with `--pw-stdin`: with it KeePassXC 2.7.10 crashes as it shows its window.
   for _ in $(seq 100); do
     if keepassxc_window open 2>/dev/null; then open=0; break; fi
     sleep 0.1
@@ -140,8 +135,6 @@ start_keepassxc_opened() {
   return 1
 }
 
-# --- The half -----------------------------------------------------------------------------------
-
 half() { # steps
   local log
   log="$(mktemp -p "$XDG_RUNTIME_DIR")"
@@ -171,8 +164,6 @@ two_programs() { # both put one new name at once
 }
 
 restart() { stop_all; rm -f "$XDG_RUNTIME_DIR/bus" "$XDG_RUNTIME_DIR/kwallet"; start_bus; }
-
-# --- The scenarios ------------------------------------------------------------------------------
 
 gnome_basics() {
   start_gnome

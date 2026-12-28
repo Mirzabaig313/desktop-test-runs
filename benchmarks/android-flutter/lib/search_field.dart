@@ -5,10 +5,6 @@ import 'lucide.dart';
 import 'lucide_icon.dart';
 import 'theme.dart';
 
-/// Soft's search field on Material's `TextField`: 44 dp tall (the decoration's `constraints`),
-/// 12 dp corners on `Surface` with a 1 dp `FieldBorder` line (2 dp `Primary` while focused), a
-/// magnifier before the text, and a clear button, a 44 dp square, at the end that is built only
-/// while there is text. [label] names the field for accessibility services.
 class SoftSearchField extends StatefulWidget {
   const SoftSearchField({
     required this.controller,

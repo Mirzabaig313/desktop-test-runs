@@ -9,23 +9,19 @@ repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "connectivity", "network", "plugin"]
 categories = ["network-programming", "api-bindings"]
-# Left out of the package: tests that read files outside this crate. They run in the
-# repository.
+# Reads files outside this crate, so it runs in the repository only.
 exclude = ["tests/public_api.rs"]
 
 [dependencies]
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-plugin-connectivity = { path = "../rust", version = "=0.1.0" }
-# `unwind::drop_panic_payload`, for the callbacks that catch a panic (guideline 53).
 framebind-text = { path = "../../../crates/framebind-text", version = "=0.1.0" }
 
-# The desktop portal's NetworkMonitor, over the session bus. Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
 framebind-portal = { path = "../../../crates/framebind-portal", version = "=0.1.0" }
 futures-lite.workspace = true
 zbus.workspace = true
 
-# The connectivity hint and the default route's interface. Windows only.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
@@ -38,7 +34,7 @@ windows = { workspace = true, features = [
 [dev-dependencies]
 framebind-test = { path = "../../../crates/framebind-test" }
 
-# The program that asks the portal itself, on `zbus`'s own runtime.
+# One test asks the portal with `zbus` alone, on its own runtime.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus = { workspace = true, features = ["default-rt"] }
 

@@ -1,6 +1,4 @@
-//! The dialog's motion (fade and slide) on the Poco (1268 by 2756 px, density 3.25, 120 Hz) over
-//! S3's page: what its frames cost in heap operations, and that nothing is asked for once it has
-//! ended.
+//! The heap operations of the dialog's motion at 120 Hz over S3's page, and rest once it has ended.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,32 +7,22 @@ use framebind_test::{TestApp, TestAppConfig, heap};
 
 use crate::scene_set::{Controls, SceneId, view};
 
-/// One frame at 120 Hz. `TestApp::frame` steps 60 Hz, so the clock here is the test's own.
+/// One frame at 120 Hz. `TestApp::frame` steps at 60 Hz.
 const FRAME_NS: i64 = 8_333_333;
 
-/// The heap operations of one frame of the motion: none. The pose is written in place, the two
-/// bindings that read it (the overlay's opacity and the card's transform) rerun off the heap,
-/// and the ticker that steps the motion makes none (a navigator transition's frame makes 8,
-/// `PUSH_FRAME_OPS` in `dim.rs`). A count of none does not show that a frame moved anything:
-/// `framebind-widgets`' `dialog_motion.rs` tests check what each frame draws
-/// (`enter_follows_the_standard_curve`, `exit_follows_the_standard_accelerate_curve`). The counts
-/// here were recorded again on
-/// 2026-12-17, when effect reruns came to keep their lists' room (12, 27, 30, 74 and 181
-/// before).
+/// The pose is written in place and its bindings rerun without allocating. What the frames draw is
+/// tested in `framebind-widgets`.
 const MOTION_FRAME_OPS: u64 = 0;
-/// The first frame of the enter, which also puts the dialog's elements on screen.
+/// This frame also puts the dialog's elements on screen.
 const ENTER_FIRST_FRAME_OPS: u64 = 15;
-/// The last frame of the exit, which also takes the dialog's elements off the screen.
+/// This frame also takes the dialog's elements off the screen.
 const EXIT_LAST_FRAME_OPS: u64 = 12;
-/// A frame of the enter as a host with an accessibility service makes it: the frame, then the
-/// change taken and the tree built, as the Android host does. The card's offset moves every frame,
-/// so the tree is rebuilt: all 62 operations are the rebuild's.
+/// A frame while an accessibility service is active. The card moves, so the tree is built again
+/// each time.
 const SERVICE_FRAME_OPS: u64 = 62;
-/// A frame of the exit under the same service: the tree is rebuilt on each frame there too. The
-/// count is measured.
+/// The same for a frame of the exit.
 const SERVICE_EXIT_FRAME_OPS: u64 = 169;
 
-/// S3's page on the Poco, with the controls its dialog opens by.
 struct Sheets {
     app: TestApp,
     controls: Controls,
@@ -69,14 +57,13 @@ impl Sheets {
         }
     }
 
-    /// Opens or closes the dialog and draws 120 Hz frames until none is drawn; the heap
-    /// operations of each drawn frame, and of the one after them, which draws nothing.
+    /// Opens or closes the dialog and draws until nothing is wanted. Returns the heap operations of
+    /// each drawn frame, and of the empty frame after them.
     fn play(&mut self, open: bool) -> (Vec<u64>, u64) {
         self.play_with(open, false)
     }
 
-    /// [`Sheets::play`], and with `service` each drawn frame is followed by what a host does
-    /// while an accessibility service is active: take the change and build the tree.
+    /// [`Sheets::play`]. With `service`, the accessibility tree is built after each frame.
     fn play_with(&mut self, open: bool, service: bool) -> (Vec<u64>, u64) {
         let dialog = self.controls.dialog;
         self.app.update(|| dialog.set(open));
@@ -101,8 +88,7 @@ impl Sheets {
     }
 }
 
-/// The frames of a motion between its first, which shows the dialog's elements (or the last,
-/// which drops them): the ones the motion itself makes.
+/// Without the first and the last frame, which add and remove the dialog's elements.
 fn middle(frames: &[u64]) -> &[u64] {
     &frames[1..frames.len() - 1]
 }

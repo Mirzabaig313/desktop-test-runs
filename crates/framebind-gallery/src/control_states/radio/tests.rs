@@ -1,5 +1,3 @@
-//! The radio card builds, names each group and radio once, and its groups keep their own choice.
-
 use accesskit::{Role, Toggled};
 use framebind_test::{Finder, TestApp};
 

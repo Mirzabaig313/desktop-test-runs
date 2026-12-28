@@ -1,5 +1,5 @@
-//! The calibration scenes: each fills the surface with one class of pixels, drawn on a canvas,
-//! so a GPU's time per pixel of that class can be read from it (the batch scene: per draw).
+//! The calibration scenes. Each covers the surface with one class of pixels, to read the GPU's time
+//! per pixel of that class. [`Calibration::Batches`] gives the time per draw.
 
 use framebind_core::{
     BuildCx, ElementId, LayoutStyle, PaintRect, Painter, Rgba, ShadowStyle, View, Visual,
@@ -8,52 +8,46 @@ use framebind_widgets::{Theme, TypeRole, default_theme};
 
 use super::glass;
 
-/// The rounded quad's corner radius, in dp.
 pub(crate) const ROUNDED_RADIUS_DP: f32 = 24.0;
-/// The shadow's blur, in dp.
 const SHADOW_BLUR_DP: f32 = 8.0;
 const SHADOW_COLOR: Rgba = Rgba(0, 0, 0, 110);
-/// One row of the glyph grid: one character, more times than fit across either surface.
+/// Longer than any test surface is wide.
 pub(crate) const GLYPH_ROW: &str =
     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
-/// How far apart the diagonal lines start, in dp.
+/// The distance between the starts of the diagonal lines, in dp.
 pub(crate) const LINE_SPACING_DP: f32 = 16.0;
-/// How many layers the batch scene stacks, each a 1 px quad and a 1 px line over it.
+/// Each layer is a 1 px quad and a 1 px line over it.
 const LAYERS: usize = 200;
-/// The side of the checker's squares under the glass surface, in dp, and how many columns and rows it
-/// has.
+/// The side of a square under the glass in dp, and the checker's columns and rows.
 const CHECK_DP: f32 = 10.0;
 const CHECKER: (usize, usize) = (34, 26);
-/// The height of the stripes under the glass capsule, in dp, and how many there are.
+/// The height of the stripes under the glass capsule in dp, and their number.
 const STRIPES_DP: f32 = 140.0;
 const LENS_STRIPES: usize = 200;
 
-/// A calibration scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Calibration {
-    /// One opaque quad with square corners and no border.
+    /// One opaque quad with square corners.
     PlainQuad,
-    /// One opaque quad with 24 dp corners.
+    /// One opaque quad with [`ROUNDED_RADIUS_DP`] corners.
     RoundedQuad,
-    /// One shadow.
     Shadow,
     /// A grid of one character.
     Glyphs,
     /// A grid of 1 px diagonal lines.
     Lines,
-    /// 200 layers of a 1 px quad under a 1 px line: 400 draws over one pixel.
+    /// [`LAYERS`] pairs of draws over one pixel.
     Batches,
-    /// Nothing but the clear colour.
+    /// Only the clear colour.
     Empty,
-    /// One glass surface, 200 by 120 dp, over a checker.
+    /// One glass surface over a checker.
     Glass,
-    /// One glass capsule, 44 dp tall, over 1 px stripes and text: its bent and lit rim.
+    /// One glass capsule over stripes and text, for its bent and lit rim.
     GlassLens,
 }
 
 impl Calibration {
-    /// Every calibration scene: the tests check that [`SceneId::ALL`](super::SceneId::ALL)
-    /// holds each.
+    /// The tests check that [`SceneId::ALL`](super::SceneId::ALL) holds each.
     #[cfg(test)]
     pub(crate) const ALL: [Calibration; 9] = [
         Calibration::PlainQuad,
@@ -81,7 +75,7 @@ impl Calibration {
         }
     }
 
-    /// Draws the scene's class over the whole canvas, or what lies under its glass surface.
+    /// Draws the scene, or what lies under its glass.
     fn paint(self, p: &mut Painter<'_>, t: &Theme, scale: f32) {
         let (w, h) = p.size();
         let whole = PaintRect::new(0.0, 0.0, w, h);
@@ -107,7 +101,6 @@ impl Calibration {
     }
 }
 
-/// Rows of [`GLYPH_ROW`] in body type, one under the other, down to the bottom.
 fn glyph_grid(p: &mut Painter<'_>, t: &Theme, h: f32) {
     let body = t.type_scale.get(TypeRole::Body);
     let style = body.text_style();
@@ -118,7 +111,7 @@ fn glyph_grid(p: &mut Painter<'_>, t: &Theme, h: f32) {
     }
 }
 
-/// Parallel 45° lines one physical px wide, [`LINE_SPACING_DP`] apart, across the canvas.
+/// 45° lines one physical px wide.
 fn line_grid(p: &mut Painter<'_>, t: &Theme, scale: f32) {
     let (w, h) = p.size();
     let mut x = -h;
@@ -128,9 +121,8 @@ fn line_grid(p: &mut Painter<'_>, t: &Theme, scale: f32) {
     }
 }
 
-/// [`LAYERS`] layers at the top-left pixel: a 1 px quad, then a 1 px line over it. A line makes
-/// an instance whatever the font, where a 1 px glyph can rasterise to nothing, so the two kinds
-/// alternate and each layer starts a new batch.
+/// [`LAYERS`] layers at the top-left pixel. Quad and line alternate, so each starts a new batch. A
+/// line always makes an instance, while a 1 px glyph can rasterise to nothing.
 fn layers(p: &mut Painter<'_>, t: &Theme, scale: f32) {
     let px = 1.0 / scale;
     for _ in 0..LAYERS {
@@ -139,9 +131,8 @@ fn layers(p: &mut Painter<'_>, t: &Theme, scale: f32) {
     }
 }
 
-/// A checker of squares of [`CHECK_DP`], to whole physical px, in the middle of the canvas and past
-/// the reach of the glass over it on every side: one rectangle of the first colour, and the squares of
-/// the second over it.
+/// A checker on whole physical px in the middle of the canvas, larger than the reach of the glass
+/// over it.
 fn checker(p: &mut Painter<'_>, t: &Theme, scale: f32) {
     let (w, h) = p.size();
     let (columns, rows) = CHECKER;
@@ -158,8 +149,8 @@ fn checker(p: &mut Painter<'_>, t: &Theme, scale: f32) {
     }
 }
 
-/// Upright stripes one physical px wide, a px apart, left of the middle, and two lines of text right
-/// of it, under the capsule's place.
+/// Stripes one physical px wide left of the middle, and two lines of text right of it, all under
+/// the capsule.
 fn stripes_and_text(p: &mut Painter<'_>, t: &Theme, scale: f32) {
     let (w, h) = p.size();
     let (middle, top) = (
@@ -179,9 +170,7 @@ fn stripes_and_text(p: &mut Painter<'_>, t: &Theme, scale: f32) {
     }
 }
 
-/// The calibration scene `k`: a canvas over the whole surface, its root in the theme
-/// background (the clear colour, so the root draws nothing), and a glass surface over it in the two
-/// glass scenes.
+/// The root is in the theme's background, the clear colour, so it draws nothing itself.
 pub(super) fn surface(k: Calibration) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let env = cx.env();

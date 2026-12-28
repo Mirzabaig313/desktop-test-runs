@@ -13,13 +13,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * {@link NetworkConfigRules} on configs and resource folders in a temporary folder: each rule's
- * refusal, the forms that pass, the safe parse, and which file of the variant's resources is
- * checked. The TestKit cases of {@link NetworkConfigCheckTest} run the same rules in a build.
- */
+/** {@link NetworkConfigCheckTest} runs the same rules in a build. */
 public class NetworkConfigRulesTest {
-    /** The configs and resource folders; JUnit deletes them after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String CLEARTEXT_REFUSED =
@@ -116,7 +111,7 @@ public class NetworkConfigRulesTest {
         assertEquals(
                 List.of(failure("domain-config[2].cleartextTrafficPermitted", CLEARTEXT_REFUSED)),
                 problems);
-        // A domain name is a value: no message shows it.
+        // A message shows no domain.
         assertFalse(problems.toString(), problems.toString().contains("secret"));
     }
 

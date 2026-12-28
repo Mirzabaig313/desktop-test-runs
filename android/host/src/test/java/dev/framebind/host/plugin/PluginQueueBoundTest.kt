@@ -14,12 +14,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The count bound on a background plugin's queue ([MAX_QUEUED_CALLS]): a call past it is
- * answered `REPLY_BUSY` on the pump thread, once, its payload wiped, and the calls already
- * queued still run. Also the refusal path's edges: after shutdown began, a later cancel, and an
- * exception that is not a refusal.
- */
 class PluginQueueBoundTest {
     private val h = QueueHarness()
     private val native get() = h.native
@@ -46,7 +40,6 @@ class PluginQueueBoundTest {
         val ran = List(MAX_QUEUED_CALLS + 1) { order.poll(5, TimeUnit.SECONDS) }
         val inOrder = (1L..lastQueued).toList()
         assertEquals("onCall out of order, or run for the refused call", inOrder, ran)
-        // Drained: a new call is taken again.
         native.messages += call(refused + 1, CHANNEL, 0, ByteArray(0))
         assertEquals(refused + 1, h.nextReply().id)
         assertEquals(refused + 1, order.poll(5, TimeUnit.SECONDS))
@@ -60,7 +53,7 @@ class PluginQueueBoundTest {
         val entered = CountDownLatch(1)
         val order = LinkedBlockingQueue<Long>()
         val p = h.blockingPlugin(blocking = 1, release, entered, order, sensitive = true)
-        // The default pool, wrapped only to see the task it refuses.
+        // The default pool, wrapped only to see the task that it refuses.
         val handed = LinkedBlockingQueue<Runnable>()
         h.start(p, h.marker(), backgroundFor = {
             RecordingExecutor(PluginExecutors.newPool(1), handed)
@@ -77,7 +70,7 @@ class PluginQueueBoundTest {
         assertEquals(1, call.payloadWipes)
         assertTrue("the refused payload was not zero-filled", isZeroFilled(call.payload))
         assertEquals(3, call.payload.size)
-        // Answered already: a reply from anywhere now sends nothing.
+        // Already answered, so this sends nothing.
         call.reply(byteArrayOf(5))
         release.countDown()
         assertEquals((1L..lastQueued).toList(), List(MAX_QUEUED_CALLS + 1) { h.nextReply().id })
@@ -143,12 +136,11 @@ class PluginQueueBoundTest {
             release.await(25, TimeUnit.SECONDS)
         }
         assertTrue(held.await(5, TimeUnit.SECONDS))
-        // More cancels than a pool's bound plus Rust's queue: the control queue refuses none,
-        // since a dropped cancel leaves its call running.
+        // More than a pool's queue plus Rust's can hold. The control queue refuses none, since a
+        // lost cancel would leave its call running.
         val count = 2L * MAX_QUEUED_CALLS + 1
         for (id in 1L..count) native.messages += cancel(id, CHANNEL)
         h.sendThenMark(LongRange.EMPTY, MARKER_ID)
-        // Checked while the thread is still held, so a release by the hang guard cannot pass.
         assertEquals("cancels queued", count.toInt(), b.executors.control!!.queue.size)
         release.countDown()
         val ran = List(count.toInt()) { cancels.poll(5, TimeUnit.SECONDS) }
@@ -157,7 +149,7 @@ class PluginQueueBoundTest {
 
     @Test(timeout = 30_000)
     fun aCallRefusedAfterShutdownBeganIsWipedAndNotAnswered() {
-        // A main-thread plugin holds the pump (direct executor) until the gate is shut.
+        // A main-thread plugin holds the pump until the gate is shut.
         val pumpHeld = CountDownLatch(1)
         val pumpRelease = h.latch()
         val gate = TestPlugin("framebind.gate", native.log).apply {
@@ -192,9 +184,9 @@ class PluginQueueBoundTest {
         val shutPool = PluginExecutors.newPool(1).apply { shutdown() }
         h.start(p, h.marker(), backgroundFor = { shutPool })
         assertEquals("attach", p.seen.poll(5, TimeUnit.SECONDS))
-        // A shut-down pool means the host is going: host gone, not busy.
+        // A pool that is shut down means that the host is going away.
         h.assertRefused(1, MARKER_ID, status = PluginBridge.REPLY_HOST_GONE)
-        // The pump handled the refusal in full before it reads this cancel.
+        // The pump has handled the refusal before it reads this cancel.
         native.messages += cancel(1, CHANNEL)
         assertEquals("cancel=1", p.seen.poll(5, TimeUnit.SECONDS))
         h.sendThenMark(LongRange.EMPTY, MARKER_ID + 1)
@@ -202,10 +194,7 @@ class PluginQueueBoundTest {
         assertTrue("onCall ran", p.calls.isEmpty())
     }
 
-    /**
-     * An executor that records each task, then throws [failure] without running it: a hand-off
-     * that fails in a way other than a refusal.
-     */
+    /** Records each task and throws [failure] without running it: a failure that is no refusal. */
     private class ThrowingExecutor(
         private val failure: () -> Throwable,
         val handed: LinkedBlockingQueue<Runnable> = LinkedBlockingQueue(),
@@ -213,7 +202,7 @@ class PluginQueueBoundTest {
         @Volatile private var shut = false
         @Volatile var thrower: Thread? = null
         override fun execute(command: Runnable) {
-            // The thread first, so a test that sees the task also sees who handed it on.
+            // The thread first, so that a test that sees the task also sees the thread.
             thrower = Thread.currentThread()
             handed += command
             throw failure()
@@ -235,8 +224,7 @@ class PluginQueueBoundTest {
         val failing = ThrowingExecutor({ IllegalStateException("executor bug") })
         val p = TestPlugin(CHANNEL, native.log, runsOnMain = false, sensitive = true)
         val b = h.start(p, h.marker(), backgroundFor = { failing })
-        // Answered once, before the marker, and the pump goes on.
-        // Not a full queue: a hand-off that failed ends the call as host gone.
+        // A hand-off that failed is not a full queue.
         h.assertRefused(
             1, MARKER_ID, payload = byteArrayOf(7, 7), status = PluginBridge.REPLY_HOST_GONE,
             sensitive = true,
@@ -261,7 +249,7 @@ class PluginQueueBoundTest {
         assertEquals(1L, r.id)
         assertEquals(PluginBridge.REPLY_HOST_GONE, r.status)
         assertEquals(0L, b.executors.queuedBytes(p))
-        // Rethrown: the error ends the pump thread (its uncaught-exception handler takes it).
+        // Rethrown, so the pump thread ends.
         val pump = failing.thrower!!
         pump.join(5_000)
         assertTrue("the error was kept, not rethrown", !pump.isAlive)
@@ -269,8 +257,8 @@ class PluginQueueBoundTest {
 
     @Test(timeout = 30_000)
     fun theSameErrorFromTheHandOffAndItsRefusalIsStillRethrown() {
-        // One preallocated error, as a runtime may throw under nested exhaustion: the hand-off
-        // and the refusal's answer throw the very same instance.
+        // A runtime may throw one preallocated error twice: here from the hand-off and from the
+        // answer.
         val shared = OutOfMemoryError("shared")
         val failing = ThrowingExecutor({ shared })
         val p = TestPlugin(CHANNEL, native.log, runsOnMain = false)
@@ -279,8 +267,7 @@ class PluginQueueBoundTest {
         native.messages += call(1, CHANNEL, 0, byteArrayOf(7))
         assertTrue(failing.handed.poll(5, TimeUnit.SECONDS) != null)
         val pump = failing.thrower!!
-        // Self-suppression would throw IllegalArgumentException in its place, which the pump
-        // swallows: the pump would then live on.
+        // Suppressing itself would throw IllegalArgumentException, and the pump would live on.
         pump.join(5_000)
         assertTrue("the error was replaced, not rethrown", !pump.isAlive)
         assertEquals(0L, b.executors.queuedBytes(p))
@@ -288,8 +275,7 @@ class PluginQueueBoundTest {
 
     @Test(timeout = 30_000)
     fun anExceptionFromAnInlineHandOffIsNotTakenForARefusal() {
-        // An executor that runs the call on the pump, as a test seam may: a failure inside it
-        // is not the executor refusing the call, so the call is not answered "host gone".
+        // Runs the call on the pump. A failure inside it is not a refusal by the executor.
         val inline = object : AbstractExecutorService() {
             @Volatile private var shut = false
             override fun execute(command: Runnable) = command.run()
@@ -305,7 +291,7 @@ class PluginQueueBoundTest {
             override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
         }
         val p = TestPlugin(CHANNEL, native.log, runsOnMain = false)
-        // onCall throws; its plugin-error answer then fails inside the native reply.
+        // onCall throws, and then the native reply to that fails too.
         p.onCallDo = { throw IllegalStateException("plugin bug") }
         h.start(p, h.marker(), backgroundFor = { inline })
         native.replyThrowsOnce = true

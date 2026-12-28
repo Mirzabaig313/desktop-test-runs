@@ -39,13 +39,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 
-// The checkbox, radio and slider cards (control_states/{checkbox,radio,slider}/mod.rs) on Material
-// 3's own controls: Material's sizes, shapes and motion, in Soft's colours. The README's parity
-// table lists what looks different.
+// The gallery's checkbox, radio and slider cards on Material 3's controls. Sizes, shapes and motion
+// are Material's on purpose.
 
 private fun Color.faded(): Color = copy(alpha = ChoiceTokens.DISABLED_OPACITY)
 
-/** The checkbox card: the five states, the box alone, a divider and the select-all group. */
 @Composable
 fun CheckboxCard() {
     AppCard {
@@ -59,7 +57,6 @@ fun CheckboxCard() {
     }
 }
 
-/** One checkbox named [label] that starts at [first] and keeps its own state. */
 @Composable
 private fun CheckboxState(label: String, first: CheckState, enabled: Boolean) {
     var state by remember { mutableStateOf(first) }
@@ -70,7 +67,6 @@ private fun CheckboxState(label: String, first: CheckState, enabled: Boolean) {
     }
 }
 
-/** The box with no text of its own: "Box only" is its name for accessibility services. */
 @Composable
 private fun BoxOnly() {
     var checked by remember { mutableStateOf(false) }
@@ -88,7 +84,6 @@ private fun BoxOnly() {
     }
 }
 
-/** "All reminders" over its three items, by the rule of [Reminders]. */
 @Composable
 private fun RemindersGroup() {
     var reminders by remember { mutableStateOf(Reminders()) }
@@ -102,7 +97,6 @@ private fun RemindersGroup() {
     }
 }
 
-/** A checkbox and its label as one target: the row toggles, the box only draws. */
 @Composable
 private fun CheckboxRow(
     label: String,
@@ -121,7 +115,6 @@ private fun CheckboxRow(
     }
 }
 
-/** [CheckboxRow] for a box that can be partly checked. */
 @Composable
 private fun TriStateRow(label: String, state: CheckState, onClick: () -> Unit) {
     val shown = when (state) {
@@ -135,7 +128,6 @@ private fun TriStateRow(label: String, state: CheckState, onClick: () -> Unit) {
     }
 }
 
-/** The radio card: four groups of three radios, a divider between them. */
 @Composable
 fun RadioCard() {
     AppCard {
@@ -147,7 +139,6 @@ fun RadioCard() {
     }
 }
 
-/** One group that keeps its own choice, under its caption. */
 @Composable
 private fun RadioGroup(group: ControlsFixtures.RadioCase) {
     var choice by remember { mutableStateOf(group.first) }
@@ -175,7 +166,6 @@ private fun RadioGroup(group: ControlsFixtures.RadioCase) {
     }
 }
 
-/** [control] and its [label] in Body, 8 dp apart, on a line of at least 48 dp that takes [input]. */
 @Composable
 private fun ChoiceRow(
     label: String,
@@ -199,7 +189,6 @@ private fun ChoiceRow(
     }
 }
 
-/** The slider card: continuous with its value under it, stepped from 0 to 10 by 1, disabled. */
 @Composable
 fun SliderCard() {
     var volume by remember { mutableFloatStateOf(ControlsFixtures.VOLUME) }
@@ -244,7 +233,6 @@ fun SliderCard() {
     }
 }
 
-/** A muted Caption line. */
 @Composable
 private fun Caption(text: String) {
     Text(
@@ -254,7 +242,6 @@ private fun Caption(text: String) {
     )
 }
 
-/** The box in `ControlAccent` with a white mark, its empty border in `FieldBorder`. */
 @Composable
 private fun checkboxColors(): CheckboxColors {
     val c = AppTheme.colors
@@ -268,7 +255,6 @@ private fun checkboxColors(): CheckboxColors {
     )
 }
 
-/** The ring in `FieldBorder`, and in `ControlAccent` with its dot while chosen. */
 @Composable
 private fun radioColors(): RadioButtonColors {
     val c = AppTheme.colors
@@ -280,10 +266,6 @@ private fun radioColors(): RadioButtonColors {
     )
 }
 
-/**
- * The thumb and the track up to it in `ControlAccent`, the rest in `FillPressed`; each tick in the
- * colour of the other part, as Material's defaults pair them.
- */
 @Composable
 private fun sliderColors(): SliderColors {
     val c = AppTheme.colors

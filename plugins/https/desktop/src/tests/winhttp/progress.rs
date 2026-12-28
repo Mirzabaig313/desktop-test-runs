@@ -1,5 +1,3 @@
-//! The record of a request's operations: which report counts, the bounds, and what ends a wait.
-
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
@@ -20,7 +18,6 @@ fn bounds(connect_timeout_ms: u32, deadline_ms: u32) -> Bounds {
     }))
 }
 
-/// Bounds no test reaches.
 fn far() -> Bounds {
     bounds(30_000, 60_000)
 }
@@ -164,8 +161,8 @@ fn an_operation_with_no_report_sleeps_to_its_bound() {
     let ended = progress.wait(&bounds(30, 30), look);
     assert_eq!(ended, Err(ErrorCode::Timeout));
     assert!(!progress.is_idle(), "WinHTTP still has the buffer");
-    // It sleeps and does not spin. The system can wake it early, on a slow machine a few times, which
-    // is far from the looks of a loop with no sleep.
+    // The system can wake a sleeping thread early a few times, which is far from the looks of a
+    // loop with no sleep.
     assert!(looks.get() < 1_000, "{} looks", looks.get());
 }
 
@@ -222,8 +219,8 @@ fn sent_write(has_body: bool) -> Progress {
 #[test]
 fn a_write_sent_again_is_closed_in_that_report() {
     for sign in [Report::Sending, Report::Connecting] {
-        // With a body, all of it is out once the answer is asked for: a 408 is one that WinHTTP can
-        // send a request again for.
+        // With a body, all of it is out once the answer is asked for. After a 408 WinHTTP can send
+        // a request again.
         let progress = sent_write(true);
         assert_eq!(progress.wait(&far(), || false), Ok(None));
         assert_eq!(progress.start(Operation::Receive, || Ok(())), Ok(()));
@@ -374,7 +371,7 @@ fn a_write_on_a_kept_connection_is_closed_before_it_goes_out() {
             !progress.take(sign) && !progress.take(Report::Connecting),
             "said once"
         );
-        // "The operation may complete successfully rather than being cancelled."
+        // The operation can still complete after the close.
         assert!(!progress.take(Report::Done(Operation::Send, None)));
         assert!(!progress.is_idle(), "no end of it counts");
         assert!(!progress.was_given_up(), "not before the close");
@@ -421,7 +418,7 @@ fn a_request_with_no_such_need_takes_a_kept_connection() {
     assert_eq!(progress.wait(&far(), || false), Ok(None));
 }
 
-/// What the machine tests stand on to see a write closed: WinHTTP gives none a kept connection.
+/// The tests on a real Windows use this to see a write closed.
 #[test]
 fn a_hidden_connection_is_none() {
     let progress = needing_a_new_connection();
@@ -433,7 +430,7 @@ fn a_hidden_connection_is_none() {
 
 #[test]
 fn a_connection_that_failed_is_none() {
-    // The first address's is there and fails in its handshake; the second is not there yet.
+    // The first address's is there and fails in its handshake. The second is not there yet.
     for reports in [
         &[Report::Connecting][..],
         &[Report::Connecting, Report::Connected, Report::Connecting],

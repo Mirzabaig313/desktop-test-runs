@@ -11,20 +11,15 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The shared reply array alone: the prefix, the first array's size, the growth and its cap, the
- * one-byte probe at the cap, the trim, and every array it lets go of zero-filled, with no
- * reference kept past the hand-off.
- */
 class ReplyArrayTest {
     private val allocated = ArrayList<ByteArray>()
     private val record: (Int) -> ByteArray = { size -> ByteArray(size).also { allocated += it } }
 
-    /** A reply array with a [prefix]-byte prefix of 0x7f bytes already written. */
+    /** A reply array whose prefix of 0x7f bytes is written. */
     private fun reply(prefix: Int = 5, hint: Long = -1, cap: Int = 1 shl 20): ReplyArray =
         ReplyArray(prefix, hint, cap, record).also { w -> repeat(prefix) { w.u8(0x7f) } }
 
-    /** A stream of [bytes] that returns at most [chunk] bytes a read. */
+    /** Returns at most [chunk] bytes for each read. */
     private class Chunked(bytes: ByteArray, private val chunk: Int) : InputStream() {
         private val source = ByteArrayInputStream(bytes)
         override fun read(): Int = source.read()
@@ -136,7 +131,7 @@ class ReplyArrayTest {
             assertEquals(ReplyArray.End.DONE, w.readBody(ByteArrayInputStream(body(size))))
             val reply = w.take()
             val copy = reply.copyOf()
-            // A reply array that still held the reply would zero-fill it here.
+            // Would overwrite the reply if the array were still held.
             w.wipe()
             assertArrayEquals("size $size", copy, reply)
             for (array in allocated) if (array !== reply) assertTrue(isZeroFilled(array))

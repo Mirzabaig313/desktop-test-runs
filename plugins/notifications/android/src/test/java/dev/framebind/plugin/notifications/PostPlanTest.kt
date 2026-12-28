@@ -11,7 +11,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What a request becomes: the plan of the post, and the message that an alarm carries. */
 class PostPlanTest {
     @Test
     fun thePlanMatchesTheVectorCases() {

@@ -31,15 +31,7 @@ private fun TabColor.color(c: AppColors): Color = when (this) {
     TabColor.ON_SURFACE_MUTED -> c.onSurfaceMuted
 }
 
-/**
- * Soft's attached tab bar on Material 3's `NavigationBar`: `Surface`, a 1 dp `Separator` line on
- * top (drawn over the bar's first dp, as the gallery's line takes the top of its 80 dp), icons
- * of 22 dp, labels of 12 sp at weight 500. The chosen tab's icon is `Primary` and its label
- * `OnSurface`; the others are `OnSurfaceMuted`. Material's own indicator is 64 x 32 dp and has no
- * size parameter, so it is left transparent (it stays as the ripple's shape) and the 56 x 30 dp
- * `AccentTint` pill is drawn around the icon. The bar takes no window insets: the page pads the
- * system bars already, so it rests above the gesture inset.
- */
+/** The gallery's tab bar on Material 3's `NavigationBar`. */
 @Composable
 fun SoftTabBar(
     tabs: List<Pair<String, IconPaths>>,
@@ -92,13 +84,11 @@ fun SoftTabBar(
     }
 }
 
-/** The tab bar's card: the open tab's number, the bar and a button that hides and shows it. */
 @Composable
 fun TabBarCard() {
     var state by remember { mutableStateOf(TabBarState()) }
     AppCard {
         CardHeader("Tab bar", "four tabs")
-        // Caption in the default text colour, as the gallery's line (not the muted `caption`).
         Text(state.openText(), style = MaterialTheme.typography.bodySmall)
         if (!state.hidden) {
             SoftTabBar(ControlsFixtures.TAB_BAR_TABS, state.selected) { state = state.open(it) }

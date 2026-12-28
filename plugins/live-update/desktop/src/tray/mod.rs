@@ -1,10 +1,9 @@
 //! The calls to Windows behind the live updates: the notification area's icon, the bar of the
 //! taskbar's button, the window both belong to, and the build of this Windows.
 //!
-//! Every call is made by the thread that asks and is over when it returns: no window, thread or
-//! callback of ours stays, and no message is asked for. Any thread may name the app's window, and
-//! none of the calls sends that window a message of its own, so none waits for the UI thread.
-//! `Shell_NotifyIconW` and the taskbar's object do wait for Explorer.
+//! Every call is over when it returns: no window, thread or callback stays. None sends the app's
+//! window a message, so none waits for the UI thread. `Shell_NotifyIconW` and the taskbar's object
+//! do wait for Explorer.
 
 use std::time::Duration;
 
@@ -19,10 +18,8 @@ mod icon;
 mod owner;
 mod taskbar;
 
-/// The plugin's surface on Windows.
 pub(crate) type WindowsSurface = TraySurface<WindowsTray>;
 
-/// This Windows. It holds nothing.
 pub(crate) struct WindowsTray;
 
 impl Window {
@@ -46,8 +43,8 @@ impl Tray for WindowsTray {
         owner::is_ours(window.handle())
     }
 
-    /// The program file's name without its ending. The window's title is not used: it can hold
-    /// the user's text, and asking for it waits for the UI thread.
+    /// The program file's name without its ending. The window's title is not used: it can hold the
+    /// user's text, and asking for it waits for the UI thread.
     fn app_name(&self) -> Option<String> {
         let program = std::env::current_exe().ok()?;
         Some(program.file_stem()?.to_string_lossy().into_owned())

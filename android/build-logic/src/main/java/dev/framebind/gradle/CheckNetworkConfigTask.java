@@ -20,100 +20,64 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.work.DisableCachingByDefault;
 
 /**
- * {@code checkNetworkConfig<Variant>}: fails when the network security config the variant ships
- * breaks one of the {@link NetworkConfigRules}, or the file of its data extraction rules one of the
- * {@link DataExtractionRules}. It reads each name from the variant's final merged
- * manifest and finds the file among the variant's resources as the resource merger does: the app
- * module's resource folders, static and generated, highest priority first (a debug overlay before
- * {@code src/main/res}), then its libraries' resources. AGP 9.5.1 keeps the merged resources only
- * as compiled aapt2 files and offers no public artifact of them, so the check reads the sources
- * the merge takes. The plugin makes the tasks that consume the final merged manifest and the
- * packaging tasks depend on it ({@link ManifestChecks#registerNetworkConfigCheck}).
+ * {@code checkNetworkConfig<Variant>}: checks the network security config ({@link
+ * NetworkConfigRules}) and the data extraction rules ({@link DataExtractionRules}) that the variant
+ * ships. The Android plugin offers the merged resources only in compiled form, so the task finds
+ * the source files as the resource merger does.
  */
 @DisableCachingByDefault(
         because = "Its output is a marker; rerunning the check is cheaper than a cache entry")
 public abstract class CheckNetworkConfigTask extends DefaultTask {
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public CheckNetworkConfigTask() {}
 
-    /**
-     * The variant's final merged manifest. Absolute paths matter: a failure may name it.
-     *
-     * @return the file
-     */
+    /** {@return the variant's final merged manifest} */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getMergedManifest();
 
-    /**
-     * The app's manifest, which may carry {@link NetworkConfigRules#USER_CA_IN_DEBUG}.
-     *
-     * @return the app's manifest
-     */
+    /** {@return the app's manifest, which may have {@link NetworkConfigRules#USER_CA_IN_DEBUG}} */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getAppManifest();
 
-    /**
-     * The files whose presence reading the app's manifest checks
-     * ({@link AppManifest#getFilesChecked}).
-     *
-     * @return the files, present or not
-     */
+    /** {@return the files that the app's manifest refers to, present or not} */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract ConfigurableFileCollection getFilesChecked();
 
-    /**
-     * Whether the variant is debuggable ({@code Component.getDebuggable()}).
-     *
-     * @return the setting
-     */
+    /** {@return whether the variant is debuggable} */
     @Input
     public abstract Property<Boolean> getDebuggable();
 
     /**
-     * The absolute paths of the app module's final resource folders, static and generated,
-     * highest priority first, read when the task runs: a folder that a build file's
-     * {@code onVariants} callback adds after the plugin's is there by then.
-     *
-     * @return the paths
+     * {@return the absolute paths of the app module's resource folders, highest priority first}
+     * Read when the task runs, so that a folder added late is seen.
      */
     @Input
     public abstract ListProperty<String> getResourceFolders();
 
     /**
-     * The same folders as files, so a change to a resource reruns the check and the task that
-     * generates a folder runs first. Their order is in {@link #getResourceFolders}.
-     *
-     * @return the folders
+     * {@return the same folders as files} With them a changed resource runs the check again, after
+     * the task that generates it. Their order is in {@link #getResourceFolders}.
      */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract ConfigurableFileCollection getResourceFiles();
 
-    /**
-     * The resource folders of the variant's libraries, from its runtime classpath. Absolute paths
-     * matter: a failure may name a file in one.
-     *
-     * @return the folders
-     */
+    /** {@return the resource folders of the variant's libraries} */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract ConfigurableFileCollection getLibraryResources();
 
-    /**
-     * Written when the check passes, so Gradle can tell the task is up to date.
-     *
-     * @return the marker file
-     */
+    /** {@return a file written when the check passes} Gradle can then skip an unchanged run. */
     @OutputFile
     public abstract RegularFileProperty getPassedMarker();
 
-    /** Finds the two files the variant ships and checks them; every failure is one line. */
+    /** Checks both files. */
     @TaskAction
     public void check() {
-        // A marker on disk is from a passing run of these inputs, never an older one.
+        // So that a failing run leaves no marker.
         TaskFiles.delete(getPassedMarker().get().getAsFile(), "passedMarker");
         boolean userCaInDebug =
                 AppManifest.read(getAppManifest().get().getAsFile())

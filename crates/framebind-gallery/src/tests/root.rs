@@ -1,5 +1,3 @@
-//! The gallery's root: the shell inside the safe area, on the theme background.
-
 use framebind_core::testing;
 use framebind_core::testing::AppCounts;
 use framebind_core::{Edges, Scene};
@@ -7,7 +5,7 @@ use framebind_widgets::default_theme;
 
 use super::{FRAME_NS, H, SAFE, SCALE, lowest_glyph, phone, visible};
 
-/// The top edge of the highest glyph drawn, in px.
+/// In px.
 fn highest_glyph(scene: &Scene) -> f32 {
     testing::instances(scene)
         .glyphs
@@ -47,7 +45,7 @@ fn new_bars_move_the_shell_without_a_rebuild() {
         AppCounts::of(&p.app).live_elements,
         AppCounts::of(&p.app).live_reactive_nodes,
     );
-    // The status bar grows by 20 dp: everything below it moves down by 20 dp.
+    // The status bar grows by 20 dp, and everything below it moves down as much.
     p.app.set_safe_area(Edges {
         top: SAFE.top + 20.0,
         ..SAFE

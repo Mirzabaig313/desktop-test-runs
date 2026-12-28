@@ -1,5 +1,3 @@
-//! What the app may do, what the system can do, and the page in its settings.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -80,7 +78,6 @@ fn an_apps_own_delegate_turns_the_ability_off() {
     );
 }
 
-/// What cannot be found out is said not to be so.
 #[test]
 fn a_busy_main_thread_turns_the_ability_off() {
     let center = Arc::new(FakeCenter::with(|state| {

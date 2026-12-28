@@ -1,11 +1,10 @@
-// Straight segment with round caps (a capsule). Output is premultiplied.
-// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main,
-// segment_distance and fs_main; a snapshot test in `src/testing/reference/tests/` fails when these change,
-// and another checks FEATHER_PAD against the Rust constant. Lines thinner than
-// a pixel arrive already widened to 1 px and faded (`Scene::line_instances`).
+// Straight segment with round caps (a capsule). Output is premultiplied. Lines thinner than a pixel
+// arrive widened to 1 px and faded (`Scene::line_instances`).
+// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main, segment_distance and
+// fs_main. Snapshot tests in `src/testing/reference/tests/` fail when they change, and another test
+// checks FEATHER_PAD against the Rust constant.
 
-// Per-instance attributes; same order and sizes as `LineInstance` (the
-// trailing `_pad` is not read).
+// Same order and sizes as `LineInstance`. The trailing `_pad` is not read.
 struct LineInput {
     // Endpoints in pixels: from = xy, to = zw.
     @location(0) points: vec4<f32>,
@@ -22,13 +21,12 @@ struct LineVarying {
     @location(3) @interpolate(flat) half_width: f32,
 }
 
-// How far the quad reaches past the half-width, in pixels: coverage ends
-// half a pixel past the stroke's edge. `LINE_FEATHER_PAD` in scene.rs.
+// How far the quad reaches past the half-width, in pixels. Coverage ends half a pixel past the
+// stroke's edge. `LINE_FEATHER_PAD` in src/scene/mod.rs.
 const FEATHER_PAD: f32 = 1.0;
 
-// The quad is the segment's own rectangle, grown by the pad on every side
-// and turned along the segment, so a diagonal line shades no more pixels
-// than it needs to. A zero-length line has no direction; any will do.
+// The quad is the segment's own rectangle, grown by the pad and turned along it, so a diagonal line
+// shades no more pixels than it needs to. A zero-length line has no direction, so any will do.
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32, line: LineInput) -> LineVarying {
     let start = line.points.xy;
@@ -52,7 +50,6 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, line: LineInput) -> LineVar
     return out;
 }
 
-// Distance from `p` to the segment from `a` to `b`.
 fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     let pa = p - a;
     let ba = b - a;
@@ -66,13 +63,13 @@ fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: LineVarying) -> @location(0) vec4<f32> {
-    // The fragment's pixel centre, in the same pixels as the endpoints.
+    // The pixel centre, in the same pixels as the endpoints.
     let position = surface_px(in.position.xy);
     if outside_clip(position, in.clip) {
         discard;
     }
     let d = segment_distance(position, in.points.xy, in.points.zw) - in.half_width;
-    // Analytic 1-pixel antialiasing, as quad.wgsl's edges.
+    // Analytic 1-pixel antialiasing.
     let coverage = clamp(0.5 - d, 0.0, 1.0);
     return in.color * coverage;
 }

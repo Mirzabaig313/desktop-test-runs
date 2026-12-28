@@ -1,12 +1,8 @@
 import 'lucide.dart';
 
-/// The Controls page's cards and the texts they show, as the gallery's Controls section has them
-/// (crates/framebind-gallery/src/control_states/). test/controls_fixtures_test.dart reads those
-/// files and fails when a header, a text, a filter, a tab or the card order differs.
 abstract final class ControlsFixtures {
   static const filters = ['All', 'Today', 'Starred', 'Archived'];
 
-  /// The switch card's four switches: label, on at the start, enabled.
   static const switchStates = [
     ('Off', false, true),
     ('On', true, true),
@@ -14,7 +10,6 @@ abstract final class ControlsFixtures {
     ('Disabled on', true, false),
   ];
 
-  /// The tab bar card's tabs: label and icon, as `tab_bar/mod.rs` builds them.
   static const tabBarTabs = [
     ('Home', Lucide.house),
     ('Pages', Lucide.layoutGrid),
@@ -22,17 +17,15 @@ abstract final class ControlsFixtures {
     ('Lab', Lucide.flaskConical),
   ];
 
-  static const tokensTitle = 'New tokens';
+  static const tokensTitle = 'Tokens';
   static const tokensStatus = 'type and colour roles';
   static const displayText = "Display, a page's title";
   static const numberFigure = '1,284';
   static const numberText = 'Number, a large figure';
   static const iconText = 'Icon, then faint text';
 
-  /// The top bar card's line: the taps on its four bar buttons.
   static String topBarTapsText(int taps) => 'Bar buttons tapped: $taps';
 
-  /// The tab bar card's line, which counts from one.
   static String openTabText(int selected) => 'Open tab: ${selected + 1}';
 
   static const cards = [
@@ -76,7 +69,6 @@ abstract final class ControlsFixtures {
   ];
 }
 
-/// A card: its gallery file, its header's title and status, and the texts it shows.
 class ControlsCard {
   const ControlsCard(this.file, this.title, this.status, this.texts);
 

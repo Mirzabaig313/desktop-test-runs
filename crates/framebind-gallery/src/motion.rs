@@ -1,8 +1,4 @@
-//! The Motion page: the three spring presets side by side, and the four tween easings, each
-//! started by a button; then a card for each helper of `framebind-motion` on its defaults: a
-//! panel that "Show" shows and hides, three panels that "Next" fades between, and a text that
-//! "Grow" makes long and short again. A line under the first and the last shows what lies below
-//! moving along.
+//! The Motion page: the spring presets, the tween easings, and the helpers of `framebind-motion`.
 
 use framebind_core::{
     Align, BuildCx, Dimension, Easing, ElementId, IconData, LayoutStyle, Signal, SpringConfig,
@@ -18,27 +14,26 @@ use crate::{Gallery, card_header, top_bar};
 
 /// How far the spring boxes travel, in dp.
 const SPRING_TRAVEL: f32 = 100.0;
-/// The spring boxes' and tween dots' side, in dp.
+/// A spring box's and a tween dot's side, in dp.
 const BOX: f32 = 40.0;
 const DOT: f32 = 24.0;
 const TWEEN_MS: u32 = 900;
 
-/// What "Show" shows: a panel's title and its line.
+/// The panel that "Show" shows: its title and its line.
 pub(crate) const DETAILS: (&str, &str) = ("Trip details", "Two tickets and a map");
 
-/// The panels "Next" goes round: an icon, the title and its line.
+/// The panels that "Next" goes through.
 pub(crate) const PANELS: [(IconData, &str, &str); 3] = [
     (icons::SUN, "Morning", "Water the plants"),
     (icons::STAR, "Evening", "Call the library"),
     (icons::MOON, "Night", "Set the alarm"),
 ];
 
-/// The text "Grow" makes long, and short again.
+/// The texts that "Grow" switches between.
 pub(crate) const SHORT_TEXT: &str = "One short line.";
 pub(crate) const LONG_TEXT: &str = "One short line, then more words than fit beside it: the text \
      wraps onto a second line and a third, and the panel around it takes the height it needs.";
 
-/// Runs in the screen's own scope.
 pub(crate) fn screen(g: Gallery) -> impl View {
     column((
         top_bar(g, "Motion"),
@@ -84,7 +79,7 @@ fn springs_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// A track `SPRING_TRAVEL + BOX` tall whose box sits `y` dp down.
+/// A track whose box sits `y` dp down.
 fn spring_box(y: framebind_core::Animated) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let track = cx.element();
@@ -101,7 +96,6 @@ fn spring_box(y: framebind_core::Animated) -> impl View {
     }
 }
 
-/// A `side` dp square in the primary color.
 fn square(cx: &mut BuildCx, side: f32, radius: f32) -> ElementId {
     let dark = cx.env().dark;
     let e = cx.element();
@@ -141,7 +135,7 @@ fn tweens_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// A full-width track whose dot runs from one end to the other along `easing`.
+/// A full-width track whose dot runs from end to end along `easing`.
 fn tween_track(forward: Signal<bool>, easing: Easing) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let dark = cx.env().dark;
@@ -172,7 +166,6 @@ fn tween_track(forward: Signal<bool>, easing: Easing) -> impl View {
     }
 }
 
-/// A box in the panel fill, for what a helper moves.
 fn panel<C: Children + 'static>(content: C) -> Flex {
     column(content)
         .gap(SPACE.xs)
@@ -181,12 +174,11 @@ fn panel<C: Children + 'static>(content: C) -> Flex {
         .background(ColorRole::Fill)
 }
 
-/// A panel that "Show" shows and hides. The line below it moves along, and so does the next card.
-/// The button is above what moves, so it stays under the finger.
+/// The button is above the panel, so it stays under the finger while the panel grows.
 fn show_card() -> impl View {
     let shown = signal(false);
-    // Its own space above and below, inside the part that grows: a gap of the column's would
-    // come and go at once.
+    // The space belongs to the panel, so that it grows with it. A gap of the column would appear at
+    // once.
     let details = || {
         column((panel((
             text(DETAILS.0).style(TypeRole::Label),
@@ -207,7 +199,6 @@ fn show_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// One of three panels, the next one fading in over the last.
 fn cross_fade_card() -> impl View {
     let current = signal(0_usize);
     card((
@@ -231,7 +222,6 @@ fn cross_fade_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// A text that "Grow" makes long and short again, in a panel that moves to its new height.
 fn size_card() -> impl View {
     let long = signal(false);
     let words = move || if long.get() { LONG_TEXT } else { SHORT_TEXT }.to_owned();

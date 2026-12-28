@@ -6,10 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The small icon is looked up once and its id kept: a show builds the notification (and with a
- * public version, a second one) and must not make a package-manager binder call for each.
- */
+/** A lookup costs a binder call, and every notification needs the icon once or twice. */
 class SmallIconTest {
     private var reads = 0
 

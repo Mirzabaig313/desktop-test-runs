@@ -1,5 +1,4 @@
-//! The order of pickers on the main thread, over a stage whose clock the test turns: a pick shows
-//! only once the picker before it is gone.
+//! The order of pickers, over a stage whose clock the test turns.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -10,7 +9,6 @@ use framebind_plugin_file_picker::platform::ErrorCode;
 use crate::outcome::{Outcome, OutcomeWait, PickAnswer, PickRefusal, new_pick};
 use crate::presenter::{LOOK_MS, MAX_CLOSING_WAIT_MS, Place, Presenter, Request, Stage};
 
-/// A picker the system shows until the test takes it away.
 #[derive(Default)]
 struct FakePicker {
     is_opening: Cell<bool>,
@@ -19,7 +17,7 @@ struct FakePicker {
     answer: RefCell<Option<PickAnswer>>,
 }
 
-/// Let go with no end told, it tells "closed", as the system's pickers do.
+/// Dropped with no end told, it tells "closed", as the system's pickers do.
 impl Drop for FakePicker {
     fn drop(&mut self) {
         if let Some(answer) = self.answer.take() {
@@ -33,7 +31,7 @@ type Later = (u32, Box<dyn FnOnce()>);
 
 #[derive(Default)]
 struct Screen {
-    /// Every picker made, in order; the system's hold of each.
+    /// The system's reference to each picker, in order.
     pickers: RefCell<Vec<Rc<FakePicker>>>,
     later: RefCell<VecDeque<Later>>,
     place: Cell<Place>,
@@ -112,7 +110,6 @@ impl Rig {
         }
     }
 
-    /// Asks for the next pick's picker: its number, and what waits for its end.
     fn present(&self) -> (u64, OutcomeWait, PickRefusal) {
         let pick = self.picks.get() + 1;
         self.picks.set(pick);
@@ -133,7 +130,8 @@ impl Rig {
         Rc::clone(&self.screen.0.pickers.borrow()[index])
     }
 
-    /// Runs the work queued so far, not what it queues; the time it waited, in milliseconds.
+    /// Runs the work queued so far, not what that queues. Returns the time it waited, in
+    /// milliseconds.
     fn turn(&self) -> u32 {
         let queued = self.screen.0.later.take();
         queued
@@ -159,7 +157,7 @@ fn a_pick_waits_for_a_cancelled_one_to_close() {
     rig.presenter.dismiss(first);
     let (_, _second, _) = rig.present();
     rig.turn();
-    // The opening motion runs: nothing closes, and nothing shows over it.
+    // The opening animation runs: nothing closes, and nothing shows over it.
     assert_eq!((rig.picker(0).closes.get(), rig.made()), (0, 1));
     rig.picker(0).is_opening.set(false);
     rig.turn();
@@ -228,7 +226,6 @@ fn a_cancel_ends_the_wait_for_a_close() {
     refusal.refuse();
     rig.presenter.dismiss(pick);
     refusal.end();
-    // Before any turn.
     assert!(matches!(
         second.wait(),
         Outcome::Failed(ErrorCode::Cancelled)
@@ -255,7 +252,6 @@ fn a_refused_picker_is_found_a_turn_later() {
     let rig = Rig::new();
     rig.screen.0.refuses.set(true);
     let (pick, wait, _) = rig.present();
-    // UIKit lets go of it at once.
     rig.screen.0.pickers.borrow_mut().clear();
     assert_eq!(rig.turn(), 0);
     assert!(is_unreadable(wait));

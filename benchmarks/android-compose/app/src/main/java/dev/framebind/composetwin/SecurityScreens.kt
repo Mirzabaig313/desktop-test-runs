@@ -22,11 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
-/**
- * The clipboard page (part S task 19, G4): one button that copies a fixed fake secret and a
- * status line, so the gallery's clipboard clear can be compared with a native app's. A scrolling
- * `Column` as the other pages; fixed strings only.
- */
+/** The gallery's clipboard page. */
 @Composable
 fun ClipboardScreen() {
     val context = LocalContext.current
@@ -52,13 +48,7 @@ fun ClipboardScreen() {
     }
 }
 
-/**
- * The overlay page (part S task 19, G7): a platform button under `filterTouchesWhenObscured`,
- * the way a native app protects a sensitive button, and a counter of the taps it took. A tap
- * made through another app's overlay window is dropped by the platform, so the counter does not
- * move. The button is a platform view in an `AndroidView`: Compose has no such modifier, and
- * the filter is a `View` property.
- */
+/** The gallery's overlay page, with `filterTouchesWhenObscured`. */
 @Composable
 fun OverlayScreen() {
     var taps by remember { mutableIntStateOf(0) }

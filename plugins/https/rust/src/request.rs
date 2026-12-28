@@ -1,5 +1,4 @@
-//! A request, its builder, and the strict checks it passes against a checked configuration
-//! before any byte of it is encoded.
+//! A request, and the checks it passes before any byte of it is encoded.
 
 use std::fmt;
 use std::time::Duration;
@@ -18,7 +17,7 @@ use crate::limits::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Method {
-    /// `GET`; it carries no body.
+    /// `GET`, which carries no body.
     Get,
     /// `POST`.
     Post,
@@ -30,13 +29,12 @@ pub enum Method {
     Delete,
 }
 
-/// The only scheme a URL may have, in lower case.
 pub(crate) const SCHEME: &str = "https://";
 
 /// The request headers only the platform's HTTP stack may write. It makes the first four from the
 /// URL and the body, and an app that sets one could make the request say something else than what
-/// is sent. `Expect` is how a client offers to wait before it sends the body: after a server's 417
-/// to it, libcurl sends the request again, its body included, and no app needs it here.
+/// is sent. libcurl answers a server's 417 to `Expect` by sending the request again, its body
+/// included.
 const FRAMING_HEADERS: [&str; 5] = [
     "host",
     "content-length",
@@ -45,18 +43,15 @@ const FRAMING_HEADERS: [&str; 5] = [
     "expect",
 ];
 
-/// The header a request with a body must carry.
 pub(crate) const CONTENT_TYPE: &str = "content-type";
 
-/// One request header: the name as the app gave it and the value, wiped on drop.
+/// The name as the app gave it, and the value.
 pub(crate) type Header = (String, Zeroizing<String>);
 
-/// A request header as its name and its value's bytes: what the header checks read, from a
-/// `Request`'s headers and from a request a platform half read off the wire alike.
+/// A header as the checks read it, from a `Request` and from a request that a platform half
+/// decoded.
 pub(crate) trait HeaderView {
-    /// The name as the request gives it.
     fn name(&self) -> &str;
-    /// The value's bytes.
     fn value(&self) -> &[u8];
 }
 
@@ -80,10 +75,10 @@ impl HeaderView for (&str, &[u8]) {
     }
 }
 
-/// One request: method, URL, headers, the response headers to keep, an optional body.
+/// One request: a method, a URL, headers, the response headers to keep, and an optional body.
 ///
-/// The URL, the header values and the body are wiped on drop. Nothing is checked as it is
-/// built: `Https::send` checks the whole request before any I/O.
+/// Nothing is checked as it is built: `Https::send` checks the whole request before any I/O. The
+/// URL, the header values and the body are wiped on drop.
 pub struct Request {
     method: Method,
     url: Zeroizing<String>,
@@ -91,7 +86,7 @@ pub struct Request {
     kept: Vec<String>,
     body: Option<Zeroizing<Vec<u8>>>,
     deadline: Option<Duration>,
-    /// Counts the drop on its thread, so a test sees when `Https::send` lets go of the request.
+    /// Lets a test see when `Https::send` drops the request.
     #[cfg(test)]
     #[expect(
         dead_code,
@@ -101,7 +96,7 @@ pub struct Request {
 }
 
 impl Request {
-    /// A request with no header and no body; the URL is checked by `Https::send`.
+    /// Creates a request with no header and no body.
     pub fn new(method: Method, url: Zeroizing<String>) -> Request {
         Request {
             method,
@@ -122,42 +117,36 @@ impl Request {
         self
     }
 
-    /// Sets the body; an empty body differs from none.
+    /// Sets the body. An empty body differs from none.
     #[must_use]
     pub fn body(mut self, body: Zeroizing<Vec<u8>>) -> Request {
         self.body = Some(body);
         self
     }
 
-    /// Names a response header whose value the response carries.
+    /// Asks for the value of a response header.
     #[must_use]
     pub fn keep_header(mut self, name: &str) -> Request {
         self.kept.push(name.to_owned());
         self
     }
 
-    /// Sets this request's whole-request deadline in place of the configuration's; 0 or over
-    /// `MAX_DEADLINE_MS` is refused by `Https::send` (`RequestError::Limits`).
-    ///
-    /// It counts in whole milliseconds: a deadline under 1 ms is 0.
+    /// Sets the deadline of this whole request, in place of the configuration's. It counts in whole
+    /// milliseconds, 1 to `MAX_DEADLINE_MS`.
     #[must_use]
     pub fn deadline(mut self, deadline: Duration) -> Request {
         self.deadline = Some(deadline);
         self
     }
 
-    /// The kept names, the only part a reply's decode needs; the rest of the request drops
-    /// here, so its URL, header values and body are wiped before the call waits.
+    /// Keeps the names, which the reply's decoder needs, and wipes the rest of the request.
     pub(crate) fn into_kept(self) -> Vec<String> {
-        let Request { kept, .. } = self;
-        kept
+        self.kept
     }
 }
 
-/// The method, the URL's host, the path's length, the header count and the body's length;
-/// never the path, the query, a header value or the body. The host and the path's length are
-/// `None` for a URL that fails the URL's form checks, so a malformed URL shows nothing of
-/// itself.
+/// Never shows the path, the query, a header value or the body. The host and the path's length are
+/// `None` for a malformed URL, so that it shows nothing of itself.
 impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let parsed = parse_url(&self.url).ok();
@@ -171,8 +160,7 @@ impl fmt::Debug for Request {
     }
 }
 
-/// A request that passed every check, with what its encoding needs: the allowed entry's host
-/// and port, the path and query as a slice of the URL, and the limits in force.
+/// A request that passed every check, with what its encoding needs.
 pub(crate) struct Checked<'a> {
     pub(crate) method: Method,
     pub(crate) host: &'a str,
@@ -186,16 +174,14 @@ pub(crate) struct Checked<'a> {
     pub(crate) max_body_bytes: usize,
 }
 
-/// The parts of a URL that passed the form checks: its host in lower case, its port, and its
-/// path and query.
+/// The parts of a URL that passed the form checks. The host is in lower case.
 struct ParsedUrl<'a> {
     host: Zeroizing<String>,
     port: u16,
     path: &'a str,
 }
 
-/// Checks `request` against `config`: the URL, the headers, the kept names, the body and the
-/// deadline, in that order. Only a request that passes them all can be encoded.
+/// Checks the URL, the headers, the kept names, the body and the deadline, in that order.
 pub(crate) fn check<'a>(
     request: &'a Request,
     config: &'a CheckedConfig,
@@ -238,8 +224,7 @@ pub(crate) fn check<'a>(
 
 /// The URL's form, host and path checks, without the allowed list.
 ///
-/// The authority ends at the first `/` or `?`, as RFC 3986 reads it (a `#` is refused before);
-/// a URL whose authority does not end at a `/` has no path.
+/// The authority ends at the first `/` or `?`, as in RFC 3986. A `#` is refused before.
 fn parse_url(url: &str) -> Result<ParsedUrl<'_>, RequestError> {
     if url.len() > MAX_URL_BYTES || url.contains('#') {
         return Err(RequestError::Url);
@@ -250,7 +235,7 @@ fn parse_url(url: &str) -> Result<ParsedUrl<'_>, RequestError> {
     if authority.contains('@') {
         return Err(RequestError::Url);
     }
-    // Lower case before the grammar, which takes lower case only, as the allowed list holds.
+    // The grammar takes lower case only, and the allowed list holds lower case.
     let mut host = Zeroizing::new(authority.to_ascii_lowercase());
     let (host_len, port) = host::parse_entry(&host)
         .map(|(name, port)| (name.len(), port))
@@ -262,11 +247,9 @@ fn parse_url(url: &str) -> Result<ParsedUrl<'_>, RequestError> {
     Ok(ParsedUrl { host, port, path })
 }
 
-/// A path and query that starts with one `/` (not `//`, which a client may read as a new
-/// host), holds only printable ASCII other than space, `\` (which some parsers read as `/`)
-/// and `#` (a fragment), and has no dot segment before its query. `parse_url` refuses a `#`
-/// anywhere in a URL before this runs; a path a platform half reads off the wire meets the `#`
-/// here. The Kotlin twin is `RequestCheck.isPath`.
+/// Whether `path` starts with one `/` (a client may read `//` as a new host), holds only printable
+/// ASCII other than space, `\` (which some parsers read as `/`) and `#` (a fragment), and has no
+/// dot segment before its query.
 pub(crate) fn is_path(path: &str) -> bool {
     let before_query = path.split('?').next().unwrap_or(path);
     path.starts_with('/')
@@ -277,20 +260,17 @@ pub(crate) fn is_path(path: &str) -> bool {
         && !before_query.split('/').any(is_dot_segment)
 }
 
-/// The dot segments in lower case: `.` and `..`, each dot also as `%2e`.
 const DOT_SEGMENTS: [&str; 6] = [".", "%2e", "..", ".%2e", "%2e.", "%2e%2e"];
 
-/// A segment that is `.` or `..`, written plainly or with `%2e` for a dot in either case. A URL
-/// parser can resolve such a segment, so the path sent would differ from the path checked. The
-/// Kotlin twin is `RequestCheck.isDotSegment`.
+/// Whether `segment` is `.` or `..`, each dot also written `%2e`. A URL parser can resolve such a
+/// segment, so the path sent would differ from the path checked.
 fn is_dot_segment(segment: &str) -> bool {
     DOT_SEGMENTS
         .iter()
         .any(|dots| segment.eq_ignore_ascii_case(dots))
 }
 
-/// The header checks: the count, the bytes together, each name and value, no repeated name
-/// and no framing header. The Kotlin twin is `RequestCheck.areHeaders`.
+/// Checks the count, the bytes together, each name and value, repeated names and framing headers.
 pub(crate) fn are_headers<H: HeaderView>(headers: &[H]) -> bool {
     if headers.len() > MAX_HEADERS {
         return false;
@@ -312,8 +292,7 @@ pub(crate) fn are_headers<H: HeaderView>(headers: &[H]) -> bool {
     })
 }
 
-/// The kept-name checks: the count, each name a token of at most `MAX_KEPT_NAME_BYTES`, no
-/// repeated name. The Kotlin twin is `RequestCheck.areKeptNames`.
+/// Checks the count, each name, and repeated names.
 pub(crate) fn are_kept_names<S: AsRef<str>>(kept: &[S]) -> bool {
     if kept.len() > MAX_KEPT_HEADERS {
         return false;
@@ -325,8 +304,7 @@ pub(crate) fn are_kept_names<S: AsRef<str>>(kept: &[S]) -> bool {
     })
 }
 
-/// No body on a `GET`, since the platform's stack turns a `GET` with a body into a `POST`, and
-/// a body of at most `max_body_bytes`.
+/// No body on a `GET`, as Android's stack turns a `GET` with a body into a `POST`.
 pub(crate) fn is_body_allowed(method: Method, body: Option<&[u8]>, max_body_bytes: usize) -> bool {
     match body {
         Some(_) if method == Method::Get => false,
@@ -335,8 +313,7 @@ pub(crate) fn is_body_allowed(method: Method, body: Option<&[u8]>, max_body_byte
     }
 }
 
-/// The deadline in whole milliseconds, 1 to `MAX_DEADLINE_MS`. Compared as the `u128` that
-/// `as_millis` gives, so no value wraps before the check.
+/// Compared as the `u128` that `as_millis` gives, so no value wraps before the check.
 fn deadline_ms(deadline: Duration) -> Result<u32, RequestError> {
     u32::try_from(deadline.as_millis())
         .ok()
@@ -344,17 +321,17 @@ fn deadline_ms(deadline: Duration) -> Result<u32, RequestError> {
         .ok_or(RequestError::Limits)
 }
 
-/// Whether `headers` names `name`, ASCII case-insensitive.
+/// Ignores ASCII case.
 pub(crate) fn has_header<H: HeaderView>(headers: &[H], name: &str) -> bool {
     has_name(headers.iter().map(HeaderView::name), name)
 }
 
-/// Whether `names` holds `name`, ASCII case-insensitive, as HTTP compares field names.
+/// Ignores ASCII case, as HTTP compares field names.
 fn has_name<'n>(mut names: impl Iterator<Item = &'n str>, name: &str) -> bool {
     names.any(|seen| seen.eq_ignore_ascii_case(name))
 }
 
-/// An HTTP token (RFC 9110 section 5.6.2): one or more `tchar`s.
+/// An HTTP token (RFC 9110, section 5.6.2): one or more `tchar`s.
 fn is_token(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -362,9 +339,8 @@ fn is_token(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-/// A header value of printable ASCII (0x20 to 0x7E) and tab only, so no CR or LF can end the
-/// header early. The reply decoder and the reply writer hold a kept response header's value to
-/// the same set.
+/// Printable ASCII and tab only, so no CR or LF can end the header early. The reply's decoder and
+/// writer hold a kept value to the same set.
 pub(crate) fn is_header_value(value: &[u8]) -> bool {
     value
         .iter()
@@ -373,11 +349,10 @@ pub(crate) fn is_header_value(value: &[u8]) -> bool {
 
 #[cfg(test)]
 thread_local! {
-    /// The requests dropped on this thread.
     static DROPPED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Counts its drop in `DROPPED`; a field of every request in test builds, dropped with it.
+/// A field of every request in test builds, which counts its drop in `DROPPED`.
 #[cfg(test)]
 struct DropProbe;
 
@@ -388,7 +363,6 @@ impl Drop for DropProbe {
     }
 }
 
-/// The requests dropped on this thread so far.
 #[cfg(test)]
 pub(crate) fn dropped_on_this_thread() -> u32 {
     DROPPED.with(std::cell::Cell::get)

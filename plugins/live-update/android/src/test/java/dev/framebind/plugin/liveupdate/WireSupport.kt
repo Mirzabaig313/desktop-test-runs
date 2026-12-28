@@ -3,10 +3,7 @@ package dev.framebind.plugin.liveupdate
 import dev.framebind.host.plugin.LockScreen
 import dev.framebind.host.plugin.MessageWriter
 
-/**
- * A reference writer of the requests, written from the header of `wire-vectors.txt` and not from
- * the code under test, so a vector line checks both the file and [LiveContentModel]'s reader.
- */
+/** Written from the header of `wire-vectors.txt`, not from the code under test. */
 internal object ShowEncoder {
     fun show(id: Long, c: LiveContent): ByteArray {
         val w = MessageWriter().u32(id)
@@ -50,7 +47,6 @@ internal object ShowEncoder {
     }
 }
 
-/** Content with only a title: the defaults of the Rust `LiveContent`. */
 internal fun content(
     title: String = "Uploading",
     text: String? = null,
@@ -61,5 +57,4 @@ internal fun content(
     staleAfterMs: Long = LiveContentModel.DEFAULT_STALE_AFTER_MS,
 ) = LiveContent(title, text, chipText, progress, countdownMs, lockScreen, staleAfterMs)
 
-/** A show of [id] with [c], as the wire carries it. */
 internal fun showPayload(id: Long, c: LiveContent = content()): ByteArray = ShowEncoder.show(id, c)

@@ -1,6 +1,3 @@
-//! The errors of the plugin. Each `Display` is a fixed sentence that names the field and never
-//! holds the text that was refused.
-
 use std::fmt;
 
 use framebind_core::plugin::PluginError;
@@ -33,12 +30,12 @@ impl fmt::Display for Field {
     }
 }
 
-/// Why a notification is refused before it is sent. The error names the field, never the text.
+/// Why a notification is refused before it is sent. It names the field, never the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ContentError {
-    /// The title, the public title, the channel's name or its id is empty, or one of the first
-    /// three holds only characters that show nothing (`framebind_core::plugin::shows_something`).
+    /// A title, a public title, a channel's name or its id is empty, or one of the first three
+    /// holds only characters that show nothing (`framebind_core::plugin::shows_something`).
     Empty(Field),
     /// A text is longer than its limit in UTF-8 bytes (`MAX_TITLE_BYTES`, `MAX_TEXT_BYTES`,
     /// `MAX_CHANNEL_ID_BYTES`).
@@ -63,7 +60,7 @@ impl fmt::Display for ContentError {
 
 impl std::error::Error for ContentError {}
 
-/// Why a call of the plugin did not do what it was asked.
+/// Why a call failed. The `Display` texts are fixed and never hold a refused text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NotificationError {
@@ -74,24 +71,23 @@ pub enum NotificationError {
     /// This run of the app uses `MAX_CHANNELS` channels already. Nothing was sent.
     TooManyChannels,
     /// `MAX_WAITING_SHOWS` shows wait already, or a queue on the way to the system is full. The
-    /// call was not made; make it again later. A `clear` goes on by itself after this answer.
+    /// call was not made; make it again later. The plugin repeats a `clear` by itself.
     Busy,
-    /// The notification was never sent: while it waited, a newer one of its id took its place, or
-    /// a `remove` or a `clear` took it away.
+    /// The notification was never sent: while it waited, a newer one of its id took its place, or a
+    /// `remove` or a `clear` took it away.
     Dropped,
-    /// The user turned off this app's notifications, or did not allow them. Nothing shows.
-    /// [`access`](crate::access) says which: at `Denied` [`request_access`](crate::request_access)
-    /// can ask, and at `Blocked` only the user can, on the page that
+    /// The user turned off this app's notifications, or did not allow them. Nothing shows. With
+    /// [`access`](crate::access) at `Denied`, [`request_access`](crate::request_access) can ask. At
+    /// `Blocked` only the user can turn them on, on the page that
     /// [`open_settings`](crate::open_settings) opens.
     NotificationsOff,
-    /// The user turned off this notification's channel. Nothing shows. Only the user turns it on,
-    /// on the page that [`open_settings`](crate::open_settings) opens.
+    /// The user turned off this notification's channel. Nothing shows. Only the user can turn it
+    /// on, on the page that [`open_settings`](crate::open_settings) opens.
     ChannelOff,
     /// The system cannot do this ([`Abilities`](crate::Abilities)).
     NotOnThisSystem,
     /// No platform half answers: none is registered for this system, it is gone, or it is older
-    /// than the call. On Android the app's activity lists the half; elsewhere the app registers one
-    /// with `AppConfig::platform_half`.
+    /// than the call.
     Unavailable,
     /// The platform half failed, or answered with a message that does not decode.
     Plugin(PluginError),

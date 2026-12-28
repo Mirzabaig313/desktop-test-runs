@@ -1,6 +1,3 @@
-//! The connection: with no store, how long there is one, what is done when it is lost, and that
-//! nothing waits on it at rest.
-
 use std::process::Command;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -31,7 +28,6 @@ use crate::service_rules::MAX_SEARCH_MATCHES;
 
 const UNAVAILABLE: ErrorCode = ErrorCode::Unavailable;
 
-/// Every call of a keeper with no store is `Unavailable`.
 fn assert_no_store(keeper: &ServiceKeeper) {
     assert_eq!(get(keeper, "token"), Err(UNAVAILABLE));
     assert_eq!(put(keeper, "token", b"new"), Err(UNAVAILABLE));
@@ -107,9 +103,9 @@ fn no_plain_transfer_is_unavailable() {
     assert!(keyring.with(|ring| ring.calls.iter().all(is_asked_alone)));
 }
 
-/// What the connection that is kept still holds of a secret, by what is freed as it ends. A call that
-/// timed out ends it (`hostile::a_service_that_never_answers_times_out`), and the one call that can
-/// be cancelled, `unlock`, carries no secret.
+/// What the kept connection still holds of a secret, seen by what is freed as it ends. A call that
+/// timed out ends it (`hostile::a_service_that_never_answers_times_out`), and `unlock`, the one
+/// call that can be cancelled, carries no secret.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_connection_at_rest_holds_no_secret() {
@@ -219,7 +215,7 @@ fn two_halves_share_one_connection() {
     drop(second);
     let peer = Peer::join(&bus);
     assert_eq!(peer.count_left(&callers), 0, "the last close ends it");
-    // A call that goes on behind the close leaves none either.
+    // A call that goes on after the close leaves none either.
     assert_eq!(get(&first, "token"), found(b"new"));
     let callers = keyring.with(|ring| ring.callers());
     assert_eq!(callers.len(), 2);
@@ -504,7 +500,7 @@ fn a_message_sent_in_part_ends_the_connection() {
     assert_eq!(get(&keeper, "token"), Ok(None));
     let link = Arc::clone(keeper.share.link());
     let held = link.held().expect("one is held");
-    // The bus reads nothing, so the socket takes the start of the message alone.
+    // The bus reads nothing, so the socket takes only the start of the message.
     bus.freeze();
     let request = Message::method_call("/a", "Method")
         .destination(held.owner.as_str())

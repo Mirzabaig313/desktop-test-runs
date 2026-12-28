@@ -1,5 +1,3 @@
-//! `on_tap`: what reaches the app, and what does not.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -11,7 +9,6 @@ use super::{Phone, screen};
 
 type Taps = Rc<RefCell<Vec<Tap>>>;
 
-/// An app that listens, and the taps it was told.
 fn listening() -> (Phone, Taps) {
     let mut phone = Phone::new();
     let taps = listen(&mut phone);
@@ -25,7 +22,7 @@ fn listen(phone: &mut Phone) -> Taps {
     taps
 }
 
-/// The platform half sends an event. Whether anybody listens.
+/// Returns whether anybody listens.
 fn emit(phone: &mut Phone, event: u32, payload: &[u8]) -> bool {
     let bridge = phone.app.app().plugin_bridge();
     let is_heard = bridge.event(CHANNEL.name(), event, payload.to_vec());

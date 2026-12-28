@@ -1,5 +1,3 @@
-//! The plugin's channel, its manifest entry and the message budget.
-
 use framebind_test::TestApp;
 use framebind_test::plugin::{assert_channel_contract, assert_channel_limit};
 

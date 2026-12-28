@@ -1,6 +1,6 @@
 package dev.framebind.host.plugin
 
-/** Why a plugin message could not be decoded. Carries no bytes of the message. */
+/** Why a plugin message could not be decoded. Holds no bytes of the message. */
 class DecodeException(val kind: Kind) : Exception(kind.name) {
     enum class Kind {
         /** The message ends inside a value. */
@@ -11,7 +11,7 @@ class DecodeException(val kind: Kind) : Exception(kind.name) {
         BadTag,
         /** A `str` that is not valid UTF-8. */
         BadUtf8,
-        /** A list count larger than the bytes left could hold. */
+        /** A list count larger than the remaining bytes could hold. */
         TooLong,
         /** Bytes are left after the last value. */
         Trailing,
@@ -19,41 +19,35 @@ class DecodeException(val kind: Kind) : Exception(kind.name) {
 }
 
 /**
- * Reads one plugin message field by field, the Kotlin twin of Rust's
- * `framebind_core::plugin::Reader` (the layout is in [MessageWriter]). Every read throws
- * [DecodeException] on a bad message and nothing else, and a failed read leaves the reader
- * where it was.
+ * Reads a plugin message field by field. The twin of Rust's `framebind_core::plugin::Reader`. See
+ * [MessageWriter] for the layout.
  *
- * Messages are hostile input: no length is trusted. A length is checked against the bytes left
- * before anything is copied, and a list count against the smallest size its items can have, so
- * a forged count cannot make the caller allocate.
- *
- * The reader keeps a reference to `bytes`, never a copy; [bytes] returns a copy, which the
- * caller wipes if it is secret.
+ * No length in the message is trusted. A bad one throws [DecodeException] before anything is
+ * copied, and leaves the position where it was. The reader keeps [bytes] itself and makes no copy.
  */
 class MessageReader(private val bytes: ByteArray) {
     private var pos = 0
 
-    /** 0..255. */
+    /** 0 to 255. */
     fun u8(): Int {
         need(1)
         return bytes[pos++].toInt() and 0xff
     }
 
-    /** 0..4294967295. */
+    /** 0 to 4294967295. */
     fun u32(): Long = le(4)
 
-    /** A `u64` carried in a `Long` bit for bit: above 2^63 it reads as negative. */
+    /** The bits of a `u64`. From 2^63 on the `Long` is negative. */
     fun u64(): Long = le(8)
 
     fun i64(): Long = le(8)
 
-    /** From the raw bits: a NaN keeps its payload. */
+    /** Keeps the bits of a NaN. */
     fun f64(): Double = Double.fromBits(le(8))
 
     fun bool(): Boolean = tag(DecodeException.Kind.BadBool)
 
-    /** A copy of the data. */
+    /** A copy, which the caller wipes if it is secret. */
     fun bytes(): ByteArray {
         val start = pos
         val n = u32()
@@ -67,10 +61,8 @@ class MessageReader(private val bytes: ByteArray) {
     }
 
     /**
-     * Strict UTF-8, as Rust's `str::from_utf8`: an overlong form, an encoded surrogate, a code
-     * point above U+10FFFF or a cut sequence is [DecodeException.Kind.BadUtf8], never replaced.
-     * Checked here rather than left to the runtime's decoder, whose strictness may differ
-     * between the JVM and Android.
+     * Strict UTF-8, as in Rust. Bad bytes throw [DecodeException.Kind.BadUtf8] and are never
+     * replaced.
      */
     fun str(): String {
         val start = pos
@@ -83,32 +75,30 @@ class MessageReader(private val bytes: ByteArray) {
             pos = start
             throw DecodeException(DecodeException.Kind.BadUtf8)
         }
-        // Valid UTF-8 decodes the same with any decoder.
         val text = String(bytes, pos, n.toInt(), Charsets.UTF_8)
         pos += n.toInt()
         return text
     }
 
     /**
-     * A list's count, refused ([DecodeException.Kind.TooLong]) when `count * minItemBytes`
-     * exceeds what is left. `minItemBytes` is the real smallest encoded size of one item, at
-     * least 1 (a `u8`, `bool` or option tag is 1 byte; a `bytes` or `str` is 4): it is what
-     * keeps a forged count from making the caller allocate.
+     * The count of a list. Throws [DecodeException.Kind.TooLong] when `count * minItemBytes` is
+     * more than what is left, so a forged count cannot make the caller allocate. [minItemBytes] is
+     * the smallest encoded size of an item: 1 for a `u8`, a `bool` or an option, 4 for `bytes` or a
+     * `str`.
      */
     fun listLen(minItemBytes: Int): Int {
         require(minItemBytes >= 1) { "minItemBytes must be at least 1" }
         val start = pos
         val count = u32()
-        // At most 2^32 * 2^31: no overflow in a Long.
+        // At most 2^32 * 2^31, which a Long holds.
         if (count * minItemBytes > bytes.size - pos) {
             pos = start
             throw DecodeException(DecodeException.Kind.TooLong)
         }
-        // Fits: at most the bytes left, which an array index holds.
         return count.toInt()
     }
 
-    /** Whether a value follows. */
+    /** True when a value follows. */
     fun option(): Boolean = tag(DecodeException.Kind.BadTag)
 
     /** Throws [DecodeException.Kind.Trailing] when bytes are left. */
@@ -116,7 +106,7 @@ class MessageReader(private val bytes: ByteArray) {
         if (pos != bytes.size) throw DecodeException(DecodeException.Kind.Trailing)
     }
 
-    /** Position and length only: a payload is never printed. */
+    /** Never the bytes. */
     override fun toString(): String = "MessageReader(pos=$pos, len=${bytes.size})"
 
     private fun tag(bad: DecodeException.Kind): Boolean {
@@ -148,10 +138,8 @@ class MessageReader(private val bytes: ByteArray) {
 
     private companion object {
         /**
-         * Whether `b[from until to]` is well-formed UTF-8 (the Unicode Standard's Table 3-7): the
-         * second byte's range depends on the lead byte, which rules out overlong forms (`C0`,
-         * `C1`, `E0 80..9F`, `F0 80..8F`), surrogates (`ED A0..BF`) and code points above
-         * U+10FFFF (`F4 90..BF`, and leads `F5`..`FF`).
+         * Checks against Table 3-7 of the Unicode Standard. The range of the second byte depends on
+         * the first, which rules out overlong forms, surrogates and code points above U+10FFFF.
          */
         fun isUtf8(b: ByteArray, from: Int, to: Int): Boolean {
             var i = from

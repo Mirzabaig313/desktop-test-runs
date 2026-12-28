@@ -3,50 +3,29 @@ package dev.framebind.host.plugin
 import java.io.InputStream
 
 /**
- * One large reply built in one array, for a plugin that reads a reply's bytes from a stream (a
- * response body, a file) and may hand on secret bytes. The caller writes a fixed-length prefix
- * with [u8], [u32] and [skip], then [readBody] reads the stream straight into the same array
- * after it, [putU32] fills a field the prefix left for later, and [take] hands the array on.
- * It knows no wire format: the HTTPS and file picker plugins write their own prefixes through
- * it (the HTTPS plugin's `ReplyBuffer`, the Kotlin twin of the Rust
- * `framebind_plugin_https::platform::ReplyWriter`).
+ * Builds one large reply in a single array, for a plugin that reads the bytes from a stream and may
+ * handle secrets. Write the prefix with [u8], [u32] and [skip], then call [readBody], fill the
+ * skipped fields with [putU32] and get the reply from [take].
  *
- * **Sizes.** The first array is [MIN_BUFFER_BYTES] or, when [sizeHint] is not negative, the
- * prefix plus the hint held to [cap], whichever is larger. A body longer than the array doubles
- * it, held to the prefix plus [cap]: a hint that lies, or none, costs at most one copy for each
- * doubling and never an array past the cap. When the array is full, one more byte is read before
- * any growth, so a body that ends exactly at the array's size is not copied, and a byte past the
- * cap ends the read with [End.TOO_LARGE] and no growth. The cap is counted on the bytes the
- * stream gives, never on a length the source names. [take] trims with one copy only when the
- * array is larger than the reply, since a reply decoder refuses a byte after its fields.
+ * The array starts at [sizeHint] or [MIN_BUFFER_BYTES] and doubles as needed, never past the prefix
+ * plus [cap]. The cap counts the bytes that the stream gives, so a wrong hint costs copies and
+ * nothing else.
  *
- * **What it wipes.** Every array it lets go of is zero-filled first: the old array at each
- * growth, the larger array at the trim, and the array it holds at [wipe]. After [take] it keeps
- * no reference: the array it returns is the caller's, to hand to `PluginCall.reply` (which
- * zero-fills a sensitive call's reply once Rust has copied it) or to zero-fill itself. When
- * [allocate] throws (an `OutOfMemoryError`), it still holds its current array, and the
- * caller's [wipe] zero-fills it. It never logs, and [toString] shows lengths only.
+ * Every array that is replaced is overwritten with zeros first, and so is the current one at
+ * [wipe]. Call [wipe] whenever you do not call [take], also after an `OutOfMemoryError`. The array
+ * from [take] is yours to wipe. `PluginCall.reply` does it for a sensitive call. Out of reach are
+ * the stream's own buffers, a `String` made from the same bytes, and copies that the garbage
+ * collector leaves when it moves an array.
  *
- * **What it cannot wipe.** The stream's own buffers (the platform's network and TLS buffers, a
- * content provider's pipe), any `String` the caller made from the same bytes, and the copies
- * the runtime's moving collector leaves: ART moves an array under its large-object threshold,
- * and the old copy lasts until the end of that collection. [MIN_BUFFER_BYTES] keeps the arrays
- * of the build out of reach where that threshold is 12 KiB (see its doc); a trimmed reply under
- * the threshold can still move before its receiver zero-fills it.
+ * Not thread-safe. After [take] or [wipe] every function that uses the array throws
+ * `IllegalStateException`.
  *
- * Every array comes from [allocate], which must return a zero-filled array of the size asked
- * for; it is the tests' seam for checking that every array is zero-filled. It is not
- * thread-safe: one call's thread builds the reply. After [take] or [wipe] it is spent: [u8],
- * [u32], [skip], [putU32], [readBody] and [take] then throw `IllegalStateException`.
- * [End] is a public enum that callers may match exhaustively, so a new case is a breaking
- * change with a CHANGELOG entry.
- *
- * @param prefixBytes the prefix's exact length; [readBody] and [take] need all of it written.
- * @param sizeHint the body's length if the source names one (`Content-Length`, a file's size),
- *   else -1; only the first array's size depends on it.
+ * @param prefixBytes the exact length of the prefix. [readBody] and [take] need all of it written.
+ * @param sizeHint the length of the body if the source names one, else -1.
  * @param cap the largest body, in bytes.
- * @throws IllegalArgumentException when [prefixBytes] or [cap] is negative, or together they
- *   pass [MAX_REPLY_BYTES].
+ * @param allocate makes a zero-filled array of the given size. Replaced by tests.
+ * @throws IllegalArgumentException when [prefixBytes] or [cap] is negative, or together they are
+ *     over [MAX_REPLY_BYTES].
  */
 class ReplyArray @JvmOverloads constructor(
     val prefixBytes: Int,
@@ -54,10 +33,10 @@ class ReplyArray @JvmOverloads constructor(
     val cap: Int,
     private val allocate: (Int) -> ByteArray = { ByteArray(it) },
 ) {
-    /** The array being built; null once this reply array is spent. */
+    /** Null after [take] or [wipe]. */
     private var array: ByteArray? = null
 
-    /** The bytes written so far: the prefix, then the body read. */
+    /** The bytes written: the prefix, then the body. */
     private var length = 0
 
     init {
@@ -69,22 +48,22 @@ class ReplyArray @JvmOverloads constructor(
         array = fresh(initialSize(sizeHint))
     }
 
-    /** The body's length so far: the bytes [readBody] has read. */
+    /** The bytes of the body read so far. */
     val bodyBytes: Int get() = maxOf(0, length - prefixBytes)
 
-    /** How a read of the body ended. */
+    /** How [readBody] ended. */
     enum class End {
         /** The stream ended within the cap. */
         DONE,
 
-        /** The stream had a byte past the cap. */
+        /** The stream holds more than the cap. */
         TOO_LARGE,
 
-        /** `stopped` read true before a read. */
+        /** `stopped` returned true. */
         STOPPED,
     }
 
-    /** One byte of the prefix, `value` in 0..255. */
+    /** Writes one byte of the prefix. [value] is 0 to 255. */
     fun u8(value: Int): ReplyArray {
         require(value in 0..0xff) { "u8 out of range" }
         val a = held()
@@ -93,7 +72,7 @@ class ReplyArray @JvmOverloads constructor(
         return this
     }
 
-    /** A little-endian `u32` of the prefix, `value` in 0..4294967295, as the codec writes it. */
+    /** Writes a little-endian `u32` of the prefix. [value] is 0 to 4294967295. */
     fun u32(value: Long): ReplyArray {
         require(value in 0..0xffff_ffffL) { "u32 out of range" }
         held()
@@ -103,7 +82,7 @@ class ReplyArray @JvmOverloads constructor(
         return this
     }
 
-    /** Leaves `bytes` of the prefix for fields [putU32] writes once the body is read. */
+    /** Leaves [bytes] of the prefix for a later [putU32]. */
     fun skip(bytes: Int): ReplyArray {
         require(bytes >= 0) { "negative skip" }
         held()
@@ -112,7 +91,7 @@ class ReplyArray @JvmOverloads constructor(
         return this
     }
 
-    /** Writes a little-endian `u32` in place at `at`, inside the prefix. */
+    /** Writes a little-endian `u32` at [at], inside the prefix. */
     fun putU32(at: Int, value: Long) {
         require(at >= 0 && at.toLong() + U32_BYTES <= prefixBytes) { "field outside the prefix" }
         require(value in 0..0xffff_ffffL) { "u32 out of range" }
@@ -121,9 +100,8 @@ class ReplyArray @JvmOverloads constructor(
     }
 
     /**
-     * Reads [stream] to its end into the array after the prefix, checking [stopped] before each
-     * read. Leaves the stream open: the caller closes it. On [End.TOO_LARGE] and [End.STOPPED]
-     * the caller calls [wipe].
+     * Reads [stream] to its end, and asks [stopped] before each read. Does not close the stream.
+     * Call [wipe] unless it returns [End.DONE].
      */
     @JvmOverloads
     fun readBody(stream: InputStream, stopped: () -> Boolean = { false }): End {
@@ -140,7 +118,8 @@ class ReplyArray @JvmOverloads constructor(
                 length += read
                 continue
             }
-            // Full: one byte tells the end of the body from more of it, before any growth.
+            // Full. One more byte tells whether the body goes on, before the array grows for
+            // nothing.
             val next = stream.read()
             if (next < 0) return End.DONE
             if (length == limit) return End.TOO_LARGE
@@ -150,8 +129,8 @@ class ReplyArray @JvmOverloads constructor(
     }
 
     /**
-     * The finished reply, exactly its length: the array itself when it is full, else a trimmed
-     * copy, with the larger array zero-filled. It keeps no reference to it and is spent.
+     * The finished reply, exactly as long as what was written. Trims with one copy when the array
+     * is larger.
      */
     fun take(): ByteArray {
         val a = held()
@@ -167,22 +146,18 @@ class ReplyArray @JvmOverloads constructor(
         return reply
     }
 
-    /** Zero-fills the array and lets it go: every end but a reply taken. It is spent then. */
+    /** Overwrites the array with zeros and lets it go. */
     fun wipe() {
         array?.fill(0)
         array = null
     }
 
-    /** Lengths only: a reply is never printed. */
+    /** Lengths only, never the bytes. */
     override fun toString(): String = "ReplyArray(prefix=$prefixBytes, body=$bodyBytes)"
 
     private fun held(): ByteArray = checkNotNull(array) { "the reply array is spent" }
 
-    /**
-     * A larger array, the old one copied in and then zero-filled. It runs only on a full array
-     * below the limit, so doubling always makes room for the next byte. The order (allocate,
-     * copy, fill, swap) leaves the old array held when [allocate] throws.
-     */
+    /** The old array is still held when [allocate] throws, so that [wipe] finds it. */
     private fun grow(limit: Int) {
         val old = held()
         val larger = fresh(minOf(old.size * 2L, limit.toLong()).toInt())
@@ -209,22 +184,13 @@ class ReplyArray @JvmOverloads constructor(
 
     companion object {
         /**
-         * The smallest array a reply is built in, 16 KiB. ART puts a primitive array of at
-         * least its large-object threshold in its large-object space, which
-         * the collector never moves, so a reply in such an array leaves no moved copy behind
-         * while it is built. In ART's sources (read 2026-12-20) the threshold is 12 KiB on AOSP
-         * main (`kMinLargeObjectThreshold = 12 * KB`), and three pages on `android14-release`:
-         * 12 KiB with 4 KiB pages, 48 KiB with 16 KiB pages. So the floor holds on a device
-         * with 4 KiB pages, and on one with 16 KiB pages whose ART has the 12 KiB threshold;
-         * where the threshold is 48 KiB, an array under that may move. Which ART a phone runs
-         * (ART updates as a Mainline module) was not checked on a phone.
+         * 16 KiB. Android's garbage collector does not move arrays above a threshold, so they leave
+         * no stray copies. It is 12 KiB, but can be 48 KiB on Android 14 with 16 KiB pages. A
+         * smaller array may still be copied there. Not checked on a phone.
          */
         const val MIN_BUFFER_BYTES = 16_384
 
-        /**
-         * The largest prefix plus cap, 2,147,483,639 bytes (`Int.MAX_VALUE - 8`): most VMs
-         * allocate no longer array. A larger pair is refused at construction.
-         */
+        /** `Int.MAX_VALUE - 8`, the longest array that most VMs allocate. */
         const val MAX_REPLY_BYTES = 2_147_483_639
 
         private const val U32_BYTES = 4

@@ -13,12 +13,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Color as ComposeColor
 
-/**
- * One page of the page stack with what the gallery's navigator draws around it ([PushLook]): a
- * pushed page is painted on the theme background, and a page that can have another pushed over
- * it carries the black dim, whose cover is animated on the slide's own transition and spring.
- * The dim is read in the draw phase, so a frame of the push recomposes nothing for it.
- */
 @Composable
 fun AnimatedContentScope.PageLook(page: Screen, content: @Composable () -> Unit) {
     var look = Modifier.fillMaxSize()

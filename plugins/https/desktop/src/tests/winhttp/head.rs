@@ -1,5 +1,3 @@
-//! The response's head: what reaches the reply, what is refused, and the body length it promises.
-
 use framebind_plugin_https::platform::{ErrorCode, ReplyWriter};
 
 use crate::engine::{Exchange, MAX_RESPONSE_HEADER_BYTES, Stop};
@@ -7,8 +5,6 @@ use crate::winhttp_rules::head::read_head;
 
 const OK: &str = "HTTP/1.1 200 OK\r\n";
 
-/// The reply to a request that keeps `X-Kept`, after the head `text` and `body`; `is_decoded` as
-/// for [`read_head`].
 fn reply_to(text: &[u16], is_decoded: bool, body: &[u8]) -> Result<Vec<u8>, ErrorCode> {
     let (names, stop) = (["x-kept".to_owned()], Stop::default());
     let mut exchange = Exchange::new(&names, 1_000, &stop);

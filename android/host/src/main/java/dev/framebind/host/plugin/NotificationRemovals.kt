@@ -1,27 +1,19 @@
 package dev.framebind.host.plugin
 
 /**
- * The posts and the removals of a plugin's notifications, for a plugin that promises that nothing
- * stays on the screen after a removal.
+ * Posts and removes a plugin's notifications, for a plugin that promises that nothing stays on the
+ * screen after a removal. One for the process and its tag. It keeps ids only, never a text.
  *
- * - **A removal is owed** ([owe]) before it is tried, and paid once its `cancel` returned. The
- *   system's list is not asked: it can hold a cancelled one that the user snoozed, and miss a post
- *   that the service has not reached.
- * - **One that throws or hangs stops no other.** What failed stays owed, for the next [settle],
- *   for [cancelOwed] and for [RemovalRetry].
- * - **An id is one thread's at a time,** so no late removal takes a newer notification away and no
- *   old text lands on a newer one. Another thread waits for at most [turnWaitMs]. No lock is held
- *   over a call to Android.
+ * - A removal is noted with [owe] before it is tried, and counts as made once Android's `cancel`
+ *   returned. One that fails stays owed for [settle], [cancelOwed] and [RemovalRetry]. Android's
+ *   list of notifications is not proof: it can still hold one that the user snoozed, and lack one
+ *   just posted.
+ * - Only one thread at a time works on an id, so a late removal never takes a newer notification
+ *   away. Another waits up to [turnWaitMs]. No lock is held during a call to Android.
+ * - Posts go through the app's one [gate], which spaces them. Removals do not wait there.
  *
- * **Every post goes through the app's one [gate]** ([post]), which spaces them. A removal waits for
- * no post there: what an [owe] finds waiting is not posted any more.
- *
- * Android carries out a post and a later cancel of one id in that order: its service does both on
- * one handler (`NotificationManagerService.java:11156`, android-16.0.0_r1). So one cancel that
- * reached it is enough. A phone maker's own service was not read.
- *
- * One for the process and the tag, since the notifications are the process's. Ids only, never a
- * text.
+ * Android handles a post and a later cancel of the same id in that order. Not checked for services
+ * that phone makers changed.
  */
 class NotificationRemovals(
     private val notifications: OwnNotifications,
@@ -31,37 +23,38 @@ class NotificationRemovals(
     private val turns = Turns()
     private val debts = RemovalDebts()
 
-    /** The posts that were given to the gate and are not made. Guarded by itself. */
+    /** Given to the gate and not made yet. Guarded by itself. */
     private val underWay = ArrayList<Post>()
 
-    /** How many there are: each keeps the texts of its plugin alive. */
+    /** For tests. Each one keeps texts of its plugin alive. */
     internal val postsUnderWay: Int get() = synchronized(underWay) { underWay.size }
 
-    /** Any thread. Whether a removal is not made. */
+    /** Any thread. Whether any removal is owed. */
     fun isOwed(): Boolean = debts.isOwed()
 
-    /** Any thread. Whether [id] owes one. */
+    /** Any thread. */
     fun owes(id: Int): Boolean = debts.of(id) != null
 
-    /** Any thread. The ids that owe one. */
+    /** Any thread. The ids that owe a removal. */
     fun owed(): List<Int> = debts.ids()
 
-    /** Any thread. How many removals were ever owed, for [RemovalRetry]. */
+    /** Any thread. How many removals were ever owed. */
     fun noted(): Long = debts.noted()
 
     /**
-     * Any thread. Notes that what [ids] have on screen has to go, and what waits for them at the
-     * gate is dropped. A post that is being made is taken away by the removal.
+     * Any thread. Notes that the notifications [ids] have to go, and drops their posts that still
+     * wait at the gate.
      */
     fun owe(ids: List<Int>) {
-        // The drop is first: a post that did not see it has not read the new debt either.
+        // The posts first: one that has not seen this has not read the new debt either.
         synchronized(underWay) { for (post in underWay) if (post.id in ids) post.isDropped = true }
         debts.owe(ids)
     }
 
     /**
-     * Not on the main thread. Runs [work] in the turn of [id].
-     * @throws IllegalStateException when another thread still has it after [turnWaitMs].
+     * Not on the main thread. Runs [work] while no other thread works on [id].
+     *
+     * @throws IllegalStateException when another thread still does after [turnWaitMs].
      */
     fun <T> inTurn(id: Int, work: () -> T): T {
         check(turns.take(id, turnWaitMs)) { TURN_TAKEN }
@@ -72,7 +65,7 @@ class NotificationRemovals(
         }
     }
 
-    /** Runs [work] in the turn of [id]; false, and nothing ran, when it is taken. */
+    /** False, without running [work], when another thread works on [id]. */
     private fun tryInTurn(id: Int, work: () -> Unit): Boolean {
         if (!turns.take(id)) return false
         try {
@@ -84,19 +77,17 @@ class NotificationRemovals(
     }
 
     /**
-     * Not on the main thread. Has [post] run in the turn of [id] once the gate lets a post through:
-     * now, or later on the gate's thread. [post] is given how long it waited in ms, and returns
-     * whether it posted. It does not run at all when an [owe] of the id came meanwhile, or when
-     * [isOver] says that nobody is left to be told, and no turn is held over the wait.
+     * Not on the main thread. Runs [post] once the gate lets it through, now or later on the gate's
+     * thread. [post] gets the time it waited and returns whether it posted. It is left out when
+     * [id] was removed meanwhile, or when [isOver] says that nobody waits for it any more.
      *
-     * With [replaces] the new one takes the place of what the id has: that needs no removal any
-     * more, so none that is made later takes this one away. A removal that came to be owed during
-     * the post stays owed. When [isOver] is true after it, the removal of the new one is owed; that
-     * is noted in the turn, so what somebody else shows after it is left alone.
+     * With [replaces] the new notification takes the place of the old one, whose removal is then no
+     * longer owed. When [isOver] is true right after the post, the removal of the new one is owed
+     * at once.
      *
-     * [ended] runs once, after the turn and on the same thread, with what [post] threw or what the
-     * turn's wait did, or with null.
-     * @throws IllegalStateException when too many posts wait; [ended] does not run then.
+     * [ended] runs once on the same thread, with what [post] threw or null.
+     *
+     * @throws IllegalStateException when too many posts wait. [ended] does not run then.
      */
     fun post(
         id: Int,
@@ -116,7 +107,6 @@ class NotificationRemovals(
         }
     }
 
-    /** A post on its way: ids and what the plugin gave, no text of its own. */
     private inner class Post(
         val id: Int,
         private val isOver: () -> Boolean,
@@ -138,9 +128,9 @@ class NotificationRemovals(
             synchronized(underWay) { underWay -= this }
         }
 
-        /** In the turn of [id]. */
+        /** Only while this thread has the turn of [id]. */
         private fun postNow(waitedMs: Long): Boolean {
-            // Read before the look at isDropped ([owe]).
+            // Read before isDropped, as [owe] writes them in the other order.
             val replaced = debts.of(id)
             if (isMoot() || !work(waitedMs)) return false
             if (replaces) debts.pay(id, replaced)
@@ -152,9 +142,9 @@ class NotificationRemovals(
     }
 
     /**
-     * Not on the main thread. Makes the removals that [ids] owe. An id that another thread is at
-     * work on comes last. [beforeEach] runs in the turn of each id, before its cancel, and
-     * [atTheEnd] once after all. The first failure is thrown at the end; what failed stays owed.
+     * Not on the main thread. Makes the removals that [ids] owe. [beforeEach] runs before each
+     * cancel and [atTheEnd] once at the end. The first failure is thrown after that, and what
+     * failed stays owed.
      */
     fun settle(ids: List<Int>, beforeEach: (Int) -> Unit = {}, atTheEnd: () -> Unit = {}) {
         val failures = FirstFailure()
@@ -175,7 +165,7 @@ class NotificationRemovals(
         failures.rethrow()
     }
 
-    /** In the turn of [id]. One that was shown again since owes nothing and is left alone. */
+    /** One that was shown again since owes nothing and stays. */
     private fun cancelOwedOf(id: Int, cancel: () -> Unit) {
         val debt = debts.of(id) ?: return
         cancel()
@@ -183,9 +173,9 @@ class NotificationRemovals(
     }
 
     /**
-     * Any thread, the main one too. Has Android cancel once more everything that is owed, and waits
-     * for no thread. One that another thread is at work on is cancelled all the same and stays
-     * owed, since that thread may be in a post. The first failure is thrown at the end.
+     * Any thread, also the main one. Cancels everything that is owed without waiting for another
+     * thread. An id that another thread works on is cancelled too but stays owed, since that thread
+     * may be posting. The first failure is thrown at the end.
      */
     fun cancelOwed() {
         val failures = FirstFailure()
@@ -200,7 +190,7 @@ class NotificationRemovals(
     }
 
     companion object {
-        /** The longest a call waits for another thread's work on an id. Past it the call fails. */
+        /** How long a call waits for another thread's work on an id before it fails. */
         const val MAX_TURN_WAIT_MS = 2_000L
 
         private const val TURN_TAKEN = "another call is at work on this notification"

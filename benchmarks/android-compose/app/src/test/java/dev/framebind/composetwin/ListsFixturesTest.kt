@@ -4,12 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The Lists page's fixtures and texts against the gallery's: the constants of
- * `crates/framebind-gallery/src/lists/`, and the shared vectors of its test
- * `src/tests/lists_page/data.rs`, which come from a derivation of their own. Both are read at test
- * time.
- */
 class ListsFixturesTest {
     private val data by lazy { gallery("lists/data.rs") }
     private val vectors by lazy { gallery("tests/lists_page/data.rs") }
@@ -17,19 +11,16 @@ class ListsFixturesTest {
     private fun gallery(file: String): String =
         FrameworkSource.read("crates/framebind-gallery/src/$file")
 
-    /** The number of `const NAME: <type> = 10_000;` or `= 2.0;` in [source]. */
     private fun number(source: String, name: String): Float {
         val found = Regex("""const $name: \w+ = ([\d_.]+);""").find(source)
         return (found ?: error("no const $name")).groupValues[1].replace("_", "").toFloat()
     }
 
-    /** The text of `const NAME: &str = "...";` in [source]. */
     private fun words(source: String, name: String): String {
         val found = Regex("""const $name: &str = "([^"]*)";""").find(source)
         return (found ?: error("no const $name")).groupValues[1]
     }
 
-    /** The body of the gallery's test [name], to the next test. */
     private fun vectorTest(name: String): String {
         val start = vectors.indexOf("fn $name()")
         check(start >= 0) { "no test $name" }
@@ -37,7 +28,6 @@ class ListsFixturesTest {
         return vectors.substring(start, end)
     }
 
-    /** The flat index of headers and rows, each entry as the gallery's vectors write it. */
     private fun entries(): List<String> = ListsFixtures.HOURS.flatMap { hour ->
         val rows = hour.firstRow until hour.firstRow + hour.rows
         listOf("header(${hour.day}, ${hour.hour})") + rows.map { "Row($it)" }
@@ -52,7 +42,6 @@ class ListsFixturesTest {
         assertEquals(sentences, ListsFixtures.NOTE_SENTENCES)
         assertTrue(data.contains("format!(\"Note {n}\")"))
         assertEquals("Note 1", ListsFixtures.noteTitle(1))
-        // How many sentences each note of the gallery's vectors has.
         val names = listOf("first", "second", "third")
         val cases = Regex("""\(([\d_]+), &\[([a-z, ]*)]\[\.\.]\)""")
             .findAll(vectorTest("note_fixture_sentences_cycle_by_four")).toList()

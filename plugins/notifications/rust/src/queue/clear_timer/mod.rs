@@ -1,10 +1,9 @@
 //! The thread `framebind-notice-clear`: it waits before a `clear` that a full queue refused is sent
 //! again, and then wakes the queue.
 //!
-//! It runs only while such a `clear` is owed: it is started when one is refused, waits, sends one
-//! [`ClearAgain`] and leaves. When the `clear` was taken meanwhile it leaves at once and sends
-//! nothing. It is no frame timer, so it works while the app is in the background, and it holds the
-//! app weakly, through the `UiSender`.
+//! It runs only while such a `clear` is owed, and leaves at once when the `clear` was taken
+//! meanwhile. It is no frame timer, so it works while the app is in the background, and it holds
+//! the app weakly, through the `UiSender`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -21,11 +20,10 @@ mod fake_wait;
 
 const CLEAR_THREAD: &str = "framebind-notice-clear";
 
-/// What the queue's receiver is sent when a wait is over.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ClearAgain;
 
-/// The wait of the `clear` that is owed. One lock guards it, and no other code runs under it.
+/// One lock guards it, and no other code runs under it.
 #[derive(Default)]
 pub(crate) struct ClearTimer {
     state: Mutex<TimerState>,
@@ -102,14 +100,13 @@ impl ClearTimer {
         self.changed.notify_all();
     }
 
-    /// Whether a wake is to come.
     pub(crate) fn is_waiting(&self) -> bool {
         let state = self.lock();
         state.has_thread && state.is_wanted
     }
 
-    /// The thread's life. A panic comes from the host's wake hook; the wake is queued then, or the
-    /// queue sends the `clear` again when it next runs.
+    /// A panic comes from the host's wake hook. The wake is queued then, or the queue sends the
+    /// `clear` again when it next runs.
     fn run(&self, wake: &UiSender<ClearAgain>) {
         let woken = catch_unwind(AssertUnwindSafe(|| {
             while self.wait() {
@@ -126,8 +123,7 @@ impl ClearTimer {
         self.changed.notify_all();
     }
 
-    /// Waits until a wake is due, and says that it is. False when none is wanted: the thread counts
-    /// as gone from here on.
+    /// Whether a wake is due. When none is wanted the thread counts as gone from here on.
     fn wait(&self) -> bool {
         let mut state = self.lock();
         while state.is_wanted && !state.is_stopped {
@@ -165,7 +161,7 @@ impl ClearTimer {
     }
 }
 
-/// The wait after `begun` earlier ones: each is twice the one before, up to the longest.
+/// The wait after `begun` earlier ones.
 fn wait_ms(begun: u32) -> u32 {
     let factor = 1_u32.checked_shl(begun).unwrap_or(u32::MAX);
     FIRST_CLEAR_RETRY_MS

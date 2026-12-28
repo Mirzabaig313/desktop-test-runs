@@ -1,4 +1,4 @@
-//! The order of the checks: every request here has two faults, and the first check decides.
+//! Every request here has two faults, and the first check decides.
 
 use framebind_core::plugin::PluginError;
 
@@ -20,7 +20,6 @@ fn at_fault() -> FakeKeeper {
     keeper
 }
 
-/// A put or a get with a switch that this version does not know.
 fn unknown(name: &str, secret: Option<&[u8]>) -> Call {
     let switches = Switches(0b111);
     match secret {
@@ -29,7 +28,6 @@ fn unknown(name: &str, secret: Option<&[u8]>) -> Call {
     }
 }
 
-/// The same call with a byte behind its end.
 fn too_long((method, mut payload): Call) -> Call {
     payload.push(0);
     (method, payload)

@@ -12,17 +12,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/**
- * [PluginTesting] and [PluginAnswer], through their public names only, as a plugin module
- * outside `:host` sees them. Each test checks a call built by the fixture behaves as the bridge's
- * does where a plugin can tell. [TestPluginHost] has its own test, `TestPluginHostTest`.
- */
+/** Uses public names only, as a plugin module does. */
 class PluginTestingTest {
     private val answers = LinkedBlockingQueue<PluginAnswer>()
 
     private fun secret() = byteArrayOf(9, 8, 7, 6)
 
-    /** A plugin whose [onCall] runs [body]; background by default. */
     private class BodyPlugin(
         override val runsOnMain: Boolean = false,
         override val sensitive: Boolean = false,
@@ -197,7 +192,7 @@ class PluginTestingTest {
         val plugin = BodyPlugin(sensitive = true) { call ->
             started.countDown()
             assertTrue(cancelled.await(5, TimeUnit.SECONDS))
-            // Still intact: the bridge never wipes under a running onCall.
+            // The bridge never wipes under a running onCall.
             seen += call.payload.copyOf()
             if (!call.isCancelled) call.reply()
         }
@@ -221,7 +216,7 @@ class PluginTestingTest {
         PluginTesting.runOnCall(plugin, call)
         PluginTesting.cancelForTest(call)
         assertEquals(listOf<PluginAnswer>(PluginAnswer.Error(7, "no")), answers.toList())
-        // The bridge forgets an answered call, so its cancel finds nothing to mark.
+        // The bridge forgets an answered call.
         assertFalse("an answered call became isCancelled", call.isCancelled)
     }
 

@@ -1,12 +1,5 @@
 package dev.framebind.composetwin
 
-/**
- * Which screen the app shows first. The intent's string extra `open` with the value `feed`,
- * `sheets`, `sheets-island`, `transition`, `live-update`, `controls`, `https`, `platform`,
- * `images`, `glass`, `mixed`, `refresh`, `grid` or `sections` (the last four are the Lists page's
- * screens) starts on that page alone (no Home under it); no extra, or any other value, starts on Home.
- * Plain Kotlin, so the JVM tests can read it.
- */
 object StartScreen {
     const val EXTRA_OPEN = "open"
 

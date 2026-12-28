@@ -9,9 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Shows that wait at the app's gate, what overtakes them, and a phone with no room for more. */
 class LiveGateTest {
-    /** A rig with the live updates 1 to [count] on screen, whose next post waits. */
     private fun busy(count: Long = 1): Rig {
         val rig = Rig(isGateInline = false).attach()
         for (id in 1..count) rig.show(id)
@@ -40,7 +38,7 @@ class LiveGateTest {
         assertEquals(LiveWire.OUTCOME_SHOWN, rig.replyBytes(call.id)[0].toInt())
     }
 
-    /** On the gate's thread what is thrown would end the app. */
+    /** An exception on the gate's thread would end the app. */
     @Test
     fun aFullScheduleThrowsNothingAtTheGate() {
         val rig = Rig(scheduleLimit = 0, isGateInline = false).attach()
@@ -84,7 +82,6 @@ class LiveGateTest {
         assertEquals(1, rig.notifications.posts.size)
     }
 
-    /** Both activities number their live updates from the start. */
     @Test
     fun anOldActivitysEndLeavesANewersShow() {
         val old = busy()
@@ -128,7 +125,7 @@ class LiveGateTest {
         assertEquals(0L, NotificationPlan.of(content(countdownMs = 100), 36, 250).countdownMs)
     }
 
-    /** Android 11 has 25 of an app, whoever posted them. */
+    /** Android 11 allows an app 25 notifications in total. */
     @Test
     fun withoutRoomANewOneFails() {
         val app = FakeNotifyingApp(maxShown = 2)
@@ -142,7 +139,6 @@ class LiveGateTest {
         rig.show(1, "New")
         assertEquals("one that is there still changes", "New", rig.title(1))
         assertEquals("nothing was given to Android in vain", 0, app.shed)
-        // Rust ends what failed, and the id is free again.
         rig.end(2)
         rig.end(1)
         rig.show(3)

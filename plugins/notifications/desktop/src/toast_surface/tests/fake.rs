@@ -1,8 +1,8 @@
-//! A Windows of the tests' own: a notification center, a schedule and a registry, which refuse,
-//! hang and are late as a test says. Its clock moves by the surface's own waits and by the test.
+//! A fake Windows: a notification center, a schedule and a registry, which refuse, hang and are
+//! late as a test says. Its clock moves by the surface's own waits and by the test.
 //!
-//! It carries out the program's calls in their order. Its scheduler is not in that line: one that is
-//! due arrives by itself, on top of what was shown meanwhile.
+//! It carries out the program's calls in their order. Its scheduler does not keep that order: a
+//! toast that is due arrives by itself, on top of what was shown meanwhile.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,10 +17,9 @@ use crate::toast_taps::{ServedClass, TapDoor};
 
 pub(crate) const APP_ID: &str = "com.example.notes";
 
-/// A hang guard only.
+/// Only stops a hang.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// A call of the surface's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Call {
     IsOn,
@@ -48,7 +47,6 @@ pub(crate) struct State {
     pub(super) title: Option<String>,
     pub(super) path: Option<String>,
     pub(super) is_on: bool,
-    /// What the notification center has.
     pub(super) center: Vec<Notice>,
     /// What waits for its time, and that time.
     pub(super) schedule: Vec<(Notice, u32)>,
@@ -56,10 +54,9 @@ pub(crate) struct State {
     on_the_way: Vec<(Notice, u32)>,
     /// What the scheduler brings by itself, in neither list, and when it is there.
     arriving: Vec<(Notice, u32)>,
-    /// What an earlier run of the app scheduled. Such a one is there at once as it comes due: the
-    /// half cannot know of it, and the README says so.
+    /// What an earlier run of the app scheduled. It is there at once as it comes due: the half
+    /// cannot know of it.
     of_earlier_runs: Vec<Notice>,
-    /// How long each call takes.
     pub(super) call_ms: u32,
     /// What is removed this shortly before its time comes all the same.
     pub(super) early_ms: u32,
@@ -71,7 +68,6 @@ pub(crate) struct State {
     pub(super) removal_ms: u32,
     /// How many removals do nothing and say nothing.
     pub(super) removals_ignored: u32,
-    /// The call that is refused.
     pub(super) refused: Option<Call>,
     /// The call that does not return, until this is another one.
     pub(crate) hangs: Option<Call>,
@@ -79,7 +75,6 @@ pub(crate) struct State {
     pub(super) title_reads: u32,
     pub(crate) app_id_reads: u32,
     pub(super) paused_ms: u32,
-    /// The classes that are served, each with its number and its door.
     pub(crate) served: Vec<(ClassId, u32, Arc<dyn TapDoor>)>,
     /// How many classes were served, and how many are refused before one is.
     pub(crate) serves: u32,
@@ -95,7 +90,6 @@ impl State {
         self.center.push(notice);
     }
 
-    /// Carries out what is due.
     fn settle(&mut self) {
         let now = self.now_ms;
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.schedule)
@@ -128,7 +122,7 @@ impl State {
         }
     }
 
-    /// Puts a toast on its way. What is on its way with the same id is there before it.
+    /// What is on its way with the same id is there before it.
     fn send(&mut self, notice: Notice) {
         let (same, other): (Vec<_>, Vec<_>) = std::mem::take(&mut self.on_the_way)
             .into_iter()
@@ -145,7 +139,7 @@ impl State {
         }
     }
 
-    /// Removes `id` from the center, now or later. What is on its way is not there yet, and stays.
+    /// What is on its way is not there yet, and stays.
     fn leave(&mut self, id: u32) {
         if self.removals_ignored > 0 {
             self.removals_ignored -= 1;
@@ -155,7 +149,7 @@ impl State {
         self.settle();
     }
 
-    /// Carries out the removals of `id` that were asked for, since a later call comes now.
+    /// A later call comes now, so the removals of `id` that were asked for are carried out first.
     fn finish_leaving(&mut self, id: u32) {
         let count = self.leaving.len();
         self.leaving.retain(|(leaving, _)| *leaving != id);
@@ -169,13 +163,11 @@ impl State {
         self.settle();
     }
 
-    /// The time of the scheduled one at `index` comes.
     pub(super) fn come_due(&mut self, index: usize) {
         let (notice, _) = self.schedule.remove(index);
         self.arrive(notice);
     }
 
-    /// The scheduler brings a toast, by itself.
     fn arrive(&mut self, notice: Notice) {
         if self.landing_ms == 0 || self.of_earlier_runs.contains(&notice) {
             self.put(notice);
@@ -184,13 +176,11 @@ impl State {
         }
     }
 
-    /// The app starts again.
     pub(super) fn begin_run(&mut self) {
         let scheduled = self.schedule.iter().map(|(notice, _)| notice.clone());
         self.of_earlier_runs = scheduled.collect();
     }
 
-    /// Everything is there at once.
     pub(super) fn land_all(&mut self) {
         for (notice, _) in std::mem::take(&mut self.on_the_way) {
             self.put(notice);
@@ -212,7 +202,6 @@ pub(crate) struct Desk {
     pub(super) registry: FakeRegistry,
 }
 
-/// The handle that a surface owns and a test shares.
 #[derive(Clone)]
 pub(crate) struct FakeWindows(Arc<Desk>);
 
@@ -262,14 +251,12 @@ impl FakeWindows {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Reads or changes the state, and wakes what hangs.
     pub(crate) fn with<R>(&self, change: impl FnOnce(&mut State) -> R) -> R {
         let result = change(&mut self.lock());
         self.0.changed.notify_all();
         result
     }
 
-    /// The titles in the center with their ids, in the order of the ids.
     pub(crate) fn titles(&self) -> Vec<(u32, String)> {
         let mut titles: Vec<_> = self.with(|state| {
             let each = state.center.iter();
@@ -464,7 +451,6 @@ impl Toasts for FakeWindows {
 }
 
 impl FakeWindows {
-    /// Waits until `is_so` for the state, whose every change is told. The time is a hang guard.
     pub(crate) fn wait_until(&self, what: &str, is_so: impl Fn(&State) -> bool) {
         let waits = |state: &mut State| !is_so(state);
         let (state, _) = self

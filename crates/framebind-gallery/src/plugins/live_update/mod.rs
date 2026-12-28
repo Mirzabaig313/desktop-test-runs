@@ -1,23 +1,11 @@
-//! The live update card of the Plugins page: the Live Updates plugin
-//! (`framebind-plugin-live-update`, channel `framebind.live_update`) driven from buttons, so that
-//! a person can try one on a phone.
+//! The live update card: starts, steps and ends a live update of the Live Updates plugin.
 //!
-//! The text of every live update here is a fixed string of this file (a number only in the chip),
-//! so nothing a user typed leaves the app. Android's lock screen shows nothing unless the lock
-//! picker says otherwise (`LockScreen::Hidden` is the default); a platform that cannot hide a live
-//! update there shows its title and progress. The card makes no plugin call until a button is
-//! tapped, and it asks for no frame at rest.
+//! Every text in it is a fixed sample, so nothing a user typed leaves the app. A Start button asks
+//! for the notification permission and starts in the reply. The handle lives in the closures of the
+//! card's buttons, so popping the page ends the live update.
 //!
-//! A Start button asks for the notification permission first and starts in the reply, so a phone
-//! that refuses starts nothing. "Advance every second" steps the bar from a thread of its own
-//! (`stepper`) that sends the UI thread a step each second through a `UiSender`, so it goes on
-//! while the app is in the background, where no frame is drawn and a frame ticker never wakes.
-//! The card asks for no frame between steps. It stops at the end of the bar, on End and End all,
-//! when the live update is removed or refused, when the thread ends by a panic in the host's wake
-//! hook, and when the page is popped.
-//!
-//! The live update belongs to the page: the handle sits in the closures of the card's buttons, so
-//! popping the page drops it, and a dropped handle ends its live update.
+//! "Advance every second" uses a thread of its own ([`stepper`]), because a frame ticker does not
+//! run while the app is in the background.
 
 pub(crate) mod stepper;
 
@@ -41,14 +29,11 @@ const JOURNEY_TITLE: &str = "Sample journey";
 const COUNTDOWN_TITLE: &str = "Sample countdown";
 const SAMPLE_TEXT: &str = "Fixed sample text from the gallery";
 
-/// The end of the progress bar and of the journey's bar.
 const BAR_END: u32 = 100;
-/// How far Advance moves the bar.
+/// How far "Advance" moves the bar.
 const STEP: u32 = 10;
-/// How far "Advance every second" moves the bar each second: 1%, so the bar takes 100 s to
-/// fill and its movement shows in the chip, the island and the shade.
+/// How far "Advance every second" moves the bar each second.
 const AUTO_STEP: u32 = 1;
-/// The journey's four equal segments, and the two points between them.
 const SEGMENT_LENGTH: u32 = BAR_END / 4;
 const JOURNEY_POINTS: [u32; 2] = [SEGMENT_LENGTH, 3 * SEGMENT_LENGTH];
 const JOURNEY_COLORS: [Rgba; 4] = [
@@ -57,13 +42,11 @@ const JOURNEY_COLORS: [Rgba; 4] = [
     Rgba(0xFB, 0x8C, 0x00, 0xFF),
     Rgba(0x8E, 0x24, 0xAA, 0xFF),
 ];
-/// The countdown's length: ten minutes, in ms.
+/// Ten minutes, in ms.
 const COUNTDOWN_MS: u32 = 600_000;
-/// The public title of the lock picker's middle mode: the one text that reaches a locked screen
-/// when the user hides sensitive content.
+/// The only text on a locked screen when the user hides sensitive content.
 const PUBLIC_TITLE: &str = "Sample public title";
 
-/// Which sample the card starts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sample {
     Progress,
@@ -71,7 +54,7 @@ enum Sample {
     Countdown,
 }
 
-/// What the lock picker chose, here and on the Notifications card.
+/// The choice of a lock picker, here and on the Notifications card.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LockChoice {
     Hidden,
@@ -90,7 +73,6 @@ impl LockChoice {
         }
     }
 
-    /// The mode in words, for the card's "Lock screen" line.
     fn words(self) -> &'static str {
         match self {
             LockChoice::Hidden => "hidden",
@@ -100,33 +82,30 @@ impl LockChoice {
     }
 }
 
-/// The live update the card started, and how far its bar has come.
 struct Running {
     handle: LiveUpdate,
     sample: Sample,
     value: Cell<u32>,
 }
 
-/// What the card's buttons share. The live update is in `slot`; the state line reads it again
-/// when `epoch` changes, and says `idle` while the slot is empty.
+/// What the card's buttons share. The state line reads `slot` again when `epoch` changes, and shows
+/// `idle` while the slot is empty.
 #[derive(Clone)]
 struct LiveCard {
     slot: Rc<RefCell<Option<Running>>>,
     epoch: Signal<u32>,
     idle: Signal<&'static str>,
-    /// The mode of the next show.
+    /// The lock screen mode of the next start or update.
     lock: Signal<LockChoice>,
     /// Whether "Advance every second" is on.
     auto: Signal<bool>,
-    /// Where the step thread sends its steps, set once when the card is built: the receiver is
-    /// the page's, and runs on the UI thread at the next delivery, frame or no frame.
+    /// Where the step thread sends its events. Set once, when the card is built.
     steps: Rc<RefCell<Option<UiSender<StepEvent>>>>,
-    /// The step thread of "Advance every second": at most one, running while the switch is on.
+    /// At most one thread, which runs while `auto` is on.
     thread: Rc<RefCell<Option<StepThread>>>,
-    /// Which switch-on the running thread belongs to: each event carries it, and an event of an
-    /// earlier one that arrives late is dropped.
+    /// The number of the running thread. An event with an older number arrived late and is dropped.
     run: Rc<Cell<u32>>,
-    /// The pending notification request of a Start button: the next tap cancels it.
+    /// The pending permission request, which the next tap cancels.
     request: Pending,
 }
 
@@ -145,12 +124,11 @@ impl LiveCard {
         }
     }
 
-    /// The slot changed: the state line reads it again.
+    /// Call it after a change to the slot.
     fn changed(&self) {
         self.epoch.update(|n| *n += 1);
     }
 
-    /// The state line: what the live update in the slot reports, or what the empty slot says.
     fn state_line(&self) -> String {
         self.epoch.get();
         match self.slot.borrow().as_ref() {
@@ -159,7 +137,6 @@ impl LiveCard {
         }
     }
 
-    /// Ends the live update in the slot, if any, by dropping its handle.
     fn end(&self) {
         let old = self.slot.borrow_mut().take();
         if let Some(running) = old {
@@ -169,7 +146,7 @@ impl LiveCard {
         }
     }
 
-    /// A Start button: asks for the notification permission, and starts in the reply.
+    /// Asks for the notification permission and starts in the reply.
     fn ask_to_start(&self, sample: Sample) {
         cancel(&self.request);
         let card = self.clone();
@@ -177,8 +154,6 @@ impl LiveCard {
         *self.request.borrow_mut() = Some(handle);
     }
 
-    /// The reply of the permission request: starts when notifications are allowed, and says
-    /// why not otherwise.
     fn start_after(&self, sample: Sample, reply: Result<Access, PluginError>) {
         match reply {
             Ok(access) if access.notifications => self.start(sample),
@@ -190,14 +165,13 @@ impl LiveCard {
         }
     }
 
-    /// Ends the running live update, so the line shows why nothing started.
+    /// Ends the running live update as well, so that the line shows why nothing started.
     fn refuse(&self, why: &'static str) {
         self.end();
         self.idle.set(why);
         self.changed();
     }
 
-    /// Replaces the live update with a new one of `sample`.
     fn start(&self, sample: Sample) {
         self.end();
         match live::start(content(sample, 0, self.lock.get_untracked())) {
@@ -213,13 +187,8 @@ impl LiveCard {
         self.changed();
     }
 
-    /// Moves the bar one step and sends the update. A countdown has no bar. An update the plugin
-    /// refuses because the live update ended, was removed or was refused shows in the state line.
-    fn advance(&self) {
-        self.advance_by(STEP);
-    }
-
-    /// Moves the bar by `step`, held at its end, and sends the update; see [`Self::advance`].
+    /// Moves the bar by `step`, up to its end. A countdown has no bar. When the plugin refuses the
+    /// update, the state line shows why.
     fn advance_by(&self, step: u32) {
         let slot = self.slot.borrow();
         let Some(running) = slot.as_ref() else {
@@ -234,14 +203,13 @@ impl LiveCard {
         let _ = running.handle.update(content(running.sample, value, lock));
     }
 
-    /// Whether there is nothing to step: no live update, a countdown, or a live update that
-    /// ended, was removed or was refused. A tracked read.
+    /// Whether there is nothing left to step. Tracks the state.
     fn is_over(&self) -> bool {
         self.epoch.get();
         self.has_nothing_to_step()
     }
 
-    /// The same question as `is_over`, as an untracked read.
+    /// [`Self::is_over`] without tracking.
     fn has_nothing_to_step(&self) -> bool {
         match self.slot.borrow().as_ref() {
             Some(running) => {
@@ -260,8 +228,6 @@ impl LiveCard {
         slot.as_ref().is_some_and(|r| r.value.get() >= BAR_END)
     }
 
-    /// The tap on "Advance every second". With nothing to step the switch stays off and no
-    /// thread starts.
     fn toggle_auto(&self) {
         if self.auto.get_untracked() {
             self.stop_auto();
@@ -270,9 +236,8 @@ impl LiveCard {
         }
     }
 
-    /// Starts the step thread of a new run. No thread runs now: the switch is on only while one
-    /// does, and a switch on needs the switch off first, which ended it. The switch stays off
-    /// when there is nothing to step and when the system starts no thread.
+    /// Starts the step thread. The switch stays off when there is nothing to step or the system
+    /// starts no thread.
     fn start_auto(&self) {
         if self.has_nothing_to_step() {
             return;
@@ -296,15 +261,13 @@ impl LiveCard {
         }
     }
 
-    /// Ends the step thread, if one runs.
     fn end_thread(&self) {
         let thread = self.thread.borrow_mut().take();
         drop(thread);
     }
 
-    /// An event of the step thread reached the UI thread. A step advances the bar and stops at
-    /// the end; the thread's end by a panic switches the card off. An event sent before the
-    /// switch went off, or by an earlier run, is dropped.
+    /// An event of the step thread. One from an earlier run, or from before the switch went off, is
+    /// dropped.
     fn on_event(&self, event: StepEvent) {
         match event {
             StepEvent::Step(run) if self.is_current(run) => {
@@ -318,13 +281,11 @@ impl LiveCard {
         }
     }
 
-    /// Whether `run` is the running thread's and the switch is on.
     fn is_current(&self, run: u32) -> bool {
         run == self.run.get() && self.auto.get_untracked()
     }
 }
 
-/// The content of `sample` with its bar at `value`.
 fn content(sample: Sample, value: u32, lock: LockChoice) -> LiveContent {
     let shared = LiveContent {
         text: Some(SAMPLE_TEXT.to_owned()),
@@ -436,9 +397,7 @@ fn opened_text(reply: Result<bool, PluginError>) -> String {
     }
 }
 
-/// A phone with no Kotlin half, or with its host gone, is unavailable. An error the Kotlin half
-/// raised shows its code and not its message, which is the half's own text. Any other error shows
-/// as its name, which holds no text.
+/// An error as text. The platform half's own message is left out, and only its code is shown.
 fn error_text(error: &PluginError) -> String {
     match error {
         PluginError::Missing | PluginError::HostGone => "unavailable".to_owned(),
@@ -447,8 +406,7 @@ fn error_text(error: &PluginError) -> String {
     }
 }
 
-/// One tap on a button that asks the plugin something: cancels the earlier call of that button,
-/// asks, and puts the reply's text in `line`.
+/// Cancels the button's earlier call, asks again, and puts the reply's text in `line`.
 fn ask<R: 'static>(
     pending: &Pending,
     line: Signal<String>,
@@ -460,8 +418,6 @@ fn ask<R: 'static>(
     *pending.borrow_mut() = Some(handle);
 }
 
-/// The card: the Start buttons, Advance and its timer, the lock picker, End and End all, then what
-/// the phone allows, the permission and the promotion settings, each with a result line.
 pub(crate) fn live_update_card() -> impl View {
     let live_card = LiveCard::new();
     watch_auto(&live_card);
@@ -481,7 +437,7 @@ pub(crate) fn live_update_card() -> impl View {
         text(move || state.state_line())
             .name("Live update")
             .live(LiveRegion::Polite),
-        // The picker's buttons show no choice on screen (`selected` reaches accessibility only).
+        // A button shows `selected` to screen readers only, so the choice is written out.
         text(move || lock.lock.get().words().to_owned())
             .name("Lock screen")
             .live(LiveRegion::Polite),
@@ -498,9 +454,8 @@ pub(crate) fn live_update_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// Makes the receiver of "Advance every second" and an effect that switches it off as soon as
-/// there is nothing left to step. Both belong to the page's scope, so popping the page ends
-/// them, and with them the last holders of the card's step thread, which ends it.
+/// Receives the step thread's events and switches it off when there is nothing left to step. Both
+/// belong to the page's scope and end with it.
 fn watch_auto(live_card: &LiveCard) {
     #[cfg(test)]
     stepper::seam::card_built();
@@ -534,7 +489,7 @@ fn step_row(live_card: LiveCard) -> impl View {
     row((
         button("Advance")
             .variant(ButtonVariant::Tonal)
-            .on_tap(move || advance.advance()),
+            .on_tap(move || advance.advance_by(STEP)),
         button("Advance every second")
             .variant(ButtonVariant::Tonal)
             .selected(move || on.auto.get())
@@ -544,7 +499,6 @@ fn step_row(live_card: LiveCard) -> impl View {
     .gap(SPACE.s)
 }
 
-/// The lock picker: the mode of the next start and the next steps.
 fn lock_row(live_card: LiveCard) -> impl View {
     row((
         lock_button("Lock: hidden", live_card.clone(), LockChoice::Hidden),
@@ -572,7 +526,7 @@ fn end_row(live_card: LiveCard) -> impl View {
         button("End")
             .variant(ButtonVariant::Tonal)
             .on_tap(move || live_card.end()),
-        // The handle stays in the slot: its state line reads `ended` from the plugin.
+        // The handle stays in the slot, so the state line reads `ended` from the plugin.
         button("End all")
             .variant(ButtonVariant::Tonal)
             .on_tap(live::end_all),
@@ -581,7 +535,7 @@ fn end_row(live_card: LiveCard) -> impl View {
     .gap(SPACE.s)
 }
 
-/// Check access and Allow notifications share the Access line, and one pending call each.
+/// Both buttons write the same line, but each has its own pending call.
 fn access_row(line: Signal<String>) -> impl View {
     let (check, request) = (Pending::default(), Pending::default());
     row((

@@ -1,5 +1,3 @@
-//! The half over a fake iPhone, a fake Mac and a fake simulator, and the crate's no-logging scan.
-
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -16,7 +14,6 @@ mod simulator;
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The half's answer to one call.
 pub(crate) fn ask(
     half: &impl PlatformHalf,
     method: u32,
@@ -28,7 +25,7 @@ pub(crate) fn ask(
     });
     let reply = HalfReply::new(1, true, Arc::default(), tell);
     half.call(HalfCall::new(1, method, true, request, reply));
-    // A hang guard only: the half answers every call.
+    // Only stops a hang: the half answers every call.
     let answered = answer.recv_timeout(Duration::from_secs(30));
     answered.expect("the half answers")
 }

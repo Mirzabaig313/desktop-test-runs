@@ -1,5 +1,3 @@
-//! `Https::send`: the one call an app makes, from a worker thread, with a cancel token.
-
 use std::time::Duration;
 
 use framebind_core::plugin::CancelToken;
@@ -10,54 +8,40 @@ use crate::response::Response;
 use crate::{Https, wire};
 
 impl Https {
-    /// Any thread but the UI thread: checks the request, sends it, and returns any status, or
-    /// the error; a cancelled token ends the call at once and closes its connection.
+    /// Checks `request`, sends it, and returns the response with any status. Call it on any thread
+    /// but the UI thread.
     ///
-    /// The checks run first, so a refused request sends nothing, whatever the token. The
-    /// encoded request goes into the call on the sensitive channel, which wipes it once handed
-    /// over or refused. The call waits at most the request's deadline, else the
-    /// configuration's: the same value the request carries to the platform half. When it runs
-    /// out, or `cancel` is cancelled meanwhile, the platform half is told to stop the call.
+    /// It blocks until the reply, the deadline, or a cancel of `cancel`, which ends the call at
+    /// once and closes its connection. The deadline is the request's own, else the configuration's.
+    /// A refused request sends nothing. The request's URL, header values and body are wiped once it
+    /// is encoded, before the wait.
     ///
-    /// Several threads may call at once, each with its own deadline and reply. The platform
-    /// half runs a bounded number of calls at once (on Android `HttpsPlugin`'s `concurrency`, 2
-    /// unless the app passes 1 to 8) and the rest wait in its queue; the wait counts toward the
-    /// deadline, so a call queued behind calls stalled in a DNS lookup can time out before it
-    /// reaches the network. On Android a lookup that waits on the resolver holds its thread,
-    /// even after a cancel or a timeout ends its call, so as many stalled lookups as the
-    /// concurrency hold every later call until one returns; a higher concurrency keeps more
-    /// threads free for the calls behind them.
+    /// Several threads may call at once. The platform half runs a bounded number of calls (its
+    /// concurrency, 2 by default), and the rest wait in a queue. That wait counts toward the
+    /// deadline. On Android a stalled DNS lookup holds its thread even after its call was cancelled
+    /// or timed out, so as many stalled lookups as the concurrency hold up every later call.
     ///
-    /// The queue also bounds the bytes that wait: a call that must wait is queued when no
-    /// payload bytes wait or when the waiting bytes plus its own encoded request stay within
-    /// 16 MiB (the host's `MAX_QUEUED_BYTES`), and is otherwise answered `HttpsError::Busy` at
-    /// once, with nothing sent; bytes leave the count when their call starts to run. So with
-    /// every thread busy and one 10 MiB upload waiting, a second 10 MiB upload is `Busy`. A
-    /// call that finds the queue full (1,024 waiting calls) is `Busy` too.
-    ///
-    /// The request's URL, header values and body are wiped once it is encoded, before the
-    /// wait; its `Debug` and the response's show no URL path, query, header value or body.
+    /// The queue is bounded too. It takes a call when no payload bytes wait, or when the waiting
+    /// bytes plus its own encoded request stay within 16 MiB, and at most 1,024 calls. Otherwise
+    /// the call is answered [`HttpsError::Busy`] at once, with nothing sent. So with every thread
+    /// busy and one 10 MiB upload waiting, a second 10 MiB upload is `Busy`.
     ///
     /// # Errors
     ///
-    /// `HttpsError::Refused` when a check refuses the request, with nothing sent;
-    /// `HttpsError::Cancelled` when `cancel` was or becomes cancelled (the request may have
-    /// reached the server); `HttpsError::Timeout` when the deadline runs out;
-    /// `HttpsError::Malformed` when the reply does not decode; and the error the channel or the
-    /// platform half answers, as `HttpsError` maps it (`Closed` once the host is gone,
-    /// `Unavailable` with no platform half registered).
+    /// [`HttpsError::Refused`] when a check refuses the request, with nothing sent. After
+    /// [`HttpsError::Cancelled`], [`HttpsError::Timeout`] and [`HttpsError::Io`] the request may
+    /// have reached the server. The variants' docs describe the rest.
     ///
     /// # Panics
     ///
-    /// In debug builds, when called on the UI thread, which never waits on another thread
-    /// (`BlockingChannel::call_with` asserts it).
+    /// In debug builds, when called on the UI thread.
     pub fn send(&self, request: Request, cancel: &CancelToken) -> Result<Response, HttpsError> {
         let checked = request::check(&request, &self.config).map_err(HttpsError::Refused)?;
         let deadline = Duration::from_millis(u64::from(checked.deadline_ms));
         let max_body_bytes = checked.max_body_bytes;
         let payload = wire::encode(&checked).finish();
-        // The request's secrets are in the payload now, which the channel wipes: let go of the
-        // request before the wait, which may last the whole deadline.
+        // The payload holds the request's secrets now, and the channel wipes it. Drop the request
+        // before the wait, which may last the whole deadline.
         let kept = request.into_kept();
         let reply = self
             .channel

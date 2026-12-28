@@ -1,12 +1,11 @@
 //! A write arrives once, on a connection of its own, whatever the server does with the connections
-//! that reads left open and with the write's own; and a read's connection is used again. The server
+//! that reads left open and with the write's own. A read's connection is used again. The server
 //! (`once.ts`) counts what arrives.
 //!
-//! Every way that could make a write go out twice is met here: a kept connection that is dead, one
+//! Covered is every way that could make a write go out twice: a kept connection that is dead, one
 //! that dies as the write goes out, and the write's own closed after the headers, after half of the
-//! body, and after all of it with no answer or with a 408, after which a client may send a request
-//! again; each with and without a body. A second half in the
-//! process has sessions of its own. `other_user.rs` adds a user of WinHTTP that is no half.
+//! body, and after all of it with no answer or with a 408. Each with and without a body.
+//! `other_user.rs` adds a user of WinHTTP that is no half.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -31,28 +30,25 @@ pub fn server() -> Server {
     Server::run_script(SCRIPT, "once", &[], "localhost")
 }
 
-/// Each running call of a half has a number of its own.
 fn next() -> u64 {
     static CALLS: AtomicU64 = AtomicU64::new(1);
     CALLS.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Sends `wire`; the answer's status, or `None` for an error.
 pub fn status(half: &Arc<HttpsHalf>, wire: &Wire) -> Option<u32> {
     let answer = Running::send(half, next(), wire).finished();
     let reply = answer.expect("an answer").ok()?;
     Some(Reply::decode(&reply).status)
 }
 
-/// What the test that runs did last, for [`Watch`].
+/// What the running test did last, for [`Watch`].
 static LAST: Mutex<String> = Mutex::new(String::new());
 
 fn note(did: String) {
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = did;
 }
 
-/// Ends the program when a test runs longer than [`Watch::LIMIT`], and says where it stood: a hang
-/// says nothing else, and holds a machine until someone stops it.
+/// Ends the program when a test runs longer than [`Watch::LIMIT`], and says what it did last.
 pub struct Watch(#[expect(dead_code, reason = "its drop ends the watch")] Sender<()>);
 
 impl Watch {
@@ -80,7 +76,6 @@ pub fn send(half: &Arc<HttpsHalf>, target: &str, wire: &Wire) -> Option<u32> {
     status
 }
 
-/// One request as it arrived.
 #[derive(Debug)]
 pub struct Arrived {
     is_whole: bool,
@@ -91,7 +86,6 @@ pub struct Arrived {
     target: String,
 }
 
-/// What arrived since the last look.
 pub fn arrived(port: u16, half: &Arc<HttpsHalf>) -> Vec<Arrived> {
     // What a client gave up can still be on its way.
     std::thread::sleep(Duration::from_millis(100));
@@ -128,7 +122,6 @@ pub struct Counts {
     pub writes: usize,
     /// Writes to `/ok`, which answers, that ended in an error.
     pub unanswered: usize,
-    /// Writes whose headers arrived.
     pub arrived: usize,
     /// Of them, on a connection that had a request before.
     pub on_kept: usize,
@@ -147,7 +140,6 @@ pub fn count(sent: &BTreeMap<String, bool>, arrived: &[Arrived]) -> Counts {
         ..Counts::default()
     };
     for target in sent.keys() {
-        // Headers, or whole requests.
         let of = |is_whole| {
             let mine = arrived.iter().filter(|one| one.target == *target);
             mine.filter(move |one| one.is_whole == is_whole)
@@ -161,7 +153,7 @@ pub fn count(sent: &BTreeMap<String, bool>, arrived: &[Arrived]) -> Counts {
     counts
 }
 
-/// Ends the readers beside a test's writes when it drops, on a failed test too.
+/// Ends the readers beside a test's writes when it drops.
 pub struct Over<'a>(pub &'a AtomicBool);
 
 impl Drop for Over<'_> {
@@ -248,7 +240,7 @@ fn writes_beside_readers() -> Counts {
                     } else {
                         "/ok"
                     };
-                    // A `GET` whose connection dies twice is an error, and no matter here.
+                    // A `GET` whose connection dies twice is an error, which does not matter here.
                     let _ = status(reads, &Wire::get(port, path));
                 }
             });
@@ -266,7 +258,7 @@ fn writes_beside_readers() -> Counts {
     counts
 }
 
-/// The promise alone: it holds on every Windows, and with a write that is given a kept connection.
+/// Holds on every Windows, also for a write that is given a kept connection.
 #[test]
 #[ignore = "needs a TLS server on this machine's loopback (bun and openssl)"]
 fn no_write_arrives_twice() {
@@ -287,7 +279,7 @@ fn every_write_arrives_on_a_connection_of_its_own() {
     }
 }
 
-/// The connections of the requests that arrived with `method`, or with any other than `GET`.
+/// The connections of the requests that arrived with `GET`, or with any other method.
 fn connections(arrived: &[Arrived], is_get: bool) -> BTreeSet<u32> {
     let heads = arrived.iter().filter(|one| !one.is_whole);
     let mine = heads.filter(|one| (one.method == "GET") == is_get);
@@ -325,7 +317,7 @@ fn ten_reads_use_one_connection_and_ten_writes_ten() {
     assert!(reads.is_disjoint(&writes), "{seen:?}");
 }
 
-/// The counts find what the tests above say is not there.
+/// Checks the counting itself.
 #[test]
 fn a_second_arrival_and_a_kept_connection_are_counted() {
     let one = |is_whole, connection, index, target: &str| Arrived {
@@ -345,7 +337,6 @@ fn a_second_arrival_and_a_kept_connection_are_counted() {
         one(false, 3, 0, "/ok?n=2"),
         one(true, 3, 0, "/ok?n=2"),
         one(false, 1, 1, "/ok?n=3"),
-        // All of it a second time.
         one(true, 4, 0, "/408?n=4"),
         one(true, 5, 0, "/408?n=4"),
     ];

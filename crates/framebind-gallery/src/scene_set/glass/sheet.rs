@@ -1,5 +1,4 @@
-//! S11, a glass sheet: S3's page of cards under a full-width sheet of the thickest glass, half way
-//! up and settled.
+//! S11: a full-width glass sheet over the cards, half way up and settled.
 
 use framebind_core::{
     BuildCx, Dimension, Direction, ElementId, LayoutStyle, Offsets, Position, Transform, View,
@@ -11,17 +10,16 @@ use super::super::{Controls, feed};
 use super::material::{Material, Tier};
 use super::{Pane, padded, whole_window};
 
-/// The sheet's height, and how far it rises, in dp.
+/// The sheet's height, in dp.
 const SHEET_DP: f32 = 480.0;
-/// The radius of its top corners, in dp.
+/// The radius of the top corners, in dp.
 const SHEET_RADIUS_DP: f32 = 28.0;
 
-/// The cards, and the sheet over them, risen by the share `c.rise` of its height.
 pub(crate) fn page(c: Controls) -> impl View {
     whole_window((feed::page(c.offset, false), rising(c)))
 }
 
-/// The sheet's place at the window's bottom, its content moved down by what it has not risen.
+/// The sheet at the window's bottom, moved down by the part that has not risen.
 fn rising(c: Controls) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let sheet = surface(c.solid_glass).build(cx);

@@ -12,11 +12,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The clipboard's content-URI reader, through the seams the JVM can run (it has no `ClipData`):
- * how a paste ends from the read's future, the read task's end, and the `clip-reader` executor.
- * Nothing here loads the `Clipboard` object, which needs the main looper.
- */
 class ClipboardReaderTest {
     private fun failed(cause: Throwable) =
         CompletableFuture<Clipboard.Paste>().apply { completeExceptionally(cause) }
@@ -58,20 +53,20 @@ class ClipboardReaderTest {
         val error = OutOfMemoryError()
         val read = CompletableFuture<Clipboard.Paste>()
         val thrown = assertThrows(OutOfMemoryError::class.java) {
-            // The read fails after the wait timed out and before the cut-off cancels it.
+            // The read fails after the timeout and before the cut-off cancels it.
             awaitPaste(read, 0) { read.completeExceptionally(error) }
         }
         assertSame(error, thrown)
     }
 
-    /** Runs [task] on a thread of its own; returns what reached that thread's handler. */
+    /** Runs [task] on a thread of its own and returns what reached that thread's handler. */
     private fun runOnThread(task: () -> Unit): Throwable? {
         val seen = LinkedBlockingQueue<Throwable>()
         val thread = Thread {
             try {
                 task()
             } catch (e: VirtualMachineError) {
-                // The future's copy: nobody reads it after a timeout.
+                // Nobody reads the future's copy after a timeout.
             }
         }
         thread.setUncaughtExceptionHandler { _, e -> seen += e }
@@ -93,8 +88,8 @@ class ClipboardReaderTest {
 
     @Test
     fun aVirtualMachineErrorWhileTheUiThreadWaitsGoesToTheFutureAndTheThreadsHandler() {
-        // Whether the UI thread still waits is not looked at: its timeout can cancel the future
-        // after the catch and before the future takes the error, so the handler always hears.
+        // The timeout can cancel the future just before it takes the error, so the handler always
+        // gets it.
         val error = StackOverflowError()
         fun task() = readTask(AtomicBoolean(false), AtomicBoolean(true)) { throw error }
         val seen = LinkedBlockingQueue<Throwable>()

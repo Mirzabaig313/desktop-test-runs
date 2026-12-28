@@ -1,5 +1,4 @@
-//! No block is freed that still holds a secret, on the host's thread or on the engine's, in every
-//! way that a call ends.
+//! No block is freed that still holds a secret, in every way that a call ends.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -20,7 +19,6 @@ use crate::platform::{
 use crate::secret::Secret;
 use crate::security::{KeyHolder, Readers};
 
-/// What the keeper does with a put and a get, once it has the secret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Does {
     Answer,
@@ -28,13 +26,11 @@ enum Does {
     Panic,
     /// Leaves a copy unwiped, so the spy has something to see.
     Leak,
-    /// Waits for the test's word first.
     Hang,
     /// Sets the flag of the call's cancel as it answers.
     CancelLate,
 }
 
-/// A keeper that holds the marker and makes no copy but the one it hands out.
 pub(super) struct MarkerKeeper {
     does: Does,
     /// A put gave it the secret, or a get handed one out.
@@ -49,7 +45,6 @@ impl MarkerKeeper {
         MarkerKeeper::made(Does::Answer).0
     }
 
-    /// One that says that it runs, and waits for a word, in a put and a get.
     pub(super) fn hanging() -> (MarkerKeeper, Receiver<()>, Sender<()>) {
         MarkerKeeper::made(Does::Hang)
     }
@@ -164,7 +159,6 @@ fn wipes(does: Does) -> Wipes {
     }
 }
 
-/// How a call ended: its answer without the bytes, and the blocks freed holding the marker.
 #[derive(Debug, PartialEq, Eq)]
 struct Ended {
     answer: Option<Result<usize, PluginError>>,
@@ -188,7 +182,6 @@ impl Wipes {
         (HalfCall::new(1, method, true, payload, reply), answer)
     }
 
-    /// Makes one call that reaches the keeper's thread, and waits for the thread's end.
     fn ends(&self, request: Call) -> Ended {
         let (call, answer) = self.call(request);
         let ((), on_host) = watch(MARKER, || self.engine.call(call));
@@ -201,8 +194,7 @@ impl Wipes {
         }
     }
 
-    /// Makes one call that hangs in the keeper, has `leave` end the wait for it, and lets the
-    /// keeper go on only then.
+    /// The keeper goes on only after `leave` ended the wait for it.
     fn ends_late(
         &self,
         request: Call,

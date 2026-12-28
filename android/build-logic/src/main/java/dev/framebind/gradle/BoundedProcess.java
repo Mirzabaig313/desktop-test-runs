@@ -12,51 +12,38 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Waits for a tool the plugin started ({@code cargo}, {@code llvm-nm}, {@code llvm-readelf})
- * while it reads the tool's output into memory, so neither the disk nor the heap holds more than
- * a stated bound. The output past {@link Limits#maxOutputBytes} stops the tool at once; the error
- * output keeps its first {@link Limits#maxErrorBytes} and drops the rest while the tool runs on;
- * the time past {@link Limits#timeout} stops the tool. Each stopped tool is killed and waited for.
+ * Runs a tool to its end and reads its output into memory, within limits. A tool that prints too
+ * much or runs too long is killed. Error output past its limit is dropped while the tool runs on.
  *
- * <p>The reads run on the calling thread and never block: each step reads only what a stream
- * holds, so a tool's child that keeps a stream open after the tool exits holds no thread. The
- * caller starts the process (its command, folder and environment) and turns each ending into its
- * own failure message.
+ * <p>The reads never block, so a child process that keeps a pipe open after the tool has ended does
+ * not hold up the build.
  */
 final class BoundedProcess {
-    /** The most bytes one step reads from a stream; the output passes its cap by at most this. */
+    /** The most bytes read at a time. The output can pass its limit by this much. */
     static final int READ_BUFFER_BYTES = 8 * 1024;
 
-    /**
-     * The error output a run keeps: its start is all a failure quotes or searches, so a tool that
-     * prints more costs no more memory.
-     */
+    /** A failure needs only the start of the error output. */
     static final int MAX_ERROR_BYTES = 64 * 1024;
 
-    /** The most of a stream a capture reserves before the tool prints anything. */
     private static final int INITIAL_CAPTURE_BYTES = 64 * 1024;
 
-    /**
-     * The largest cap: a JVM array holds a little less than {@code Integer.MAX_VALUE} elements,
-     * and each stream's bytes are kept in one.
-     */
+    /** The longest array that most JVMs allocate. */
     static final long MAX_CAP_BYTES = Integer.MAX_VALUE - 8;
 
-    /** How long a step waits for the tool when neither stream held anything. */
+    /** How long to wait for the tool when there was nothing to read. */
     private static final long IDLE_WAIT_MS = 10;
 
     private BoundedProcess() {}
 
     /**
-     * The bounds of one run.
+     * The limits of one run.
      *
      * @param timeout how long the tool may run
-     * @param maxOutputBytes the most output read; more stops the tool
-     * @param maxErrorBytes the most error output kept; the rest is read and dropped
+     * @param maxOutputBytes the most output, past which the tool is killed
+     * @param maxErrorBytes the most error output kept
      */
     record Limits(Duration timeout, long maxOutputBytes, long maxErrorBytes) {
         Limits {
-            // Each stream's bytes are kept in one byte array (MAX_CAP_BYTES).
             if (maxOutputBytes < 0
                     || maxErrorBytes < 0
                     || maxOutputBytes > MAX_CAP_BYTES
@@ -66,9 +53,8 @@ final class BoundedProcess {
         }
     }
 
-    /** How a run ended. */
     enum Ending {
-        /** The tool exited by itself; {@link Result#exitCode} holds its code. */
+        /** The tool exited by itself. */
         EXITED,
         /** The tool ran past {@link Limits#timeout} and was killed. */
         TIMED_OUT,
@@ -80,25 +66,20 @@ final class BoundedProcess {
      * What a run produced.
      *
      * @param ending how it ended
-     * @param exitCode the tool's exit code when it {@link Ending#EXITED}, else -1
-     * @param output the output read, at most {@link Limits#maxOutputBytes}
-     * @param errorStart the start of the error output, at most {@link Limits#maxErrorBytes}
-     * @param errorCut whether the error output was longer than {@code errorStart}
+     * @param exitCode the exit code, or -1 when the tool was killed
+     * @param output the output, up to {@link Limits#maxOutputBytes}
+     * @param errorStart the start of the error output
+     * @param errorCut whether the error output was longer than that
      */
     record Result(
             Ending ending, int exitCode, byte[] output, byte[] errorStart, boolean errorCut) {}
 
     /**
-     * Closes the tool's input at once, then reads its output and error output until it exits,
-     * prints past the cap or runs past the time limit. A tool that reads its input sees its end
-     * and cannot wait for it until the time limit.
+     * Reads the output of {@code process} until it exits or passes a limit. Its input is closed
+     * first, so that a tool that reads it does not wait.
      *
-     * @param process a started tool whose input, output and error output are pipes
-     * @param limits the bounds
-     * @return what it produced
-     * @throws IOException when a stream cannot be read; the tool and its children are then killed
-     * @throws InterruptedException when the wait is interrupted; the tool and its children are
-     *     then killed
+     * @throws IOException when a pipe cannot be read
+     * @throws InterruptedException when the wait is interrupted
      */
     static Result run(Process process, Limits limits) throws IOException, InterruptedException {
         long deadline = System.nanoTime() + limits.timeout().toNanos();
@@ -110,7 +91,7 @@ final class BoundedProcess {
             process.getOutputStream().close();
             while (true) {
                 boolean exited = !process.isAlive();
-                // After the exit, one more pass takes what the tool wrote before it ended.
+                // One more pass after the exit takes what the tool wrote last.
                 boolean read = output.step() | error.step();
                 if (output.passedTheCap()) {
                     return stopped(process, Ending.OUTPUT_PAST_CAP, output, error);
@@ -142,19 +123,14 @@ final class BoundedProcess {
                 Executables.killTree(process);
             }
             IOException closeFailure = closeStreams(process);
-            // A failed close keeps the run's own result or failure: the pipes are freed with the
-            // process anyway, and the run already has all it reads.
+            // Not a reason to fail, since the run has all that it reads.
             if (closeFailure != null && pending != null) {
                 pending.addSuppressed(closeFailure);
             }
         }
     }
 
-    /**
-     * Frees the pipes now rather than when the process object is collected.
-     *
-     * @return the first failure to close one, or null; every pipe is tried
-     */
+    /** Closes every pipe and returns the first failure, or null. */
     private static IOException closeStreams(Process process) {
         IOException first = null;
         for (Closeable stream :
@@ -175,13 +151,7 @@ final class BoundedProcess {
         return first;
     }
 
-    /**
-     * {@code bytes} decoded as UTF-8, refusing any byte sequence that is not UTF-8.
-     *
-     * @param bytes the bytes
-     * @return the text
-     * @throws CharacterCodingException when the bytes are not UTF-8
-     */
+    /** Decodes {@code bytes} and refuses what is not UTF-8. */
     static String utf8(byte[] bytes) throws CharacterCodingException {
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
     }
@@ -192,7 +162,7 @@ final class BoundedProcess {
         return new Result(ending, -1, output.bytes(), error.bytes(), error.cut());
     }
 
-    /** One stream read without blocking: the bytes up to a cap, and a count of the rest. */
+    /** The bytes of one stream up to a limit, and a count of all. */
     private static final class Capture {
         private final InputStream in;
         private final long cap;
@@ -206,7 +176,7 @@ final class BoundedProcess {
             this.kept = new ByteArrayOutputStream((int) Math.min(cap, INITIAL_CAPTURE_BYTES));
         }
 
-        /** Reads what the stream holds now, up to one buffer; whether it read anything. */
+        /** Reads what is there, up to one buffer. False when there was nothing. */
         boolean step() throws IOException {
             int ready = in.available();
             if (ready <= 0) {

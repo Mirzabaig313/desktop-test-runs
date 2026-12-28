@@ -21,13 +21,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * The parts of the Rust library's build and symbol check that need no Gradle run (task 3): the
- * Cargo arguments, the library's name from {@code cargo metadata}, the NDK's {@code llvm-nm}, the
- * entry point in its output, and {@code app.env.*} values as Java string literals.
- */
 public class NativeLibraryRulesTest {
-    /** Fake NDK folders. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final File MANIFEST = new File("/a/app/framebind-app.properties");
@@ -59,7 +53,7 @@ public class NativeLibraryRulesTest {
 
     @Test
     public void cargoArgumentsNameThePlatformLevel() {
-        // cargo-ndk's own option, so before `build`; 30 is the host's minSdk.
+        // An option of cargo-ndk, so it comes before `build`.
         List<String> args =
                 BuildRustLibraryTask.cargoArguments(
                         List.of("arm64-v8a"), false, "app", new File("/out"));
@@ -129,7 +123,7 @@ public class NativeLibraryRulesTest {
 
     @Test
     public void theLibraryNameNeedsTheTargetsCargoPrints() throws IOException {
-        // The recorded output keeps no targets: cargo always prints them, so their absence fails.
+        // This output has no targets, which cargo always prints.
         String json;
         try (java.io.InputStream in = getClass().getResourceAsStream(
                 "/cargo-metadata/framebind.json")) {
@@ -173,7 +167,7 @@ public class NativeLibraryRulesTest {
         File libraries = folder.newFolder("libs");
         writeLibrary(libraries, "arm64-v8a");
         writeLibrary(libraries, "x86_64");
-        // The fake llvm-nm lists the entry point for the arm64-v8a library only.
+        // Lists the entry point for the arm64-v8a library only.
         File nm = fakeNm(
                 "case \"$3\" in *arm64-v8a*) echo \"0000000000001000 T " + ENTRY_POINT + "\" ;;"
                         + " esac");
@@ -222,17 +216,17 @@ public class NativeLibraryRulesTest {
         Files.writeString(library.toPath(), "not a real library");
     }
 
-    /** An executable script standing in for llvm-nm; {@code body} sees its arguments. */
+    /** Stands in for llvm-nm. */
     private File fakeNm(String body) throws IOException {
         return fakeTool("llvm-nm", body);
     }
 
-    /** {@code nm}, and a fake llvm-readelf that prints 16 KB aligned LOAD segments. */
+    /** {@code nm} with an llvm-readelf that finds every library aligned. */
     private CheckNativeLibraryTask.NdkTools tools(File nm) throws IOException {
         return new CheckNativeLibraryTask.NdkTools(nm, fakeReadelf(ALIGNED_16_KB));
     }
 
-    /** A fake llvm-readelf printing {@code output}, a here-document's text. */
+    /** An llvm-readelf that prints {@code output}. */
     private File fakeReadelf(String output) throws IOException {
         return fakeTool("llvm-readelf", "cat <<'OUT'\n" + output + "OUT");
     }
@@ -244,7 +238,7 @@ public class NativeLibraryRulesTest {
         return tool;
     }
 
-    /** {@code llvm-readelf -lW}'s program headers of a library linked for 16 KB pages. */
+    /** The program headers of a library linked for 16 KB pages. */
     private static final String ALIGNED_16_KB =
             "Program Headers:\n"
                     + "  Type  Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg"
@@ -294,7 +288,7 @@ public class NativeLibraryRulesTest {
         writeLibrary(libraries, "arm64-v8a");
         writeLibrary(libraries, "x86_64");
         File nm = fakeNm("echo \"0000000000001000 T " + ENTRY_POINT + "\"");
-        // The fake llvm-readelf prints 4 KB segments for the x86_64 library only.
+        // Prints 4 KB segments for the x86_64 library only.
         File readelf =
                 fakeTool(
                         "llvm-readelf",
@@ -458,7 +452,7 @@ public class NativeLibraryRulesTest {
 
     @Test
     public void aToolOutputPastTheCapStopsTheToolWhileItRuns() throws IOException {
-        // The tool would sleep past the time limit: only the cap ends it early.
+        // The tool would sleep past the time limit, so only the size limit ends it early.
         assertToolFails(
                 "printf '%02000d' 0; exec sleep 60",
                 new BoundedProcess.Limits(Duration.ofSeconds(30), 1000, 1000),
@@ -533,7 +527,6 @@ public class NativeLibraryRulesTest {
             assertEquals(
                     FailureMessage.of(MANIFEST, "app.rust.crate", "llvm-nm was interrupted"),
                     failure.getMessage());
-            // The run keeps the interrupt for the caller.
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
@@ -548,7 +541,7 @@ public class NativeLibraryRulesTest {
         assertTrue(new File(locked, "inside").mkdirs());
         assertTrue(locked.setReadable(false));
         try {
-            // A user who can read every folder (root) cannot run this case.
+            // Root can read every folder.
             assumeFalse(locked.canRead());
             GradleException failure =
                     assertThrows(
@@ -605,7 +598,7 @@ public class NativeLibraryRulesTest {
         assertTrue(new File(locked, "x86_64").mkdirs());
         assertTrue(locked.setReadable(false));
         try {
-            // A user who can read every folder (root) cannot run this case.
+            // Root can read every folder.
             assumeFalse(locked.canRead());
             GradleException failure =
                     assertThrows(
@@ -624,7 +617,7 @@ public class NativeLibraryRulesTest {
         }
     }
 
-    /** {@code body} as llvm-nm fails with {@code whatBeforeTheLibrary} and the library's path. */
+    /** Runs {@code body} as llvm-nm and checks the message, which ends with the library's path. */
     private void assertToolFails(
             String body, BoundedProcess.Limits limits, String whatBeforeTheLibrary)
             throws IOException {
@@ -648,7 +641,6 @@ public class NativeLibraryRulesTest {
                 failures());
     }
 
-    /** Where the cases keep a failed tool's output: {@code failures/} in the case's folder. */
     private FailureOutput failures() {
         return new FailureOutput(new File(folder.getRoot(), "failures"), folder.getRoot());
     }
@@ -696,7 +688,7 @@ public class NativeLibraryRulesTest {
     @Test
     public void anEnvValueBecomesAJavaStringLiteral() {
         assertEquals("\"example.org\"", AndroidSettings.javaStringLiteral("example.org"));
-        // A backslash and a quote are escaped; "\\u" then stays text, not a Unicode escape.
+        // With the backslash escaped, the "\\u" is no Unicode escape.
         assertEquals("\"a\\\\u0022b\\\"c\"", AndroidSettings.javaStringLiteral("a\\u0022b\"c"));
     }
 
@@ -718,7 +710,6 @@ public class NativeLibraryRulesTest {
                 List.of(b.getAbsolutePath()), List.of()));
     }
 
-    /** Every jniLibs folder of every layer, absolute, as Gradle spells a directory. */
     @Test
     public void theFolderPathsListEveryLayersFolders() throws IOException {
         Project project = ProjectBuilder.builder().withProjectDir(folder.newFolder()).build();

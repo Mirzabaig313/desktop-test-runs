@@ -1,12 +1,10 @@
-//! No source file of the crate prints or logs: a notification's text never reaches a console, a log
-//! or the system's log (rule 7).
+//! No source file prints or logs: a notification's text never reaches a log.
 
 use std::path::Path;
 
 use framebind_test::plugin::assert_no_logging;
 
-/// The system's log functions on Apple systems, each built from two pieces so this file does
-/// not hold them.
+/// Each built from two pieces, so this file does not hold them.
 const SYSTEM_LOG: [&str; 2] = [concat!("NS", "Log"), concat!("os_", "log")];
 
 #[test]

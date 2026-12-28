@@ -1,11 +1,7 @@
-//! The hostile card: every refused file is made in code from the page's fixture, none is stored,
-//! and each is refused while the fixture itself is shown; a rebuild of the card starts no decode
-//! again.
-
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use framebind_core::image::{ImageDecoder, MAX_ASSET_PATH_BYTES};
 use framebind_core::{BuildCx, ElementId, Signal, View, signal};
@@ -15,11 +11,11 @@ use framebind_widgets::show_when;
 
 use super::{MAX_WAITS, WAIT};
 use crate::images::hostile::{self, FIXTURE, PNG_SIDES_AT};
+use crate::tests::support::wake_channel;
 
-/// Where the fake decoder's format keeps its sides: after its 4-byte magic.
+/// The fake decoder's format has its sides after a 4-byte magic.
 const FAKE_SIDES_AT: usize = 4;
 
-/// Every line of `app`'s tree, label or value, that starts with `start`.
 fn lines_starting(app: &mut TestApp, start: &str) -> Vec<String> {
     let tree = app.tree();
     tree.nodes
@@ -30,9 +26,7 @@ fn lines_starting(app: &mut TestApp, start: &str) -> Vec<String> {
         .collect()
 }
 
-/// An app with the fake decoder whose root makes the card's rows on `picture` once and shows the
-/// card while the returned signal reads true (true at first), with the decoder and a wake
-/// channel.
+/// The card over `picture`, shown while the signal is true. Its rows are made once.
 fn card_app(picture: &'static [u8]) -> (TestApp, Signal<bool>, Arc<FakeDecoder>, Receiver<()>) {
     let made = Rc::new(Cell::new(None));
     let out = Rc::clone(&made);
@@ -48,19 +42,12 @@ fn card_app(picture: &'static [u8]) -> (TestApp, Signal<bool>, Arc<FakeDecoder>,
         },
         Arc::clone(&decoder) as Arc<dyn ImageDecoder>,
     );
-    let (tx, woke) = mpsc::channel();
-    let tx = Mutex::new(tx);
-    app.app_mut().set_wake(Arc::new(move || {
-        tx.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .send(())
-            .ok();
-    }));
+    let woke = wake_channel(app.app_mut());
     let shown = made.take().expect("the root's build ran");
     (app, shown, decoder, woke)
 }
 
-/// Settles until the fixture's row reads "shown" and every other row "refused".
+/// Settles until the picture's own row is shown and every other is refused.
 fn settle_refused(app: &mut TestApp, woke: &Receiver<()>, picture: &'static [u8]) {
     let names: Vec<&str> = hostile::derived(picture, FAKE_SIDES_AT)
         .iter()
@@ -86,14 +73,13 @@ fn settle_refused(app: &mut TestApp, woke: &Receiver<()>, picture: &'static [u8]
     panic!("the card never showed the fixture with every hostile file refused");
 }
 
-/// A picture the fake decoder reads, for the whole test binary.
+/// A picture in the fake decoder's format.
 fn fake_picture() -> &'static [u8] {
     FakeDecoder::encode(40, 30, [10, 120, 200, 255]).leak()
 }
 
 #[test]
 fn every_hostile_file_is_derived_and_refused() {
-    // The page's set: each made from the fixture, none equal to it.
     let set = hostile::derived(FIXTURE, PNG_SIDES_AT);
     assert_eq!(set.len(), 5);
     for file in &set {
@@ -126,16 +112,15 @@ fn every_hostile_file_is_derived_and_refused() {
     assert_eq!(zero.bytes[sides.clone()], [0; 8]);
     assert_eq!(huge.bytes[sides.clone()], [0x7f; 8]);
     assert_eq!(zero.bytes[sides.end..], FIXTURE[sides.end..]);
-    // The long path is exactly one byte past the cap.
+    // One byte over the cap.
     assert_eq!(hostile::refused_paths()[2].len(), MAX_ASSET_PATH_BYTES + 1);
 
-    // The same derivations of a picture the fake decoder reads: the picture itself is shown and
-    // every file made from it, and every hostile path, is refused.
+    // The same derivations, from a picture that the fake decoder reads.
     let picture = fake_picture();
     let (mut app, _shown, _decoder, woke) = card_app(picture);
     settle_refused(&mut app, &woke, picture);
-    // The paths are refused by the image source's own checks, before any read: the app has no
-    // asset reader, so a path that passed them would read "refused (unavailable)".
+    // The app has no asset reader, so a path that passed the checks would read "refused
+    // (unavailable)".
     for (name, why) in [
         ("Path that climbs", "malformed"),
         ("Absolute path", "malformed"),
@@ -157,7 +142,7 @@ fn a_rebuilt_hostile_card_decodes_nothing_again() {
     let (mut app, shown, decoder, woke) = card_app(picture);
     settle_refused(&mut app, &woke, picture);
     let (headers, decodes) = (decoder.headers(), decoder.decodes());
-    // The card goes and comes back: a new card over the same rows.
+    // A new card over the same rows.
     app.update(|| shown.set(false));
     app.settle();
     app.update(|| shown.set(true));
@@ -170,10 +155,9 @@ fn a_rebuilt_hostile_card_decodes_nothing_again() {
     app.assert_at_rest();
 }
 
-/// A rectangle in dp: x, y, w, h.
+/// In dp: x, y, w, h.
 type Rect = [f32; 4];
 
-/// The bounds of the one line of `app`'s tree that starts with `start`, in dp.
 fn line_rect(app: &mut TestApp, start: &str) -> Rect {
     let tree = app.tree();
     let mut found = tree.nodes.iter().filter(|(_, n)| {
@@ -186,10 +170,8 @@ fn line_rect(app: &mut TestApp, start: &str) -> Rect {
     [b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0].map(|v| v as f32)
 }
 
-/// The picture box of each line in `lines` (dp), found by its place in the row, not by its
-/// colour: a picture drawn or a quad that lies wholly left of the line's start and spans the
-/// line's middle. The card's own quad holds the line, so it is never one. Panics unless each
-/// line has exactly one.
+/// The picture box of each line, in dp. It is found by its place, left of the line's start and
+/// across its middle.
 fn picture_boxes(app: &TestApp, lines: &[Rect], when: &str) -> Vec<Rect> {
     let scale = TestAppConfig::default().scale;
     let scene = app.scene();
@@ -218,8 +200,6 @@ fn picture_boxes(app: &TestApp, lines: &[Rect], when: &str) -> Vec<Rect> {
         .collect()
 }
 
-/// Asserts that every row of the card has a box of one size, the rows stack without overlap,
-/// each line is centred on its box and every line starts at one x, right of the boxes.
 fn assert_rows_line_up(app: &mut TestApp, picture: &'static [u8], when: &str) {
     let names: Vec<&str> = std::iter::once(hostile::FIXTURE_NAME)
         .chain(
@@ -276,7 +256,7 @@ fn every_hostile_row_has_one_box_size() {
     let (mut app, _shown, _decoder, woke) = card_app(picture);
     settle_refused(&mut app, &woke, picture);
     assert_rows_line_up(&mut app, picture, "at font scale 1");
-    // Larger text: the long lines wrap, and no box is squeezed.
+    // At a larger text size the long lines wrap, and no box may be squeezed.
     app.app_mut().set_font_scale(2.0);
     app.settle();
     assert_rows_line_up(&mut app, picture, "at font scale 2");

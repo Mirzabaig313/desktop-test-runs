@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Tests build-desktop.sh and desktop/run-container.sh without Cargo, readelf, Podman, a display or
-# a Linux machine. The scripts are copied into a temporary tree laid out as the repository is, so their
-# log folders are the tree's own. cargo, readelf, podman and the gallery are stubs that log their
-# arguments; the readelf output and the gallery's check lines come from the hand-written files in
-# scripts/fixtures/build-desktop/ (no Linux run has recorded them).
+# Tests build-desktop.sh and desktop/run-container.sh in a temporary copy of the repository's
+# layout. cargo, readelf, podman, FXC and the gallery are stubs that log their arguments. The
+# readelf output and the gallery's check lines in scripts/fixtures/build-desktop/ are written by
+# hand.
 # Usage: scripts/build-desktop-test.sh (exits non-zero when a case fails; about 15 s)
 set -euo pipefail
 
@@ -25,9 +24,8 @@ mkdir -p "${gallery_source%/*}"
 cp "$here/../crates/framebind-gallery-desktop/src/main.rs" "$gallery_source"
 icon="$fb/crates/framebind-gallery-desktop/icon.svg"
 cp "$here/../crates/framebind-gallery-desktop/icon.svg" "$icon"
-# forge-pin.sh's functions are the real ones; run as a command it logs its arguments and exits
-# with FORGE_PIN_EXIT. forge-units.sh is a stub. The pins are the repository's, with codegen=llvm
-# until the forge section below, so the cases above it build as they did before forge.
+# forge-pin.sh's functions are the real ones. Run as a command it logs its arguments and exits with
+# FORGE_PIN_EXIT. The pins are the repository's, with codegen=llvm until the forge cases.
 mkdir -p "$fb/scripts/forge"
 # shellcheck disable=SC2016 # the copy's own variables
 sed 's/^  forge_pin_main "\$@"$/  echo "$*" >>"$STUB_LOG\/forge-pin"; exit "${FORGE_PIN_EXIT:-0}"/' \
@@ -48,10 +46,9 @@ write_codegen() {
 }
 write_codegen llvm
 
-# The stubs, written from quoted here-documents: their variables expand when a stub runs. The stub
-# cargo logs its folder, CLIPPY_CONF_DIR and arguments; `cargo build` writes the stub gallery where
-# Cargo would put the binary (CARGO_TARGET_DIR, the triple, the profile) unless NO_BINARY is set;
-# CARGO_EXIT and CLIPPY_EXIT set the status of a build and of a clippy run.
+# The here-documents are quoted: their variables expand when a stub runs. `cargo build` writes the
+# stub gallery where Cargo would, unless NO_BINARY is set. CARGO_EXIT and CLIPPY_EXIT set the
+# status.
 cat >"$work/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 printf "%s | %s | %s\n" "$PWD" "${CLIPPY_CONF_DIR:-}" "$*" >>"$STUB_LOG/cargo"
@@ -61,7 +58,7 @@ for name in RUSTC_WRAPPER FRAMEBIND_FORGE_PLUGIN CARGO_PROFILE_RELEASE_LTO CARGO
   RUSTC_WORKSPACE_WRAPPER FORGE_OPT FORGE_HOME __FORGE_LLVM_CODEGEN; do
   echo "$name=${!name-<unset>}"
 done >"$STUB_LOG/cargo-env"
-# The shaders route's two updates, one line a call: UPDATE_D3D_SHADERS, then UPDATE_D3D_BYTECODE.
+# One line a call: UPDATE_D3D_SHADERS, then UPDATE_D3D_BYTECODE.
 echo "${UPDATE_D3D_SHADERS:--} ${UPDATE_D3D_BYTECODE:--}" >>"$STUB_LOG/cargo-update"
 if [ "$1" = clippy ]; then exit "${CLIPPY_EXIT:-0}"; fi
 triple=""
@@ -85,8 +82,9 @@ printf "%s\n" "$*" >>"$STUB_LOG/readelf"
 command cat "$READELF_OUT"
 exit "${READELF_EXIT:-0}"
 STUB
-# The gallery prints the file CHECK_OUT, then sleeps until the script stops it (GALLERY_STAYS=1; with
-# GALLERY_STAYS=deaf it ignores the first signal, as a hung close would) or exits with GALLERY_EXIT. It records its process id, so a case can see it was stopped.
+# The gallery prints the file CHECK_OUT and exits with GALLERY_EXIT, or sleeps until it is stopped
+# (GALLERY_STAYS=1). With GALLERY_STAYS=deaf it ignores the first signal, as a hung close would. Its
+# process id is recorded.
 cat >"$work/gallery" <<'STUB'
 #!/usr/bin/env bash
 printf "%s\n" "$*" >>"$STUB_LOG/gallery"
@@ -118,7 +116,7 @@ fail() {
   failures=$((failures + 1))
 }
 
-# Runs build-desktop.sh with the arguments; sets out, err and status.
+# Runs build-desktop.sh with the arguments and sets out, err and status.
 run() {
   rm -rf "${STUB_LOG:?}"/* "$CARGO_TARGET_DIR"
   status=0
@@ -128,7 +126,7 @@ run() {
   err="$(command cat "$work/err")"
 }
 
-# Runs run-container.sh with the arguments; sets out, err and status.
+# Runs run-container.sh with the arguments and sets out, err and status.
 run_container() {
   rm -rf "${STUB_LOG:?}"/*
   status=0
@@ -156,7 +154,6 @@ expect_no_cargo() {
 
 log_of() { command cat "$STUB_LOG/$1" 2>/dev/null || true; }
 
-# The gallery the run started is gone when the script returns.
 expect_gallery_stopped() {
   local pid
   pid="$(log_of gallery-pid)"
@@ -166,7 +163,6 @@ expect_gallery_stopped() {
   fi
 }
 
-# --- bad arguments exit 64: none reaches cargo ---------------------------------------------------
 for args in "" "mac" "linux --frobnicate" "linux debug release" "linux --target" \
   "linux --target x86_64-pc-windows-msvc" "windows --target aarch64-unknown-linux-gnu" \
   "windows --check" "linux --check --check" "linux --allow-screenshots --allow-screenshots" \
@@ -185,7 +181,6 @@ BUILD_DESKTOP_EXIT_TIMEOUT_S=0 run linux --check
 expect_status "bad arguments exit 64 (exit timeout)" 64
 expect_no_cargo "bad arguments exit 64 (exit timeout)"
 
-# --- release refuses allow-screenshots ------------------------------------------------------------
 for route in linux windows; do
   run "$route" release --allow-screenshots
   expect_status "release refuses allow-screenshots ($route)" 64
@@ -196,7 +191,6 @@ run linux --allow-screenshots
 expect_status "a debug build takes allow-screenshots" 0
 expect_out "a debug build takes allow-screenshots" "screenshots: nothing to set on Linux"
 
-# --- the Linux route: build and libraries ---------------------------------------------------------
 run linux
 expect_status "the linux route passes" 0
 expect_out "the linux route passes" "needs: libgcc_s.so.1 libc.so.6 ld-linux-aarch64.so.1"
@@ -251,8 +245,7 @@ NO_BINARY=1 run linux
 expect_status "a build with no binary fails" 1
 expect_err "a build with no binary fails" "cargo made no binary"
 
-# --- the Linux route: the share folder ------------------------------------------------------------
-# The folder as the last run left it: its files, and its entry's lines.
+# The share folder of the last run.
 share="$CARGO_TARGET_DIR/debug/share"
 entry="$share/applications/dev.framebind.gallery.desktop"
 exec_line() { sed -n 's/^Exec=//p' "$1" 2>/dev/null || true; }
@@ -293,7 +286,7 @@ want_service="[D-BUS Service]
 Name=dev.framebind.gallery
 Exec=$CARGO_TARGET_DIR/debug/framebind-gallery-desktop"
 if [ "$(command cat "$service")" != "$want_service" ]; then fail "the bus's file: $(command cat "$service")"; fi
-# The bus would start an app without the half for nothing.
+# Without the half the bus would start the app for nothing.
 if ! grep -q 'platform_half(NotificationsHalf::new())' "$gallery_source"; then
   fail "the gallery has the notifications plugin's half, which its bus's file needs"
 fi
@@ -321,15 +314,14 @@ expect_status "--exec names the installed program" 0
 if [ "$(exec_line "$entry")" != /usr/bin/framebind-gallery ]; then
   fail "--exec names the installed program: $(exec_line "$entry")"
 fi
-# The quoting rule and then the string rule of the desktop entry specification: \\$ for a dollar
-# sign, four backslashes for one.
+# The quoting rule and then the string rule: \\$ for a dollar sign, four backslashes for one.
 # shellcheck disable=SC2016 # the characters themselves
 run linux --exec '/opt/a$b`c"d\e;f/run'
 # shellcheck disable=SC2016
 if [ "$(exec_line "$entry")" != '"/opt/a\\$b\\`c\\"d\\\\e;f/run"' ]; then
   fail "--exec escapes what the specification reserves: $(exec_line "$entry")"
 fi
-# A path that needs an escape has no form that dbus-daemon and dbus-broker both read.
+# dbus-daemon and dbus-broker read an escape differently, so such a path gets no file.
 if [ -e "$service" ]; then fail "the bus's file of a path with an escape: $(exec_line "$service")"; fi
 run linux --exec "/opt/it's my app/run"
 if [ "$(exec_line "$service")" != "\"/opt/it's my app/run\"" ]; then
@@ -383,7 +375,6 @@ expect_status "no icon is a tool failure" 2
 expect_err "no icon is a tool failure" "error: cannot write"
 mv "$work/icon.aside" "$icon"
 
-# --- the Linux route: the check run ---------------------------------------------------------------
 run linux --check
 expect_status "check passes on a presented frame and zero at rest" 0
 expect_out "check passes on a presented frame and zero at rest" "presented=1"
@@ -414,8 +405,6 @@ CHECK_OUT="$fixtures/check-cpu-at-rest.txt" GALLERY_STAYS=1 run linux --check
 expect_status "check fails on cpu at rest" 1
 expect_err "check fails on cpu at rest" "check failed: 3 cpu ticks at rest"
 
-# The gallery has an app id, so it gets its folders and gives its id away: a line that says otherwise
-# is a fault of the host's.
 for line in check-no-folders:limit=folders check-no-app-id:warning=AppId; do
   CHECK_OUT="$fixtures/${line%%:*}.txt" run linux --check
   expect_status "check fails on ${line#*:}" 1
@@ -443,14 +432,12 @@ GALLERY_EXIT=3 CHECK_OUT="$fixtures/check-no-rest.txt" run linux --check
 expect_status "a run that fails to start fails" 1
 expect_err "a run that fails to start fails" "the run exited 3"
 
-# --- the Linux route on forge ---------------------------------------------------------------------
-# What a shell can export that changes the code forge writes with no error: no forge call sees it.
+# What a shell can export that silently changes the code forge writes.
 flags_in_shell=(RUSTFLAGS=-Cx CARGO_ENCODED_RUSTFLAGS=-Cx CARGO_BUILD_RUSTFLAGS=-Cx
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-Cx RUSTC_WORKSPACE_WRAPPER=/x FORGE_OPT=0
   __FORGE_LLVM_CODEGEN=1)
 forge_home="$work/forge-home"
-# What the stub cargo of a forge call sees: the wrapper, the pin's plugin, LTO off, the forge folder
-# $1 and none of flags_in_shell.
+# What the stub cargo of a forge call must see, with the forge folder $1 and none of flags_in_shell.
 forge_call_env() {
   printf '%s\n' "RUSTC_WRAPPER=$fb/scripts/forge-rustc.sh" \
     "FRAMEBIND_FORGE_PLUGIN=$forge_home/backend/librustc_codegen_forge.so" CARGO_PROFILE_RELEASE_LTO=false \
@@ -458,7 +445,7 @@ forge_call_env() {
     "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=<unset>" "RUSTC_WORKSPACE_WRAPPER=<unset>" \
     "FORGE_OPT=<unset>" "FORGE_HOME=<unset>" "__FORGE_LLVM_CODEGEN=<unset>"
 }
-# Runs build-desktop.sh with flags_in_shell exported; sets out, err and status, as run does.
+# As run, with flags_in_shell exported.
 run_forge() {
   (
     export FORGE_HOME="$forge_home" "${flags_in_shell[@]}"
@@ -495,8 +482,8 @@ if [[ "$(log_of forge-units)" != *" x86_64-unknown-linux-gnu framebind-gallery-d
   fail "a forge release build checks its own units: '$(log_of forge-units)'"
 fi
 
-# cargo runs rustc in each crate's folder, so a relative CARGO_TARGET_DIR is made absolute.
-# In a subshell in the test's own folder, since run deletes that folder first.
+# cargo runs rustc in each crate's folder, so a relative CARGO_TARGET_DIR is made absolute. The
+# subshell starts in the test's own folder, since run deletes that folder first.
 (cd "$work" && CARGO_TARGET_DIR=target/rel run_forge linux)
 if [ "$(log_of cargo-env | sed -n 's/^CARGO_TARGET_DIR=//p')" != "$fb/target/rel/forge" ]; then
   fail "a relative CARGO_TARGET_DIR: '$(log_of cargo-env)'"
@@ -524,7 +511,6 @@ expect_status "a machine forge has no plugin for" 2
 expect_err "a machine forge has no plugin for" "error: no forge build for riscv64-unknown-linux-gnu (--codegen llvm builds without forge)"
 expect_no_cargo "a machine forge has no plugin for"
 
-# --codegen llvm builds once without forge: the call and its environment are those of before.
 run_forge linux --codegen llvm
 expect_status "--codegen llvm" 0
 if [ "$(log_of cargo)" != "$fb |  | build --locked -p framebind-gallery-desktop" ] || [ -e "$STUB_LOG/forge-pin" ] ||
@@ -548,7 +534,6 @@ expect_err "a pin with an unknown codegen" "error: scripts/forge/pin.txt: codege
 expect_no_cargo "a pin with an unknown codegen"
 write_codegen llvm
 
-# --- the Windows route: type checks only ----------------------------------------------------------
 run windows
 expect_status "the windows route checks both targets" 0
 cargo_log="$(log_of cargo)"
@@ -577,8 +562,7 @@ CLIPPY_EXIT=101 run windows
 expect_status "a clippy finding fails the windows route" 1
 expect_err "a clippy finding fails the windows route" "check failed: clippy on x86_64-pc-windows-msvc (see target/desktop/windows/clippy-x86_64-pc-windows-msvc.log)"
 
-# --- the shaders route: naga, FXC and the manifest, on Windows only --------------------------------
-# A stub FXC logs its folder and arguments and writes the file after -Fo, or exits with FXC_EXIT.
+# The stub FXC logs its folder and arguments and writes the file after -Fo, or exits with FXC_EXIT.
 cat >"$work/bin/fxc.exe" <<'STUB'
 #!/usr/bin/env bash
 printf "%s | %s\n" "${PWD##*/}" "$*" >>"$STUB_LOG/fxc"
@@ -653,7 +637,6 @@ STUB_UNAME="$windows_uname" FXC="$work/bin/fxc.exe" FXC_EXIT=1 run shaders
 expect_status "a failing FXC fails the shaders route" 2
 expect_err "a failing FXC fails the shaders route" "error: fxc failed (see target/desktop/shaders/fxc-line-vs.log)"
 
-# --- run-container.sh -----------------------------------------------------------------------------
 run_container
 expect_status "run-container needs a command" 64
 expect_err "run-container needs a command" "usage: "

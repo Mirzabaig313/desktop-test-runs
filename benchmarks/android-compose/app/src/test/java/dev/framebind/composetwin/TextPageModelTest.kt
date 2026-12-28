@@ -3,7 +3,6 @@ package dev.framebind.composetwin
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The text page's fixture, as crates/framebind-gallery/src/scene_set/text_page.rs. */
 class TextPageModelTest {
     @Test
     fun theParagraphsRepeatSixTimesInOrder() {

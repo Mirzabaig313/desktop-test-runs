@@ -3,7 +3,6 @@ package dev.framebind.composetwin
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The feed's fixture text and card count, as crates/framebind-gallery/src/scene_set/feed.rs. */
 class FeedModelTest {
     @Test
     fun theFeedHoldsTwelveCardsTitledInOrder() {

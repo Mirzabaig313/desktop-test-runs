@@ -1,6 +1,5 @@
-//! The Pages, Fields and Lab pages, the Glass trees: what each holds and in which order, that
-//! the Fields and Lab trees read and write the one state the Soft trees do, that the Glass
-//! password is a masked secret, and rule 11 at rest and across a look change.
+//! The Glass trees of the Pages, Fields and Lab pages, and the state they share with the Soft
+//! trees.
 
 use accesskit::{Action, Role, Toggled, TreeUpdate};
 use framebind_core::testing::AppCounts;
@@ -16,13 +15,12 @@ use crate::lab::sequence::SequenceResult;
 use crate::scene_set::SceneId;
 use crate::{Layout, Page, gallery_with_looks, list_glass, probe};
 
-/// A screen tall enough that a whole page is in the accessibility tree.
+/// Tall enough that a whole page is in the accessibility tree.
 const TALL_H: u32 = 9000;
 
-/// A screen tall enough for the whole Lab page, which lists every frame of the scene set.
+/// Tall enough for the whole Lab page.
 const LAB_H: u32 = 40_000;
 
-/// The fields of the Fields page in order, as accessibility services name them.
 const FIELDS: [&str; 11] = [
     "Name",
     "Email",
@@ -37,8 +35,7 @@ const FIELDS: [&str; 11] = [
     "Search",
 ];
 
-/// The roles a field of the page takes: a masked secret is a password input, the email an email
-/// input, the note a multiline one.
+/// A masked secret is a password input, the email an email input, and the note a multiline one.
 const FIELD_ROLES: [Role; 4] = [
     Role::TextInput,
     Role::EmailInput,
@@ -46,13 +43,11 @@ const FIELD_ROLES: [Role; 4] = [
     Role::MultilineTextInput,
 ];
 
-/// The gallery in `layout`, with the default look's tokens, `h` px tall. The Glass trees' tests
-/// share it.
+/// The gallery in `layout` with the default look, `h` px tall.
 pub(super) fn phone_in(layout: Layout, h: u32) -> Phone {
     phone_sized(layout, W, h)
 }
 
-/// [`phone_in`], `w` px wide.
 pub(super) fn phone_sized(layout: Layout, w: u32, h: u32) -> Phone {
     let app = app_on(
         move || gallery_with_looks(DEFAULT_LOOK, DEFAULT_LOOK, layout),
@@ -70,7 +65,6 @@ pub(super) fn phone_sized(layout: Layout, w: u32, h: u32) -> Phone {
     }
 }
 
-/// Shows the tab named `name` with a tap on the tab bar.
 fn show_tab(p: &mut Phone, name: &str) {
     p.settle();
     let tab = node_box(p, Role::Tab, name);
@@ -78,14 +72,12 @@ fn show_tab(p: &mut Phone, name: &str) {
     p.settle();
 }
 
-/// Shows the gallery's pages in `layout` and lets them settle.
 pub(super) fn set_layout(p: &mut Phone, layout: Layout) {
     let shown = p.g.navigation.layout;
     p.app.update(|| shown.set(layout));
     p.settle();
 }
 
-/// The names of the nodes of `roles` in `u`, in tree order.
 fn named(u: &TreeUpdate, roles: &[Role]) -> Vec<String> {
     u.nodes
         .iter()
@@ -94,7 +86,6 @@ fn named(u: &TreeUpdate, roles: &[Role]) -> Vec<String> {
         .collect()
 }
 
-/// The text of the one field of the page named `name`.
 fn field_value(u: &TreeUpdate, name: &str) -> String {
     let (_, n) = u
         .nodes
@@ -104,7 +95,6 @@ fn field_value(u: &TreeUpdate, name: &str) -> String {
     n.value().unwrap_or_default().to_owned()
 }
 
-/// Taps the one field named `name` in the settled tree.
 fn tap_field(p: &mut Phone, name: &str) {
     let u = tree(&mut p.app);
     let (_, n) = u
@@ -117,7 +107,7 @@ fn tap_field(p: &mut Phone, name: &str) {
     p.settle();
 }
 
-/// Clicks the node of `role` named `label`, as a service does, scrolling the page down to it.
+/// Clicks the node of `role` named `label`, scrolling down to it.
 pub(super) fn press(p: &mut Phone, role: Role, label: &str) {
     loop {
         let u = tree(&mut p.app);
@@ -156,7 +146,7 @@ fn glass_pages_page_lists_every_page() {
     assert_eq!(list.size_of_set(), Some(12), "one group of twelve");
     let titles: Vec<&str> = Page::ALL.iter().map(|page| page.title()).collect();
     assert_eq!(named(&u, &[Role::ListItem]), titles);
-    // Rows as on the Glass home: List's count as its value, and no subtitle.
+    // A row has the count as its value and no subtitle.
     let count = Page::List.count().expect("List has a count");
     assert_eq!(holding(&u, &count).len(), 1, "List's count shows");
     for page in Page::ALL {
@@ -206,7 +196,7 @@ fn glass_fields_keep_their_names_and_order() {
         1,
         "the nickname's counter"
     );
-    // A form row's label is the field's name, read once: by the field.
+    // A form row's label is hidden, so the name is read once.
     for name in FIELDS {
         let again: Vec<_> = u
             .nodes
@@ -223,8 +213,7 @@ fn glass_fields_keep_their_names_and_order() {
     );
 }
 
-/// The glyphs of the form-row label beside the field named `name`: those that end before the
-/// field starts, inside the field's row, `[x, y, w, h]` px.
+/// The glyphs of the label beside the field `name`, as `[x, y, w, h]` px.
 fn label_glyphs(p: &mut Phone, scene: &framebind_core::Scene, name: &str) -> Vec<[f32; 4]> {
     let u = tree(&mut p.app);
     let (_, n) = u
@@ -301,7 +290,6 @@ fn glass_password_is_a_masked_secret() {
     }));
     p.settle();
     let u = tree(&mut p.app);
-    // Masked by default: only bullets, and the eye is off.
     let field = one(&u, Role::PasswordInput, "Password");
     let (_, node) = u.nodes.iter().find(|(i, _)| *i == field).expect("field");
     assert_eq!(node.value(), Some("•••••••"));
@@ -327,7 +315,7 @@ fn glass_lab_reads_as_its_groups() {
     want.push("Calibration".to_owned());
     want.push("Runs".to_owned());
     assert_eq!(lists(&u), want);
-    // The caption says what a tap does; the scripts read its first words.
+    // The scripts look for the caption's first words.
     assert_eq!(holding(&u, "Choose a frame").len(), 1);
     assert_eq!(holding(&u, "No run yet").len(), 1);
     assert_eq!(
@@ -357,7 +345,7 @@ fn glass_lab_frame_rows_open_their_frames() {
             assert_eq!(shown, Some(Choice::of(id, frame)), "{label}");
             continue;
         }
-        // S1 is the List page pushed, here its Glass tree, scrolled to the frame's offset.
+        // S1 is the List page, pushed and scrolled to the frame's offset.
         assert_eq!(shown, None, "{label}");
         let want = p.app.update(|| lab.list_offset());
         let glass = list_glass::probe().expect("the Glass List is built");
@@ -407,7 +395,7 @@ fn layout_switch_keeps_the_shared_state() {
         "Ana",
         "typed in Soft, shown in Glass"
     );
-    // The focus handles are the state's: Next on the Glass name moves to the Glass email.
+    // The focus handles belong to the shared state.
     tap_field(&mut p, "Name");
     assert!(p.app.ime_edit(ImeEdit::Action(EnterAction::Next)));
     assert_eq!(p.app.input_config().map(|c| c.kind), Some(InputKind::Email));
@@ -423,7 +411,6 @@ fn layout_switch_keeps_the_shared_state() {
         "typed in Glass, shown in Soft"
     );
 
-    // The Lab page: a run counted in one tree shows in the other, and so does a sequence.
     show_tab(&mut p, "Lab");
     press(&mut p, Role::Button, "Run 20 frames");
     p.settle();
@@ -446,7 +433,7 @@ fn layout_switch_keeps_the_shared_state() {
     p.settle();
     let u = tree(&mut p.app);
     assert_eq!(holding(&u, "sequence scene=6 frames=300").len(), 1, "Glass");
-    // The Look control's own tap switches back, from inside the tree it replaces.
+    // The Look control switches back from inside the tree that it replaces.
     press(&mut p, Role::RadioButton, "Soft");
     let layout = p.g.navigation.layout;
     assert_eq!(p.app.update(|| layout.get_untracked()), Layout::Soft);
@@ -460,7 +447,6 @@ fn layout_switch_keeps_the_shared_state() {
 
 #[test]
 fn only_pushed_glass_pages_show_back() {
-    // Pushed from a Glass home row: the standard bar with Back, which pops the page.
     for title in ["Fields", "Lab"] {
         let mut p = phone_in(Layout::Glass, TALL_H);
         p.settle();
@@ -474,7 +460,7 @@ fn only_pushed_glass_pages_show_back() {
         press(&mut p, Role::Button, "Back");
         assert_eq!(p.depth(), 1, "{title}: Back pops it");
     }
-    // At a tab's root: no Back, and the large title moves up with the content.
+    // At a tab's root there is no Back, and the large title scrolls with the content.
     for tab in ["Fields", "Lab"] {
         let mut p = phone_in(Layout::Glass, H);
         show_tab(&mut p, tab);
@@ -497,8 +483,7 @@ fn only_pushed_glass_pages_show_back() {
     }
 }
 
-/// The bottom edge of the heading named `title` in `u`, in dp, or `None` when it is not there
-/// (the scroll view clips a title's top edge once it scrolls under it).
+/// In dp. The scroll view clips a title's top edge, so the tests compare the bottom.
 fn heading_bottom(u: &TreeUpdate, title: &str) -> Option<f64> {
     u.nodes
         .iter()
@@ -507,10 +492,9 @@ fn heading_bottom(u: &TreeUpdate, title: &str) -> Option<f64> {
         .map(|b| b.y1)
 }
 
-/// A page's tab, and its Glass tree, whose builds the tests count.
+/// A tab and its Glass tree.
 type GlassPage = (&'static str, Tree);
 
-/// The three pages of this file.
 fn glass_pages() -> [GlassPage; 3] {
     [
         ("Pages", Tree::PagesGlass),

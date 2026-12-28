@@ -3,7 +3,6 @@ package dev.framebind.host
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The power-saving decision: the battery saver or a low-memory device, either one. */
 class PowerSavingTest {
     @Test
     fun eitherInputAsksToUseLess() {

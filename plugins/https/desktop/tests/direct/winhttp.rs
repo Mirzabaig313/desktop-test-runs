@@ -1,5 +1,5 @@
-//! WinHTTP called directly in its synchronous form, as a program with no framework calls it: one
-//! session and one connection handle, with the options that matter for the comparison.
+//! WinHTTP called directly in its synchronous form, as a program with no framework calls it, with
+//! the options that matter for the comparison.
 
 use std::ffi::c_void;
 
@@ -9,14 +9,12 @@ use windows::core::{PCWSTR, w};
 use super::requests::Place;
 use super::{Answer, KEPT};
 
-/// The most bytes one read asks for: the page on `WinHttpReadData` advises 8 KiB or more, and the
-/// half reads 64 KiB.
+/// As the half reads.
 const READ: u32 = 64 * 1024;
 
-/// The longest wait for each step of a call, in ms: the name, the connection, a write, a read.
+/// The longest wait for each step of a call: the name, the connection, a write, a read.
 const STEP_LIMIT_MS: i32 = 10_000;
 
-/// A handle, closed when it drops.
 struct Handle(*mut c_void);
 
 impl Handle {
@@ -33,7 +31,7 @@ impl Drop for Handle {
     }
 }
 
-/// A session and its connection handle, dropped in the order of the fields.
+/// Dropped in the order of the fields.
 pub struct Client {
     connection: Handle,
     session: Handle,
@@ -42,13 +40,13 @@ pub struct Client {
 // SAFETY: a WinHTTP handle belongs to no thread, and `&mut self` keeps it to one at a time.
 unsafe impl Send for Client {}
 
-/// The library's name; Windows' own version says which one it is.
+/// The library's name. Windows' own version says which one it is.
 pub fn version() -> String {
     "WinHTTP of this Windows".to_owned()
 }
 
 impl Client {
-    /// A session for the server at `place`. The server's certificate is among the system's roots.
+    /// The server's certificate is among the system's roots.
     pub fn new(place: &Place) -> Client {
         // SAFETY: no agent and no named proxy.
         let session = Handle::new(unsafe {
@@ -96,7 +94,6 @@ impl Client {
         client
     }
 
-    /// The answer to a `GET` of `path`, read as it comes.
     pub fn get(&mut self, _place: &Place, path: &str) -> Answer {
         let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
         // SAFETY: the connection is live, and the strings are NUL-terminated or null.
@@ -150,7 +147,6 @@ fn try_set(handle: &Handle, option: u32, value: u32) -> windows::core::Result<()
     unsafe { WinHttp::WinHttpSetOption(Some(handle.0), option, Some(&value.to_ne_bytes())) }
 }
 
-/// The response's status line and headers.
 fn head(request: &Handle) -> String {
     let mut text = vec![0_u16; 32 * 1024];
     let mut bytes = (text.len() * 2) as u32;

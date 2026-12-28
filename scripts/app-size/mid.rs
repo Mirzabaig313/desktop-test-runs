@@ -1,4 +1,4 @@
-//! A text field and a list beside them: what an app with a form and a list weighs (scripts/check-app-size.sh).
+//! An app with a text field and a list, for scripts/check-app-size.sh.
 
 use framebind_core::{EditBuffer, View, signal};
 use framebind_widgets::{button, column, text, text_field, virtual_list};

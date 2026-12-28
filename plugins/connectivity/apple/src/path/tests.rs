@@ -1,6 +1,4 @@
-//! The real monitor's lifetimes on this Mac: each handler is let go once, after an early end, a
-//! late one and one from inside the handler, and a panic stays inside it. The monitor gives the
-//! current path with no network too, so no test here needs one.
+//! A monitor gives the current path with no network too, so no test here needs one.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -12,10 +10,10 @@ use super::{SystemPaths, read};
 use crate::reading::connectivity_of;
 use crate::source::{Monitor, PathSource, Paths};
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(10);
 
-/// Tells when it is dropped: a handler that owns it was let go.
+/// Tells when it is dropped, so that a test sees its handler released.
 struct DropTell(Sender<()>);
 
 impl Drop for DropTell {
@@ -29,8 +27,6 @@ fn drop_tell() -> (DropTell, Receiver<()>) {
     (DropTell(to), dropped)
 }
 
-/// A monitor whose handler sends on the first receiver for each path and tells on the second
-/// when it is let go.
 fn watched(paths: &SystemPaths) -> (Box<dyn Monitor>, Receiver<()>, Receiver<()>) {
     let (path_to, path) = mpsc::channel();
     let (tell, freed) = drop_tell();
@@ -60,7 +56,7 @@ fn an_ended_monitor_frees_its_handler() {
 
 #[test]
 fn an_early_end_frees_the_handler() {
-    // Many rounds, each let go before its first path, with the queue let go behind the last.
+    // Each is released before its first path, and the queue behind the last.
     let freed: Vec<Receiver<()>> = {
         let paths = SystemPaths::new();
         (0..50)

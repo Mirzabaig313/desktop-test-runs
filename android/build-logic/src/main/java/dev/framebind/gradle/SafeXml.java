@@ -19,33 +19,23 @@ import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 
 /**
- * Reads a merged Android manifest, or another XML file of the build such as a network security
- * config. Each is parsed as untrusted XML, as the gallery's check did: no DOCTYPE (so no external
- * entity and no DTD is loaded) and no entity expansion.
+ * Reads the XML files of the build. They can come from a library, so a DOCTYPE and entities are
+ * refused.
  */
 final class SafeXml {
-    /**
-     * The largest merged manifest read: 4 MiB. The gallery's is about 4 KB; an app with many
-     * libraries stays far below this.
-     */
+    /** Far more than the merged manifest of a large app. */
     static final long MAX_BYTES = 4L * 1024 * 1024;
 
-    /** The namespace of every {@code android:} attribute. */
+    /** The namespace of the {@code android:} attributes. */
     static final String ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android";
 
     /**
-     * The three tags that request a permission; {@code uses-permission-sdk-m} is another spelling
-     * of {@code uses-permission-sdk-23}. A {@code <permission>} or {@code <permission-tree>}
-     * element declares a permission for other apps to request and grants this app nothing, so it
-     * is not read.
+     * The tags that request a permission. {@code <permission>} only declares one for other apps.
      */
     private static final List<String> REQUEST_TAGS =
             List.of("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m");
 
-    /**
-     * Rethrows every parse problem. The default handler prints each one to standard error, a
-     * log the plugin never writes and that can quote the document.
-     */
+    /** The default handler prints every problem to standard error, with parts of the document. */
     private static final ErrorHandler RETHROW =
             new ErrorHandler() {
                 @Override
@@ -67,13 +57,10 @@ final class SafeXml {
     private SafeXml() {}
 
     /**
-     * The permissions a merged manifest requests, from every request tag. A request tag counts in
-     * any XML namespace ({@code <x:uses-permission>} too): the rules refuse a namespaced element
-     * ({@link #namespacedElementsProblem}), and until then it is read as the request it may be.
+     * The permissions that a merged manifest requests. A tag counts in any XML namespace, although
+     * the rules refuse such elements.
      *
-     * @param mergedManifest the variant's merged {@code AndroidManifest.xml}
-     * @return the full permission names, sorted
-     * @throws GradleException naming the file when it cannot be parsed or a request has no name
+     * @throws GradleException when the file cannot be parsed or a request has no name
      */
     static SortedSet<String> requestedPermissions(File mergedManifest) {
         Document document = parse(mergedManifest);
@@ -94,15 +81,12 @@ final class SafeXml {
     }
 
     /**
-     * The failure for the elements of a merged manifest that have an XML namespace. The manifest's
-     * own elements have none (attributes in the {@code android:} namespace are another matter), and
-     * every rule finds its elements by their plain tag name, so {@code <x:activity>} or
-     * {@code <x:uses-permission>} would pass each of them unseen.
+     * The message about elements with an XML namespace, or null. No rule would see them, since the
+     * rules look for plain tag names.
      *
-     * @param file the merged manifest
+     * @param file the file
      * @param document its parsed form
-     * @param hint the text ending the message, such as a pointer to the merge report
-     * @return the message, or null when no element has a namespace
+     * @param hint the end of the message
      */
     static String namespacedElementsProblem(File file, Document document, String hint) {
         int count = 0;
@@ -125,7 +109,6 @@ final class SafeXml {
                         + hint);
     }
 
-    /** Fails, naming the file and {@code key}, when it is larger than {@link #MAX_BYTES}. */
     private static void refuseLarge(File file, String key) {
         long size;
         try {
@@ -140,25 +123,16 @@ final class SafeXml {
         }
     }
 
-    /**
-     * Parses a merged manifest with no DOCTYPE and no entity expansion.
-     *
-     * @param file the merged manifest
-     * @return the document, namespace-aware
-     * @throws GradleException naming the file when it cannot be parsed
-     */
     static Document parse(File file) {
         return parse(file, "AndroidManifest.xml");
     }
 
     /**
-     * Parses an XML file with no DOCTYPE and no entity expansion.
+     * Parses an XML file, with namespaces.
      *
      * @param file the file
-     * @param key the key a failure names, such as the file's root element
-     * @return the document, namespace-aware
-     * @throws GradleException naming the file and {@code key} when it is too large or cannot be
-     *     parsed
+     * @param key the key that a failure names
+     * @throws GradleException when the file is too large or cannot be parsed
      */
     static Document parse(File file, String key) {
         refuseLarge(file, key);
@@ -167,7 +141,7 @@ final class SafeXml {
             factory.setNamespaceAware(true);
             factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            // No external DTD or schema is ever fetched; a parser that refuses these fails below.
+            // Never fetches an external DTD or schema.
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
             factory.setExpandEntityReferences(false);
@@ -178,8 +152,7 @@ final class SafeXml {
                 | SAXException
                 | IOException
                 | IllegalArgumentException e) {
-            // The parser's own message can quote the document; the cause keeps it for
-            // --stacktrace.
+            // The parser's message can quote the document, so only {@code --stacktrace} shows it.
             throw new GradleException(
                     FailureMessage.of(
                             file, key, "cannot be parsed (a DOCTYPE or malformed XML is refused)"),

@@ -19,123 +19,78 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.work.DisableCachingByDefault;
 
 /**
- * {@code checkAppManifest<Variant>}: the checks that depend on the variant, run as a transform of
- * its merged manifest. Every task that uses the merged manifest (each APK, bundle, universal APK,
- * install and the APKs extracted from a bundle) then runs this check first, whatever its name.
- *
- * <p>It checks the manifest again, that the variant's final application id is the manifest's
- * (no suffix, no flavour id, no id set by a variant callback), and that a build that is not
- * debuggable allows screenshots only when the manifest does. The merged manifest passes through
- * unchanged. A transform the app's own build file adds after this one, and the
- * {@code AndroidTest} APK, which has its own manifest, are not checked by this task.
+ * {@code checkAppManifest<Variant>}: checks that the variant's application id is the one in the
+ * app's manifest, and that a build that is not debuggable allows screenshots only when the manifest
+ * does. It passes the merged manifest on unchanged, so every task that uses it runs this check
+ * first.
  */
 @DisableCachingByDefault(
         because = "It copies one small file; rerunning the check is cheaper than a cache entry")
 public abstract class CheckAppVariantTask extends DefaultTask {
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public CheckAppVariantTask() {}
 
     /**
-     * The app's manifest. Absolute paths matter: the failure messages name the file.
-     *
-     * @return the manifest's file
+     * {@return the app's manifest} Failures name its path, so the absolute path is part of the
+     * input.
      */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getManifest();
 
-    /**
-     * The files whose presence reading the manifest checks ({@link AppManifest#getFilesChecked}).
-     *
-     * @return the files, present or not
-     */
+    /** {@return the files that the app's manifest refers to, present or not} */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract ConfigurableFileCollection getFilesChecked();
 
-    /**
-     * The module's build file, named when the application id differs. Only its path is used.
-     *
-     * @return the build file
-     */
+    /** {@return the module's build file} Failures name it. */
     @Internal
     public abstract RegularFileProperty getBuildFile();
 
-    /**
-     * The variant's name, for the message.
-     *
-     * @return the name
-     */
+    /** {@return the variant's name} */
     @Input
     public abstract Property<String> getVariantName();
 
-    /**
-     * The variant's final application id, as AGP computes it from the DSL and variant callbacks.
-     *
-     * @return the id
-     */
+    /** {@return the variant's final application id} */
     @Input
     public abstract Property<String> getApplicationId();
 
-    /**
-     * Whether the variant is debuggable ({@code Component.getDebuggable()}).
-     *
-     * @return the setting
-     */
+    /** {@return whether the variant is debuggable} */
     @Input
     public abstract Property<Boolean> getDebuggable();
 
     /**
-     * The variant's final {@code BuildConfig.ALLOW_SCREENSHOTS} value as written in the build
-     * config: one element, or none when the variant has no such field. It is the Java expression
-     * the app's activity reads, whether {@code -Pframebind.allowScreenshots=true}, a build type's
-     * or a flavour's own {@code buildConfigField} set it.
-     *
-     * @return the value, or nothing
+     * {@return the value of {@code BuildConfig.ALLOW_SCREENSHOTS}, a Java expression, or an empty
+     * list}
      */
     @Input
     public abstract ListProperty<String> getAllowScreenshotsField();
 
     /**
-     * The list {@code checkPluginList} writes. The check does not read it: it is an input so that
-     * every path that runs this check runs the plugin list's check first.
-     *
-     * @return the list's file
+     * {@return the list from {@code checkPluginList}} An input only so that its check runs first.
      */
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     public abstract RegularFileProperty getPluginList();
 
-    /**
-     * The merged manifest as the check receives it.
-     *
-     * @return the file
-     */
+    /** {@return the merged manifest} */
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     public abstract RegularFileProperty getMergedManifestIn();
 
-    /**
-     * The merged manifest passed on, unchanged.
-     *
-     * @return the file
-     */
+    /** {@return the merged manifest, passed on unchanged} */
     @OutputFile
     public abstract RegularFileProperty getMergedManifestOut();
 
     /**
-     * Whether a final {@code ALLOW_SCREENSHOTS} value keeps screenshots blocked. The value is a
-     * Java expression, and many expressions mean true ({@code !false}, {@code Boolean.TRUE}), so
-     * the check fails closed: only an absent field or the text {@code false} blocks them.
-     *
-     * @param field the value, or nothing when the field is absent
-     * @return true when screenshots stay blocked
+     * Whether the field keeps screenshots blocked. Many Java expressions mean true, such as {@code
+     * !false}, so only an absent field or the text {@code false} counts.
      */
     static boolean blocksScreenshots(List<String> field) {
         return field.isEmpty() || field.get(0).strip().equals("false");
     }
 
-    /** Runs the checks, then passes the merged manifest on. */
+    /** Runs the checks and passes the merged manifest on. */
     @TaskAction
     public void check() {
         File file = getManifest().get().getAsFile();

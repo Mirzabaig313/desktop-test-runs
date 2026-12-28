@@ -14,16 +14,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/**
- * Drives the island dialog's animations from an [IslandSequence]: the sequence decides the phase,
- * this class runs the spring and the content fade that the phase asks for and reports back what
- * they did. What the draw phase and the layer blocks read is snapshot state, so a frame of the
- * motion redraws and recomposes nothing.
- */
 internal class IslandMotion {
     private val sequence = IslandSequence()
 
-    // A lower bound of 0 ends the exit's animation the moment the progress reaches the pill.
     val progress = Animatable(0f).apply { updateBounds(lowerBound = 0f) }
     val content = Animatable(0f)
     var visible by mutableStateOf(false)
@@ -37,7 +30,6 @@ internal class IslandMotion {
     var pill by mutableStateOf<DpRect?>(null)
     var card by mutableStateOf<DpRect?>(null)
 
-    /** Whether "Close" runs when clicked: enabled, and the dialog is not leaving. */
     val acceptsClicks: Boolean get() = sequence.actionsAcceptClicks
 
     private fun sync() {
@@ -47,7 +39,6 @@ internal class IslandMotion {
         shieldUp = sequence.shieldUp
     }
 
-    /** Opens or closes, then runs the phases until the dialog rests or is gone. */
     suspend fun run(open: Boolean, density: Float) {
         if (open) sequence.open() else sequence.close(content.value)
         sync()
@@ -97,7 +88,6 @@ internal class IslandMotion {
         return IslandModel.contentStarts(shape, card, IslandModel.shapeRadius(p, shape))
     }
 
-    /** The fade-in curve from the content's own level, so a turned fade does not jump. */
     private suspend fun fadeIn() {
         val start = IslandModel.fadeInStart(content.value)
         val ms = IslandModel.fadeDurationMs(IslandModel.CONTENT_IN_MS, start).toInt()
@@ -108,7 +98,6 @@ internal class IslandMotion {
         content.animateTo(1f, tween(ms, easing = Easing { IslandModel.fadeInEasing(start, it) }))
     }
 
-    /** The close: the content fades out while the spring is held at 1, then the target is 0. */
     private suspend fun fadeOut(density: Float) {
         val spec = springFor(density)
         coroutineScope {

@@ -1,16 +1,8 @@
 package dev.framebind.composetwin
 
-/** An icon's name and its SVG path data, as the gallery's `IconData` holds them. */
 class IconPaths(val name: String, val paths: List<String>)
 
-/**
- * The Lucide icons the Controls page and the redesigned pages draw, copied from crates/framebind-widgets/src/icons/
- * mod.rs (generated from Lucide 1.73.0, ISC licence). The twin has no icon library, and none is
- * added: `LucideIcon.kt` builds a Compose `ImageVector` from these paths. LucideIconsTest reads
- * `icons/mod.rs` and fails when a path differs. Plain Kotlin, so the JVM tests can read it.
- */
 object Lucide {
-    /** Every icon is drawn on a 24 x 24 view box with a 2 unit round stroke. */
     const val VIEWBOX = 24f
     const val STROKE_WIDTH = 2f
 

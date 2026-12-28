@@ -1,4 +1,4 @@
-//! A text and a button: what a first app weighs (scripts/check-app-size.sh).
+//! An app with a text and a button, for scripts/check-app-size.sh.
 
 use framebind_core::{View, signal};
 use framebind_widgets::{button, column, text};

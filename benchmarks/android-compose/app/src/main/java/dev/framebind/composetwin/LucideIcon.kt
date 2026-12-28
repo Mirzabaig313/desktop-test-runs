@@ -14,11 +14,6 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * A Lucide icon as a Compose `ImageVector`: its paths stroked 2 units wide with round caps and
- * joins on a 24 unit view box, as the gallery draws them. The stroke is black and the `Icon`'s
- * tint recolours it, so one vector serves every colour.
- */
 private fun IconPaths.toImageVector(): ImageVector {
     val builder = ImageVector.Builder(
         name = name,
@@ -39,10 +34,6 @@ private fun IconPaths.toImageVector(): ImageVector {
     return builder.build()
 }
 
-/**
- * [icon] at [size] in [tint]. With a [description] it is an image to accessibility services;
- * without one it is decoration, as the gallery's icons inside a named control.
- */
 @Composable
 fun LucideIcon(icon: IconPaths, size: Dp, tint: Color, description: String? = null) {
     val vector = remember(icon) { icon.toImageVector() }

@@ -14,12 +14,8 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The bookkeeping of flings run by the platform's scroller, with a fake
- * scroller and a fake clock: what each frame reports, and the slots and scrollers behind it.
- */
 class PlatformFlingsTest {
-    /** Every call to the fakes, in order, for the tests that check what came first. */
+    /** Every call to the fakes, in order. */
     private val calls = ArrayList<String>()
     private val clock = FakeClock(calls)
     private val made = ArrayList<FakeScroller>()
@@ -64,7 +60,6 @@ class PlatformFlingsTest {
         }
     }
 
-    /** The frame time in ns for [ms] whole ms plus [fracNs]. */
     private fun frameNs(ms: Long, fracNs: Long = 0L): Long = ms * 1_000_000L + fracNs
 
     /** Moves the clock to [ms] and samples the frame at [ms] + [fracNs]. */
@@ -143,10 +138,9 @@ class PlatformFlingsTest {
         flings.start(1, 3_000, AXIS_VERTICAL)
         made[0].position = 100
         made[0].speed = 2_000f
-        // 0.5 ms at 2,000 px/s: 1 px.
+        // 0.5 ms at 2,000 px/s is 1 px.
         sampleAt(START_MS + 8, 500_000)
         assertEquals(101f, entry(0)[1], 1e-4f)
-        // Just under 1 ms still counts.
         made[0].position = 200
         sampleAt(START_MS + 16, 999_999)
         assertEquals(200f + 2_000f * 0.000999999f, entry(0)[1], 1e-3f)
@@ -257,7 +251,6 @@ class PlatformFlingsTest {
         assertEquals(2, made[0].flings)
         assertEquals(4_000, made[0].flungSpeed)
         assertTrue(made[0].flungHorizontal)
-        // Finished entries free their scroller too.
         made[0].position = made[0].finalPosition
         sampleAt(START_MS + 8)
         flings.start(3, 3_000, AXIS_VERTICAL)
@@ -290,7 +283,7 @@ class PlatformFlingsTest {
         sampleAt(START_MS + 1_008)
         assertEquals(1, made.size)
         assertEquals(100f, entry(0)[1], 0f)
-        // A restarted id is not held at its old distance either.
+        // A restarted id is not held at its old distance.
         made[0].position = 3_000
         sampleAt(START_MS + 1_016)
         flings.start(2, 3_000, AXIS_VERTICAL)
@@ -308,7 +301,6 @@ class PlatformFlingsTest {
         for (id in 10L until 10L + MAX_FLINGS) assertTrue(flings.start(id, 1_000, AXIS_VERTICAL))
         flings.stopAll()
         assertFalse(flings.active)
-        // And when the restarted fling finishes instead of being stopped.
         flings.start(6, 3_000, AXIS_VERTICAL)
         flings.start(6, 1_500, AXIS_VERTICAL)
         made[0].position = made[0].finalPosition
@@ -329,7 +321,7 @@ class PlatformFlingsTest {
         assertTrue(flings.active)
     }
 
-    /** Starts and stops flings [ids], so each slot holds an idle pooled scroller. */
+    /** Leaves an idle scroller in the slot of each of [ids]. */
     private fun startAndStop(vararg ids: Long) {
         for (id in ids) assertTrue(flings.start(id, 3_000, AXIS_VERTICAL))
         for (id in ids) flings.stop(id)
@@ -361,7 +353,7 @@ class PlatformFlingsTest {
         assertEquals("a scroller made at the old density was reused", 4, made.size)
         assertEquals(1, made[2].flings)
         assertEquals(1, made[3].flings)
-        // The new scrollers belong to the new density: they are kept from then on.
+        // The new scrollers belong to the new density and are kept.
         startAndStop(1, 2)
         assertEquals(4, made.size)
     }
@@ -373,38 +365,31 @@ class PlatformFlingsTest {
         flings.useDensity(3.5f)
         assertEquals(1, sampleAt(START_MS + 8))
         assertEquals("the running fling lost its scroller", 1, made[0].steps)
-        // A restart of the same id is a new fling: it gets a scroller at the new density.
+        // A restart is a new fling, with a scroller at the new density.
         assertTrue(flings.start(1, 3_000, AXIS_VERTICAL))
         assertEquals(2, made.size)
         assertEquals(1, made[1].flings)
     }
 
     /**
-     * An `Up` handled after a vsync's time but before its frame callback: the animation clock
-     * then reads the start's ms, so the scroller has not moved. The frame reports the travel at
-     * the start speed from the `Up`'s event time, not 0, and the scroller is not
-     * stepped before its start.
+     * An `Up` handled after the vsync's time but before its frame. The animation clock still reads
+     * the start's millisecond, so the scroller cannot move yet.
      */
     @Test
     fun anUpHandledAfterTheVsyncMovesOnTheFirstFrame() {
         val upNs = frameNs(START_MS - 6)
         assertTrue(flings.start(4, 6_000, AXIS_VERTICAL, upNs))
-        // The vsync was 1.6 ms before the start; its frame runs after the start.
+        // The vsync was 1.6 ms before the start.
         clock.ms = START_MS
         assertEquals(1, flings.sample(frameNs(START_MS - 2, 400_000), out))
         assertEquals(6_000f * 0.0044f, entry(0)[1], 0.01f)
         assertEquals(0, made[0].steps)
-        // The next frame steps the scroller and counts from the `Up` too: never a hold.
         made[0].position = 48
         made[0].speed = 5_900f
         assertEquals(1, sampleAt(START_MS + 8))
         assertEquals(48f + 5_900f * 0.006f, entry(0)[1], 0.01f)
     }
 
-    /**
-     * An `Up` handled before the vsync: the first frame steps the scroller as before, and its
-     * report adds the travel from the `Up`'s event time to the start at the current speed.
-     */
     @Test
     fun anUpHandledBeforeTheVsyncStepsAsBeforeFromTheUp() {
         assertTrue(flings.start(4, 6_000, AXIS_VERTICAL, frameNs(START_MS - 3)))
@@ -415,10 +400,6 @@ class PlatformFlingsTest {
         assertEquals(1, made[0].steps)
     }
 
-    /**
-     * The `Up`'s time comes from Rust, and is used only from 0 to [MAX_START_LEAD_NS] before the
-     * clock's start: a later one, an older one or none starts the fling at the clock, as before.
-     */
     @Test
     fun anUpTimeOutOfBoundsIsNotUsed() {
         val tooOld = frameNs(START_MS) - PlatformFlings.MAX_START_LEAD_NS - 1
@@ -437,10 +418,7 @@ class PlatformFlingsTest {
         assertEquals(6_000f * 0.05f, entry(0)[1], 0.01f)
     }
 
-    /**
-     * An `Up` in the same millisecond as the start (at its whole ms, or a fraction after it)
-     * gives a lead of 0: the fling starts and steps as it does with no `Up` time.
-     */
+    /** An `Up` in the same millisecond as the start gives a lead of 0. */
     @Test
     fun anUpInTheStartsMillisecondGivesNoLead() {
         for (upNs in longArrayOf(frameNs(START_MS), frameNs(START_MS, 300_000))) {
@@ -456,7 +434,6 @@ class PlatformFlingsTest {
         }
     }
 
-    /** The travel from the `Up` never carries a report past the final position. */
     @Test
     fun theTravelFromTheUpStopsAtTheFinalPosition() {
         assertTrue(flings.start(4, 6_000, AXIS_VERTICAL, frameNs(START_MS - 6)))

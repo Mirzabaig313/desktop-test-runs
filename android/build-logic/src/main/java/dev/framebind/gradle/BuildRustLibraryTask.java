@@ -34,157 +34,101 @@ import org.gradle.process.ExecOperations;
 import org.gradle.process.ExecResult;
 
 /**
- * {@code buildRustLibrary<Variant>}: builds the app's Rust library with
- * {@code cargo ndk} into {@code build/jniLibs/<variant>/<abi>/}, one {@code -t} per processor type
- * of {@code framebind.abis}, after {@code checkPluginList}. A debuggable variant builds with the
- * {@code android-dev} profile, any other with {@code --release}. Cargo runs with
- * {@code --locked --offline}: the build never rewrites {@code Cargo.lock} and never downloads
- * ({@code scripts/build-android.sh} runs {@code cargo fetch --locked} first). Its environment holds
- * every {@code app.env.<NAME>}, then {@code CARGO_INCREMENTAL=0}, {@code ANDROID_NDK_HOME} (the NDK
- * of the module's {@code ndkVersion}), a {@code PATH} with {@code cargo}'s folder first, so
- * {@code cargo-ndk} beside it is found, and {@code RUSTUP_AUTO_INSTALL=0}
- * ({@link Executables#cargoEnvironment}); the inherited variables that change how rustc builds and
- * links are removed first ({@link Executables#isInheritedBuildFlag}). It fails when
- * {@code cargo-ndk} is not beside {@code cargo}, and Gradle stops it after {@link #TIMEOUT}.
- * Cargo's own output is passed through to the build's output.
+ * {@code buildRustLibrary<Variant>}: builds the app's Rust library with {@code cargo ndk} for each
+ * processor type of {@code framebind.abis}. A debuggable variant uses the profile {@code
+ * android-dev}, any other {@code --release}. The build never changes {@code Cargo.lock} and never
+ * downloads.
  *
- * <p>With the Gradle properties {@code framebind.forgeWrapper} and {@code framebind.forgePlugin}
- * (both or neither; absent for every app unless its build passes them), the build runs on forge
- * ({@link #forgeCodegen}): the wrapper's variables are set last, every forge knob
- * ({@link #isForgeKnob}), inherited or from {@code app.env.*}, is removed, and two {@code --config}
- * arguments name the NDK's clang as forge's assembler
- * ({@link #cargoArguments(List, boolean, String, File, ForgeCodegen)}). Without them,
- * the arguments and the environment are the ones described above.
+ * <p>The Gradle properties {@code framebind.forgeWrapper} and {@code framebind.forgePlugin}, set
+ * together, compile the arm64 code with the forge code generator in place of LLVM.
  */
 @UntrackedTask(
         because =
                 "Cargo decides what to rebuild; its inputs are the whole workspace and its"
                         + " dependencies")
 public abstract class BuildRustLibraryTask extends DefaultTask {
-    /** The Cargo profile of a debuggable variant: optimised, with debug assertions. */
+    /** Optimised, with debug assertions. */
     static final String DEBUG_PROFILE = "android-dev";
 
     /**
-     * The lowest Android API level an app runs on, which the library links against
-     * ({@code cargo ndk --platform}): {@code minSdk} in {@code android/host/build.gradle.kts} and
-     * {@code android/gallery/build.gradle.kts}, and {@code MIN_SDK} in {@code framebind-cli}'s
-     * {@code pins} module. cargo-ndk's own default is 21, whose link stubs lack the NDK functions
-     * added in API 22 to 30 ({@code AImageDecoder} among them).
+     * The lowest Android API level an app runs on. cargo-ndk's default is 21, which lacks NDK
+     * functions that the framework uses, such as {@code AImageDecoder}. The {@code minSdk} of the
+     * host and {@code framebind-cli}'s {@code pins} module have the same value.
      */
     static final int MIN_SDK = 30;
 
     /**
-     * How long the Cargo build may take: a full release build of the framework and its
-     * dependencies takes minutes, and a run that waits on Cargo's lock for longer than this has
-     * hung. It is the task's Gradle timeout: past it Gradle fails the task.
+     * A release build takes minutes. One that takes longer than this has hung, for example on
+     * Cargo's lock.
      */
     static final Duration TIMEOUT = Duration.ofMinutes(60);
 
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public BuildRustLibraryTask() {
         getTimeout().set(TIMEOUT);
     }
 
-    /**
-     * Runs {@code cargo}.
-     *
-     * @return Gradle's process runner
-     */
+    /** {@return Gradle's process runner} */
     @Inject
     protected abstract ExecOperations getExecOperations();
 
-    /**
-     * Empties the output folder.
-     *
-     * @return Gradle's file operations
-     */
+    /** {@return Gradle's file operations} */
     @Inject
     protected abstract FileSystemOperations getFileSystemOperations();
 
     /**
-     * The app's manifest. Absolute paths matter: the failures name the file.
-     *
-     * @return the manifest
+     * {@return the app's manifest} Failures name its path, so the absolute path is part of the
+     * input.
      */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getManifest();
 
     /**
-     * {@code checkPluginList}'s list, read only so the build runs after that check passes.
-     *
-     * @return the list's file
+     * {@return the list from {@code checkPluginList}} Read only so that the build runs after that
+     * check.
      */
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     public abstract RegularFileProperty getPluginList();
 
-    /**
-     * The processor types to build, from {@code framebind.abis}.
-     *
-     * @return the ABIs
-     */
+    /** {@return the processor types to build} */
     @Input
     public abstract ListProperty<String> getAbis();
 
-    /**
-     * Whether the variant is debuggable, which picks the Cargo profile.
-     *
-     * @return the setting
-     */
+    /** {@return whether the variant is debuggable} */
     @Input
     public abstract Property<Boolean> getDebuggable();
 
-    /**
-     * The NDK of the module's {@code ndkVersion}, from AGP.
-     *
-     * @return the NDK's folder
-     */
+    /** {@return the folder of the NDK that the module names} */
     @Internal
     public abstract DirectoryProperty getNdkDirectory();
 
-    /**
-     * The module's build file, named by a failure of the forge properties.
-     *
-     * @return the build file
-     */
+    /** {@return the module's build file} Failures name it. */
     @Internal
     public abstract RegularFileProperty getBuildFile();
 
-    /**
-     * {@code framebind.forgeWrapper}: the absolute path of {@code scripts/forge-rustc.sh}, or
-     * absent (every app's default).
-     *
-     * @return the property's value
-     */
+    /** {@return the absolute path of {@code scripts/forge-rustc.sh}, or absent} */
     @Input
     @Optional
     public abstract Property<String> getForgeWrapper();
 
-    /**
-     * {@code framebind.forgePlugin}: the absolute path of forge's codegen plugin, or absent.
-     *
-     * @return the property's value
-     */
+    /** {@return the absolute path of forge's code generator, or absent} */
     @Input
     @Optional
     public abstract Property<String> getForgePlugin();
 
-    /**
-     * The libraries, {@code <abi>/lib<name>.so}; emptied before each build.
-     *
-     * @return the folder
-     */
+    /** {@return the folder for the libraries, {@code <abi>/lib<name>.so}} */
     @OutputDirectory
     public abstract DirectoryProperty getOutputDir();
 
-    /** Empties the output folder and runs {@code cargo ndk ... build}. */
+    /** Builds the libraries. */
     @TaskAction
     public void build() {
         File file = getManifest().get().getAsFile();
         AppManifest manifest = AppManifest.read(file);
         File out = getOutputDir().get().getAsFile();
-        // A library a build of another crate or ABI left here would be packaged.
+        // A library from another crate or processor type would otherwise be packaged.
         getFileSystemOperations().delete(spec -> spec.delete(out));
         TaskFiles.makeFolder(out, "outputDir");
         File cargo = Executables.cargo(file);
@@ -242,37 +186,19 @@ public abstract class BuildRustLibraryTask extends DefaultTask {
         }
     }
 
-    /**
-     * The arguments of {@code cargo}: {@code ndk -t <abi>... --platform <MIN_SDK> -o <out> build -p
-     * <crate> --locked --offline} and the profile.
-     *
-     * @param abis the processor types
-     * @param debuggable whether the variant is debuggable
-     * @param crate {@code app.rust.crate}
-     * @param out the output folder
-     * @return the arguments
-     */
+    /** The arguments of {@code cargo} for an LLVM build. */
     static List<String> cargoArguments(
             List<String> abis, boolean debuggable, String crate, File out) {
         return cargoArguments(abis, debuggable, crate, out, null);
     }
 
     /**
-     * {@link #cargoArguments(List, boolean, String, File)}, and with {@code forge} two
-     * {@code --config} arguments after them that set {@code CC_aarch64-linux-android} to the NDK's
-     * {@code aarch64-linux-android<MIN_SDK>-clang} for every rustc call. forge assembles the
-     * assembly it writes for {@code asm!} (zeroize's barrier among them) with the C compiler that
-     * variable names, and cargo-ndk sets it to the NDK's {@code clang} with the target only in
-     * {@code CFLAGS_}, which forge does not read: that clang writes Mach-O on a Mac. cargo-ndk
-     * sets the variable in cargo's environment, so only cargo's own {@code [env]} with
-     * {@code force} replaces it.
+     * The arguments of {@code cargo}. For forge, {@code --config} also names the NDK's clang for
+     * the target, which assembles the code that forge writes for {@code asm!}. cargo-ndk names a
+     * clang without the target, and on a Mac that one writes Mach-O files. Only {@code force}
+     * replaces the variable that cargo-ndk sets.
      *
-     * @param abis the processor types
-     * @param debuggable whether the variant is debuggable
-     * @param crate {@code app.rust.crate}
-     * @param out the output folder
-     * @param forge the forge build's settings, or null for an LLVM build
-     * @return the arguments
+     * @param forge the forge settings, or null for LLVM
      */
     static List<String> cargoArguments(
             List<String> abis, boolean debuggable, String crate, File out, ForgeCodegen forge) {
@@ -296,40 +222,29 @@ public abstract class BuildRustLibraryTask extends DefaultTask {
         return args;
     }
 
-    /** The Gradle property that names the forge build's rustc wrapper. */
     static final String FORGE_WRAPPER_PROPERTY = "framebind.forgeWrapper";
 
-    /** The Gradle property that names forge's codegen plugin. */
     static final String FORGE_PLUGIN_PROPERTY = "framebind.forgePlugin";
 
-    /** The one Android target whose units the wrapper compiles with forge. */
+    /** The only target that forge compiles. */
     static final String FORGE_TRIPLE = "aarch64-linux-android";
 
     /**
-     * A forge build's settings, all absolute: the wrapper ({@code RUSTC_WRAPPER}), the plugin
-     * ({@code FRAMEBIND_FORGE_PLUGIN}), its own target folder ({@code <workspace>/target/forge},
-     * so no forge unit shares a folder with an LLVM one) and the NDK's clang for the target.
+     * The settings of a forge build, all absolute paths.
      *
-     * @param wrapper the rustc wrapper
-     * @param plugin the codegen plugin
-     * @param targetDir the forge target folder
-     * @param clang the NDK's {@code aarch64-linux-android<MIN_SDK>-clang}
+     * @param wrapper the {@code RUSTC_WRAPPER}
+     * @param plugin forge's code generator
+     * @param targetDir a target folder of its own, so that forge and LLVM output never mix
+     * @param clang the NDK's clang for the target
      */
     record ForgeCodegen(File wrapper, File plugin, File targetDir, File clang) {}
 
     /**
-     * The forge settings from the two properties: null when neither is set, so the build is
-     * today's. Each path must be absolute and name a regular file, not a symbolic link, owned by
-     * the user or root and writable by neither its group nor others; the wrapper must be
-     * executable. A failure names the property, never its value (the path).
+     * The forge settings, or null when neither property is set. Both paths have to be absolute and
+     * name a regular file that belongs to the user or root and that nobody else can write. A
+     * failure names the property and not its value.
      *
-     * @param buildFile the module's build file, named in a failure
-     * @param wrapper {@code framebind.forgeWrapper}'s value, or null
-     * @param plugin {@code framebind.forgePlugin}'s value, or null
-     * @param workspace the app's Cargo workspace
-     * @param ndk the NDK's folder
-     * @return the settings, or null
-     * @throws GradleException when one is set without the other or a check fails
+     * @throws GradleException when only one is set or a check fails
      */
     static ForgeCodegen forgeCodegen(
             File buildFile, String wrapper, String plugin, File workspace, File ndk) {
@@ -363,13 +278,12 @@ public abstract class BuildRustLibraryTask extends DefaultTask {
         return new ForgeCodegen(wrapperFile, pluginFile, targetDir, clang);
     }
 
-    /** {@code value} as a file that passes the ownership rule, or the failure. */
     private static File forgeFile(File buildFile, String property, String value) {
         Path path;
         try {
             path = Path.of(value);
         } catch (InvalidPathException e) {
-            // Its message quotes the value; the failure names the property only.
+            // The exception's message quotes the value.
             throw forgeFailure(buildFile, property, "is not an absolute path");
         }
         if (value.isEmpty() || !path.isAbsolute()) {
@@ -387,7 +301,7 @@ public abstract class BuildRustLibraryTask extends DefaultTask {
             owner = Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).getName();
             permissions = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS);
         } catch (IOException | UnsupportedOperationException e) {
-            // No cause: an IOException's message holds the path, which --stacktrace would print.
+            // Without the cause, whose message holds the path.
             throw forgeFailure(buildFile, property, "names a file whose owner cannot be read");
         }
         if (!ownedByUserOrRoot(owner, System.getProperty("user.name"))) {
@@ -401,14 +315,6 @@ public abstract class BuildRustLibraryTask extends DefaultTask {
         return path.toFile();
     }
 
-    /**
-     * Whether a file owned by {@code owner} may be run or loaded by {@code user}'s build: the
-     * user's own or root's, as {@code forge-pin.sh} requires of the plugin.
-     *
-     * @param owner the file's owner
-     * @param user the user the build runs as
-     * @return whether the owner passes
-     */
     static boolean ownedByUserOrRoot(String owner, String user) {
         return owner.equals(user) || owner.equals("root");
     }
@@ -417,32 +323,20 @@ public abstract class BuildRustLibraryTask extends DefaultTask {
         return new GradleException(FailureMessage.of(buildFile, property, what));
     }
 
-    /**
-     * {@code text} as a TOML basic string: in quotes, with each backslash and quote escaped.
-     *
-     * @param text the text, a path
-     * @return the TOML string
-     */
+    /** {@code text} as a TOML string. */
     static String tomlString(String text) {
         return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     /**
-     * The variables the task sets, in the order it sets them: every {@code app.env.<NAME>} but, with
-     * {@code forge}, a forge knob ({@link #isForgeKnob}), then
-     * {@code CARGO_INCREMENTAL=0}, {@code ANDROID_NDK_HOME}, {@link Executables#cargoEnvironment}'s
-     * {@code PATH} and {@code RUSTUP_AUTO_INSTALL}, and with {@code forge}, last, so neither the
-     * manifest nor the daemon's environment replaces them: {@code RUSTC_WRAPPER},
-     * {@code FRAMEBIND_FORGE_PLUGIN}, {@code CARGO_PROFILE_RELEASE_LTO=false} (forge refuses
-     * {@code -C lto} on a {@code cdylib}) and {@code CARGO_TARGET_DIR}, each in place of a value
-     * the manifest gave the same name.
+     * The variables that the task sets. Those of forge come last, so that {@code app.env.*} cannot
+     * replace them.
      *
      * @param manifestEnv the manifest's {@code app.env.*}
      * @param ndk the NDK's folder
      * @param cargo the absolute path of {@code cargo}
      * @param path the inherited {@code PATH}, or null
-     * @param forge the forge build's settings, or null
-     * @return the variables
+     * @param forge the forge settings, or null for LLVM
      */
     static Map<String, String> cargoEnvironment(
             Map<String, String> manifestEnv,
@@ -469,14 +363,7 @@ public abstract class BuildRustLibraryTask extends DefaultTask {
         return environment;
     }
 
-    /**
-     * Removes the inherited build flags ({@link Executables#removeInheritedBuildFlags}) and, in a
-     * forge build, every inherited forge knob ({@link #isForgeKnob}); then sets {@code variables}.
-     *
-     * @param environment the run's environment, changed in place
-     * @param variables {@link #cargoEnvironment}'s variables
-     * @param forge the forge build's settings, or null
-     */
+    /** Removes the inherited variables that change what is built, then sets {@code variables}. */
     static void applyEnvironment(
             Map<String, Object> environment, Map<String, String> variables, ForgeCodegen forge) {
         Executables.removeInheritedBuildFlags(environment);
@@ -487,13 +374,8 @@ public abstract class BuildRustLibraryTask extends DefaultTask {
     }
 
     /**
-     * Whether forge reads {@code name} as a knob: {@code FORGE_*} ({@code FORGE_OPT},
-     * {@code FORGE_LTO}, {@code FORGE_HOME}, {@code FORGE_DYLIB_LTO} among them) or
-     * {@code __FORGE_*} (forge 0.2.1's {@code __FORGE_LLVM_CODEGEN=1} makes LLVM write the code).
-     * Each changes the code a forge build writes with no error, so a forge build passes none.
-     *
-     * @param name a variable's name
-     * @return whether it is a forge knob
+     * Whether forge reads the variable {@code name}. Each of them silently changes the code that
+     * forge writes, so a forge build removes them all.
      */
     static boolean isForgeKnob(String name) {
         return name.startsWith("FORGE_") || name.startsWith("__FORGE_");

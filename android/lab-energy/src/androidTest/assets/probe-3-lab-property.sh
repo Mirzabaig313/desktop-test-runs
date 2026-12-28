@@ -1,5 +1,4 @@
-# Step 3: read the lab property, set it, read it back, clear it, read it back. Each read has its
-# own file. A value of 1 byte is an empty property (the newline).
+# Sets the lab property and reads it back. A value of 1 byte is an empty property.
 getprop "$LAB_PROPERTY" > "$D/03a-property-before.txt" 2>&1
 code=$?
 echo "before_exit=$code before_bytes=$(bytes "$D/03a-property-before.txt")"

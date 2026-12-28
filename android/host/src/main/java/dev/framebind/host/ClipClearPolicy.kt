@@ -1,46 +1,31 @@
 package dev.framebind.host
 
-/** What [ClipClearPolicy] needs from the system clipboard. */
 internal interface ClipboardAccess {
-    /**
-     * The clip's `ClipDescription.getTimestamp()`, or null when the clipboard cannot be read
-     * now: Android answers null to an app without input focus, and also when no clip is set.
-     */
+    /** Null when no clip is set, or when the app has no focus and cannot read the clipboard. */
     fun readTimestamp(): Long?
 
-    /**
-     * `ClipboardManager.clearPrimaryClip()`, which needs no focus. The system may drop it
-     * without an error (a phone that limits clipboard writes to the foreground does, from the
-     * background), so a call is no proof that the clip is gone.
-     */
+    /** Works without the focus. Some phones ignore a clear from the background without an error. */
     fun clear()
 }
 
-/** What [ClipClearPolicy] needs from the alarm service: one alarm, so a `set` replaces it. */
+/** One alarm: a new [set] replaces it. */
 internal interface ClearAlarm {
     /**
-     * Replaces the pending alarm: due at `atElapsedMs` (`SystemClock.elapsedRealtime`), it
-     * carries the clip's timestamp, which is not secret, so a process started fresh by the
-     * alarm still knows the clip.
+     * Due at [atElapsedMs] on `SystemClock.elapsedRealtime`. The alarm carries the clip's
+     * timestamp, so that a process started by it knows the clip.
      */
     fun set(atElapsedMs: Long, timestamp: Long)
 
-    /** Cancels the pending alarm, if there is one. */
     fun cancel()
 }
 
 /**
- * When a sensitive clip is cleared, and the state that decides it. Pure: the clipboard, the
- * alarm and the clock come in through the two interfaces and [elapsedRealtimeMs], so the JVM
- * tests run every branch. UI thread only (the alarm's receiver runs there too).
+ * Decides when a sensitive clip is cleared. UI thread only.
  *
- * A clip is ours when its timestamp is the one read after our copy. A clear that can read the
- * clipboard clears only our clip; one that cannot (no input focus: the app is in the
- * background) clears blindly, because waiting for a return is what this class replaces. A
- * blind clear may remove something the user copied elsewhere after the secret, and it may be
- * refused by the system without an error, so a clip this process holds stays pending after
- * it and the next [clearExpired] with focus checks the clipboard. Copying something plain in
- * this app ends the wait at once ([copyTaken]), so it is never cleared.
+ * A clip is ours when it has the timestamp that was read after our copy. Without the focus the
+ * timestamp cannot be read, and the clear is blind. It may then remove something that the user
+ * copied elsewhere since, or be ignored by the system. The clip therefore stays pending until a
+ * read with the focus has checked it.
  */
 internal class ClipClearPolicy(
     private val clipboard: ClipboardAccess,
@@ -48,24 +33,21 @@ internal class ClipClearPolicy(
     private val elapsedRealtimeMs: () -> Long,
     private val clearAfterMs: Long,
 ) {
-    /** The copy's serial, or [NONE] when no sensitive clip waits to be cleared. */
+    /** The copy's serial, or [NONE] while no sensitive clip waits. */
     private var serial = NONE
     private var timestamp = 0L
     private var copiedAt = 0L
 
     /**
-     * The timestamp of the clip this process last stopped waiting for (cleared, found gone,
-     * or replaced): an alarm that carries it came late and has nothing to clear. Without it
-     * "nothing pending" could not tell a fresh process from one that already cleared.
+     * The timestamp of the clip that this process stopped waiting for last. A late alarm for it has
+     * nothing to clear.
      */
     private var lastEnded = 0L
 
     /**
-     * A copy the clipboard took. A sensitive one waits to be cleared, with the clip's
-     * `timestamp`, or 0 when the system did not give one back: the clear is then blind, as
-     * the accepted design allows. A plain one replaced whatever clip came before, ours
-     * included, so nothing waits any more and the alarm goes, also one a process that died
-     * left behind.
+     * The clipboard took a copy. [timestamp] is 0 when the system did not give one back. A plain
+     * copy replaced any earlier clip, so nothing waits any more, and an alarm left by a process
+     * that died is cancelled too.
      */
     fun copyTaken(sensitive: Boolean, serial: Long, timestamp: Long) {
         if (sensitive) {
@@ -75,7 +57,6 @@ internal class ClipClearPolicy(
         }
     }
 
-    /** A sensitive clip with `timestamp` was copied: remember it and replace the alarm. */
     fun copied(serial: Long, timestamp: Long) {
         this.serial = serial
         this.timestamp = timestamp
@@ -83,20 +64,18 @@ internal class ClipClearPolicy(
         alarm.set(copiedAt + clearAfterMs, timestamp)
     }
 
-    /** The clear Rust asks for and the 60 s handler runs: clears the copy with `serial`. */
+    /** Clears the clip of the copy with [serial]. */
     fun clearIfOurs(serial: Long) {
         if (serial == NONE || serial != this.serial) return
         clearClip(timestamp, clipboard.readTimestamp())
     }
 
     /**
-     * On resume and window focus: clears the pending clip once its time passed, when the
-     * clipboard can be read. `windowFocused` is true from the focus callback, where a null
-     * read means no clip is set (nothing is left to clear), and false on resume, which comes
-     * before the window has the focus: an unreadable clipboard there waits for the focus
-     * that follows, which checks the timestamp. The alarm is the backstop, and Doze can delay
-     * it, so a resumed app without focus (a dialog, split screen) may keep an expired clip
-     * until then.
+     * Clears the pending clip once its time has passed. Without the focus ([windowFocused] false)
+     * an unreadable clipboard waits for the focus. With it, null means that no clip is set.
+     *
+     * Doze can delay the alarm, so an app that is resumed without the focus, as in split screen,
+     * may keep an expired clip for longer.
      */
     fun clearExpired(windowFocused: Boolean) {
         if (serial == NONE || elapsedRealtimeMs() - copiedAt < clearAfterMs) return
@@ -108,12 +87,9 @@ internal class ClipClearPolicy(
     }
 
     /**
-     * The alarm fired, possibly in a process started for it, so `timestamp` comes from the
-     * intent. Ignored when it is not a timestamp, when a later copy of this process owns the
-     * clipboard (its own alarm replaced this one), or when this process already ended that
-     * clip. A process that holds the clip keeps it pending after a blind clear (see
-     * [clearClip]); a process the alarm started holds nothing, so a blind clear it makes that
-     * the system refuses leaves the clip on the clipboard, and no later return clears it.
+     * The alarm fired, possibly in a process started for it. Ignored when a later copy waits, or
+     * when this process already ended that clip. In a new process a blind clear that the system
+     * ignores is not tried again.
      */
     fun clearFromAlarm(timestamp: Long) {
         if (timestamp <= 0L && timestamp != UNSTAMPED) return
@@ -123,24 +99,15 @@ internal class ClipClearPolicy(
     }
 
     /**
-     * Clears the clipboard unless `current`, the timestamp read now, shows another clip (a
-     * null read is blind: it clears). An [UNSTAMPED] clip cannot be told from another, so it
-     * is cleared. Then stops waiting for the clip, except after a blind clear of a clip this
-     * process still holds: the system may have refused it without an error (a phone that
-     * limits clipboard writes to the foreground does), and a blind call cannot tell. That
-     * clip stays pending with its timestamp, the alarm goes, and the next [clearExpired] with
-     * focus reads the clipboard: our clip is cleared again, anything else ends the wait.
+     * Clears the clipboard unless [current], the timestamp read now, shows another clip. Null is a
+     * blind clear, after which a clip that can be checked later stays pending.
      */
     private fun clearClip(timestamp: Long, current: Long?) {
         if (current == null || timestamp == UNSTAMPED || current == timestamp) clipboard.clear()
         if (current == null && recheckable(timestamp)) alarm.cancel() else stopWaiting(timestamp)
     }
 
-    /**
-     * Whether a focused read can later recognise the pending clip: this process holds it and
-     * has its timestamp. An [UNSTAMPED] clip is not, since the read could not tell it from
-     * another app's clip, and a fresh process, started by the alarm, holds none.
-     */
+    /** Whether a later read with the focus can recognise the clip. */
     private fun recheckable(timestamp: Long): Boolean =
         serial != NONE && timestamp > 0L && timestamp == this.timestamp
 
@@ -152,22 +119,18 @@ internal class ClipClearPolicy(
     }
 
     companion object {
-        /** No sensitive clip waiting to be cleared. Copy serials start at 1. */
+        /** Copy serials start at 1. */
         private const val NONE = -1L
 
-        /**
-         * The timestamp of a sensitive clip whose timestamp could not be read back; the alarm
-         * carries it too. Real timestamps are positive.
-         */
+        /** A sensitive clip whose timestamp could not be read back. Real ones are positive. */
         private const val UNSTAMPED = -1L
 
-        /** The first API level that hides a marked clip from previews, and the one we mark. */
+        /** The first API level that hides a marked clip from previews. */
         private const val SENSITIVE_CLIP_API = 33
 
         /**
-         * Whether the host takes a copy. Below API 33 a sensitive copy is refused: nothing
-         * there keeps a revealed secret out of clipboard history, and the host answers it as
-         * it answers a clip too large for the system. A plain copy is always allowed.
+         * Below API 33 nothing keeps a secret out of the clipboard's history, so a sensitive copy
+         * is refused.
          */
         fun copyAllowed(sensitive: Boolean, apiLevel: Int): Boolean =
             !sensitive || apiLevel >= SENSITIVE_CLIP_API

@@ -10,13 +10,9 @@ import dev.framebind.host.plugin.OwnNotifications
 import dev.framebind.host.plugin.TaggedNotifications
 
 /**
- * [Notifications] on the platform's `NotificationManager` and `Notification.Builder`. No AndroidX
- * and no `compileSdk` above 36: the promotion request is an extras key, which the 36.1 builder
- * method writes too ([PromotedNotifications]). It is checked on a device, since `android.jar`'s
- * stubs throw on the JVM; [NotificationPlan] holds the logic the unit tests cover. Every call runs
- * on the caller's thread and is one binder call or a few; the class doc of [Notifications] names
- * the threads; the two exceptions are the small icon and the launch intent, each looked up once
- * and kept by [NotificationParts]. Nothing here logs or keeps a text.
+ * [Notifications] on the platform's classes, without AndroidX. Checked on a device only, as
+ * `android.jar`'s stubs throw on the JVM; the logic is in [NotificationPlan]. Nothing here logs or
+ * keeps a text.
  */
 internal class AndroidNotifications(
     context: Context,
@@ -24,7 +20,6 @@ internal class AndroidNotifications(
 ) : Notifications, OwnNotifications by tagged {
     private val manager = tagged.manager
 
-    /** The icon, the launch intent and the lock screen's part, as every plugin builds them. */
     private val parts =
         NotificationParts(context, ICON_META_DATA, R.drawable.framebind_live_update_icon)
 
@@ -36,8 +31,7 @@ internal class AndroidNotifications(
 
     override fun ensureChannel(name: String?) {
         if (name == null && manager.getNotificationChannel(CHANNEL_ID) != null) return
-        // Android takes a channel's settings once, at creation, and afterwards only a new name
-        // (and a lower importance), so a rename is the channel made again with the name.
+        // A channel's settings are fixed at creation, apart from its name and a lower importance.
         // IMPORTANCE_MIN stops promotion and IMPORTANCE_HIGH pops up on every post.
         val channel = NotificationChannel(
             CHANNEL_ID, name ?: parts.appLabel(), NotificationManager.IMPORTANCE_DEFAULT,
@@ -66,10 +60,10 @@ internal class AndroidNotifications(
         val builder = parts.builder(CHANNEL_ID, plan.title)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            // Keeps the notification off a bridged watch: its text leaves the app otherwise.
+            // Keeps the text off a bridged watch.
             .setLocalOnly(true)
             .setCategory(category(plan.category))
-            // A colour or a colorized notification is the older promotion rule; the plan sets none.
+            // A color or a colorized notification is not eligible for promotion.
             .setColorized(false)
             .setTimeoutAfter(plan.timeoutMs)
         plan.text?.let { builder.setContentText(it) }
@@ -83,7 +77,6 @@ internal class AndroidNotifications(
         return builder.build()
     }
 
-    /** A system-drawn chronometer that counts down, in the card and in the chip. */
     private fun applyCountdown(builder: Notification.Builder, countdownMs: Long) {
         builder.setWhen(System.currentTimeMillis() + countdownMs)
             .setShowWhen(true)
@@ -97,13 +90,11 @@ internal class AndroidNotifications(
     }
 
     internal companion object {
-        /** The channel id; the Rust crate's `CHANNEL` name is the same string. */
         const val CHANNEL_ID = LiveWire.CHANNEL
 
-        /** The tag of every notification of the plugin, so its ids never meet the app's own. */
+        /** Keeps the plugin's ids apart from the app's own. */
         const val TAG = LiveWire.CHANNEL
 
-        /** The manifest `meta-data` entry that names the app's small icon (a drawable). */
         const val ICON_META_DATA = "dev.framebind.plugin.liveupdate.icon"
     }
 }

@@ -4,20 +4,18 @@ import 'package:fluttertwin/lucide.dart';
 
 import 'support/framework_source.dart';
 
-/// The Controls page's cards and texts against the gallery's Controls section
-/// (`control_states/`): the same cards in the same order, with the same headers and texts.
 void main() {
   String gallery(String file) => readFramework('crates/framebind-gallery/src/control_states/$file');
 
   test('the cards are the gallerys in its order', () {
     final section = gallery('mod.rs');
     final body = section.substring(section.indexOf('column(('), section.indexOf('))\n    .gap'));
-    // `tokens::tokens_card(),` and `top_bar::top_bar_card(),` name the module first.
     final order = [for (final m in RegExp(r'(\w+)::\w+\(\)').allMatches(body)) m.group(1)!];
     final twin = [
       for (final card in ControlsFixtures.cards) card.file.split('/').first.replaceAll('.rs', ''),
     ];
-    expect(twin, order);
+    // The README lists the cards the twin leaves out.
+    expect(twin, order.where((card) => !const {'checkbox', 'radio', 'slider'}.contains(card)));
   });
 
   test('each card has the gallerys header', () {

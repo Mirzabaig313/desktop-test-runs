@@ -1,5 +1,3 @@
-//! When a monitor starts and ends, and how long a read waits for its first path.
-
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -88,7 +86,7 @@ fn a_refused_monitor_is_missing() {
     assert_eq!(log.take(), Vec::new());
 }
 
-/// Stops its source when it is dropped, which waits for the source's lock, then tells.
+/// Waits for the source's lock when it drops, then tells.
 struct StopOnDrop(Arc<PathSource>, mpsc::Sender<()>);
 
 impl Drop for StopOnDrop {
@@ -185,7 +183,6 @@ fn a_waiting_read_holds_no_hook() {
     let driver = HalfDriver::new(FakePaths::half(&paths));
     let call = driver.call(STATE, Vec::new());
     paths.wait_started(1);
-    // The read waits for its first path; every hook returns meanwhile.
     let _log = driver.listen();
     driver.unlisten();
     driver.cancel(&call);

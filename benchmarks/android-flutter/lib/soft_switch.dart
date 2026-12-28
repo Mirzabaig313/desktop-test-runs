@@ -4,12 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'control_tokens.dart';
 import 'theme.dart';
 
-/// The key of a switch's track, which the tests measure.
 const switchTrackKey = ValueKey<String>('switch-track');
 
-/// The knob's geometry (switch.rs `draw_knob`): its start edge and width in dp from the track's
-/// start at [at] (0 off, 1 on). While [pressed] it is [SwitchTokens.pressWiden] wider, toward
-/// where it is going: the edge it leaves stays.
 ({double left, double width}) knobGeometry(double at, {required bool pressed}) {
   final widen = pressed ? SwitchTokens.pressWiden : 0.0;
   const off = SwitchTokens.knobInset;
@@ -17,10 +13,6 @@ const switchTrackKey = ValueKey<String>('switch-track');
   return (left: off + (on - off) * at - widen * at, width: SwitchTokens.knobWidth + widen);
 }
 
-/// Soft's switch: a 44 x 26 track with a 22 dp knob that widens 4 dp while pressed and slides on
-/// a spring of stiffness 900 and damping ratio 0.85. Material's `Switch` is 52 x 32 and takes no
-/// size, so this one is drawn. With [onChanged] null it only draws (the row around it takes the
-/// touch). [label] names it for accessibility services.
 class SoftSwitch extends StatefulWidget {
   const SoftSwitch({
     required this.value,
@@ -126,7 +118,6 @@ class _SoftSwitchState extends State<SoftSwitch> with SingleTickerProviderStateM
         onTapDown: usable ? (_) => _press(true) : null,
         onTapUp: (_) => _press(false),
         onTapCancel: () => _press(false),
-        // The 48 dp touch target around the 44 x 26 track.
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: Space.minTouch, minHeight: Space.minTouch),
           child: Center(child: faded),
@@ -136,9 +127,6 @@ class _SoftSwitchState extends State<SoftSwitch> with SingleTickerProviderStateM
   }
 }
 
-/// Soft's switch row: the title in Body at weight 500, an optional Caption subtitle in the muted
-/// colour, the switch at the end, 16 dp at the sides and 12 dp between the parts, at least 56 dp
-/// tall (68 with a subtitle). The whole row takes the touch.
 class SwitchRow extends StatelessWidget {
   const SwitchRow({
     required this.title,

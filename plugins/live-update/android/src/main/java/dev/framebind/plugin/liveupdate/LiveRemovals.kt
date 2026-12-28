@@ -4,12 +4,10 @@ import dev.framebind.host.plugin.NotificationRemovals
 import dev.framebind.host.plugin.RemovalRetry
 
 /**
- * What of the plugin's live updates has to leave the screen: `:host`'s [NotificationRemovals] over
- * them, and the retry that goes on without an activity. One for the process
- * ([androidPlatform] makes it), since the notifications are the process's and a later activity
- * numbers its live updates from the start again. So it also knows which activity's plugin posted
- * each id last, its owner: an activity that ends after a newer one began leaves the newer one's
- * alone. Ids only, never a text.
+ * Takes the plugin's notifications off the screen and retries, also without an activity. One per
+ * process, since the notifications outlive an activity and the next one numbers from the start
+ * again. It records which plugin posted each id last, so an ending activity leaves a newer one's
+ * alone.
  */
 internal class LiveRemovals(
     private val removals: NotificationRemovals,
@@ -20,23 +18,16 @@ internal class LiveRemovals(
 ) {
     private val retry = retry(removals)
 
-    /**
-     * Who posted each id last, for the newest [MAX_OWNERS] ids; one that is not here is anybody's.
-     * Guarded by [ownersLock], with the debt that depends on it.
-     */
+    /** The newest [MAX_OWNERS] ids; an id not listed belongs to anyone. Guarded by [ownersLock]. */
     private val owners = object : LinkedHashMap<Int, Any>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Any>?) =
             size > MAX_OWNERS
     }
     private val ownersLock = Any()
 
-    /** Any thread. Whether the removal of [id] is not made. */
     fun owes(id: Int): Boolean = removals.owes(id)
 
-    /**
-     * Main thread, at an attach. Whatever is on screen is of a former process or an ended
-     * activity, and goes. What Android refuses now, the retry makes again.
-     */
+    /** On screen now is what a former process or an ended activity left. */
     fun removeLeftovers() {
         try {
             removals.owe(notifications.held().toList())
@@ -49,13 +40,10 @@ internal class LiveRemovals(
     }
 
     /**
-     * `plugin-bg`. Has [show] run for [owner] once the app's gate lets a post through
-     * ([dev.framebind.host.plugin.PostGate]): in this call, or up to 1.5 s later on the gate's
-     * thread. [show] is given how long it waited in ms; it posts in the place of what [id] has and
-     * returns true, or posts nothing. It does not run when an end of the id came meanwhile or
-     * [isOver] says that the activity ended, and a post during which it ended goes again; what a
-     * newer activity shows under the id is left alone. [ended] is called once after it, with what
-     * [show] threw.
+     * Runs [show] for [owner] when the app's [dev.framebind.host.plugin.PostGate] allows: now, or
+     * up to 1.5 s later on the gate's thread. [show] gets the wait in ms and returns whether it
+     * posted. It is skipped if the id was ended meanwhile or [isOver]. [ended] is then called once,
+     * with what [show] threw.
      */
     fun post(
         id: Int,
@@ -64,7 +52,7 @@ internal class LiveRemovals(
         show: (waitedMs: Long) -> Boolean,
         ended: (RuntimeException?) -> Unit,
     ) {
-        // Now, and not with the post: a detach of an older activity leaves what waits alone.
+        // Set now, not at the post, so an older activity's detach leaves it alone.
         synchronized(ownersLock) {
             if (!isOver()) {
                 owners.remove(id)
@@ -80,7 +68,6 @@ internal class LiveRemovals(
         }
     }
 
-    /** After a post. What fails stays owed, and the retry makes it. */
     private fun takeAwayIfOwed(id: Int, isOver: () -> Boolean) {
         try {
             if (removals.owes(id) && isOver()) removals.settle(listOf(id))
@@ -91,7 +78,6 @@ internal class LiveRemovals(
         }
     }
 
-    /** Notes that those of [ids] have to go which nobody but [owner] posted last. */
     private fun oweOf(ids: List<Int>, owner: Any) {
         synchronized(ownersLock) {
             removals.owe(ids.filter { owners[it] == null || owners[it] === owner })
@@ -99,9 +85,8 @@ internal class LiveRemovals(
     }
 
     /**
-     * `plugin-bg`. Takes those of [ids] off the screen that are [owner]'s. The first failure is
-     * thrown at the end; what failed stays owed. The retry is set before the first try, for one
-     * that hangs.
+     * Removes those of [ids] that are [owner]'s. The retry is scheduled first, in case the first
+     * try hangs. Throws the first failure.
      */
     fun remove(ids: List<Int>, owner: Any) {
         try {
@@ -113,10 +98,7 @@ internal class LiveRemovals(
         }
     }
 
-    /**
-     * Main thread, at a detach. Has Android cancel those of [ids] that are [owner]'s and whatever
-     * is owed, and waits for nothing. The retry makes what failed, without the activity.
-     */
+    /** Cancels without waiting; the retry handles what fails. */
     fun removeAtDetach(ids: List<Int>, owner: Any) {
         try {
             oweOf(ids, owner)
@@ -127,10 +109,9 @@ internal class LiveRemovals(
     }
 
     companion object {
-        /** The name of the thread that makes one try at what is owed. */
         const val RETRY_THREAD = "framebind-live-removal"
 
-        /** The most ids whose owner is kept: more than two activities have in play. */
+        /** More than two activities have in play. */
         const val MAX_OWNERS = 16
     }
 }

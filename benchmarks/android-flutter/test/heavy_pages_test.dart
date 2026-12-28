@@ -8,7 +8,6 @@ import 'package:fluttertwin/tab_shell.dart';
 import 'package:fluttertwin/transition_page.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Starts the app as the engine does after `MainActivity.getInitialRoute`.
 Future<void> startWithRoute(WidgetTester t, String route) async {
   t.binding.platformDispatcher.defaultRouteNameTestValue = route;
   addTearDown(t.binding.platformDispatcher.clearDefaultRouteNameTestValue);
@@ -46,7 +45,6 @@ void main() {
   });
 
   testWidgets('the sheet covers 60% of the window, bars included', (t) async {
-    // System bars of 24 dp above and 48 dp below, as on a phone with a gesture bar.
     t.view.padding = const FakeViewPadding(top: 72, bottom: 144);
     t.view.viewPadding = const FakeViewPadding(top: 72, bottom: 144);
     addTearDown(t.view.reset);
@@ -59,11 +57,9 @@ void main() {
     expect(sheet.bottom, window.height);
     expect(sheet.left, 0);
     expect(sheet.width, window.width);
-    // The footer sits above the system bar and under the sheet.
     final footer = t.getRect(find.byType(FooterLine));
     expect(footer.bottom, window.height - 48);
     expect(footer.top, greaterThan(sheet.top));
-    // The feed keeps the safe area above it.
     expect(t.getRect(find.text('Card 1')).top, greaterThanOrEqualTo(24));
   });
 
@@ -84,7 +80,6 @@ void main() {
     expect(find.text('Fixture dialog'), findsNothing);
     expect(find.text('Sheet'), findsOneWidget);
 
-    // The driver repeats the pair.
     await t.tap(find.text('Done'));
     await t.pumpAndSettle();
     expect(find.text('Fixture dialog'), findsOneWidget);
@@ -112,7 +107,6 @@ void main() {
     expect(find.byType(TextPage), findsNothing);
     expect(find.text('Card 1'), findsOneWidget);
 
-    // A second round, as the driver repeats it, then Back on the feed leaves the app.
     await t.tap(find.text('Open').first);
     await t.pumpAndSettle();
     expect(find.byType(TextPage), findsOneWidget);

@@ -1,4 +1,4 @@
-# Step 1: the list of services, and whether a power-stats service is in it.
+# Is there a power-stats service?
 file="$D/01-dumpsys-list.txt"
 dumpsys -l > "$file" 2>&1
 code=$?

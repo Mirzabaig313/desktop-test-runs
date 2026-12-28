@@ -50,7 +50,7 @@ fn assert_shown(surface: &Surface, slot: usize, is_first: bool, content: &Posted
     assert_eq!(surface.post(slot, is_first, content), Ok(Outcome::Shown));
 }
 
-/// Nothing is on screen, and what Windows may keep of the last icon is the app's name alone.
+/// Nothing is on screen, and what Windows may keep of the last icon is only the app's name.
 fn assert_nothing_on_screen(tray: &FakeTray) {
     let desktop = tray.desktop();
     assert_eq!(desktop.icon, None);
@@ -141,7 +141,6 @@ fn a_mode_that_allows_less_takes_the_balloon_away() {
             tray.take_calls(),
             ["add", "change", "change", "delete", "add", "change"]
         );
-        // Once is enough.
         assert_shown(&surface, 0, false, &content("Upload", after));
         assert_eq!(tray.take_calls(), ["change"]);
     }
@@ -155,7 +154,6 @@ fn the_last_end_leaves_nothing() {
     assert_eq!(surface.end(2), Ok(Removal::Done));
     assert_nothing_on_screen(&tray);
     tray.take_calls();
-    // A second end asks for nothing.
     assert_eq!(surface.end(2), Ok(Removal::Done));
     assert_eq!(surface.end_all(), Ok(Removal::Done));
     assert_eq!(tray.take_calls(), Vec::<&str>::new());
@@ -211,7 +209,6 @@ fn one_end_of_two_without_a_balloon_changes_the_tooltip() {
         assert_eq!(tray.take_calls(), ["change", "bar"]);
         assert_eq!(surface.end(ended), Ok(Removal::Done));
         assert_eq!(tray.take_calls(), Vec::<&str>::new(), "it is over");
-        // The later shows of the other leave the icon where it is.
         assert_shown(&surface, 1 - ended, false, &content(left, HIDDEN));
         assert_eq!(tray.take_calls()[0], "change");
         assert_eq!(surface.end_all(), Ok(Removal::Done));
@@ -283,7 +280,6 @@ fn the_bar_is_the_newest_that_has_one() {
     assert_eq!(tray.desktop().bar, at(3));
 }
 
-/// A button that is gone, or not made yet, is no failure of the show; the next show tries again.
 #[test]
 fn a_show_without_a_button_is_shown() {
     let (tray, surface) = surface();
@@ -393,7 +389,6 @@ fn an_icon_of_a_gone_window_that_the_shell_lost_is_gone() {
     assert_eq!(tray.take_calls(), [calls, calls].concat());
 }
 
-/// The deletion is refused while the icon is there.
 #[test]
 fn an_icon_of_a_gone_window_that_is_still_there_is_not_gone() {
     let (tray, surface) = surface();
@@ -405,7 +400,6 @@ fn an_icon_of_a_gone_window_that_is_still_there_is_not_gone() {
     assert_nothing_on_screen(&tray);
 }
 
-/// Explorer started again, and knows no icon.
 #[test]
 fn an_icon_the_shell_lost_is_added_again() {
     let (tray, surface) = surface();
@@ -436,7 +430,6 @@ fn a_shell_that_refuses_everything_is_never_believed() {
         let (tray, surface) = surface();
         assert_shown(&surface, 0, true, &with_progress("Upload", 40));
         tray.desktop().refused = refused;
-        // The engine makes a failed removal again by itself.
         for _ in 0..5 {
             if surface.end_all().is_ok() {
                 break;
@@ -480,7 +473,6 @@ fn a_tooltip_without_an_answer_is_followed_by_the_deletion() {
     assert_nothing_on_screen(&tray);
 }
 
-/// Each call of an end in turn has no answer, with and without its effect.
 #[test]
 fn an_end_without_an_answer_fails_and_is_made_again() {
     for lands in [false, true] {
@@ -501,7 +493,6 @@ fn an_end_without_an_answer_fails_and_is_made_again() {
     }
 }
 
-/// `end_all` reaches an icon that no live update has any more.
 #[test]
 fn a_failed_end_is_not_forgotten() {
     let (tray, surface) = surface();
@@ -513,7 +504,6 @@ fn a_failed_end_is_not_forgotten() {
     assert_nothing_on_screen(&tray);
 }
 
-/// A shell that never took an icon has none to remove.
 #[test]
 fn a_refused_icon_is_not_asked_for_at_the_end() {
     let (tray, surface) = surface();
@@ -530,7 +520,6 @@ fn a_refused_icon_is_not_asked_for_at_the_end() {
     assert_eq!(tray.take_calls(), Vec::<&str>::new());
 }
 
-/// One refusal of a later show, or several, do not end the live update for the app.
 #[test]
 fn a_change_the_shell_refuses_for_a_moment_is_made_again() {
     // Refused: the change; and the add's own refusal, the icon being there; and the next change.
@@ -606,7 +595,6 @@ fn a_change_without_an_answer_is_not_followed_by_a_second_wait() {
     assert_eq!(tray.desktop().pauses, 0);
 }
 
-/// Parks the next call named `call`.
 fn park(tray: &FakeTray, call: &'static str) -> (Receiver<()>, Sender<()>) {
     let (entered_to, entered) = mpsc::channel();
     let (open, opened) = mpsc::channel();
@@ -636,7 +624,6 @@ fn overtake<R: Send + 'static>(
     worker.join().expect("the work ends")
 }
 
-/// Its title and its bar, which the end of everything found none of, do not stay.
 #[test]
 fn a_show_that_an_end_overtakes_leaves_nothing() {
     for call in ["add", "change", "bar"] {

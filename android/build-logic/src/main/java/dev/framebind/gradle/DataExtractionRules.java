@@ -11,32 +11,21 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 /**
- * The rules the file of {@code android:dataExtractionRules} meets: nothing of the app leaves the
- * phone in a cloud backup or a transfer to another device. {@code android:allowBackup="false"}
- * alone does not stop a transfer from Android 12 on, and Android takes a missing section as
- * "everything".
+ * The rules for the file that {@code android:dataExtractionRules} names: no data of the app leaves
+ * the phone in a cloud backup or in a transfer to another device. {@code
+ * android:allowBackup="false"} does not stop a transfer from Android 12 on.
  *
- * <ul>
- *   <li>{@code cloud-backup} and {@code device-transfer} are both there, and each excludes the
- *       whole of every {@link #DOMAINS domain} with {@code <exclude domain="..." path="." />};
- *   <li>no {@code include} is anywhere in the file, since an included path below an excluded folder
- *       is copied;
- *   <li>the root element is {@code data-extraction-rules}, and no element has an XML namespace.
- * </ul>
- *
- * <p>Each failure names the file and the section, never a path of the app's data.
+ * <p>{@code cloud-backup} and {@code device-transfer} must both be there, since Android takes a
+ * missing one as "everything", and each must exclude every {@link #DOMAINS domain} as a whole.
+ * {@code include} is refused.
  */
 final class DataExtractionRules {
-    /** The file's root element, also the key of a failure about the file as a whole. */
+    /** The root element, and the key of a failure about the whole file. */
     static final String ROOT = "data-extraction-rules";
 
-    /** The two ways data leaves the phone; both are open where their section is missing. */
     private static final List<String> SECTIONS = List.of("cloud-backup", "device-transfer");
 
-    /**
-     * Every place of an app's data that Android copies. {@code root} does not cover the others:
-     * each is walked on its own.
-     */
+    /** Every place that Android copies from. {@code root} does not include the others. */
     static final List<String> DOMAINS =
             List.of(
                     "root",
@@ -52,14 +41,13 @@ final class DataExtractionRules {
     private DataExtractionRules() {}
 
     /**
-     * The rules the variant's data extraction rules break.
+     * One message for each rule that the variant's file breaks. Empty when the manifest names none,
+     * which {@link MergedManifestRules} refuses.
      *
      * @param mergedManifest the variant's final merged {@code AndroidManifest.xml}
      * @param appFolders the app module's resource folders, highest priority first
      * @param libraryFolders the resource folders of the variant's libraries
-     * @return one message per broken rule; empty when no file is named, which
-     *     {@link MergedManifestRules} refuses, or it meets every rule
-     * @throws org.gradle.api.GradleException naming a file that is too large or cannot be parsed
+     * @throws org.gradle.api.GradleException for a file that is too large or cannot be parsed
      */
     static List<String> variantProblems(
             File mergedManifest, List<File> appFolders, Collection<File> libraryFolders) {
@@ -79,14 +67,7 @@ final class DataExtractionRules {
         return problems;
     }
 
-    /**
-     * The rules one file breaks.
-     *
-     * @param rules the file
-     * @return one message per broken rule; empty when it meets every rule
-     * @throws org.gradle.api.GradleException naming the file when it is too large or cannot be
-     *     parsed
-     */
+    /** One message for each rule that the file breaks. */
     static List<String> problems(File rules) {
         Document document = SafeXml.parse(rules, ROOT);
         List<String> problems = new ArrayList<>();
@@ -115,7 +96,6 @@ final class DataExtractionRules {
         return problems;
     }
 
-    /** Every element {@code section} excludes every domain, and there is one. */
     private static void checkSection(
             File rules, Document document, String section, List<String> problems) {
         NodeList found = document.getElementsByTagName(section);
@@ -143,7 +123,6 @@ final class DataExtractionRules {
         }
     }
 
-    /** The domains {@code section} excludes as a whole. */
     private static Set<String> excludedDomains(Element section) {
         Set<String> domains = new HashSet<>();
         NodeList excludes = section.getElementsByTagName("exclude");

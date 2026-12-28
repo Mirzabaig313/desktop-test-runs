@@ -1,5 +1,4 @@
-//! What this process cost so far, its CPU time and its resident memory, and the processes a
-//! measurement starts, each held to a time.
+//! What this process cost so far, and the processes a measurement starts.
 
 use std::io::Read as _;
 use std::process::{Child, Command, Stdio};
@@ -8,7 +7,7 @@ use std::thread;
 
 use super::LONG;
 
-/// A process that is killed and waited for when this drops, by a failed assertion too.
+/// A process that is killed and waited for when this drops.
 pub struct Program(pub Child);
 
 impl Drop for Program {
@@ -18,7 +17,7 @@ impl Drop for Program {
     }
 }
 
-/// The standard output of `command`, which ends by itself; panics when it has not after [`LONG`].
+/// The standard output of `command`, which ends by itself. Panics when it has not after [`LONG`].
 pub fn bounded_output(command: &mut Command) -> String {
     let child = command.stdout(Stdio::piped()).spawn().expect("it runs");
     let mut program = Program(child);
@@ -79,7 +78,7 @@ mod system {
         kib("self", "status", "VmHWM")
     }
 
-    /// The machine's load, so that a reader sees whether something else ran.
+    /// The machine's load, which shows whether something else ran.
     pub fn load() -> String {
         std::fs::read_to_string("/proc/loadavg").expect("Linux has it")
     }

@@ -14,17 +14,17 @@ store. This crate is the Rust half of the plugin; a platform half answers on the
 | Windows | a file of the app, encrypted by Windows for the signed-in user (DPAPI) | **yes, silently** |
 | Linux | the user's keyring (GNOME Keyring, KWallet and others) | **yes, silently, while the keyring is unlocked** |
 
-So an app names the strength it accepts, and there is no store without a named one:
+An app names the strength it accepts:
 
 - `SecureStore::app_only()`: no other program of the user can read it. **It works on Android, on
   iPhones and on a properly signed Mac, and stores nothing on Windows and Linux.**
 - `SecureStore::any_strength()`: whatever the platform has.
 - `.in_hardware()` on either: hardware holds the key. It does not keep other programs of the user
-  out. On Windows it answers `NoHardware` on every PC: the protection with the security chip is not
-  built.
+  out. On Windows and Linux it always answers `NoHardware`: protection with a PC's security chip is
+  not built.
 
-A platform that gives less is refused before anything is stored, and a secret that was kept in a
-weaker way is refused when it is read. Nothing falls back by itself, and no error deletes anything.
+A platform that gives less is refused before anything is stored or read. Nothing falls back by
+itself, and no error deletes anything.
 
 ## Use
 
@@ -37,19 +37,18 @@ store.put("refresh-token", &bytes, &cancel)?;
 let token = store.get("refresh-token", &cancel)?;
 ```
 
-Three rules for an app:
+Three rules:
 
-- **`None` while the app has data that needs the secret** is a lost secret, not a first start: the
-  app asks the user to sign in or for the password, and makes no new key for the old data.
-- **It does not overwrite then,** and not after `KeyLost` or `Corrupt` either, when the secret has
-  no other copy: a restored password or profile can make it readable again.
-- **On Windows and Linux what `get` returns is input from outside:** another program of the user can
-  put a value there. The app checks its form, and a key against the account before it encrypts.
+- **`None` while the app has data that needs the secret means that the secret is lost.** Ask the
+  user to sign in or for the password, and make no new key for the old data.
+- **Do not overwrite a secret that has no other copy** then, or after `KeyLost` or `Corrupt`: a
+  restored password or profile can make it readable again.
+- **On Windows and Linux `get` returns untrusted input:** another program of the user can put a
+  value there. Check its form, and check a key against the account before encrypting with it.
 
-A call waits at most 10 seconds and asks the user nothing. `unlock` alone may show the system's
-window, and waits for the user. The crate's docs say what an app does with each error, how a vault
-checks a key that it read on Windows or Linux before it encrypts with it, and what a vault does not
-keep there.
+A call waits at most 10 seconds and asks the user nothing. Only `unlock` may show the system's
+window, and it waits for the user. The crate's docs say what to do about each error, how a vault
+checks a key that it read on Windows or Linux, and what a vault must not keep there.
 
 On Android, code that runs as the app, and root, can read the secrets while the phone is locked,
 once the user has unlocked it after its last start. Before that every call is `Locked`.
@@ -67,12 +66,12 @@ Every buffer of this crate that held a secret is wiped as soon as it is used. No
 | iPhone and Mac | `SecureStoreHalf`, in Rust | the crate `framebind-plugin-secure-store-apple` |
 | Linux and Windows | `SecureStoreHalf`, in Rust | the crate `framebind-plugin-secure-store-desktop` |
 
-**An app registers each half itself,** as below. With none registered every call is `Unavailable`. A half written in Rust stands on this
-crate's `platform` module: it implements `SecretKeeper` over its system's calls, and
-`SecureStoreEngine` reads the requests, makes the checks, runs the keeper on threads of its own and
-writes the replies. `plugins/secure-store/wire-vectors.txt` in the Framebind repository holds every
-half to one wire. The tests of a half run `platform::testing::check_half` over a fake
-of its system.
+An app registers each half itself, as below. With none registered every call is `Unavailable`.
+
+To write another half in Rust, implement `SecretKeeper` from this crate's `platform` module over the
+system's calls and hand it to `SecureStoreEngine`, which reads the requests, makes the checks, runs
+the keeper on threads of its own and writes the replies. `platform::testing::check_half` tests a
+half over a fake of its system.
 
 ## Registering the plugin in an Android app
 
@@ -119,14 +118,9 @@ framebind_desktop::app!(|| {
 ```
 
 **On a Mac the store works only in an app signed with a provisioning profile,** and
-`framebind build mac` makes no such signature, with or without `--sign`: every call is `NotSigned` until
-you sign the built app yourself. The README of `framebind-plugin-secure-store-apple` has the
-entitlements. No iPhone and no Mac app with a profile has run the half yet.
-
-## Repository-only tests
-
-The package leaves out `tests/public_api.rs`, which reads files from the rest of the Framebind
-repository. It runs there.
+`framebind build mac` makes no such signature, with or without `--sign`: every call is `NotSigned`
+until you sign the built app yourself. The README of `framebind-plugin-secure-store-apple` lists the
+entitlements. The half has not run on an iPhone or in a Mac app with a profile.
 
 ## Licence
 

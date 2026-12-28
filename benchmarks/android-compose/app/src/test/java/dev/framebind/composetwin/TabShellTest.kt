@@ -8,12 +8,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The tab shell's back stacks as plain Kotlin, as the gallery's shell (`tab_form.rs`) behaves:
- * one stack for each tab, a page opened from a row is pushed on the shown tab with the bar
- * visible, a tab switch drops the pushed page, a tap on the chosen tab pops to its root, Back pops
- * or shows Home or leaves, and the bar is hidden while the keyboard is up.
- */
 class TabShellTest {
     private val tabForm by lazy { FrameworkSource.read("crates/framebind-gallery/src/tab_form.rs") }
 
@@ -122,7 +116,6 @@ class TabShellTest {
 
     @Test
     fun aPagePoppedByATabSwitchHasItsStateDropped() {
-        // The saved state of a popped page goes whatever way it was popped.
         assertEquals(Screen.LIST, PageStates.droppedOnMove(listOnHome.screen, listOnHome.selectTab(Tab.LAB).screen))
         assertEquals(Screen.LIST, PageStates.droppedOnMove(listOnPages.screen, listOnPages.selectTab(Tab.PAGES).screen))
     }

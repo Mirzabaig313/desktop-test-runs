@@ -1,8 +1,5 @@
-// Tests of scripts/lab-https-server.ts (the lab's HTTPS measure server) on a free port, with a
-// throwaway certificate made here and deleted after, and a picture folder made here that holds a
-// symbolic link. The refusals go over a raw TLS socket: fetch and URL tidy `..` and `//` before a
-// request leaves, so they would never reach the server's check. Run:
-//   bun test scripts/lab-https-server.test.ts
+// Tests of lab-https-server.ts on a free port with a throwaway certificate. The refusals go over a
+// raw TLS socket, since fetch and URL tidy `..` and `//` before a request leaves.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,7 +43,7 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-/** One raw request over TLS, trusting the test's certificate: the status and the whole answer. */
+/** One raw request over TLS, trusting the test's certificate. */
 function raw(requestLine: string, headers = "", host = "localhost"): Promise<{ status: number; head: string; body: Buffer }> {
   return new Promise((resolve, reject) => {
     const socket = connect({ host: "127.0.0.1", port: server.port, servername: "localhost", ca: readFileSync(cert) }, () => {

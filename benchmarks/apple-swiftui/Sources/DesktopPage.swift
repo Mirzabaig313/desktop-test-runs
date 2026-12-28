@@ -1,13 +1,7 @@
 import SwiftUI
 
-/// The Desktop page (`--open desktop`; crates/framebind-gallery/src/desktop/): one section for
-/// each of the gallery's cards. The first holds the twin of the "Existing widgets" card
-/// (`desktop/existing.rs`): its title with its hint at the end of the header, the "Notes" list
-/// header over the notes whose rows a click chooses, the filter chips, the "Volume" slider and
-/// the "Note title" field, in the system's own styles; the second the twin of the "Expanders"
-/// card (`DesktopExpanders`).
+/// The gallery's Desktop page.
 struct DesktopPage: View {
-    /// The rows and the chips of the gallery's card (`NOTES`, `CHIPS`).
     private static let notes = ["Groceries", "Travel plans", "Recipes", "Book list"]
     private static let chips = ["All", "Pinned", "Shared"]
 
@@ -20,7 +14,6 @@ struct DesktopPage: View {
         container
     }
 
-    /// An inset-grouped `List` on iOS, a grouped `Form` on macOS, as the Controls page.
     @ViewBuilder
     private var container: some View {
         #if os(iOS)
@@ -63,8 +56,6 @@ struct DesktopPage: View {
     }
 }
 
-/// A Desktop section's header, as the gallery's card label line: the title, then the card's hint
-/// at the end of the line.
 struct DesktopHeader: View {
     let title: String
     let hint: String

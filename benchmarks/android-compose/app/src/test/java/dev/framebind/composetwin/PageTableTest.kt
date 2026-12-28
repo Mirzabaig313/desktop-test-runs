@@ -5,18 +5,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The page table of the Home and Pages screens against the gallery's `Page` (`lib.rs`) and its
- * Home and Pages trees (`home.rs`, `pages.rs`): the same twelve pages in the same order, with the
- * same titles, subtitles, icons, tile colours and figures, and the same texts around them.
- */
 class PageTableTest {
     private val lib by lazy { FrameworkSource.read("crates/framebind-gallery/src/lib.rs") }
     private val home by lazy { FrameworkSource.read("crates/framebind-gallery/src/home.rs") }
     private val pages by lazy { FrameworkSource.read("crates/framebind-gallery/src/pages.rs") }
     private val plugins by lazy { FrameworkSource.read("crates/framebind-gallery/src/plugins/mod.rs") }
 
-    /** The body of `fn <name>(self)` inside `impl Page`, to its closing brace. */
     private fun body(name: String): String {
         val start = lib.indexOf("    fn $name(self)")
         check(start >= 0) { "no fn $name" }
@@ -82,10 +76,10 @@ class PageTableTest {
 
     @Test
     fun theSubtitleCountsThePagesAndThePlugins() {
-        val names = Regex("""PLUGIN_NAMES: \[&str; (\d+)\]""").find(plugins)!!.groupValues[1].toInt()
-        assertEquals(names, GalleryPage.PLUGIN_COUNT)
+        val count = Regex("""PLUGIN_COUNT: usize = (\d+)""").find(plugins)!!.groupValues[1].toInt()
+        assertEquals(count, GalleryPage.PLUGIN_COUNT)
         assertTrue(home.contains("\"{} pages and {PLUGIN_COUNT} plugins\", Page::ALL.len()"))
-        assertEquals("12 pages and 2 plugins", GalleryPage.subtitleLine())
+        assertEquals("12 pages and 7 plugins", GalleryPage.subtitleLine())
     }
 
     @Test
@@ -113,7 +107,7 @@ class PageTableTest {
 
     @Test
     fun theHomeOrderIsTheSubtitleTheCountersCardTheThemeCardThenThePages() {
-        val screen = home.substring(home.indexOf("pub(crate) fn screen("), home.indexOf("/// The Counter card"))
+        val screen = home.substring(home.indexOf("pub(crate) fn screen("), home.indexOf("fn counter_card("))
         val calls = mapOf(
             HomeSection.SUBTITLE to "caption(subtitle_line())",
             HomeSection.COUNTER to "counter_card(g)",

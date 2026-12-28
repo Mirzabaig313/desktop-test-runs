@@ -1,6 +1,3 @@
-//! The half as a host sees it: its channel, its concurrency, its answers and events against the
-//! plugin's vectors, and a half with no platform source.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::{PlatformHalf, PluginError};
@@ -16,8 +13,8 @@ use crate::reading::{PathReading, SATISFIED, UNSATISFIED};
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// A path that reads as the state of a vector's fields; `None` for a state no Apple path gives
-/// (offline with a network's kind or metered).
+/// A path that reads as the state of a vector's fields. `None` for a state no Apple path gives,
+/// such as offline with a network's kind.
 fn path_of(fields: &str) -> Option<PathReading> {
     let pairs = pairs(fields).expect("a vector's fields are pairs");
     let value = |key: &str| {
@@ -41,7 +38,6 @@ fn path_of(fields: &str) -> Option<PathReading> {
     })
 }
 
-/// The path and the bytes of every valid vector `name` that an Apple path can give.
 fn vectors(name: &str) -> Vec<(PathReading, Vec<u8>)> {
     let (valid, _) = sections(VECTORS).expect("every vector line has three parts");
     valid
@@ -100,7 +96,6 @@ fn a_wrong_call_starts_no_monitor() {
     assert_eq!(paths.started(), 0);
 }
 
-/// Checks that every call to `half` is answered `Missing` and that it sends nothing.
 fn assert_unavailable(half: ConnectivityHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     let log = driver.listen();

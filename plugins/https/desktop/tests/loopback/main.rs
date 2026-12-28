@@ -1,16 +1,13 @@
-//! The half over the system's libcurl or WinHTTP against a TLS server on this machine's loopback.
-//! Ignored by default; run on Linux with
-//! `RUSTFLAGS="--cfg framebind_lab" cargo test -p framebind-plugin-https-desktop --test loopback -- --ignored`
-//! (needs `bun` and `openssl`). Without the flag only the cases that need no test-only trust
-//! run, which show that a default build trusts no extra certificate.
+//! The half over the system's libcurl or WinHTTP, against a TLS server on this machine's loopback.
+//! Ignored by default. It needs `bun` and `openssl`. Run it with `RUSTFLAGS="--cfg framebind_lab"
+//! cargo test -p framebind-plugin-https-desktop --test loopback -- --ignored`. Without the flag
+//! only the cases that need no test-only trust run.
 //!
-//! Each test starts its own server with a throwaway certificate in a temporary folder of its
-//! own, and runs each call as the host's pool does. No network beyond the loopback is used. The
-//! server, its script and the cases every half shares are `plugins/https/loopback/`.
+//! On Windows add `--test-threads=1` after `--ignored`: each case puts its server's certificate
+//! among the trusted roots and removes it again. `loopback/trust.rs` says where, and what to set on
+//! a machine with nobody at it.
 //!
-//! On Windows the same command with `--test-threads=1` after `--ignored`, since each case puts its
-//! server's certificate among the trusted roots and takes it away again: `loopback/trust.rs` says
-//! where, and what to set on a machine with nobody at it.
+//! The server, its script and the cases every half shares are in `plugins/https/loopback/`.
 #![cfg(any(target_os = "linux", target_os = "windows"))]
 
 // Without the test-only trust only the cases with no reply run.
@@ -77,14 +74,13 @@ use call::Running;
 #[cfg(target_os = "linux")]
 use wire::Wire;
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(20);
 
 #[cfg(any(target_os = "linux", framebind_lab))]
 const CONNECT: i32 = 1;
 #[cfg(any(target_os = "linux", framebind_lab))]
 const TIMEOUT: i32 = 2;
-/// The wire's code of a failed secure connection.
 const TLS: i32 = 3;
 
 /// The body of a 401 with a challenge: neither client answers one, so it comes whole.
@@ -110,6 +106,5 @@ fn the_connect_bound_ends_a_handshake_that_stalls() {
         "the connect bound, not the deadline"
     );
     drop(silent);
-    // Nobody listens now.
     assert_eq!(Running::send(&half, 2, &wire).code(), CONNECT);
 }

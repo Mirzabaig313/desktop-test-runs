@@ -13,7 +13,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** What the calls keep, find and delete, over real files and the JDK's cipher. */
 class SecretStoreTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -61,7 +60,6 @@ class SecretStoreTest {
     @Test
     fun noneIsSaidOnlyWhenNothingIsThere() {
         plugin.ask(put("token", OLD))
-        // The first look misses the file, the second one finds it.
         val store = SecretStore(
             { true },
             system.keys,
@@ -72,7 +70,6 @@ class SecretStoreTest {
         assertEquals(StoreErrorCode.UNAVAILABLE, codeOf(answer))
     }
 
-    /** Says once that a secret's file is not there. */
     private class MissesOnce(private val disk: Disk) : Disk by disk {
         private var hasMissed = false
 
@@ -189,13 +186,13 @@ class SecretStoreTest {
             system.disk.failure = call to IOException("/data/$call")
             assertEquals(refused(StoreErrorCode.IO), plugin.ask(put("token", NEW)))
             system.disk.failure = null
-            // Looked at before the next call, which would sweep.
+            // Checked before the next call, which would sweep.
             assertEquals(listOf("token.blob"), system.files())
             assertEquals(found(OLD), plugin.ask(get("token")))
         }
     }
 
-    /** An error here would leave the secret that was read in memory. */
+    /** An error here would leave the secret in memory. */
     @Test
     fun aLockThatFailsToCloseChangesNothing() {
         system.disk.failure = "unlock" to IOException()
@@ -275,7 +272,7 @@ class SecretStoreTest {
         assertEquals(DONE, plugin.ask(clear()))
     }
 
-    /** The key is listed and cannot be used, for good: only a `clear` gets the app out of it. */
+    /** Only a `clear` recovers from a key that cannot be used. */
     @Test
     fun clearHealsAKeyThatCannotBeUsed() {
         plugin.ask(put("token", OLD))
@@ -290,7 +287,7 @@ class SecretStoreTest {
         assertEquals(found(NEW), plugin.ask(get("token")))
     }
 
-    /** What the bytes show by themselves is judged before the key is looked for. */
+    /** Judged before the key is looked up. */
     @Test
     fun aDamagedFileIsNotALostKey() {
         system.folder.mkdirs()
@@ -302,7 +299,6 @@ class SecretStoreTest {
 
     @Test
     fun beforeTheFirstUnlockIsLocked() {
-        // Every later check has something to say too.
         system.keys.holder = KeyHolder.SOFTWARE
         plugin.ask(put("token", OLD))
         system.file("newer").writeBytes(byteArrayOf(2, 1))

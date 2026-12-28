@@ -1,11 +1,8 @@
-// Prints the Live Updates measure of probe 12, per arm (the gallery and the Compose twin): for Start
-// and for Advance, the median and the 90th percentile over the rounds of each reading of
-// lab-energy-live.ts, with the number of rounds that gave a value (n) and the number that did not
-// (missing, with the reasons counted). The 90th percentile interpolates between ranks. A line per tap
-// says how many rounds took the tap's time from the marker, from the test's clock stamp (marker
-// missing: only the stamp's tap-to-post time and the CPU and call readings then have a value), or
-// from neither.
-// Usage: bun scripts/lab-energy-live-report.ts <folder with arm-NN-meta.txt and arm-NN-rMM-task.perfetto-trace>
+// Prints what starting and advancing a live update cost in the gallery and in the Compose twin: for
+// each reading of lab-energy-live.ts the median and the 90th percentile over the rounds, and how
+// many rounds gave no value and why.
+// Usage: bun scripts/lab-energy-live-report.ts <folder with arm-NN-meta.txt and
+// arm-NN-rMM-task.perfetto-trace>
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseMeta } from "./lab-energy-report.ts";
@@ -16,14 +13,15 @@ type Row = { key: keyof UpdateReading; title: string; digits: number; byAnchor?:
 const ROWS: Row[] = [
   { key: "latencyMs", title: "tap to post (ms)", digits: 1 },
   { key: "clockLatencyMs", title: "from the test's clock stamp (ms)", digits: 1 },
-  // These three start their window at the tap's time; a round anchored on the stamp (no marker) has rows of its own.
+  // These windows start at the tap's time, so rounds anchored on the clock stamp have rows of their
+  // own.
   { key: "cpuMs", title: "CPU of the app's threads, tap to 1 s after the post (ms)", digits: 1, byAnchor: true },
   { key: "serviceCalls", title: "calls into the notification service in that window", digits: 1, byAnchor: true },
   { key: "enqueueCalls", title: "of them enqueueNotificationWithTag", digits: 1, byAnchor: true },
 ];
 const KIND_NAME: Record<Kind, string> = { start: "Start", advance: "Advance" };
 
-/** One round: its readings, or why the trace gave none. */
+/** A round's readings, or why the trace gave none. */
 type RoundResult = { reading: RoundReading } | { unreadable: string };
 
 function readAppPids(folder: string, round: string): number[] {
@@ -72,7 +70,7 @@ function statLine(kind: Kind, row: Row, results: RoundResult[], suffix = ""): st
   return lines;
 }
 
-/** How many rounds each tap's time came from: its marker, the test's clock stamp, or neither. */
+/** How many rounds took the tap's time from the marker, from the clock stamp, or from neither. */
 function anchorLine(kind: Kind, results: RoundResult[]): string {
   const anchors = results.map((r) => ("reading" in r ? r.reading[kind].anchor : null));
   const marker = anchors.filter((a) => a === "marker").length;
@@ -81,7 +79,7 @@ function anchorLine(kind: Kind, results: RoundResult[]): string {
   return `  ${KIND_NAME[kind]} anchored on the marker in ${marker} round${marker === 1 ? "" : "s"}, on the clock stamp in ${stamp}, on neither in ${neither}`;
 }
 
-/** One row's lines: the rows that depend on the anchor are split into the marker's rounds and the stamp's. */
+/** Rows that depend on the anchor are split by it. */
 function rowLines(kind: Kind, row: Row, results: RoundResult[]): string[] {
   if (!row.byAnchor) return statLine(kind, row, results);
   const anchorOf = (r: RoundResult) => ("reading" in r ? r.reading[kind].anchor : null);
@@ -91,7 +89,7 @@ function rowLines(kind: Kind, row: Row, results: RoundResult[]): string[] {
   return stamped.length === 0 ? lines : [...lines, ...statLine(kind, row, stamped, ", rounds anchored on the stamp")];
 }
 
-/** Whether Start and Advance were where the rehearsal found them after the rounds (the arm's meta file). */
+/** Whether the buttons were still where the rehearsal found them after the rounds. */
 function movedLine(meta: Record<string, string>): string {
   const keys = ["start_moved", "advance_moved"];
   if (!keys.every((key) => key in meta)) return "  buttons after the rounds: not checked";
@@ -118,7 +116,7 @@ function formatArm(folder: string, prefix: string): string[] {
   return lines;
 }
 
-/** The report of one probe 12 folder: one block per `arm-NN-meta.txt`. */
+/** One block per `arm-NN-meta.txt`. */
 export function formatLiveReport(folder: string): string {
   const prefixes = readdirSync(folder)
     .flatMap((name) => /^(arm-\d+)-meta\.txt$/.exec(name)?.[1] ?? [])

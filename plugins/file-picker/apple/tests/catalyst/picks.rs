@@ -1,4 +1,4 @@
-//! What the buttons do, each on a thread of its own, so the main thread stays UIKit's.
+//! What the buttons do, each on a thread of its own, as the main thread is UIKit's.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, mpsc};
@@ -12,16 +12,14 @@ use framebind_test::plugin::half::{CallTicket, HalfDriver};
 
 /// How long a picker shows before a button's own cancel.
 const SHOWN: Duration = Duration::from_secs(3);
-/// Inside the sheet's opening motion.
+/// Inside the sheet's opening animation.
 const OPENING: Duration = Duration::from_millis(150);
 
 static DRIVER: LazyLock<HalfDriver> =
     LazyLock::new(|| HalfDriver::new(Arc::new(FilePickerHalf::new())));
-/// The newest pick, for the button that cancels it.
 static NEWEST: Mutex<Option<Arc<Pick>>> = Mutex::new(None);
 static NUMBER: AtomicUsize = AtomicUsize::new(1);
 
-/// A button's title, and what it does.
 pub const BUTTONS: [(&str, fn()); 6] = [
     ("1  Pick any file", || drop(pick(&[]))),
     ("2  Pick a picture or a PDF", || {
@@ -39,7 +37,6 @@ pub const BUTTONS: [(&str, fn()); 6] = [
     ("6  Cancel the pick that runs", cancel_newest),
 ];
 
-/// Runs button number `index`.
 pub fn press(index: usize) {
     if let Some((_, work)) = BUTTONS.get(index) {
         thread::spawn(work);
@@ -52,7 +49,6 @@ struct Pick {
     is_cancelled: AtomicBool,
 }
 
-/// Asks for a file, and prints the answer when it comes.
 fn pick(types: &[&str]) -> Arc<Pick> {
     let mut w = Writer::new();
     w.u8(1);
@@ -94,7 +90,7 @@ impl Pick {
         println!("pick {}: cancel sent", self.number);
     }
 
-    /// Looks for the answer until it comes or the pick is cancelled, which answers nothing.
+    /// A cancelled pick is answered nothing.
     fn print_answer(&self) {
         loop {
             let ticket = self.ticket.lock().unwrap_or_else(PoisonError::into_inner);
@@ -112,7 +108,6 @@ impl Pick {
     }
 }
 
-/// What an answer says, with no name and no byte of the file.
 fn text_of(answer: Result<Vec<u8>, PluginError>) -> String {
     match answer.and_then(|reply| read(&reply)) {
         Ok(Some((mime_type, size))) => format!("a file of type {mime_type}, {size} bytes"),
@@ -122,7 +117,7 @@ fn text_of(answer: Result<Vec<u8>, PluginError>) -> String {
     }
 }
 
-/// The type and the size a reply carries; `None` for a closed picker.
+/// `None` for a closed picker.
 fn read(reply: &[u8]) -> Result<Option<(String, usize)>, PluginError> {
     let bad = |_| PluginError::BadMessage;
     let mut r = Reader::new(reply);
@@ -136,7 +131,6 @@ fn read(reply: &[u8]) -> Result<Option<(String, usize)>, PluginError> {
     Ok(Some((mime_type, r.bytes().map_err(bad)?.len())))
 }
 
-/// Time for a person, on this thread only.
 fn pause(time: Duration) {
     let (_kept, never) = mpsc::channel::<()>();
     let _ = never.recv_timeout(time);

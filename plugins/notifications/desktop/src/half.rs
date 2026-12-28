@@ -1,6 +1,3 @@
-//! The notifications plugin's platform half: a [`PlatformHalf`] on the plugin's own channel, over
-//! the shared engine and this system's notifications.
-
 use std::fmt;
 
 use framebind_core::plugin::{Channel, HalfCall, HalfEvents, PlatformHalf, PluginError};
@@ -15,40 +12,36 @@ use crate::toast::WindowsSurface as Surface;
 use no_surface::NoSurface as Surface;
 
 /// The notifications plugin's platform half on desktop systems, over the desktop portal's
-/// notifications on Linux and over toasts on Windows. An app registers it in its `app!` line with `AppConfig::platform_half`,
-/// beside the Rust half `framebind_plugin_notifications`. The crate docs say what each call does
-/// here, and what a locked screen shows.
+/// notifications on Linux and over toasts on Windows. Register it with `AppConfig::platform_half`.
+/// The [crate docs](crate) say what differs from system to system, and what a locked screen shows.
 ///
 /// One call runs at a time, in arrival order, so a clear behind a show removes it. On Linux a call
-/// waits for the desktop at most 2 seconds, and up to half a second more for each connection that it
-/// ends. A show of an app that listens can wait 1 second more, for the app's name on the bus. On
+/// waits for the desktop at most 2 seconds, and up to half a second more for each connection that
+/// it ends. A show of an app that listens can wait 1 second more, for the app's name on the bus. On
 /// Windows a removal is looked at for at most 2 seconds, and a call that Windows does not answer is
 /// given up on after 5.
-/// The close removes nothing but what a clear or a remove still owes, and waits for that at most
-/// 250 ms. `Debug` shows counts, never a text.
 ///
-/// On Linux, while the app listens for taps, one thread and one connection of the half's wait for them; in an
-/// app that the session bus started, from the start to the close.
+/// The close removes only what a clear or a remove still owes, and waits for that at most 250 ms.
+/// `Debug` shows counts, never a text.
 ///
-/// On other systems the half has no notifications, and every call is answered as with no half
-/// (`PluginError::Missing`).
+/// On other systems every call is answered with `PluginError::Missing`, as if no half were
+/// registered.
 pub struct NotificationsHalf {
     /// `None` where this crate has no notifications.
     engine: Option<NoticeEngine<Surface>>,
 }
 
 impl NotificationsHalf {
-    /// A half over the system's notifications. On Linux it asks and starts nothing until the first call
-    /// or listen, but in a program that the session bus started for a tap: there it takes the app's name
-    /// on the bus as soon as the host set the app's id. On Windows a thread waits for the app's id and
-    /// offers the app's class for taps, where an earlier run posted.
+    /// On Linux nothing is asked or started until the first call or listen, except in a program
+    /// that the session bus started for a tap: there the half takes the app's name on the bus as
+    /// soon as the host set the app's id. On Windows a thread waits for the app's id and, where an
+    /// earlier run posted, offers the app's class for taps.
     pub fn new() -> NotificationsHalf {
         NotificationsHalf {
             engine: system_engine(),
         }
     }
 
-    /// A half over `engine`; with `None` it answers every call `Missing`.
     #[cfg(test)]
     pub(crate) fn over(engine: Option<NoticeEngine<Surface>>) -> NotificationsHalf {
         NotificationsHalf { engine }
@@ -89,7 +82,7 @@ mod no_surface {
     };
     use framebind_plugin_notifications::{NotificationId, PermissionState};
 
-    /// The notifications of a system this crate has none for: no value of it exists.
+    /// No value of it exists.
     pub(crate) enum NoSurface {}
 
     impl NoticeSurface for NoSurface {
@@ -120,13 +113,11 @@ mod no_surface {
     }
 }
 
-/// Every method is the engine's.
 impl PlatformHalf for NotificationsHalf {
     fn channel(&self) -> Channel {
         CHANNEL
     }
 
-    /// The engine's: one call at a time.
     fn concurrency(&self) -> usize {
         self.engine
             .as_ref()

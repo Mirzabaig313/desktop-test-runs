@@ -16,9 +16,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/** The manifest reader on the fixture manifests in {@code src/test/resources/manifests/}. */
 public class AppManifestTest {
-    /** Each case's root: the Cargo workspace ({@code ..}) and the Gradle root ({@code ..}). */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     @Test
@@ -161,7 +159,7 @@ public class AppManifestTest {
     public void unreadableFileFails() throws IOException {
         File file = stage("valid", true);
         assertTrue(file.setReadable(false));
-        // A user who can read every file (root) cannot run this case.
+        // Root can read every file.
         assumeFalse(file.canRead());
         assertFails(
                 file,
@@ -185,8 +183,8 @@ public class AppManifestTest {
     }
 
     /**
-     * Copies fixture {@code name} to {@code <root>/app/framebind-app.properties}, and writes an
-     * empty {@code <root>/Cargo.toml} when {@code withCargoToml}.
+     * Copies the fixture {@code name} to {@code app/framebind-app.properties} and writes the files
+     * that it refers to.
      */
     private File stage(String name, boolean withCargoToml) throws IOException {
         File root = folder.getRoot().getCanonicalFile();
@@ -200,7 +198,6 @@ public class AppManifestTest {
             }
             Files.copy(in, manifest.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
-        // The Gradle root (app.android.project = ..) holds a settings file.
         Files.writeString(new File(root, "settings.gradle.kts").toPath(), "");
         if (withCargoToml) {
             Files.writeString(new File(root, "Cargo.toml").toPath(), "");
@@ -208,7 +205,7 @@ public class AppManifestTest {
         return manifest;
     }
 
-    /** Asserts that reading {@code file} fails with exactly {@code expected}; returns it. */
+    /** The message has to be exactly {@code expected}. */
     private static String assertFails(File file, String expected) {
         GradleException failure = assertThrows(GradleException.class, () -> AppManifest.read(file));
         assertEquals(expected, failure.getMessage());

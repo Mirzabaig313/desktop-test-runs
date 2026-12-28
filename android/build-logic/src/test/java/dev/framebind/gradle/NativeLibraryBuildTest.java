@@ -23,15 +23,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * The app's Rust library built by the plugin (task 3): {@code buildRustLibrary<Variant>} runs
- * {@code cargo ndk} after {@code checkPluginList}, {@code checkNativeLibrary<Variant>} refuses a
- * library without the host's entry point before the variant's jniLibs are merged, only the built
- * library is packaged, and {@code app.env.*} reaches both Cargo and {@code BuildConfig}. Each case
- * builds the fixture's tiny crate for {@code x86_64}.
- */
+/** Each case builds the fixture's small crate for {@code x86_64}. */
 public class NativeLibraryBuildTest {
-    /** The fixture project; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String X86_64 = "-Pframebind.abis=x86_64";
@@ -68,7 +61,7 @@ public class NativeLibraryBuildTest {
 
     @Test
     public void aLibraryLinkedFor4KbPagesFailsBeforeTheJniLibsAreMerged() throws IOException {
-        // The last max-page-size the linker gets wins over the NDK's 16 KB default.
+        // The linker takes the last max-page-size, so this overrides the NDK's 16 KB.
         fixture.write(
                 ".cargo/config.toml",
                 "[target.x86_64-linux-android]\n"
@@ -109,13 +102,12 @@ public class NativeLibraryBuildTest {
 
     @Test
     public void aCargoThatCannotStartFailsTheCargoBuildInThePluginsForm() throws IOException {
-        // The plugin list from a run with the real cargo: the second run skips that check, which
-        // would fail first on the cargo below.
+        // Run with the real cargo, so that the next run does not fail at this check.
         fixture.runner(":app:checkPluginList").build();
         File bin = new File(fixture.root, "fake-home/.cargo/bin");
         assertTrue(bin.mkdirs());
-        // Executable, but its interpreter does not exist, so the system refuses to start it. (A
-        // file with no #! line is no good: the JVM then runs it with /bin/sh.)
+        // Its interpreter does not exist, so the system cannot start it. A file without a #! line
+        // would not do, since the JVM runs it with /bin/sh.
         File cargo = new File(bin, "cargo");
         Files.writeString(cargo.toPath(), "#!/framebind-no-such-interpreter\n");
         assertTrue(cargo.setExecutable(true));
@@ -142,11 +134,11 @@ public class NativeLibraryBuildTest {
 
     @Test
     public void onlyTheBuiltLibraryIsPackaged() throws IOException {
-        // Libraries an older build left in a source set's own jniLibs folder are never packaged.
+        // Left by an older build, and never packaged.
         fixture.write("app/src/main/jniLibs/x86_64/libstale_main.so", "stale");
         fixture.write("app/src/debug/jniLibs/x86_64/libstale_debug.so", "stale");
-        // The merged native libraries are what AGP packages into the APK. A real assembleDebug
-        // needs aapt2, which TestKit's offline Gradle home does not hold.
+        // The merged libraries are what goes into the APK. assembleDebug would need aapt2, which is
+        // not available offline.
         fixture.runner(":app:mergeDebugNativeLibs", X86_64).build();
         File merged = new File(fixture.app, "build/intermediates/merged_native_libs/debug");
         try (Stream<Path> files = Files.walk(merged.toPath())) {
@@ -162,10 +154,9 @@ public class NativeLibraryBuildTest {
     }
 
     /**
-     * The packaged library is AGP's stripped copy of the merged one the check reads; stripping
-     * keeps the {@code LOAD} alignment both ways. The 4 KB case is the app's real library with
-     * each {@code LOAD} alignment rewritten to 0x1000, packaged through a library module, as the
-     * app's own library cannot pass its check misaligned.
+     * The check reads the libraries before they are stripped. The misaligned one is the app's own
+     * with a changed alignment, packaged through a library module, since the app's own library
+     * could not pass.
      */
     @Test
     public void theStrippedLibraryKeepsItsCheckedAlignment() throws IOException {
@@ -183,7 +174,7 @@ public class NativeLibraryBuildTest {
         assertFalse(CheckNativeLibraryTask.alignedFor16KbPages(readelf(stripped)));
     }
 
-    /** {@code elf}, a 64-bit little-endian ELF, with each {@code LOAD}'s {@code p_align} set. */
+    /** {@code elf} with every {@code LOAD} segment aligned to {@code align}. */
     private static byte[] withLoadAlignment(byte[] elf, long align) {
         ByteBuffer buffer = ByteBuffer.wrap(elf).order(ByteOrder.LITTLE_ENDIAN);
         long phoff = buffer.getLong(32);
@@ -249,7 +240,7 @@ public class NativeLibraryBuildTest {
 
     @Test
     public void rustupMayNotInstallAToolchainDuringTheCargoBuild() throws IOException {
-        // Compiles only when RUSTUP_AUTO_INSTALL=0 reaches rustc through cargo ndk and cargo.
+        // Compiles only when RUSTUP_AUTO_INSTALL=0 reaches rustc.
         fixture.writeAppLibrary(
                 GradleFixture.ENTRY_POINT_SOURCE
                         + "const _: () = assert!(matches!(env!(\"RUSTUP_AUTO_INSTALL\").as_bytes(),"
@@ -283,8 +274,8 @@ public class NativeLibraryBuildTest {
     @Test
     public void anExtraFileInTheCargoOutputFolderFailsBeforeTheJniLibsAreMerged()
             throws IOException {
-        // Stands in for a second library that cargo ndk -o or a build script leaves beside the
-        // app's; the Cargo task empties the folder before it runs, so it is written after.
+        // Stands for a second library that a build script leaves there. The Cargo task empties the
+        // folder first.
         fixture.writeAppBuildFile(
                 "",
                 "val strayLibrary ="
@@ -324,7 +315,7 @@ public class NativeLibraryBuildTest {
 
     @Test
     public void aCallbackJniLibsFolderFailsBeforePackaging() throws IOException {
-        // The build file's onVariants callback runs after the plugin's.
+        // Runs after the plugin's own callback.
         fixture.write("app/extra-libs/x86_64/libextra.so", GradleFixture.elfLibrary(0x4000));
         fixture.writeAppBuildFile(
                 "",
@@ -348,7 +339,7 @@ public class NativeLibraryBuildTest {
     @Test
     public void aBuildDirectoryChangeKeepsThePluginsFolders()
             throws IOException {
-        // The build file's afterEvaluate runs after AGP's, which runs the variant callbacks.
+        // Runs after the variant callbacks.
         fixture.writeAppBuildFile(
                 "",
                 "afterEvaluate {"
@@ -381,8 +372,8 @@ public class NativeLibraryBuildTest {
     }
 
     /**
-     * A task whose output folder holds one file named like a library, {@code x86_64/libextra.so},
-     * that is not an ELF file: the folder refusal comes before {@code llvm-readelf} reads it.
+     * The file is no ELF file, which shows that the folder is refused before {@code llvm-readelf}
+     * runs.
      */
     private static final String EXTRA_LIBS_TASK =
             String.join(
@@ -470,7 +461,7 @@ public class NativeLibraryBuildTest {
 
     @Test
     public void aTestLibraryAlignedFor4KbFails() throws IOException {
-        // Only the AndroidTest APK has the library: AGP leaves out of it what the app already has.
+        // A library that the app has too would be left out of the test APK.
         fixture.addLibrary("", "androidTestImplementation");
         fixture.write("lib/src/main/jniLibs/x86_64/libdependency.so",
                 GradleFixture.elfLibrary(0x1000));
@@ -520,8 +511,7 @@ public class NativeLibraryBuildTest {
 
     @Test
     public void aMovedLibraryIsCheckedInTestApk() throws IOException {
-        // packaging.jniLibs.testOnly takes the library out of the app's merged libraries and puts
-        // it in the AndroidTest APK's.
+        // packaging.jniLibs.testOnly moves the library from the app to the AndroidTest APK.
         fixture.addLibrary("");
         fixture.writeAppBuildFile(
                 "    packaging { jniLibs { testOnly += \"**/libdependency.so\" } }\n",
@@ -597,8 +587,7 @@ public class NativeLibraryBuildTest {
         List<String> recorded = new ArrayList<>(FORGE_VARIABLES);
         recorded.addAll(List.of("PATH", "(__)?FORGE_[A-Z0-9_]*"));
         File bin = fixture.fakeCargo(recorded);
-        // A manifest's forge knob reaches an LLVM build as any app.env name does, and never a
-        // forge build.
+        // An LLVM build passes a forge variable on like any other.
         fixture.write("app/framebind-app.properties",
                 GradleFixture.VALID_MANIFEST + "app.env.FORGE_OPT = 0\n");
         File wrapper = new File(folder.getRoot(), "forge-rustc.sh");
@@ -635,7 +624,8 @@ public class NativeLibraryBuildTest {
         BuildResult presentAgain = fixture.runner(present).withEnvironment(environment).build();
         assertTrue(presentAgain.getOutput(), presentAgain.getOutput().contains(
                 "Configuration cache entry reused."));
-        // The messages name the variable only: the environment holds the developer's own.
+        // The messages name the variable only, since the environment holds the developer's own
+        // values.
         lines = Files.readAllLines(bin.toPath().resolve("env-ndk.txt"));
         assertTrue("RUSTC_WRAPPER", lines.contains("RUSTC_WRAPPER=" + wrapper));
         assertTrue("FRAMEBIND_FORGE_PLUGIN", lines.contains("FRAMEBIND_FORGE_PLUGIN=" + plugin));
@@ -646,7 +636,6 @@ public class NativeLibraryBuildTest {
                 new File(folder.getRoot(), "target/forge").getCanonicalFile(),
                 new File(targetDir).getCanonicalFile());
         assertTrue(Files.readAllLines(bin.toPath().resolve("args-ndk.txt")).contains("--config"));
-        // Neither the manifest's nor the daemon's forge knobs reach a forge build.
         assertFalse("FORGE_* or __FORGE_*", lines.stream().anyMatch(
                 line -> line.startsWith("FORGE_") || line.startsWith("__FORGE_")));
     }

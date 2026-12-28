@@ -21,10 +21,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 /**
- * The gallery's screen as a screen reader has it: its nodes, its events, and the actions and input
- * sent to it. Every action and input first checks that the gallery's window is the active one, and
- * every wait ends at a limit. No text read here may go into a message: a message goes to the
- * terminal.
+ * The gallery's screen as a screen reader has it: its nodes, its events, and the actions and
+ * input sent to it. Every action first checks that the gallery's window is active, and every wait
+ * has a limit. Messages reach the terminal, so none may hold a text read from the screen.
  */
 final class Screen {
     /** A check that did not hold. The message holds fixed words and numbers only. */
@@ -36,7 +35,7 @@ final class Screen {
         }
     }
 
-    /** The gallery's window is not in front, so nothing more is sent. The message says what is. */
+    /** The gallery's window is not in front, so nothing more is sent. */
     static final class OtherWindow extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
@@ -92,8 +91,6 @@ final class Screen {
         }
     }
 
-    // --- Waiting ---
-
     /** Whether {@code condition} came true within the wait's limit. */
     boolean within(BooleanSupplier condition) {
         long end = Math.min(SystemClock.uptimeMillis() + WAIT_MS, deadline);
@@ -112,9 +109,10 @@ final class Screen {
         if (!holds) throw new Failed(what);
     }
 
-    // --- Reading ---
-
-    /** The active window's root, asked of the app and not of the cache; only the gallery's. */
+    /**
+     * The active window's root, read from the app and not from the cache. Refuses another app's
+     * window.
+     */
     AccessibilityNodeInfo front() {
         if (SystemClock.uptimeMillis() >= deadline) throw new Failed("out of time");
         clearCache();
@@ -176,7 +174,7 @@ final class Screen {
         return null;
     }
 
-    /** As {@link #look}, paging the screen's scroller down and then up until the node shows. */
+    /** As {@link #look}, paging the scroller down and then up until the node shows. */
     AccessibilityNodeInfo find(String name, Predicate<AccessibilityNodeInfo> kind) {
         for (int way : new int[] {
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
@@ -189,7 +187,7 @@ final class Screen {
                 SystemClock.sleep(PAGE_MS);
             }
         }
-        // The name is one of this app's own list, never read from the screen.
+        // The name comes from this app's own list, not from the screen.
         throw new Failed("no node " + name);
     }
 
@@ -209,7 +207,7 @@ final class Screen {
         return largest;
     }
 
-    /** The node again, as the app has it now. */
+    /** The node as the app has it now. */
     static AccessibilityNodeInfo again(AccessibilityNodeInfo node) {
         require(node.refresh(), "the node is gone");
         return node;
@@ -243,7 +241,6 @@ final class Screen {
         return text == null ? "" : text.toString();
     }
 
-    /** Every text {@code node} holds. */
     static List<CharSequence> texts(AccessibilityNodeInfo node) {
         List<CharSequence> texts = new ArrayList<>();
         texts.add(node.getText());
@@ -258,15 +255,12 @@ final class Screen {
         return texts;
     }
 
-    /** Every text {@code event} holds. */
     static List<CharSequence> texts(AccessibilityEvent event) {
         List<CharSequence> texts = new ArrayList<>(event.getText());
         texts.add(event.getBeforeText());
         texts.add(event.getContentDescription());
         return texts;
     }
-
-    // --- Acting ---
 
     boolean act(AccessibilityNodeInfo node, int action, Bundle arguments) {
         front();
@@ -309,9 +303,7 @@ final class Screen {
         return sent;
     }
 
-    // --- Events ---
-
-    /** How many events have come; a mark for {@link #heard}. */
+    /** The number of events so far, a mark for {@link #heard}. */
     int mark() {
         synchronized (events) {
             return events.size();

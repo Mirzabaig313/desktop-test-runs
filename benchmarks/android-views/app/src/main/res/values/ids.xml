@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The List row's custom accessibility action (Delete). -->
     <item name="action_delete" type="id" />
 </resources>

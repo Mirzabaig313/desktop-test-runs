@@ -1,5 +1,5 @@
-//! A keeper in memory. It hands out what it finds without judging the strength, so every test of
-//! the strength is one of the engine's own check.
+//! A keeper in memory. It does not judge the strength of what it finds, so every test of the
+//! strength is one of the engine's own check.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,19 +19,15 @@ use crate::security::{KeyHolder, Readers};
 /// Runs at the start of each call, with the call's name; its error is the call's.
 type OnCall = Box<dyn Fn(&'static str) -> Result<(), ErrorCode> + Send + Sync>;
 
-/// What an `unlock` does.
 pub(super) type OnUnlock = Box<dyn Fn(&UnlockCancel) -> Result<(), ErrorCode> + Send + Sync>;
 
-/// What a name holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Entry {
     Secret {
         bytes: Vec<u8>,
         is_in_hardware: bool,
     },
-    /// Of a newer version of the app.
     Newer,
-    /// Changed, and seen to be.
     Damaged,
 }
 
@@ -61,13 +57,11 @@ impl Entry {
     }
 }
 
-/// What a test looks at while the keeper is the engine's.
 #[derive(Default)]
 pub(crate) struct Store {
     pub(crate) kept: BTreeMap<String, Entry>,
-    /// The calls, in order.
     pub(crate) calls: Vec<&'static str>,
-    /// The strengths that `security`, `put` and `unlock` were given, in order.
+    /// What `security`, `put` and `unlock` were given, in order.
     pub(crate) strengths: Vec<Strength>,
 }
 
@@ -86,7 +80,6 @@ pub(crate) struct FakeKeeper {
 }
 
 impl FakeKeeper {
-    /// One that nothing is wrong with: this app alone reads it, and hardware holds its key.
     pub(crate) fn good() -> FakeKeeper {
         FakeKeeper {
             readers: Readers::ThisApp,
@@ -100,7 +93,7 @@ impl FakeKeeper {
         }
     }
 
-    /// As on Linux: any program reads it, and no hardware.
+    /// As on Linux.
     pub(crate) fn weak() -> FakeKeeper {
         FakeKeeper {
             readers: Readers::AnyProgramOfTheUser,
@@ -119,7 +112,6 @@ impl FakeKeeper {
         }
     }
 
-    /// One whose `call` does `what`.
     pub(crate) fn when(
         self,
         call: &'static str,
@@ -131,8 +123,7 @@ impl FakeKeeper {
         }
     }
 
-    /// One whose `call` says on the first channel that it runs, and waits for a word on the second,
-    /// each time.
+    /// `call` says on the first channel that it runs, and waits for a word on the second.
     pub(crate) fn blocking(self, call: &'static str) -> (FakeKeeper, Receiver<()>, Sender<()>) {
         let (runs_to, runs) = mpsc::channel();
         let (go, go_from) = mpsc::channel::<()>();
@@ -152,7 +143,7 @@ impl FakeKeeper {
         self
     }
 
-    /// Notes the call, then does what the test wants of it, with no lock held.
+    /// Runs what the test wants with no lock held.
     fn begin(&self, call: &'static str) -> Result<(), ErrorCode> {
         lock(&self.store).calls.push(call);
         (self.on_call)(call)
@@ -252,7 +243,6 @@ impl SecretKeeper for FakeKeeper {
     }
 }
 
-/// An engine over a fake keeper, run by the driver.
 pub(crate) struct Rig {
     pub(crate) driver: HalfDriver,
     pub(crate) engine: Arc<SecureStoreEngine<FakeKeeper>>,
@@ -265,7 +255,6 @@ pub(crate) fn rig(keeper: FakeKeeper) -> Rig {
     rig_at(&Bench::new(), keeper)
 }
 
-/// Beside every other rig at `bench`.
 pub(super) fn rig_at(bench: &Bench, keeper: FakeKeeper) -> Rig {
     let store = Arc::clone(&keeper.store);
     let engine = Arc::new(bench.engine(keeper));
@@ -285,12 +274,10 @@ impl Rig {
         self.driver.call(method, payload)
     }
 
-    /// The call's answer.
     pub(super) fn ask(&self, call: Call) -> Answer {
         self.send(call).answer()
     }
 
-    /// The keeper's calls since the last take.
     pub(super) fn calls(&self) -> Vec<&'static str> {
         std::mem::take(&mut lock(&self.store).calls)
     }
@@ -299,7 +286,6 @@ impl Rig {
         lock(&self.store).kept.get(name).cloned()
     }
 
-    /// Waits for the end of the next thread, and checks its name.
     pub(super) fn thread_ends(&self, name: &str) -> u32 {
         let ended = next(&self.ended, "a thread of the engine ends");
         assert_eq!(ended.name, name);

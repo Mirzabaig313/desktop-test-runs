@@ -1,6 +1,3 @@
-//! The keeper on a fake iPhone, Mac and simulator: which app it is, what it says of the protection,
-//! and where the first-run rule comes.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -21,7 +18,7 @@ fn secret() -> Secret {
     Secret::new(b"a secret".to_vec().into())
 }
 
-/// Each call that touches the system, `unlock` aside: only the engine makes its cancel.
+/// Each call that touches the system but `unlock`: only the engine makes its cancel.
 fn every_call(keeper: &KeychainKeeper) -> [Option<ErrorCode>; 7] {
     [
         keeper.security(ANY).err(),
@@ -141,8 +138,8 @@ fn a_mac_erases_nothing_on_a_new_install() {
     assert_eq!(device.steps(), ["read"], "no step of the folder's");
 }
 
-/// The app's native Mac build keeps its secrets in the same keychain under the same service, and
-/// this app has a folder of its own, where no marker is.
+/// The app's Mac build keeps its secrets in the same keychain under the same service, and this app
+/// has a folder of its own, where no marker is.
 #[test]
 fn an_iphone_app_on_a_mac_erases_nothing() {
     let device = Device::new().holding(&[Item::of(SERVICE, NAME, b"the Mac app's")]);
@@ -159,7 +156,6 @@ fn an_iphone_app_on_a_mac_erases_nothing() {
     assert_eq!(beside.count(), Ok(2), "they share their items");
 }
 
-/// The rule comes before each call's own question, whichever call is the first.
 #[test]
 fn every_first_call_runs_the_rule() {
     type Call = fn(&KeychainKeeper) -> bool;
@@ -207,7 +203,6 @@ fn an_unlock_runs_the_rule_too() {
 
     let device = Device::new().holding(&[Item::of(SERVICE, NAME, b"an old install's")]);
     let engine = SecureStoreEngine::new(Process::on_an_iphone(&device).keeper());
-    // Version 1, no switch.
     assert_eq!(ask(&engine, UNLOCK, vec![1, 0]), Ok(vec![1]));
     assert!(device.kept().is_empty());
     assert_eq!(device.steps().last(), Some(&"update"));

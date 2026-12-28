@@ -1,3 +1,2 @@
-# Probe 4, one arm, the first script after the window: the "after" CPU snapshot, before anything
-# else is read, so the readings end as close to the window's end as the shell start allows.
+# The first script after the window, so the reading ends close to it.
 snapshot_cpu after

@@ -1,5 +1,4 @@
-//! The tokens of the new controls on one card: the two new type roles, the five tile colours with
-//! their symbol colour, and the colours of a selected, a pressed, a chosen and a switched part.
+//! The theme's Display and Number type, its tile colours, and its state colours.
 
 use framebind_core::{Align, IconData, View};
 use framebind_widgets::{
@@ -8,13 +7,12 @@ use framebind_widgets::{
 
 use crate::card_header;
 
-/// The padding around a tile's 18 dp icon.
+/// Around a tile's 18 dp icon.
 const TILE_PADDING: f32 = 6.0;
 
-/// The card: Display and Number text, the tiles, and the labelled colours.
 pub(super) fn tokens_card() -> impl View {
     card((
-        card_header("New tokens", "type and colour roles"),
+        card_header("Tokens", "type and colour roles"),
         text("Display, a page's title").style(TypeRole::Display),
         row((
             text("1,284").style(TypeRole::Number),
@@ -58,7 +56,7 @@ pub(super) fn tokens_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// An icon tile: `icon` in the symbol colour on the tile's fill. The tile is named by `label`.
+/// An icon in the symbol colour on a tile of `fill`, named `label` for screen readers.
 fn tile(fill: ColorRole, glyph: IconData, label: &'static str) -> impl View {
     row((icon(glyph).size(18.0).color(ColorRole::OnTile).label(label),))
         .padding(TILE_PADDING)
@@ -66,7 +64,6 @@ fn tile(fill: ColorRole, glyph: IconData, label: &'static str) -> impl View {
         .radius(RADIUS.s)
 }
 
-/// A capsule of `fill` with `label` in `on`.
 fn swatch(label: &'static str, fill: ColorRole, on: ColorRole) -> impl View {
     row((text(label).style(TypeRole::Caption).color(on),))
         .padding_xy(SPACE.m, SPACE.xs)

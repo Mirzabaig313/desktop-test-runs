@@ -16,12 +16,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * {@code checkPluginList} on a real Cargo workspace in the fixture: real {@code cargo metadata},
- * then the comparison with the manifest's {@code plugin.*} entries.
- */
+/** Runs the real {@code cargo metadata} on the fixture's workspace. */
 public class PluginListTest {
-    /** The fixture project and its Cargo workspace; JUnit deletes them after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String PLUGIN_METADATA =
@@ -37,7 +33,7 @@ public class PluginListTest {
     @Before
     public void writeWorkspace() throws IOException {
         fixture = new GradleFixture(folder.getRoot());
-        // The app depends on a widget crate that depends on the plugin crate.
+        // The app reaches the plugin crate through another crate.
         fixture.writeCrate("example-app-android", "", "example-widgets");
         fixture.writeCrate("example-widgets", "", "example-plugin");
         fixture.writeCrate("example-plugin", PLUGIN_METADATA);
@@ -96,7 +92,7 @@ public class PluginListTest {
                         fixture.app,
                         "build/framebind/failures/checkPluginList/cargo-metadata.txt");
         assertTrue(Files.readString(kept.toPath()).contains("error: "));
-        // --stacktrace (the fixture's runner passes it) shows the first error line as the cause.
+        // The runner passes --stacktrace.
         assertTrue(output, output.contains("FailureOutput$ErrorLine: error: "));
     }
 

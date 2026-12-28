@@ -1,12 +1,8 @@
-//! No source file of the crate prints or logs: the network's state never reaches a console, a log
-//! or the system's log (rule 7).
-
 use std::path::Path;
 
 use framebind_test::plugin::assert_no_logging;
 
-/// The system's log functions on Apple systems, each built from two pieces so this file does
-/// not hold them.
+/// Built from two pieces, so that the scan does not find them in this file.
 const SYSTEM_LOG: [&str; 2] = [concat!("NS", "Log"), concat!("os_", "log")];
 
 #[test]

@@ -86,7 +86,7 @@ impl Side {
     }
 }
 
-/// What the answer to a request is, before anything of it is copied.
+/// The answer to a request, before anything of it is copied.
 enum Raw {
     Half(Vec<u8>),
     Direct(Answer),
@@ -108,7 +108,7 @@ impl Raw {
 struct Clients {
     half: Option<Arc<HttpsHalf>>,
     direct: Option<Client>,
-    /// Whether each request makes and closes a client of its own, and with it a connection.
+    /// Each request makes and closes a client of its own, and with it a connection.
     is_fresh: bool,
 }
 
@@ -121,7 +121,6 @@ impl Clients {
         }
     }
 
-    /// One request of `side`, and what it cost.
     fn get(&mut self, side: Side, place: &Place, path: &str) -> (Raw, Cost) {
         let (cpu, start) = (cpu_ms(), Instant::now());
         let raw = match side {
@@ -171,15 +170,11 @@ fn requests() -> usize {
     std::env::var(COUNT).map_or(REQUESTS, |count| count.parse().expect("a number"))
 }
 
-/// How the server sends a body.
 struct Sent {
-    /// What a row says of it.
     note: &'static str,
-    /// The server's mode.
     mode: &'static str,
-    /// The end of the path.
     query: &'static str,
-    /// Whether the response names the body's length.
+    /// The response names the body's length.
     is_named: bool,
 }
 
@@ -195,7 +190,7 @@ const CHUNKED: Sent = Sent {
     query: "&chunked=1",
     is_named: false,
 };
-/// The half speaks HTTP/2 on Linux alone.
+/// The half speaks HTTP/2 on Linux only.
 #[cfg(target_os = "linux")]
 const HTTP2: Sent = Sent {
     note: ", HTTP/2, no length named",
@@ -214,7 +209,6 @@ impl Sent {
     }
 }
 
-/// The status and the kept headers of an answer whose body is the one the server sends as `sent`.
 fn head_of_whole(answer: Answer, bytes: usize, sent: &Sent) -> (u32, Vec<Option<String>>) {
     assert_eq!(answer.status, 200);
     assert_eq!(answer.body.len(), bytes);
@@ -226,7 +220,7 @@ fn head_of_whole(answer: Answer, bytes: usize, sent: &Sent) -> (u32, Vec<Option<
     (answer.status, answer.kept)
 }
 
-/// The requests of each side in turns; who goes first changes each time.
+/// The requests of each side in turns. Who goes first changes each time.
 fn in_turns(mib: usize, place: &Place, sent: &Sent, is_fresh: bool, check: impl Fn(Side, usize)) {
     let bytes = mib * MIB;
     let connection = if is_fresh { "new" } else { "kept" };
@@ -245,8 +239,8 @@ fn in_turns(mib: usize, place: &Place, sent: &Sent, is_fresh: bool, check: impl 
             if turn >= WARM_UP {
                 costs[side as usize].push(cost);
             }
-            // Read and freed before the other side's turn: an answer still held then moves where the
-            // allocator puts the next one, and one side alone pays for new pages.
+            // Read and freed before the other side's turn. An answer still held would move where
+            // the allocator puts the next one, and one side alone would pay for new pages.
             head_of_whole(raw.answer(), bytes, sent)
         });
         #[cfg(target_os = "linux")]
@@ -265,7 +259,6 @@ fn in_turns(mib: usize, place: &Place, sent: &Sent, is_fresh: bool, check: impl 
     compare(&format!("{what}, CPU time, ms"), &costs, |cost| cost.cpu);
 }
 
-/// Prints one measure of both sides' `runs`, the half's first, and how the two stand.
 fn compare<T>(what: &str, runs: &[Vec<T>; 2], value: impl Fn(&T) -> f64) {
     let [half, direct] = [0, 1].map(|at| runs[at].iter().map(&value).collect::<Vec<_>>());
     row(what, Side::Half.name(), half.iter().copied());
@@ -290,8 +283,7 @@ fn requests_in_turns() {
     }
 }
 
-/// The half speaks HTTP/2 on Linux alone. The server names no length, so neither side knows the
-/// body's before its end.
+/// The server names no length, so neither side knows the body's before its end.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "a measurement: needs bun and openssl, and an idle machine"]
@@ -345,7 +337,7 @@ fn side_named(name: &str) -> Side {
     }
 }
 
-/// One side's run for `requests_peak_memory`; alone it does nothing.
+/// One side's run for `requests_peak_memory`. Alone it does nothing.
 #[test]
 #[ignore = "run by requests_peak_memory in a process of its own"]
 fn one_side() {
@@ -384,8 +376,8 @@ fn requests_peak_memory() {
         let folder = Folder::new();
         let der = folder.path().join("server.der");
         fs::write(&der, &server.der).expect("the certificate");
-        // glibc maps a block over 32 MiB on its own always, and an 8 MiB one only until it was freed
-        // once, so the two sizes ask different things of it.
+        // glibc always maps a block over 32 MiB on its own, and an 8 MiB one only until it was
+        // freed once.
         for mib in [1, 8, 32] {
             let mut runs: [Vec<Vec<f64>>; 2] = [Vec::new(), Vec::new()];
             for turn in 0..PROCESSES * 2 {
@@ -407,8 +399,8 @@ fn requests_peak_memory() {
     }
 }
 
-/// What the first half of a process costs beside loading and initialising the library by hand;
-/// alone it does nothing.
+/// What the first half of a process costs beside loading and initialising the library by hand.
+/// Alone it does nothing.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "run by load_of_the_library in a process of its own"]

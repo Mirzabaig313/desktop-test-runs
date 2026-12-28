@@ -1,5 +1,5 @@
-//! S13, where glass is drawn as its fallback: a fifth glass layer, past what the renderer plans, and
-//! a bar over a password field, through which nothing may show.
+//! S13: glass drawn as its solid fallback. A fifth glass layer is more than the renderer plans, and
+//! nothing may show through a bar over a password field.
 
 use framebind_core::{
     BuildCx, Dimension, EditBuffer, ElementId, LayoutStyle, Offsets, Position, View, signal,
@@ -9,31 +9,21 @@ use framebind_widgets::secret_field;
 use super::super::form::SECRET;
 use super::super::{Controls, feed};
 use super::material::Material;
-use super::{bars, capsule, label, whole_window};
+use super::{bars, capsule, fill_parent, label, whole_window};
 
-/// The stacked bars: each reads the label of the one above it, so each is a glass layer of its own.
+/// Each bar reads the label of the one before it, which makes it a glass layer of its own.
 const STACK: [&str; 5] = ["First", "Second", "Third", "Fourth", "Fifth"];
-/// The height of a stacked bar, the first one's place and the distance from one to the next, in dp.
+/// The stacked bars' height, the place of the first, and the distance between two, in dp.
 const STACK_BAR_DP: f32 = 44.0;
 const STACK_TOP_DP: f32 = 180.0;
 const STACK_STEP_DP: f32 = 56.0;
 const STACK_SIDE_DP: f32 = 60.0;
 
-/// The feed under the five stacked bars, or, while `c.secret` holds, with a password field in it
-/// under S10's three surfaces.
+/// The feed under the five bars, or, with `c.secret`, a password field under S10's surfaces.
 pub(crate) fn page(c: Controls) -> impl View {
     let over = move |cx: &mut BuildCx| -> ElementId {
         let e = cx.element();
-        cx.bind_layout(e, || LayoutStyle {
-            position: Position::Absolute,
-            inset: Offsets {
-                top: Some(0.0),
-                end: Some(0.0),
-                bottom: Some(0.0),
-                start: Some(0.0),
-            },
-            ..LayoutStyle::default()
-        });
+        cx.bind_layout(e, fill_parent);
         cx.set_pass_through(e, true);
         cx.bind_children(e, move |cx| {
             if c.secret.get() {
@@ -65,7 +55,7 @@ fn stacked_bars(cx: &mut BuildCx, solid: bool) -> Vec<ElementId> {
     STACK.iter().enumerate().map(bar).collect()
 }
 
-/// The password field, painted first, then S10's surfaces, the top bar over the field.
+/// The field comes first, so the top bar lies over it.
 fn over_a_secret(cx: &mut BuildCx, solid: bool) -> Vec<ElementId> {
     let safe_area = cx.env().safe_area;
     let mut hidden = EditBuffer::new_secret();

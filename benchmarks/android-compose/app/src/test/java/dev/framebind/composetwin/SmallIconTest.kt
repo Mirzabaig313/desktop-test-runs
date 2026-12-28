@@ -6,11 +6,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The small icon is looked up once and its id kept, as the Live Updates plugin keeps its own: a
- * show builds the notification (and with a public version, a second one) and must not make a
- * package-manager binder call for each.
- */
 class SmallIconTest {
     private var reads = 0
 

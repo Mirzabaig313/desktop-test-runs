@@ -19,9 +19,8 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * The bridge against a fake native side. Plugins "on main" run through a direct executor, so a
- * main-thread plugin runs on the pump thread here and the pump handles one message at a time:
- * a reply to a later message means every earlier one was handled in full.
+ * Plugins "on main" run through a direct executor, so on the pump thread. A reply to a later
+ * message then means that every earlier one was handled in full.
  */
 class PluginBridgeTest {
     private val direct = Executor { it.run() }
@@ -36,7 +35,7 @@ class PluginBridgeTest {
         background.shutdownNow()
     }
 
-    /** Request codes start at the top of the range, so allocation wraps at once. */
+    /** Starts request codes at the top of the range, so the second one wraps. */
     private val lastCode = object : Random() {
         override fun nextBits(bitCount: Int) = 0
         override fun nextInt(until: Int) = until - 1
@@ -82,10 +81,10 @@ class PluginBridgeTest {
         assertFalse(c.sensitive)
         assertArrayEquals("a plain payload is left alone", byteArrayOf(1, 2, 3), c.payload)
 
-        // A second call: by its reply, the first call's later replies would have arrived.
+        // Any further reply to the first call would come before this one.
         native.messages += call(43, "framebind.echo", 3, ByteArray(0))
         assertEquals(43L, nextReply().id)
-        // The last deliveries are posted just after that reply; shutdown would skip them.
+        // The last deliveries are posted just after that reply, and shutdown would skip them.
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (native.delivers.get() < 4) {
             assertTrue("deliveries missing", System.nanoTime() < deadline)
@@ -93,7 +92,7 @@ class PluginBridgeTest {
         }
         bridge!!.shutdown()
         assertTrue("one reply per call", native.replies.isEmpty())
-        // One delivery per message the wait returned, and one per reply Rust took.
+        // One for each message and one for each reply that Rust took.
         assertEquals(4, native.delivers.get())
         assertEquals(4, platform.delivered.get())
     }
@@ -128,7 +127,7 @@ class PluginBridgeTest {
         val p = object : TestPlugin("framebind.hooks", native.log) {
             override fun onCancel(callId: Long) {
                 super.onCancel(callId)
-                // Swallowed: the pump goes on.
+                // The pump ignores it.
                 throw IllegalStateException()
             }
         }
@@ -137,7 +136,6 @@ class PluginBridgeTest {
         native.messages += listen("framebind.hooks")
         native.messages += cancel(99, "framebind.hooks")
         native.messages += unlisten("framebind.hooks")
-        // For another channel: ignored.
         native.messages += cancel(5, "framebind.other")
         native.messages += listen("framebind.other")
         assertEquals("listen", p.next())
@@ -220,12 +218,12 @@ class PluginBridgeTest {
         p.onCallDo = { it.reply() }
         start(p)
         // An unknown kind, an empty message, a call cut inside its id, a listen with trailing
-        // bytes: dropped.
+        // bytes.
         native.messages += byteArrayOf(9, 1, 2)
         native.messages += ByteArray(0).copyOf()
         native.messages += byteArrayOf(0, 1, 2)
         native.messages += MessageWriter().u8(2).str("framebind.ok").u8(0).finish()
-        // A call whose id was read but whose channel is not UTF-8: answered "bad message".
+        // The id can be read, but the channel is not UTF-8.
         native.messages += MessageWriter().u8(0).u64(11).u32(1).u8(0xff).finish()
         val bad = nextReply()
         assertEquals(11L, bad.id)
@@ -262,7 +260,7 @@ class PluginBridgeTest {
         val raw = call(1, "framebind.secret", 0, secret, sensitive = true)
         native.messages += raw
         assertArrayEquals(byteArrayOf(1, 2, 3), nextReply().payload)
-        // By the next call's reply, the first onCall has returned.
+        // By the next reply the first onCall has returned.
         native.messages += call(2, "framebind.plain", 0, ByteArray(0))
         assertEquals(2L, nextReply().id)
         assertArrayEquals(
@@ -279,9 +277,9 @@ class PluginBridgeTest {
         val rawBg = call(3, "framebind.secret.bg", 0, secret, sensitive = true)
         native.messages += rawBg
         assertArrayEquals(byteArrayOf(4, 4), nextReply().payload)
-        // The reply ran on the background thread: once it is idle, the reply has returned.
+        // Once the background thread is idle, the reply has returned.
         background.submit {}.get(5, TimeUnit.SECONDS)
-        // And by the next call's reply, the pump has wiped the message.
+        // By the next reply the pump has wiped the message.
         native.messages += call(4, "framebind.plain", 0, ByteArray(0))
         assertEquals(4L, nextReply().id)
         assertArrayEquals(
@@ -345,7 +343,7 @@ class PluginBridgeTest {
     @Test(timeout = 30_000)
     fun aReplyInFlightHoldsTheReleaseBack() {
         val p = TestPlugin("framebind.slow", native.log)
-        // A budget no stalled machine runs out of: the release waits for the reply, not the clock.
+        // Long, so that shutdown waits for the reply and not for the clock.
         start(p, joinTimeoutMs = 60_000)
         native.messages += call(1, "framebind.slow", 0, ByteArray(0))
         val c = p.calls.poll(5, TimeUnit.SECONDS)!!
@@ -358,7 +356,7 @@ class PluginBridgeTest {
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         val closer = Thread { bridge!!.shutdown() }
         closer.start()
-        // Shutdown has run up to its wait for the reply in flight.
+        // Shutdown now waits for the reply in flight.
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (!native.log.contains("detach:framebind.slow")) {
             assertTrue("shutdown stalled", System.nanoTime() < deadline)
@@ -376,7 +374,7 @@ class PluginBridgeTest {
     fun aPumpThatDoesNotEndKeepsItsHandle() {
         val stuck = CountDownLatch(1)
         val p = TestPlugin("framebind.stuck", native.log)
-        // A main-thread plugin runs on the pump here: blocking it blocks the pump.
+        // A main-thread plugin that blocks also blocks the pump here.
         p.onCallDo = { stuck.await(5, TimeUnit.SECONDS) }
         val b = start(p, joinTimeoutMs = 50)
         native.messages += call(1, "framebind.stuck", 0, ByteArray(0))
@@ -413,14 +411,12 @@ class PluginBridgeTest {
         val (perm2, code2) = platform.permissionRequests.poll(5, TimeUnit.SECONDS)!!
         assertEquals("android.permission.CAMERA", perm1)
         assertEquals("android.permission.RECORD_AUDIO", perm2)
-        // The injected random source starts at the top of the range: allocation wraps.
         assertEquals(0xffff, code1)
         assertEquals(0x7000, code2)
         assertFalse("below the bridge's range: not ours", b.onPermissionResult(0x10, true))
         assertTrue(b.onPermissionResult(code2, false))
         assertTrue(b.onPermissionResult(code1, true))
-        // A second result, and one for a code in the range that is not pending (a stale result
-        // after a recreate): taken, and ignored.
+        // A second result, and one for a code that is not pending, as after a recreate.
         assertTrue(b.onPermissionResult(code1, true))
         assertTrue(b.onPermissionResult(0x7123, true))
         assertEquals(listOf(false, true), results.toList())
@@ -461,7 +457,6 @@ class PluginBridgeTest {
         b.shutdown()
         assertTrue(b.onPermissionResult(permCode, true))
         assertTrue(b.onActivityResult(activityCode, 1, null))
-        // And no new request is made.
         p.host!!.requestPermission("android.permission.CAMERA") { results += it }
         assertTrue(results.isEmpty())
         assertTrue(platform.permissionRequests.isEmpty())
@@ -486,7 +481,7 @@ class PluginBridgeTest {
         assertEquals("NotImplementedError", r.message)
         assertEquals("attach", p.next())
         assertEquals("listen", p.next())
-        // The pump survived both.
+        // The pump goes on.
         native.messages += call(2, "framebind.todo", 0, ByteArray(0))
         assertEquals(2L, nextReply().id)
     }
@@ -516,8 +511,8 @@ class PluginBridgeTest {
         var tried = false
         lateinit var pending: PluginCall
         start(p, afterGateShut = {
-            // Neither is stopped by an earlier check: the plugin still listens, the call is
-            // still pending. Only the gate stands between them and native code.
+            // The plugin still listens and the call is still pending, so only the gate can stop
+            // them.
             p.host!!.emit(1, byteArrayOf(1))
             pending.reply(byteArrayOf(2))
             tried = true
@@ -542,8 +537,7 @@ class PluginBridgeTest {
         val stuck = CountDownLatch(1)
         val p = TestPlugin("framebind.bg", native.log, runsOnMain = false)
         p.onCallDo = { stuck.await(30, TimeUnit.SECONDS) }
-        // The whole budget is spent once the pump thread has ended, and not before: shutdown's
-        // join always sees either a live pump with the budget left, or an ended one.
+        // The clock jumps only once the pump thread has ended, so the join always has its budget.
         val pumpThread = java.util.concurrent.atomic.AtomicReference<Thread?>()
         native.onWaitNull = { pumpThread.set(Thread.currentThread()) }
         val clock = {
@@ -553,8 +547,7 @@ class PluginBridgeTest {
         val b = start(p, joinTimeoutMs = 60_000, nanoTime = clock)
         native.messages += call(1, "framebind.bg", 0, ByteArray(0))
         p.calls.poll(5, TimeUnit.SECONDS)!!
-        // The background call is still running: with a budget of its own, the wait for it
-        // would last 60 s and time the test out.
+        // With a budget of its own, the wait for the background call would last 60 s.
         b.shutdown()
         assertEquals(1L, stuck.count)
         assertTrue("detached all the same", native.log.contains("detach:framebind.bg"))
@@ -578,7 +571,7 @@ class PluginBridgeTest {
             bridge.shutdown()
             fail("the error was swallowed")
         } catch (e: OutOfMemoryError) {
-            // expected, once shutdown has finished
+            // expected
         }
         val log = native.log.toList()
         assertTrue(
@@ -604,8 +597,8 @@ class PluginBridgeTest {
         val replier = Thread { c.reply() }
         replier.start()
         assertTrue(entered.await(5, TimeUnit.SECONDS))
-        // Interrupted while a reply is in flight: shutdown cannot wait for it, so it leaks the
-        // handle, finishes, and leaves the interrupt for its caller.
+        // Shutdown cannot wait for the reply in flight, so it leaks the handle and keeps the
+        // interrupt.
         Thread.currentThread().interrupt()
         try {
             bridge!!.shutdown()
@@ -631,8 +624,7 @@ class PluginBridgeTest {
         }
         p.onCallDo = {
             go.await(5, TimeUnit.SECONDS)
-            // A bridge that detached without waiting for this call would detach now; one that
-            // waits lets this time out (well inside the 2 s budget) and end first.
+            // Times out when shutdown waits for this call, and returns at once when it does not.
             detached.await(200, TimeUnit.MILLISECONDS)
             native.log += "call-end"
         }
@@ -659,7 +651,6 @@ class PluginBridgeTest {
         assertEquals(1L, r.id)
         assertEquals(PluginBridge.REPLY_TOO_LARGE, r.status)
         assertNull(r.payload)
-        // At the limit: handed on.
         native.messages += call(
             2, "framebind.small", 0, byteArrayOf(1, 2, 3, 4), sensitive = true,
         )
@@ -672,8 +663,8 @@ class PluginBridgeTest {
     }
 
     /**
-     * Sends a call flagged [callSays] with [payload] to a plugin that says the other, whose
-     * limit is 4 bytes, and checks that it is refused before anything else looks at it.
+     * Sends a call whose flag differs from its plugin's, whose limit is 4 bytes, and checks that it
+     * is refused before any other check.
      */
     private fun assertMismatchRefused(callSays: Boolean, payload: ByteArray) {
         val p = TestPlugin("framebind.odd", native.log, maxMessage = 4, sensitive = !callSays)
@@ -691,7 +682,7 @@ class PluginBridgeTest {
         assertEquals(payload.size, bytes.size)
         assertTrue("the refused payload", isZeroFilled(bytes))
         assertEquals("a refused call is pending", 0, b.pendingCalls)
-        // The plugin's own flag: handed on, so the pump is done with the refused call.
+        // With the right flag the call is handed on, so the pump is done with the refused one.
         native.messages += call(2, "framebind.odd", 0, byteArrayOf(1), sensitive = !callSays)
         val ok = nextReply()
         assertEquals("one answer for the refused call", 2L, ok.id)
@@ -757,7 +748,7 @@ class PluginBridgeTest {
         start(p)
         assertEquals("attach", p.next())
         val host = p.host!!
-        // Dropped before listen: wiped all the same.
+        // Dropped, but wiped all the same.
         val early = byteArrayOf(1, 1)
         host.emit(1, early)
         assertTrue("dropped, and wiped", isZeroFilled(early))
@@ -814,7 +805,7 @@ class PluginBridgeTest {
 
     @Test
     fun aZeroedHandleNeverReachesNativeCode() {
-        // No native library on the JVM: any call into RustBridge would throw.
+        // Any call into RustBridge would throw, since the JVM has no native library.
         val n = JniRustPluginQueue(0L) { 0L }
         assertNull(n.wait())
         assertFalse(n.reply(1, 0, 0, null, byteArrayOf(1)))

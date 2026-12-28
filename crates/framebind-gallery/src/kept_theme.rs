@@ -1,22 +1,17 @@
-//! The gallery's one kept setting: the theme choice, in the app's settings file
-//! (`framebind-settings`), so the next start shows it from the first frame.
+//! Keeps the theme choice for the next start, in a plain settings file that holds nothing else.
 //!
-//! The choice is all the file holds; it is no secret, and the file is plain. Where the host gives the
-//! app no folders nothing is kept, and the App settings card says so ([`KeptTheme::line`]). A start
-//! on a lab screen (`open=`) reads and writes no file. **A lab value that names no screen, such as
-//! `scripts/compare.sh`'s `report=0`, starts the plain gallery, which cannot see the value and shows the
-//! kept theme:** choose System before such a run.
+//! A start on a lab screen reads and writes no file. An `open=` value that names no screen starts
+//! the plain gallery, which shows the kept theme.
 
 use framebind_core::{Scope, Signal, signal, spawn, untrack};
 use framebind_settings::{Settings, SettingsError};
 
 use crate::ThemeMode;
 
-/// The settings file's name, and the setting's key in it.
 const FILE: &str = "gallery";
 const THEME: &str = "theme";
 
-/// Where the choice goes.
+/// Where the choice is kept.
 #[derive(Debug)]
 enum Place {
     File(Settings),
@@ -25,7 +20,7 @@ enum Place {
     LabStart,
 }
 
-/// Where the newest choice's save stands.
+/// How the save of the newest choice went.
 #[derive(Clone, Copy, Debug)]
 enum Save {
     /// No choice was made in this run.
@@ -33,24 +28,24 @@ enum Save {
     Running,
     Done,
     Failed,
-    /// No pool thread waits for it.
+    /// No pool thread could be started to wait for it.
     NotKnown,
 }
 
-/// The kept theme choice. `Copy`; UI thread only.
+/// The kept theme choice. UI thread only.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct KeptTheme {
     place: Signal<Place>,
     save: Signal<Save>,
-    /// How many saves were asked for: the number of the newest.
+    /// The number of the newest save.
     saves: Signal<u32>,
-    /// The gallery's own scope, in which a save's end is told: the page of the choice can be gone.
+    /// The gallery's own scope. The page of the choice can be gone when a save ends.
     scope: Option<Scope>,
 }
 
 impl KeptTheme {
-    /// The app's settings file, read now. A damaged file is started again; one of a newer version
-    /// of the gallery stays as it is, and nothing is kept.
+    /// Reads the settings file. A damaged file is replaced; a file from a newer version is left as
+    /// it is, and nothing is kept.
     pub(crate) fn open() -> KeptTheme {
         let opened = match Settings::open(FILE) {
             Err(SettingsError::Corrupt) => Settings::open_empty(FILE),
@@ -59,7 +54,6 @@ impl KeptTheme {
         KeptTheme::at(opened.map_or_else(Place::NoFile, Place::File))
     }
 
-    /// Nothing kept and nothing read, for a lab start.
     pub(crate) fn for_lab_start() -> KeptTheme {
         KeptTheme::at(Place::LabStart)
     }
@@ -73,7 +67,7 @@ impl KeptTheme {
         }
     }
 
-    /// The choice an earlier run kept; `None` when there is none, or one this version does not know.
+    /// The choice an earlier run kept, if this version knows it.
     pub(crate) fn choice(self) -> Option<ThemeMode> {
         untrack(|| {
             self.place.with(|place| match place {
@@ -83,7 +77,7 @@ impl KeptTheme {
         })
     }
 
-    /// Keeps `mode`: changes the setting now, and waits on a pool thread until it is on the disk.
+    /// Changes the setting now, and waits on a pool thread until it is on the disk.
     pub(crate) fn keep(self, mode: ThemeMode) {
         let file = untrack(|| {
             self.place.with(|place| match place {
@@ -100,7 +94,7 @@ impl KeptTheme {
         }
     }
 
-    /// Shows how the save of what `settings` hold now ends, unless a newer one was asked for.
+    /// Follows the save of `settings`, unless a newer one starts in the meantime.
     fn wait_for_save(self, settings: Settings) {
         let number = self.saves.get_untracked().wrapping_add(1);
         self.saves.set(number);
@@ -143,7 +137,6 @@ impl KeptTheme {
     }
 }
 
-/// The word the file holds for `mode`.
 fn word_of(mode: ThemeMode) -> &'static str {
     match mode {
         ThemeMode::System => "system",
@@ -152,7 +145,6 @@ fn word_of(mode: ThemeMode) -> &'static str {
     }
 }
 
-/// The mode of a word in the file.
 fn mode_of(word: &str) -> Option<ThemeMode> {
     [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
         .into_iter()

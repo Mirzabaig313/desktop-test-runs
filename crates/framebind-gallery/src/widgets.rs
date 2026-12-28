@@ -1,18 +1,7 @@
-//! The Widgets page: the first widget group, each with controls to try it. Icons and icon buttons,
-//! a spinner with words and a progress bar that a button steps on, two dialogs to open ("Open
-//! dialog" with the platform motion, "Open island dialog" with the island motion), snackbars with and without an action, shown by the page's own
-//! snackbar host, and a text card (a live status line, a caption and a labelled value), an empty
-//! state with a button, and two notices (an info one, and a danger one with a button); widgets
-//! from a crate outside the framework (`framebind-widget-pack-example`), built from its public
-//! API only; two segmented controls (text, and icons with one icon-only segment), the buttons,
-//! the type scale and the controls in their states (`control_states`, whose top bar card holds
-//! the bars with a subtitle and two icon buttons that count their taps); and last, two panels that
-//! each read a value shared with that panel alone (`provide` and `inherited`).
+//! The Widgets page: a card for each widget, with controls to try it.
 //!
-//! The page is a `scaffold` with a scrolled body: the top bar stays while the cards scroll, the
-//! dialogs are its overlays, outside the scroll view, so their scrim covers the page, and its
-//! snackbar host serves the snackbars. The spinner and the bar's sweep move only once a control
-//! starts them: the page is idle when opened, as every page is.
+//! The page is a `scaffold`: the bar stays while the cards scroll, and the dialogs are overlays, so
+//! their scrim covers the page.
 
 use framebind_core::{Align, LiveRegion, Signal, View, inherited, provide, signal};
 use framebind_widgets::{
@@ -25,10 +14,8 @@ use framebind_widget_pack_example::{MAX_STRENGTH, device_badge, sparkline, stren
 
 use crate::{Gallery, card_header, control_states, top_bar};
 
-/// How far one tap of "Step" moves the progress bar.
 const STEP: f32 = 0.25;
 
-/// Runs in the screen's own scope.
 pub(crate) fn screen(g: Gallery) -> impl View {
     let open = signal(false);
     let island_open = signal(false);
@@ -38,14 +25,12 @@ pub(crate) fn screen(g: Gallery) -> impl View {
         dialog_card(open, island_open),
         snackbar_card(),
         text_card(),
-        // A tuple of children holds at most twelve views, so these two cards share a slot, at
-        // the scaffold's own gap.
+        // Grouped, since a tuple holds at most twelve children.
         column((empty_card(), notice_card())).gap(SPACE.m),
         outside_card(),
         segmented_card(),
         buttons_card(g),
         type_card(),
-        // These two share a slot as well.
         column((control_states::section(), shared_value_card())).gap(SPACE.m),
     ))
     .top_bar(top_bar(g, "Widgets"))
@@ -55,7 +40,6 @@ pub(crate) fn screen(g: Gallery) -> impl View {
     .snackbars()
 }
 
-/// The page's sample dialog with the given motion: Delete only shows a snackbar.
 fn sample_dialog(open: Signal<bool>, motion: DialogMotion) -> impl View {
     dialog(
         open,
@@ -71,7 +55,7 @@ fn sample_dialog(open: Signal<bool>, motion: DialogMotion) -> impl View {
     })
 }
 
-/// The three button variants; a tap names the variant in the header.
+/// A tap names the variant in the header.
 fn buttons_card(g: Gallery) -> impl View {
     let last = g.last_sample;
     let sample = move |name: &'static str, variant: ButtonVariant| {
@@ -89,7 +73,6 @@ fn buttons_card(g: Gallery) -> impl View {
     .gap(SPACE.s)
 }
 
-/// The type scale: a line in each of the five older roles.
 fn type_card() -> impl View {
     card((
         text("Title 22").style(TypeRole::Title),
@@ -111,8 +94,6 @@ fn type_card() -> impl View {
     .gap(SPACE.xs)
 }
 
-/// Two segmented controls in a card: three text segments, and three with icons, the last of them
-/// icon-only. The header says which of the first is chosen.
 fn segmented_card() -> impl View {
     const SPANS: [&str; 3] = ["Day", "Week", "Month"];
     let span = signal(1_usize);
@@ -137,8 +118,6 @@ fn segmented_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// Icons alone (one named, one decorative) and icon buttons in the three variants, which
-/// count their taps.
 fn icons_card() -> impl View {
     let taps = signal(0_u32);
     let tap = move || taps.set(taps.get_untracked().saturating_add(1));
@@ -162,8 +141,7 @@ fn icons_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// A spinner that "Spinner" shows and hides, and a progress bar that "Step" moves on by a
-/// quarter (from full back to empty) and "Unknown" switches to indeterminate.
+/// "Step" adds a quarter, and starts over when full. "Unknown" makes the bar indeterminate.
 fn progress_card() -> impl View {
     let value = signal(Some(0.0_f32));
     let spinning = signal(false);
@@ -237,7 +215,6 @@ fn snackbar_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// A live status line that "Save" changes, a caption under it, and a value with a caption.
 fn text_card() -> impl View {
     let saves = signal(0_u32);
     let status = move || match saves.get() {
@@ -257,7 +234,6 @@ fn text_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// An empty state whose button counts its taps.
 fn empty_card() -> impl View {
     let adds = signal(0_u32);
     card((
@@ -274,7 +250,6 @@ fn empty_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// Two notices: an info one, and a danger one whose button counts its taps.
 fn notice_card() -> impl View {
     let retries = signal(0_u32);
     card((
@@ -291,11 +266,9 @@ fn notice_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// A sample series for the sparkline: a week of made-up readings.
 const SAMPLE_SERIES: [f32; 7] = [3.0, 5.0, 4.0, 8.0, 6.0, 9.0, 7.0];
 
-/// The outside crate's three widgets: a strength meter that "Stronger" steps on (from 4 back
-/// to 0), a sparkline of a sample series, and the device badge, which asks the demo plugin.
+/// Widgets of a crate outside the framework. The badge asks the demo plugin for the device.
 fn outside_card() -> impl View {
     let score = signal(2_u8);
     card((
@@ -313,12 +286,10 @@ fn outside_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// The value a panel of [`shared_value_card`] shares with what is in it. A type of its own,
-/// since `inherited` finds a value by its type.
+/// A type of its own, because `inherited` finds a value by its type.
 struct SharedValue(Signal<u32>);
 
-/// Two panels side by side, each in a `provide` of its own with a value of the same type.
-/// "Change first" writes the first panel's signal, and the second panel stays as it is.
+/// Two panels that each `provide` a value of the same type. "Change first" changes only the first.
 fn shared_value_card() -> impl View {
     let (first, second) = (signal(1_u32), signal(10_u32));
     card((
@@ -335,7 +306,7 @@ fn shared_value_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// A panel that is given its name and no value.
+/// A panel that is not given its value.
 fn value_panel(name: &'static str) -> impl View {
     column((caption(name), inherited_value()))
         .gap(SPACE.xs)
@@ -345,7 +316,7 @@ fn value_panel(name: &'static str) -> impl View {
         .grow(1.0)
 }
 
-/// The value of the panel this line is in.
+/// Reads the value of the panel it is in.
 fn inherited_value() -> impl View {
     let value = inherited::<SharedValue>().map(|shared| shared.0);
     text(move || match value {

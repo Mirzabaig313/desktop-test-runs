@@ -1,14 +1,10 @@
-//! The Notifications card: the notifications plugin (`framebind-plugin-notifications`, channel
-//! `framebind.notifications`) driven from buttons.
+//! The Notifications card: posts, replaces, schedules and removes a notification with fixed texts.
 //!
-//! Every text it posts is a fixed string of this file. The card asks what the system can do when it
-//! is built, and shows it line by line; the button that schedules and the one that asks for the
-//! permission are there only where the system does either. Everything else waits for a tap on a
-//! button.
+//! The card asks what the system can do and shows the buttons for scheduling and for the permission
+//! only where they work.
 //!
-//! The taps are heard by the gallery's root, not by the card: a tap can start the app, and the card
-//! is built when its page opens. A tap is two numbers that any program of the user can make up on
-//! Linux and Windows, so the gallery shows them and does nothing else with them.
+//! The gallery's root listens for taps, because a tap can start the app before this card exists. On
+//! Linux and Windows any program of the user can fake a tap, so its two numbers are only shown.
 
 use std::rc::Rc;
 
@@ -26,48 +22,45 @@ use super::platform::rebuilt;
 use super::{Pending, restart};
 use crate::card_header;
 
-/// The notification that Show and Replace share, and the one that is scheduled.
+/// Show and Replace share an id, so the second replaces the first.
 const SHOWN: NotificationId = NotificationId::new(0);
 const SCHEDULED: NotificationId = NotificationId::new(1);
 
-/// Where a tap on each leads: a number of its own, so the last tap says which one it was.
+/// Where a tap leads. Each button has its own number, so the last tap tells which one it was.
 const FROM_SHOW: Place = Place::new(1);
 const FROM_REPLACE: Place = Place::new(2);
 const FROM_SCHEDULE: Place = Place::new(3);
 
-/// How long after the tap the scheduled one is due.
 const SCHEDULE_AFTER_MS: u32 = 10_000;
 
 const TEXT: &str = "Fixed sample text from the gallery";
 
-/// The lock-screen modes in the order of the control, which starts on the first.
+/// In the order of the control.
 const LOCK_MODES: [(LockChoice, &str); 3] = [
     (LockChoice::Hidden, "Hide"),
     (LockChoice::PublicTitle, "Title"),
     (LockChoice::Shown, "All"),
 ];
 
-/// The line of the settings page before it was opened, and again after each permission check.
 const NOT_OPENED: &str = "Settings not opened";
 
-/// What the card knows of the permission: nothing before the first answer, then the last one.
+/// `None` before the first answer.
 type Access = Option<Result<PermissionState, NotificationError>>;
 
-/// What the card's parts share.
 #[derive(Clone, Copy)]
 struct Notices {
     /// What the newest call came to.
     outcome: Signal<&'static str>,
-    /// How many calls were made: the number of the newest.
+    /// The number of the newest call.
     calls: Signal<u32>,
-    /// `None` until the system answered, and where no half does.
+    /// `None` until the system answers, or when nothing answers on this platform.
     abilities: Signal<Option<Abilities>>,
     access: Signal<Access>,
     lock: Signal<LockChoice>,
 }
 
 impl Notices {
-    /// The state of a new card, which asks for the abilities.
+    /// Also asks for the abilities.
     fn new() -> Notices {
         let abilities = signal(None);
         notices::abilities(move |answer| abilities.set(answer.ok()));
@@ -80,12 +73,11 @@ impl Notices {
         }
     }
 
-    /// Whether the system has the ability that `read` gives, tracked; false while it is not known.
+    /// Whether the system has the ability that `read` returns. False while that is not known.
     fn can(self, read: fn(&Abilities) -> bool) -> bool {
         self.abilities.with(|a| a.as_ref().is_some_and(read))
     }
 
-    /// A notification with the card's text, for `place`, in the lock-screen mode chosen.
     fn sample(self, title: &'static str, place: Place) -> Notification {
         Notification::fixed(title)
             .text(TEXT)
@@ -93,9 +85,8 @@ impl Notices {
             .lock_screen(self.lock.get_untracked().lock_screen())
     }
 
-    /// Says that a call is on its way, and gives the callback that says what it came to: `done`, or
-    /// why not. A show is answered over a second after its post, so its answer can come behind the
-    /// one of a newer call, and then says nothing.
+    /// Shows that a call is on its way, and returns the callback for its result. A result that
+    /// arrives after a newer call is dropped.
     fn waiting_for(
         self,
         done: &'static str,
@@ -126,7 +117,6 @@ impl Notices {
     }
 }
 
-/// The card. `last_tap` is what the gallery's root heard.
 pub(crate) fn notifications_card(last_tap: Signal<Option<Tap>>) -> impl View {
     let card_state = Notices::new();
     card((
@@ -145,8 +135,7 @@ pub(crate) fn notifications_card(last_tap: Signal<Option<Tap>>) -> impl View {
     .gap(SPACE.s)
 }
 
-/// The buttons that post and take away. The one that only some systems have is the last, so its place
-/// is not seen where it is empty.
+/// The schedule button is last, so that nothing is seen to be missing where a system has none.
 fn send_row(state: Notices) -> impl View {
     row((
         button("Show it").on_tap(move || state.show("Sample notification", FROM_SHOW)),
@@ -177,7 +166,6 @@ fn schedule_button(state: Notices) -> impl View {
         .on_tap(move || state.schedule())
 }
 
-/// The lock-screen mode of the next notification, and what the mode does on this system.
 fn lock_part(state: Notices) -> impl View {
     column((
         caption("On a locked screen"),
@@ -204,8 +192,8 @@ fn lock_part(state: Notices) -> impl View {
     .gap(SPACE.s)
 }
 
-/// The permission: its state, read on a tap, the button that asks where the system has a dialog,
-/// and the one that opens the system's settings while only those can change it.
+/// The permission: its state, a button that asks, and one for the system's settings while the
+/// permission is blocked.
 fn permission_part(state: Notices) -> impl View {
     let pending = Pending::default();
     let (ask, open) = (Rc::clone(&pending), Rc::clone(&pending));
@@ -255,7 +243,7 @@ fn ask_button(state: Notices, pending: Pending) -> impl View {
     })
 }
 
-/// Opens the system's settings, and says so where there is no such page.
+/// Opens the system's settings, or says that there is no page for it.
 fn settings_part(line: Signal<&'static str>, pending: Pending) -> impl View {
     column((
         button("Open settings").on_tap(move || {
@@ -276,7 +264,6 @@ fn settings_part(line: Signal<&'static str>, pending: Pending) -> impl View {
     .gap(SPACE.s)
 }
 
-/// What the system can do, one line each.
 fn abilities_part(state: Notices) -> impl View {
     let line = move |name: &'static str, read: fn(&Abilities) -> bool| {
         text(move || {
@@ -313,8 +300,8 @@ fn tap_line(tap: Option<Tap>) -> String {
     }
 }
 
-/// What `mode` does with the next notification where the system can hide a notification from a locked screen (`hides`), where
-/// it cannot, and while that is not known.
+/// What `mode` does with the next notification. `hides` tells whether this system can keep one off
+/// a locked screen, if that is known.
 fn lock_words(mode: LockChoice, hides: Option<bool>) -> &'static str {
     match (hides, mode) {
         (None, _) => "What a locked screen shows here is not known",
@@ -343,13 +330,13 @@ fn access_words(access: &Access) -> &'static str {
         Some(Ok(PermissionState::Denied)) => "not given",
         Some(Ok(PermissionState::Blocked)) => "blocked in the system's settings",
         Some(Ok(PermissionState::NotDeclared)) => "not declared by this build",
-        // `PermissionState` may grow.
+        // `PermissionState` is `#[non_exhaustive]`.
         Some(Ok(_)) => "not known",
         Some(Err(error)) => refusal_words(error),
     }
 }
 
-/// Why a call did nothing, in plain words. No message of the system's is shown.
+/// Why a call did nothing. The system's own message is not shown.
 pub(crate) fn refusal_words(error: &NotificationError) -> &'static str {
     match error {
         NotificationError::NotificationsOff => {
@@ -360,8 +347,8 @@ pub(crate) fn refusal_words(error: &NotificationError) -> &'static str {
         NotificationError::Unavailable => "This build has no notifications on this system",
         NotificationError::Busy => "Too many calls wait. Try again in a moment",
         NotificationError::Dropped => "Not sent: a newer call took its place",
-        // The card's own words and numbers keep the plugin's rules, so what is left is a half that
-        // failed, or an error the plugin gains later.
+        // The card's fixed content meets the plugin's rules, so only a failure in the system is
+        // left.
         _ => "The system did not do it",
     }
 }

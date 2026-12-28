@@ -18,14 +18,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** What each exception of the Keystore becomes, at the step that throws it. */
 class KeystoreAnswersTest {
     @get:Rule val temporary = TemporaryFolder()
 
     private val system by lazy { FakeSystem(temporary.root) }
     private val plugin by lazy { system.plugin() }
 
-    /** One row: the step, what it throws, and what a get and a put answer. */
     private class Row(
         val stage: Stage,
         val failure: Throwable,
@@ -77,10 +75,7 @@ class KeystoreAnswersTest {
         assertEquals(1, system.keys.made.get())
     }
 
-    /**
-     * The Keystore's cipher throws nothing from `updateAAD`: `doFinal` throws what was kept. The
-     * fake here does the same.
-     */
+    /** As the Keystore's cipher does. */
     @Test
     fun aFailureKeptByUpdateAadIsRead() {
         plugin.ask(put("token", OLD))

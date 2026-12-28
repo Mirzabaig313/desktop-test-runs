@@ -1,22 +1,15 @@
 import SwiftUI
 
-/// The Fields page (crates/framebind-gallery/src/fields_glass.rs over fields.rs) as a grouped
-/// `Form`: the Account section (name, email and password as form rows, then Continue), the Note
-/// section with the echo line above the note, and the States section (a one-time code, a
-/// nickname a button disables, then a read-only field, a disabled one, one with an error and a
-/// search field). A form row is the field's label at the start and the field after it. The echo,
-/// the email check and Continue's rule are `FieldsModel`.
+/// The gallery's Fields page as a grouped `Form`.
 struct FieldsPage: View {
     @State private var model = FieldsModel()
     @State private var emailError: String?
-    /// The password lives here, not in `FieldsModel`: the model's echo has no way to reach it.
     @State private var password = ""
     @State private var showPassword = false
     @State private var code = ""
     @State private var showCode = false
     @State private var nickname = ""
     @State private var nicknameOn = true
-    /// The disabled field's text: it never changes, as no edit reaches a disabled field.
     @State private var disabledText = ""
     @State private var errorText = ""
     @State private var search = ""
@@ -29,9 +22,6 @@ struct FieldsPage: View {
             statesSection
         }
         .formStyle(.grouped)
-        // A shown secret masks again when the focus moves to another field. A nil focus is not a
-        // move: the swap between `SecureField` and `TextField` passes through it. Done masks
-        // through `SecretBox`.
         .onChange(of: focus) { next in
             guard let next else { return }
             if next != .password && next != .passwordEye { showPassword = false }
@@ -55,7 +45,6 @@ struct FieldsPage: View {
                         .emailKeyboard()
                         .submitLabel(.next)
                         .onSubmit { focus = .password }
-                        // The gallery gives the error as the field's description.
                         .accessibilityHint(emailError ?? "")
                 }
             }
@@ -73,8 +62,6 @@ struct FieldsPage: View {
         }
     }
 
-    /// An email without `@` gets the error and the focus; a good one clears it and gives up
-    /// the focus. It reads the email only.
     private func continueTapped() {
         emailError = FieldsModel.emailError(for: model.email)
         if emailError == nil {
@@ -98,7 +85,6 @@ struct FieldsPage: View {
     private var statesSection: some View {
         Section {
             FormRow(label: FieldsModel.placeholders[4]) {
-                // No Return handler, as the gallery's code field has none.
                 SecretBox(
                     text: $code, name: FieldsModel.placeholders[4],
                     shown: $showCode, label: FieldsModel.codeRevealLabel, focus: $focus,
@@ -131,9 +117,7 @@ struct FieldsPage: View {
         }
     }
 
-    /// The read-only field: its text, which can be selected and copied, and no edit and no
-    /// keyboard. SwiftUI has no read-only `TextField`, so it is a `Text` named by the
-    /// placeholder.
+    /// SwiftUI has no read-only `TextField`, so this is a `Text`.
     private var readOnlyRow: some View {
         Text(FieldsModel.readOnlyText)
             .textSelection(.enabled)
@@ -143,18 +127,11 @@ struct FieldsPage: View {
             .accessibilityValue(FieldsModel.readOnlyText)
     }
 
-    /// A section's header: its label alone, as the gallery's Glass groups have (the hints in
-    /// `FieldsModel.sections` are the Soft page's), without the system's upper-casing.
     private func header(_ index: Int) -> some View {
         Text(FieldsModel.sections[index].0).textCase(nil)
     }
 }
 
-/// A form row: `label` at the start and the field after it. The field keeps its own title, the
-/// placeholder and its accessibility name, so on iOS the row's label is hidden from
-/// accessibility services and the name is read once, as the gallery hides its row label. On
-/// macOS a form shows a field's title as a label, so the field's own is hidden there and the
-/// row's label stands in.
 private struct FormRow<Content: View>: View {
     let label: String
     @ViewBuilder let content: Content
@@ -180,9 +157,6 @@ private enum Focus: Hashable {
     case name, email, password, passwordEye, note, code, codeEye, nickname, error, search
 }
 
-/// The search field: a magnifier, the field with the system's Search key and, while it holds
-/// text, a clear button. `.searchable` is a navigation bar's field, not a row's, so the row is
-/// composed from the system's controls.
 private struct SearchBox: View {
     @Binding var text: String
     var focus: FocusState<Focus?>.Binding
@@ -212,7 +186,6 @@ private struct SearchBox: View {
     }
 }
 
-/// A field with the message under it in Caption, in the system's red, while there is one.
 private struct ErrorLabeled<Content: View>: View {
     let message: String?
     @ViewBuilder let content: Content
@@ -221,7 +194,6 @@ private struct ErrorLabeled<Content: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             content
             if let message {
-                // Hidden from accessibility: the field carries the message as its hint.
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -231,9 +203,6 @@ private struct ErrorLabeled<Content: View>: View {
     }
 }
 
-/// A secret field: a `SecureField`, or a `TextField` while shown, and the eye ("Show" or "Hide",
-/// the system's text button) that swaps them. `label` is the eye's name to accessibility
-/// services. With `doneOnReturn`, Return is Done: it masks the secret and gives up the focus.
 private struct SecretBox: View {
     @Binding var text: String
     let name: String
@@ -247,7 +216,7 @@ private struct SecretBox: View {
     var body: some View {
         HStack(spacing: 0) {
             if shown {
-                // SwiftUI has no revealed secure field: this one has secure entry off.
+                // SwiftUI cannot reveal a `SecureField`.
                 TextField(name, text: $text)
                     .focused(focus, equals: field)
                     .modifier(SecretTraits())
@@ -262,21 +231,16 @@ private struct SecretBox: View {
         }
     }
 
-    /// Done: masks a shown secret and closes the keyboard.
     private func finish() {
         shown = false
         focus.wrappedValue = nil
     }
 
-    /// Both words are in the eye and only one shows, so the eye is as wide as the wider word in
-    /// both states and a tap moves nothing. As in the gallery, the focus stays on the field if it
-    /// was there; a show with the focus elsewhere gives it to the eye.
     private var eyeButton: some View {
         Button {
             let hadFocus = focus.wrappedValue == field
             shown.toggle()
             if hadFocus {
-                // The swap drops the focus; the field gets it back.
                 focus.wrappedValue = field
             } else if shown && focus.wrappedValue != eye {
                 focus.wrappedValue = eye
@@ -295,9 +259,6 @@ private struct SecretBox: View {
     }
 }
 
-/// What a secret field asks of the keyboard, as far as SwiftUI can: no autocorrection, and
-/// Writing Tools off where the system has them (iOS 18, macOS 15). On iOS also ASCII keys and no
-/// capitals; a Mac has no software keyboard layouts.
 private struct SecretTraits: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -318,7 +279,6 @@ private struct SecretTraits: ViewModifier {
     }
 }
 
-/// Return as Done with `done`, or the system's Return with none.
 private struct ReturnKey: ViewModifier {
     let done: (() -> Void)?
 
@@ -332,7 +292,6 @@ private struct ReturnKey: ViewModifier {
     }
 }
 
-/// The echo line: Caption, secondary, above the note.
 private struct EchoLine: View {
     let text: String
 
@@ -344,17 +303,12 @@ private struct EchoLine: View {
     }
 }
 
-/// The note: a `TextEditor` that grows from 3 lines to 8, then scrolls itself. Hidden `Text`s of
-/// the same words set the height, because a `TextEditor` has no line limits: three empty lines
-/// are its least, the text at most 8 lines its most.
 private struct NoteEditor: View {
     @Binding var text: String
     let placeholder: String
     var focus: FocusState<Focus?>.Binding
 
     var body: some View {
-        // The hidden Texts set the height; the editor and the placeholder are their overlay, so
-        // they never make the row taller than 8 lines.
         ZStack(alignment: .topLeading) {
             Text("\n\n\u{200B}")
             Text(text + "\u{200B}").lineLimit(8)
@@ -367,8 +321,6 @@ private struct NoteEditor: View {
                 TextEditor(text: $text)
                     .focused(focus, equals: .note)
                     .scrollContentBackground(.hidden)
-                    // A TextEditor insets its text by 5 points sideways (and, on iOS, 8 down);
-                    // the row's own padding replaces both.
                     .padding(.horizontal, -5)
                     #if os(iOS)
                     .padding(.vertical, -8)

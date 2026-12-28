@@ -9,11 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [PluginHost.permissionState] and [PluginHost.requestPermissionState] through the bridge, on a
- * scripted platform: the declared set, the grants and the rationale each read are the script's,
- * and the refusal record is [FakeRefusalRecord]. The main thread is a direct executor, so a
- * request runs on the thread that makes it; the test answers a dialog with
- * [PluginBridge.onPermissionResult].
+ * The main thread is a direct executor, so a request runs on the thread that makes it. The test
+ * answers a dialog with [PluginBridge.onPermissionResult].
  */
 class PluginBridgePermissionTest {
     private val direct = Executor { it.run() }
@@ -29,7 +26,6 @@ class PluginBridgePermissionTest {
         for (bridge in bridges) bridge.shutdown()
     }
 
-    /** A bridge over [platform] and [record]; [plugin]'s host is its own. */
     private fun start(): PluginBridge {
         val bridge = PluginBridge.start(
             listOf(plugin), direct, null, platform, refusals = record,
@@ -40,7 +36,7 @@ class PluginBridgePermissionTest {
 
     private fun host(): PluginHost = plugin.host!!
 
-    /** Asks for [permission] and returns the request code the platform was given. */
+    /** Asks for [permission] and returns the request code that the platform got. */
     private fun ask(permission: String): Int {
         host().requestPermissionState(permission) { states += it }
         val (asked, code) = platform.permissionRequests.poll(5, TimeUnit.SECONDS)
@@ -49,7 +45,7 @@ class PluginBridgePermissionTest {
         return code
     }
 
-    /** One request refused with the rationale reading [before] and then [after]. */
+    /** A refused request with the rationale reading [before] and then [after]. */
     private fun refuse(bridge: PluginBridge, before: Boolean, after: Boolean): Int {
         platform.rationale[CAMERA] = before
         val code = ask(CAMERA)
@@ -141,9 +137,7 @@ class PluginBridgePermissionTest {
 
     @Test
     fun twoDismissedAsksAreDeniedThenBlocked() {
-        // Every refusal is recorded, a dismissal too: the second reads BLOCKED through the
-        // record. The price of reading a permission blocked in the settings as BLOCKED at its
-        // second request (the limit in `requestPermissionState`'s KDoc).
+        // A dismissal is recorded as a refusal too, so the second one reads BLOCKED.
         val bridge = start()
         assertEquals(PermissionState.DENIED, refuse(bridge, before = false, after = false))
         assertEquals(PermissionState.BLOCKED, refuse(bridge, before = false, after = false))
@@ -151,8 +145,7 @@ class PluginBridgePermissionTest {
 
     @Test
     fun anInterruptedRequestIsDenied() {
-        // Refused once before (the rationale reads true), then a request whose results come
-        // back empty: `HostActivity` passes it on as not granted, and the rationale stays true.
+        // An interrupted request comes back with empty results. The rationale stays true.
         val bridge = start()
         assertEquals(PermissionState.DENIED, refuse(bridge, before = true, after = true))
     }
@@ -163,8 +156,8 @@ class PluginBridgePermissionTest {
         refuse(first, before = false, after = true)
         assertEquals(PermissionState.BLOCKED, refuse(first, before = true, after = false))
         first.shutdown()
-        // A new activity: a new bridge over the same record. Blocked, the system shows no
-        // dialog and the rationale reads false before and after.
+        // A new bridge over the same record stands for a restart. Android shows no dialog any more,
+        // and the rationale is false before and after.
         val second = start()
         assertEquals(PermissionState.BLOCKED, refuse(second, before = false, after = false))
     }
@@ -177,7 +170,6 @@ class PluginBridgePermissionTest {
         assertTrue(bridge.onPermissionResult(code, true))
         assertEquals(PermissionState.GRANTED, states.poll(5, TimeUnit.SECONDS))
         assertEquals(emptySet<String>(), record.names)
-        // Revoked later in the settings, then a dialog dismissed: not blocked.
         assertEquals(PermissionState.DENIED, refuse(bridge, before = false, after = false))
     }
 
@@ -189,7 +181,6 @@ class PluginBridgePermissionTest {
         assertTrue(bridge.onPermissionResult(code, true))
         host().requestPermissionState(CONTACTS) {}
         host().permissionState(MICROPHONE)
-        // The refused permission's name, nothing for a grant, a check or an undeclared one.
         assertEquals(setOf(CAMERA), record.names)
     }
 

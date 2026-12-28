@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Which page's saved state a move drops: a popped page's, so it opens fresh next time. */
 class PageStatesTest {
     @Test
     fun goingBackFromListDropsTheListsState() {

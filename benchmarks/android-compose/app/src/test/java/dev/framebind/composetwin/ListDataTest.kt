@@ -4,12 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The List page's fixtures against the gallery's: the shared vector table of
- * `crates/framebind-gallery/src/tests/list_data.rs` (`VECTORS`, read here at test time), the
- * constants of `list_data.rs`, and the counts its own tests pin. A row is its number; nothing
- * reads the clock.
- */
 class ListDataTest {
     private val data by lazy { FrameworkSource.read("crates/framebind-gallery/src/list_data.rs") }
     private val vectorTests by lazy {
@@ -27,7 +21,6 @@ class ListDataTest {
         val section: String,
     )
 
-    /** The `vector(...)` entries of `VECTORS`, in the file's order. */
     private fun vectors(): List<Vector> {
         val entry = Regex(
             """vector\(\s*(\d+),\s*\("([^"]*)",\s*"([^"]*)"\),\s*\("([^"]*)",\s*"([^"]*)"\),""" +
@@ -50,7 +43,6 @@ class ListDataTest {
 
     @Test
     fun theVectorTableHasItsTenRows() {
-        // An empty parse must not pass the loop below.
         assertEquals(10, vectors().size)
         assertTrue(vectorTests.contains("const VECTORS: [Vector; 10]"))
         assertEquals(listOf(1, 2, 3, 5, 10, 84, 85, 289, 290, 10_000), vectors().map { it.id })
@@ -108,7 +100,6 @@ class ListDataTest {
     @Test
     fun theTimeSectionsHaveTheGalleryCounts() {
         val sections = (1..ListData.ITEMS).map { ListData.timeSection(it) }
-        // The sections only go back in time as the number grows.
         assertTrue(sections.zipWithNext().all { (a, b) -> a <= b })
         fun count(s: TimeSection) = sections.count { it == s }
         assertEquals(9, count(TimeSection.TODAY))

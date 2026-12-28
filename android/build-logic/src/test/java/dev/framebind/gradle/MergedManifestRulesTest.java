@@ -15,13 +15,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * The rules a variant's merged Android manifest must meet (task 2e): the launcher activity, the
- * backup and cleartext settings, and no exported component other than the launcher. Each case is
- * an XML fixture in {@code src/test/resources/merged-manifests/rules/}.
- */
+/** Each case is a file in {@code merged-manifests/rules/}. */
 public class MergedManifestRulesTest {
-    /** Where each case's merged manifest is copied. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String LAUNCHER = "activity[dev.framebind.example.MainActivity]";
@@ -62,8 +57,7 @@ public class MergedManifestRulesTest {
 
     @Test
     public void aMemtagModeThatIsNotAnExactNameIsRefusedInEveryVariant() throws IOException {
-        // A resource, an unresolved placeholder, another case or spacing may mean anything, or
-        // nothing, to the platform; the message never repeats the value.
+        // Any of these may mean anything to Android. The message must not repeat the value.
         for (String value : List.of("ASYNC", "@string/mode", "${framebindMemtag}", "", " async")) {
             for (boolean debuggable : List.of(NOT_DEBUGGABLE, DEBUGGABLE)) {
                 File file = writeManifest("unknown-mode", withMemtagMode(value));
@@ -79,7 +73,7 @@ public class MergedManifestRulesTest {
     @Test
     public void aProcessWeakerThanTheApplicationFails() throws IOException {
         List<String> wrong = new ArrayList<>();
-        // Each pair: the application's mode, the process's weaker one.
+        // The application's mode, then the weaker one of the process.
         for (String[] pair : new String[][] {
             {"async", "off"}, {"sync", "async"}, {"sync", "off"}, {"default", "off"}}) {
             File file = writeManifest("weaker", withProcessMode(pair[0], pair[1]));
@@ -94,8 +88,7 @@ public class MergedManifestRulesTest {
 
     @Test
     public void aProcessWithDefaultInheritsTheApplicationsModeAndPasses() throws IOException {
-        // The platform reads a process's "default" as "not set": the process runs with the
-        // application's mode, so it is no gap under any application mode.
+        // For a process "default" means the application's mode.
         for (String mode : List.of("off", "default", "async", "sync")) {
             File file = writeManifest("inherit", withProcessMode(mode, "default"));
             assertEquals(
@@ -158,7 +151,7 @@ public class MergedManifestRulesTest {
     @Test
     public void aReleaseWhoseOwnManifestsNameNoMemtagModeFailsWhateverALibrarySupplied()
             throws IOException {
-        // The merged manifest carries a library's "off", copied in because the app set none.
+        // The "off" comes from a library, since the app set none.
         File mergedFile = writeManifest("library-off", withMemtagMode("off"));
         File own = writeManifest("own", withMemtagMode("async").replace(
                 "android:memtagMode=\"async\"", ""));
@@ -211,7 +204,7 @@ public class MergedManifestRulesTest {
 
     @Test
     public void theTestApkNeedsNoMemtagModeAndMayTurnItOff() throws IOException {
-        // The test APK is never shipped and its default manifest names none: no rule reads it.
+        // The test APK is not shipped, so it needs no mode.
         assertEquals(List.of(), MergedManifestRules.testApkProblems(merged("test-apk-valid"), LOGS));
         File file = writeManifest("test-apk-off", testApkWith("application",
                 "<processes><process android:process=\":t\" android:memtagMode=\"off\" />"
@@ -592,8 +585,7 @@ public class MergedManifestRulesTest {
 
     @Test
     public void anAliasWithTheLauncherFilterIsRefusedAsASecondLauncher() throws IOException {
-        // The alias is no launcher candidate: the real launcher stays the one, and the alias is
-        // named as the second launcher it adds, not as an exported component.
+        // The real launcher stays the only one, and the alias is reported as a second launcher.
         assertProblems(
                 "alias-with-launcher-filter",
                 "activity-alias[dev.framebind.example.Alias].intent-filter",
@@ -639,8 +631,7 @@ public class MergedManifestRulesTest {
 
     @Test
     public void extractNativeLibsInTheTestApkMustBeFalse() throws IOException {
-        // An absent attribute means true, and AGP writes the attribute itself: the test APK is
-        // held to the app's rule.
+        // An absent attribute means true.
         for (String name :
                 List.of("test-apk-extract-native-libs", "test-apk-no-extract-native-libs")) {
             File file = merged(name);
@@ -732,7 +723,7 @@ public class MergedManifestRulesTest {
 
     @Test
     public void aLauncherTheAppDoesNotDeclareIsRefused() throws IOException {
-        // A library's launcher replaced the app's, or the app declares another one.
+        // The app declares another launcher than the merged manifest has.
         File file = merged("valid");
         assertEquals(
                 List.of(
@@ -794,8 +785,7 @@ public class MergedManifestRulesTest {
 
     @Test
     public void aDeclaredLauncherNamedByAPlaceholderIsRefusedNamingTheCause() throws IOException {
-        // The merger resolves ${applicationId}; the plugin does not, and must not read the
-        // placeholder as the class name "${applicationId}.Main".
+        // Only the merger could resolve ${applicationId}.
         File source = folder.newFile("placeholder-source.xml");
         Files.writeString(
                 source.toPath(),
@@ -826,8 +816,7 @@ public class MergedManifestRulesTest {
 
     @Test
     public void theTestApksDefaultManifestPasses() throws IOException {
-        // As AGP 9.5.1 writes it for the gallery: no launcher, no backup settings, a debuggable
-        // flag and extractNativeLibs="false".
+        // The manifest that the Android plugin generates by default.
         assertEquals(List.of(), MergedManifestRules.testApkProblems(merged("test-apk-valid"),
                 LOGS));
     }
@@ -995,8 +984,7 @@ public class MergedManifestRulesTest {
     private static final String PERMISSION_CASE =
             "<x:uses-permission xmlns:x=\"urn:x\" android:name=\"android.permission.CAMERA\" />";
     /**
-     * Each case: its name, where the element goes ({@code application} or {@code manifest}, after
-     * the application's last child) and the element, which passes every other rule.
+     * The name of the case, the parent of the element and the element, which breaks no other rule.
      */
     private static final String[][] NAMESPACED_CASES = {
         {
@@ -1058,7 +1046,6 @@ public class MergedManifestRulesTest {
                     + " it";
     private static final boolean DEBUGGABLE = true;
     private static final boolean NOT_DEBUGGABLE = false;
-    /** The launcher the fixtures' app module declares in its own manifest. */
     private static final Set<String> APP_LAUNCHER = Set.of("dev.framebind.example.MainActivity");
     private static final File LOGS = new File("/a/app/build/outputs/logs");
 
@@ -1068,13 +1055,13 @@ public class MergedManifestRulesTest {
                 NOT_DEBUGGABLE, LOGS, APP_LAUNCHER));
     }
 
-    /** The valid app manifest with the application's {@code memtagMode} set to {@code value}. */
+    /** The valid manifest with another {@code memtagMode} on the application. */
     private String withMemtagMode(String value) throws IOException {
         return fixtureText("valid")
                 .replace("android:memtagMode=\"async\"", "android:memtagMode=\"" + value + "\"");
     }
 
-    /** {@link #withMemtagMode} for the application, plus one process with {@code processMode}. */
+    /** As {@link #withMemtagMode}, with a process of {@code processMode}. */
     private String withProcessMode(String applicationMode, String processMode)
             throws IOException {
         String process =
@@ -1083,12 +1070,12 @@ public class MergedManifestRulesTest {
         return insertAtEnd(withMemtagMode(applicationMode), "application", process);
     }
 
-    /** The valid app manifest with {@code element} added inside {@code parent}, at its end. */
+    /** The valid manifest with {@code element} at the end of {@code parent}. */
     private String appWith(String parent, String element) throws IOException {
         return insertAtEnd(fixtureText("valid"), parent, element);
     }
 
-    /** The test APK's default manifest, its application opened, with {@code element} added. */
+    /** The test APK's default manifest with {@code element} at the end of {@code parent}. */
     private String testApkWith(String parent, String element) throws IOException {
         String base =
                 fixtureText("test-apk-valid")

@@ -5,14 +5,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The glass page's numbers against the Glass look's own sources, and its list of entries. */
 class GlassModelTest {
     private val tokens by lazy { FrameworkSource.read("crates/framebind-look-glass/src/tokens.rs") }
     private val glass by lazy { FrameworkSource.read("crates/framebind-look-glass/src/model/mod.rs") }
     private val tabBar by lazy { FrameworkSource.read("crates/framebind-widgets/src/tab_bar.rs") }
     private val list by lazy { FrameworkSource.read("crates/framebind-gallery/src/list_glass.rs") }
 
-    /** The arguments of the last call of [call] in [source]: `Touch`'s, after `Compact`'s. */
     private fun lastArgs(source: String, call: String): List<Float> {
         val at = source.lastIndexOf(call)
         check(at >= 0) { "no $call" }
@@ -40,7 +38,6 @@ class GlassModelTest {
     fun theBlurIsAsWideAsTheGallerys() {
         val small = FrameworkSource.statement(glass, "DARK_SMALL")
         assertTrue(small.contains("blur_dp: ${GlassTokens.BLUR_SIGMA},"))
-        // Light takes dark's: it names no blur of its own.
         val light = FrameworkSource.statement(glass, "LIGHT_SMALL")
         assertTrue(light.contains("..DARK_SMALL") && !light.contains("blur_dp"))
         val radius = GlassModel.blurRadius(52f)
@@ -66,7 +63,6 @@ class GlassModelTest {
         val headers = (0 until entries.size).filter { entries.header(it) != null }
         assertEquals(TimeSection.entries.toList(), headers.map { entries.header(it) })
         assertEquals(0, headers.first())
-        // Nine rows are less than an hour old, seven minutes apart.
         assertEquals(10, headers[1])
         assertEquals(1, entries.row(1))
         assertNull(entries.header(1))

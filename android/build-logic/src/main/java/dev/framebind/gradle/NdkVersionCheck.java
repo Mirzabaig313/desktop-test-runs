@@ -4,19 +4,12 @@ import java.io.File;
 import org.gradle.api.GradleException;
 
 /**
- * Fails a module that sets an {@code ndkVersion} other than the framework's. AGP strips the
- * packaged libraries with that NDK, and the Rust library is built with the framework's.
+ * Refuses another {@code ndkVersion} than the one that builds the Rust library, since the Android
+ * plugin strips the packaged libraries with it.
  */
 final class NdkVersionCheck {
     private NdkVersionCheck() {}
 
-    /**
-     * Passes when {@code ndkVersion} is {@link FramebindAppPlugin#NDK_VERSION}.
-     *
-     * @param buildFile the module's build file, named in the failure
-     * @param ndkVersion the module's {@code android.ndkVersion} once its build file has run
-     * @throws GradleException when the version differs
-     */
     static void check(File buildFile, String ndkVersion) {
         if (!FramebindAppPlugin.NDK_VERSION.equals(ndkVersion)) {
             throw new GradleException(

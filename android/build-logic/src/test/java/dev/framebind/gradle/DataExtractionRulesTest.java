@@ -13,12 +13,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * {@link DataExtractionRules} on files in a temporary folder, and once in a build. The search for
- * the file among the variant's resources is that of {@link NetworkConfigRulesTest}.
- */
+/** {@link NetworkConfigRulesTest} covers how the file is found. */
 public class DataExtractionRulesTest {
-    /** The files; JUnit deletes them after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String INCLUDE_REFUSED =
@@ -66,7 +62,6 @@ public class DataExtractionRulesTest {
                 DataExtractionRules.problems(sections));
     }
 
-    /** One domain left out, and one of which only a part is excluded. */
     @Test
     public void aDomainThatIsOpenIsNamed() throws IOException {
         String line = "<exclude domain=\"database\" path=\".\" />";

@@ -3,11 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-/// The footer line's text in the gallery host's old two-number format (framebind-android
-/// host.rs `stats_text` until 2026-11-25, `ui … ms · gpu … ms`): the last frame's UI time and
-/// render time in ms with two decimals. The gallery now shows three numbers; this twin was a
-/// one-time comparison and keeps two. Flutter's build time stands for the UI thread and its
-/// raster time for the render thread.
 String footerText(Duration ui, Duration gpu) {
   String ms(Duration d) => (d.inMicroseconds / 1000).toStringAsFixed(2);
   return 'ui ${ms(ui)} ms · gpu ${ms(gpu)} ms';
@@ -15,9 +10,6 @@ String footerText(Duration ui, Duration gpu) {
 
 const footerPlaceholder = 'ui -- ms · gpu -- ms';
 
-/// The newest timing of a frame other than [ownFrame], the frame the footer's last write drew,
-/// or null. The engine reports a frame's timing up to a second after it, so a batch holding
-/// only the footer's own frame must not write again: the footer would keep drawing at rest.
 FrameTiming? footerSource(List<FrameTiming> timings, int ownFrame) {
   for (var i = timings.length - 1; i >= 0; i--) {
     if (timings[i].frameNumber != ownFrame) return timings[i];
@@ -25,14 +17,6 @@ FrameTiming? footerSource(List<FrameTiming> timings, int ownFrame) {
   return null;
 }
 
-/// The footer line below every page, as the gallery's and the Compose twin's: muted Caption,
-/// one line, hidden from accessibility, at most once a second while frames are drawn.
-///
-/// Fed by `SchedulerBinding.addTimingsCallback`, which the engine calls with a batch of frame
-/// timings about once a second in a release build. Writing the line asks for a frame of its
-/// own: during motion it rides a frame drawn anyway, after the last frame of a motion it can
-/// add one (README, parity table). That frame's own timing is skipped ([footerSource]), so
-/// nothing is drawn at rest.
 class FooterLine extends StatefulWidget {
   const FooterLine({super.key});
 
@@ -88,7 +72,6 @@ class _FooterLineState extends State<FooterLine> {
   }
 }
 
-/// The footer line on a transparent Material, as it sits below every page.
 class PageFooter extends StatelessWidget {
   const PageFooter({super.key});
 

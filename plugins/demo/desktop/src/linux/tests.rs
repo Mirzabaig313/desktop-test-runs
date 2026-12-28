@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use super::{LinuxSystem, MAX_FILE_BYTES, read_assignment};
 use crate::source::System;
 
-/// A folder in the temporary one, deleted when this drops.
 struct TestFolder(PathBuf);
 
 impl TestFolder {
@@ -18,7 +17,6 @@ impl TestFolder {
         std::fs::write(self.0.join(name), bytes).expect("a file");
     }
 
-    /// A system with its files in this folder.
     fn system(&self) -> LinuxSystem {
         LinuxSystem {
             model_file: self.0.join("model"),
@@ -48,7 +46,6 @@ fn a_version_reads_as_in_a_shell() {
         ("VERSION_ID=", Some("")),
         ("VERSION_ID=1\nVERSION_ID=2\n", Some("2")),
         ("VERSION_ID=12\r\n", Some("12")),
-        // None, and none that is this one.
         ("", None),
         ("NAME=Arch Linux\n", None),
         (
@@ -89,11 +86,11 @@ fn a_line_past_the_bound_is_not_read() {
     let kept = b"\nVERSION_ID=1\n";
     let mut text = vec![b'#'; bound - kept.len() - "VERSION_ID=2".len()];
     text.extend_from_slice(kept);
-    // The bound cuts this line to `VERSION_ID=2`.
+    // The limit cuts this line to `VERSION_ID=2`.
     text.extend_from_slice(b"VERSION_ID=22\nVERSION_ID=3\n");
     folder.file("first", &text);
     let version = folder.system().os_version();
-    // Not `assert_eq!`: a wrong one is 64 KiB.
+    // `assert_eq!` would print 64 KiB.
     assert!(version.as_deref() == Some("1"));
 }
 
@@ -123,7 +120,7 @@ fn a_folder_is_no_file() {
 #[test]
 fn this_machine_tells_its_version() {
     let system = LinuxSystem::new();
-    // Each distribution has the file; a rolling one gives no version in it.
+    // A rolling distribution gives no version.
     let has_file = std::path::Path::new("/etc/os-release").exists();
     let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let has_version = has_file && text.lines().any(|line| line.starts_with("VERSION_ID="));

@@ -2,7 +2,6 @@ package dev.framebind.plugin.securestore
 
 import android.content.Context
 
-/** The plugin's own store in this app, as [storeOf] makes it, with its answers as words. */
 internal class LabStore(context: Context) {
     private val store = storeOf(context)
 
@@ -26,7 +25,6 @@ internal class LabStore(context: Context) {
 
     private fun switches(isInHardware: Boolean) = Switches(if (isInHardware) IN_HARDWARE else 0)
 
-    /** The name of the code in place of an answer. */
     private fun said(call: () -> String): String = try {
         call()
     } catch (e: StoreException) {
@@ -37,14 +35,13 @@ internal class LabStore(context: Context) {
         const val DONE = "DONE"
         const val NONE = "NONE"
 
-        /** A secret that is no value of [valueOf]: no put stored it whole. */
+        /** A secret that no put stored whole. */
         const val MIXED = "MIXED"
         private const val IN_HARDWARE = 2
 
-        /** A value whose every byte says which put made it. */
+        /** Every byte says which put made it. */
         fun valueOf(seed: Int, size: Int) = ByteArray(size) { seed.toByte() }
 
-        /** What a [get] says of [valueOf]. */
         fun whole(seed: Int, size: Int) = wholeOf(seed.toByte(), size)
 
         private fun wholeOf(byte: Byte, size: Int) = "WHOLE $byte of $size"

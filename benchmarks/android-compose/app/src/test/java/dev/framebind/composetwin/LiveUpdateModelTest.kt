@@ -6,11 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The Live update page's content and notification plan as plain values, against the gallery's
- * card (`live_update/mod.rs`) and the plugin's `NotificationPlan`: the same fixed strings, bars,
- * lock-screen modes, timeouts and branches by API level.
- */
 class LiveUpdateModelTest {
     private val journeyColors = listOf(
         0xFF1E88E5.toInt(),

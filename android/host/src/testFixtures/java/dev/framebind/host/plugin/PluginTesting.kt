@@ -5,39 +5,22 @@ import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Tests only (`:host`'s test fixtures; never in the app): build and drive a [PluginCall] in a
- * JVM unit test of a plugin's Kotlin half, without the bridge or a device. Add
- * `testImplementation(testFixtures(project(":host")))` to the plugin module's build file.
+ * Builds and drives a [PluginCall] in a JVM test of a plugin, without the bridge or a device. Add
+ * `testImplementation(testFixtures(project(":host")))` to the plugin module.
  *
- * The calls are real [PluginCall]s, so they keep the bridge's rules: one answer counts, a
- * sensitive payload and reply are zero-filled when the bridge would zero-fill them, and a
- * cancelled call sends nothing. Like the bridge, nothing here logs.
+ * The calls follow the bridge's rules: only the first answer counts, sensitive arrays are
+ * overwritten with zeros, and a cancelled call sends nothing.
  */
 object PluginTesting {
-    /**
-     * Whether each call built by [forTest] has been answered, as the bridge's pending table
-     * knows.
-     */
+    /** Whether each call from [forTest] was answered. */
     private val answered = Collections.synchronizedMap(WeakHashMap<PluginCall, AtomicBoolean>())
 
     /**
-     * A call [id] for [method] with [payload], built as the bridge builds one for [plugin]: it
-     * reads the plugin's [Plugin.runsOnMain], [Plugin.sensitive], [Plugin.maxMessage] and
-     * [Plugin.channel], so the call cannot disagree with the plugin under test: the bridge
-     * refuses a call whose sensitive flag differs, so there is none to build.
+     * A call as the bridge builds it for [plugin]. Its first answer reaches [onAnswer] on the
+     * answering thread, a reply as a copy of its bytes.
      *
-     * The call's first answer reaches [onAnswer] on the answering thread, before the call
-     * zero-fills anything: a reply's bytes arrive as a copy. Later answers are ignored. A reply
-     * over [Plugin.maxMessage] arrives as [PluginAnswer.TooLarge], as Rust would see it.
-     *
-     * When the plugin is sensitive, the payload and every reply array are zero-filled
-     * as the bridge does: for a background plugin the payload once the call is answered, for a
-     * main-thread plugin once [Plugin.onCall] returns ([runOnCall]), and in both cases on a cancel
-     * (never under a running [Plugin.onCall]).
-     *
-     * @throws IllegalArgumentException when [payload] is over [Plugin.maxMessage]: the bridge
-     * answers such a call "too large" and never runs [Plugin.onCall], so there is no call to
-     * test. A sensitive payload is zero-filled first, as the bridge does.
+     * @throws IllegalArgumentException when [payload] is over [Plugin.maxMessage]. The bridge
+     *     refuses such a call before [Plugin.onCall].
      */
     fun forTest(
         plugin: Plugin,
@@ -69,20 +52,16 @@ object PluginTesting {
     }
 
     /**
-     * Runs [plugin]'s [Plugin.onCall] with [call] on this thread, as the bridge does: not at all
-     * when the call was cancelled first (returns false); otherwise [Plugin.onCall] runs (returns
-     * true), a throw from it answers the call with a plugin error of code -1 and the exception's
-     * class name, and the call learns that [Plugin.onCall] has returned, which a cancel during
-     * it and a main-thread call's wipe wait for. Call it from a thread of the test's own to let a
-     * cancel arrive while [Plugin.onCall] runs.
+     * Runs [Plugin.onCall] with [call] on this thread, as the bridge does. False when the call was
+     * cancelled first. What it throws is answered as a plugin error of code -1. To cancel while it
+     * runs, call this from another thread.
      */
     fun runOnCall(plugin: Plugin, call: PluginCall): Boolean = call.runOn(plugin)
 
     /**
-     * What the bridge does as it shuts down with [call] still waiting for a thread: runs
-     * [plugin]'s [Plugin.onUnrun] on this thread and returns true, or false when the call was
-     * cancelled first. No answer counts, the payload is zero-filled, and a throw is ignored, except
-     * a [VirtualMachineError]. Then call [Plugin.onDetach] yourself.
+     * Runs [Plugin.onUnrun] with [call] on this thread, as the bridge does for a call that never
+     * started. False when the call was cancelled first. What it throws is ignored. Call
+     * [Plugin.onDetach] next.
      */
     fun unrunForTest(plugin: Plugin, call: PluginCall): Boolean =
         try {
@@ -93,12 +72,8 @@ object PluginTesting {
         }
 
     /**
-     * What the bridge does when Rust cancels [call], before it runs [Plugin.onCancel]. If the
-     * call has not been answered, it becomes [PluginCall.isCancelled], later answers are ignored,
-     * and a sensitive payload is zero-filled now, or once [Plugin.onCall] returns if it is
-     * running. If it has been answered, nothing changes: the bridge has forgotten the call, and
-     * [PluginCall.isCancelled] stays false. Any thread. Then call the plugin's
-     * `onCancel(call.id)` yourself, as the bridge would in both cases.
+     * Cancels [call] as the bridge does before [Plugin.onCancel]. An answered call stays as it is.
+     * Any thread. Call the plugin's `onCancel(call.id)` next.
      */
     fun cancelForTest(call: PluginCall) {
         if (answered[call]?.get() == true) return
@@ -106,8 +81,8 @@ object PluginTesting {
     }
 
     /**
-     * Whether every byte of [bytes] is 0: what a test checks after a sensitive array is handed on
-     * and zero-filled (guideline 73). An empty array counts as zero-filled.
+     * Whether every byte is 0, to check that a sensitive array was overwritten. True for an empty
+     * array.
      */
     fun isZeroFilled(bytes: ByteArray): Boolean = bytes.all { it == 0.toByte() }
 
@@ -128,7 +103,7 @@ object PluginTesting {
             PluginBridge.REPLY_PLUGIN_ERROR -> PluginAnswer.Error(code, message ?: "")
             PluginBridge.REPLY_UNKNOWN_METHOD -> PluginAnswer.UnknownMethod
             PluginBridge.REPLY_BAD_MESSAGE -> PluginAnswer.BadMessage
-            // A PluginCall sends only the four statuses above.
+            // A PluginCall sends only the statuses above.
             else -> throw IllegalStateException("status $status")
         }
 }

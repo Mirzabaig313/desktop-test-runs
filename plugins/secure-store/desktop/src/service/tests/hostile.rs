@@ -68,7 +68,6 @@ fn a_service_that_changed_owner_gets_no_secret() {
     let second = lock(&second).take().expect("it took the name");
     assert_eq!(second.with(|ring| ring.calls.len()), 0);
     assert_eq!(first.with(|ring| ring.secrets()), [b"ours"]);
-    // The next call is to the program that has the name then.
     assert_eq!(get(&keeper, "token"), Ok(None));
     assert_eq!(second.with(|ring| ring.count("OpenSession")), 1);
 }
@@ -108,7 +107,7 @@ fn an_empty_value_is_corrupt() {
     ring.plant(0, APP, "token", b"");
     let (_bus, keyring, keeper) = served(ring);
     assert_eq!(get(&keeper, "token"), Err(CORRUPT));
-    // KWallet has no bytes either for an item whose wallet closed behind the search.
+    // KWallet has no bytes either for an item whose wallet closed after the search.
     keyring.with(|ring| {
         let path = ring.items().next().expect("planted").path.clone();
         ring.change(&path, |item| item.secret = b"kept".to_vec());

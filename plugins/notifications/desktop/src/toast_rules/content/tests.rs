@@ -8,7 +8,6 @@ fn id(number: u32) -> NotificationId {
     NotificationId::new(number)
 }
 
-/// A notification with every text set.
 fn posted(lock_screen: PostedLockScreen<'static>) -> PostedNotification<'static> {
     let mut posted = PostedNotification::new("the title");
     posted.text = Some("the text");
@@ -156,7 +155,7 @@ fn the_mark_is_allowed_and_shows_nothing() {
 
 #[test]
 fn a_marked_text_is_wiped() {
-    // The marker is in the changed copy only.
+    // The marker is only in the changed copy.
     let (len, freed) = watch("\u{200c}{a secret name}", || {
         plain("{a secret name}").as_str().len()
     });

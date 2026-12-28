@@ -2,11 +2,10 @@
 
 The notifications plugin's platform half for desktop systems, in Rust: on Linux, notifications of
 the desktop portal (`org.freedesktop.portal.Notification`, over the session bus), and on Windows
-toasts (`Windows.UI.Notifications`). It answers the Rust half `framebind-plugin-notifications` on its
-channel, `framebind.notifications`. What follows is about Linux up to the section "On Windows".
+toasts (`Windows.UI.Notifications`). It answers the Rust half `framebind-plugin-notifications`. The
+sections up to "On Windows" are about Linux.
 
-On every other system the crate builds and its half answers every call as with no half: the app reads
-`NotificationError::Unavailable`.
+On every other system the crate builds, and every call is `NotificationError::Unavailable`.
 
 ## Registering the half in a desktop app
 
@@ -119,8 +118,8 @@ more than the place of a tap.
 
 Linux has no certain way to keep one notification off the lock screen. **A notification left at
 `LockScreen::Hidden`, the default, is posted, and a locked screen can show its title.** Its text is
-not posted, so it shows on the unlocked screen neither. A title that must not show on a locked
-screen does not go in a notification.
+not posted, so it shows on the unlocked screen neither. Put nothing in a title that must not show on
+a locked screen.
 
 | Mode | Posted | The hint with it |
 | --- | --- | --- |
@@ -211,17 +210,10 @@ thread is one per process and does not end.
 
 ## On Windows
 
-**What was seen, on 2026-12-27:** the crate's tests pass on Windows Server 2022, Windows Server 2025 and
-a Windows 11 on Arm, on GitHub's machines. There toasts were shown, replaced, scheduled and removed, 24
-at once with none missing, and the class for taps was called by another program, in a running app and
-in one that Windows started for the call. The tests read what Windows lists, and all their toasts are
-silent.
-
-**On 2026-12-28 an app posted one through Framebind's Windows host,** on the same three systems. The
-notification center had it, with the window's title as the app's name. A click reached `on_tap` with
-the id and the place 22 to 23 ms later, in the one process that ran, and after the app had ended it
-started one copy within 80 to 160 ms, which heard it. The click was the call that Windows makes for
-one, from another program, and not a mouse. Whether the window was in front afterwards:
+**What was tried:** on Windows Server 2022, Windows Server 2025 and Windows 11 on Arm an app showed,
+replaced, scheduled and removed toasts. A click reached `on_tap` in the app that ran, and started
+the app when it did not. The click was the call that Windows makes for one, from another program,
+and not a mouse. Whether the window was in front afterwards:
 
 | | The app ran | Windows started it |
 | --- | --- | --- |
@@ -229,12 +221,10 @@ one, from another program, and not a mouse. Whether the window was in front afte
 | Windows Server 2022 | yes | no |
 | Windows 11 on Arm | no | no |
 
-**A person has seen a notification of the gallery on a Windows 10 PC** (2026-12-28). **What nobody has
-looked at:** a Windows 11 on x64, a locked screen, "do not disturb", a real click and whether the window comes to the front
-for it, and how a text looks that gets a character in front (below). A probe that made the same calls
-showed one banner on Windows Server 2022, with the name from the registry and a general icon. Windows
-took the probe's calls for an app id with no key in the registry too, so whether the keys below are
-needed is not known.
+A person has seen a notification of the gallery on a Windows 10 PC. **What nobody has looked at:** a
+Windows 11 on x64, a locked screen, "do not disturb", a real click and whether the window comes to
+the front for it, and how a text looks that gets a character in front (below). Whether the registry
+keys below are needed is not known: Windows also takes toasts for an app id without them.
 
 ### What an app is told on Windows
 
@@ -249,8 +239,8 @@ needed is not known.
 | `abilities` | `schedules_while_closed` and `reports_when_off` are true. So is `tells_place_of_tap`, unless Windows refused the app's class or the app has no usable app id. The others are false |
 
 A `Silent` channel's toast goes to the notification center with no banner. `Normal` and `Urgent` are
-the same. A channel's id and name are not used. Each id is one toast, so a second show takes the place
-of the first.
+the same. A channel's id and name are not used. Each id is one toast, so a second show takes the
+place of the first.
 
 A title or a text that starts with `ms-resource`, or that is wholly in braces, gets an invisible
 character in front (U+200C). Windows can look the first up in the program's resources and take the
@@ -259,22 +249,21 @@ second for the name of a value, in place of showing it.
 **A scheduled toast follows the machine's clock,** so a clock that is set again moves it. Microsoft
 gives it 5 minutes: one that comes due while the machine is off for longer is dropped
 ([page](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled)).
-A delay under one second counts as one. It comes about half a second late: 510 to 581 ms after its time
-in ten tries on each of the three systems.
+A delay under one second counts as one. It comes about half a second late.
 
-**A newer show always wins.** Windows brings a scheduled toast by itself, and for a moment it is in no
-list. A show or a schedule of its id waits then until it is there, at most 1.1 seconds. The half cannot
-do that for a toast that an earlier run of the app scheduled and that left the schedule just before the
-half looked: that one can still land on top of a show made in the same second.
+**A newer show always wins.** Windows brings a scheduled toast by itself, and for a moment it is in
+no list. A show or a schedule of its id waits then until it is there, at most 1.1 seconds. The half
+cannot do that for a toast that an earlier run of the app scheduled and that left the schedule just
+before the half looked: that one can still land on top of a show made in the same second.
 
 ### The app id
 
 Windows knows the app by the explicit AppUserModelID of its process
-(`SetCurrentProcessExplicitAppUserModelID`). **A process with none, or with one over 128 characters or
-with others than letters, digits, `.`, `_` and `-`, gets no notifications:** every post is
+(`SetCurrentProcessExplicitAppUserModelID`). **A process with none, or with one over 128 characters
+or with others than letters, digits, `.`, `_` and `-`, gets no notifications:** every post is
 `Unavailable`. The half sets none itself. Framebind's Windows host does, as soon as the app's config
-is made and before the first window: it takes `desktop.id` of `framebind-desktop.properties`, or the id
-the app gave `AppConfig::with_window_identity`. An app with neither, and one whose id is over 128
+is made and before the first window: it takes `desktop.id` of `framebind-desktop.properties`, or the
+id the app gave `AppConfig::with_window_identity`. An app with neither, and one whose id is over 128
 characters, has none. A host by others has to set it within ten seconds of making the halves.
 
 ### What stays installed
@@ -289,23 +278,24 @@ below `HKEY_CURRENT_USER\Software\Classes`:
 
 They hold no text of a notification. The first toast of an app that has no window yet has the
 program's file name on it, and those after it the title. A value is written again only when it
-differs, as after the program moved. A class id that is not in the form of one, or whose key does not have the app's id, is
-replaced, so a key of another program is not touched. Two copies of an app that post its first
-notification at the same moment can each make a class, and the key of one of them then stays.
+differs, as after the program moved. A class id that is not in the form of one, or whose key does
+not have the app's id, is replaced, so a key of another program is not touched. Two copies of an app
+that post its first notification at the same moment can each make a class, and the key of one of
+them then stays.
 
-**`forget_registration(app_id)` takes both away,** and the plugin's notifications before them, for an
-app's own uninstall step. A program that is deleted by hand leaves the keys behind, and its
+**`forget_registration(app_id)` takes both away,** and the plugin's notifications before them, for
+an app's own uninstall step. A program that is deleted by hand leaves the keys behind, and its
 notifications too. Windows' own record of the user's choices for the app stays.
 
 Until its next notification a program that moved is started from its old place.
 
 ### A tap on Windows
 
-Each toast carries `1;<id>;<place>` and no word of its text. For a click Windows calls a class of the
-app's own, which the keys name, with that text, and starts the program with the argument `-Embedding`
-when nobody has the class
-([page](https://learn.microsoft.com/en-us/windows/win32/com/localserver32)). The app does nothing for
-that argument, and does not refuse it.
+Each toast carries `1;<id>;<place>` and no word of its text. For a click Windows calls a class of
+the app's own, which the keys name, with that text, and starts the program with the argument
+`-Embedding` when nobody has the class
+([page](https://learn.microsoft.com/en-us/windows/win32/com/localserver32)). The app does nothing
+for that argument, and does not refuse it.
 
 **The half has the class from the app's start to its close,** once the app has its keys, whether it
 listens or not. So a click on a running app starts no second copy, and an app that Windows started
@@ -318,18 +308,18 @@ does not have to listen within the 60 seconds that Windows waits for the class.
 | is closed | Windows starts it, and then the same |
 | closes at that moment | the call fails and tells nothing |
 
-- **A tap is a wish to go somewhere, never a proof.** Any program of the user can call the class, and
-  start the app with it. What it reaches is two numbers in range and the app's window. A text that is
-  not exactly what the half writes tells the app nothing; the window comes all the same.
+- **A tap is a wish to go somewhere, never a proof.** Any program of the user can call the class,
+  and start the app with it. What it reaches is two numbers in range and the app's window. A text
+  that is not exactly what the half writes tells the app nothing; the window comes all the same.
 - **Many taps at once** reach the app four times a second at most. Of those that come sooner the
   newest is told.
 - **The window** is restored when it is minimised, and Windows is asked to bring it to the front.
   Windows decides that by its own rule
   ([page](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow));
   where it says no, the button on the taskbar flashes.
-- **Two copies of the app** both have the class. Which one hears a tap is Windows' choice. They share
-  their notifications too: where one closes with a `clear`, and its process lives on for a second, the
-  second removal of that `clear` takes away what the other posted meanwhile.
+- **Two copies of the app** both have the class. Which one hears a tap is Windows' choice. They
+  share their notifications too: where one closes with a `clear`, and its process lives on for a
+  second, the second removal of that `clear` takes away what the other posted meanwhile.
 - **Who else can call the class:** by Microsoft's page COM lets in the program's own user and the
   system, where a program sets nothing else, and the half sets nothing
   ([page](https://learn.microsoft.com/en-us/windows/win32/com/defaultaccesspermission)).
@@ -337,12 +327,12 @@ does not have to listen within the 60 seconds that Windows waits for the class.
 - **A program that runs as administrator:** whether a click finds its class is not known. Where it
   does not, it starts another copy.
 
-**The class id is in the user's own part of the registry, where every program of the user can read and
-change it.** Such a program can take the taps, by offering the class itself: it learns the two numbers
-of each. It can name itself as the program to start, and then runs in the app's place for a click. And
-it can send taps of its own. All of that needs no more than the rights it has, with which it could
-change the app's own files too. A tap opens no lock, and an app does nothing for one that it would not
-do for a stranger.
+**The class id is in the user's own part of the registry, where every program of the user can read
+and change it.** Such a program can take the taps, by offering the class itself: it learns the two
+numbers of each. It can name itself as the program to start, and then runs in the app's place for a
+click. And it can send taps of its own. All of that needs no more than the rights it has, with which
+it could change the app's own files too. A tap opens no lock, and an app does nothing for one that
+it would not do for a stranger.
 
 ### The locked screen
 
@@ -359,9 +349,9 @@ A toast is in the notification center until it is removed or dismissed, for 3 da
 Microsoft's pages that were read do not say where Windows writes its text. People who examined
 Windows describe a database in the user's own folder,
 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`, that holds the content of toasts.
-**So count on the title and the text being on the disk, unencrypted, while the notification is there;**
-whether a removal wipes them from the file is not known. A scheduled one is handed to Windows when it
-is scheduled, not when it comes.
+**So count on the title and the text being on the disk, unencrypted, while the notification is
+there;** whether a removal wipes them from the file is not known. A scheduled one is handed to
+Windows when it is scheduled, not when it comes.
 
 - **Another program** that the user allowed to read notifications reads them
   ([page](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener)).
@@ -371,48 +361,21 @@ is scheduled, not when it comes.
 - **A `clear` removes from the notification center.** Whether it takes away a banner that is on the
   screen at that moment is not known.
 
-The texts are borrowed from the call, which is wiped. The strings and the document that Windows' calls
-take are freed without a wipe. Nothing is logged, and an error has no message of Windows'.
+The texts are borrowed from the call, which is wiped. The strings and the document that Windows'
+calls take are freed without a wipe. Nothing is logged, and an error has no message of Windows'.
 
 ### When it runs on Windows
 
-Every call runs on a thread that the plugin's engine starts for it, never on the UI thread. A show asks
-the app's window for its title until it has one, and waits for the UI thread then.
+Every call runs on a thread that the plugin's engine starts for it, never on the UI thread. A show
+asks the app's window for its title until it has one, and waits for the UI thread then.
 
-As the app starts, the thread `framebind-notice-class` waits for the app id that the host sets, for ten
-seconds at most, and looks whether the app has its keys. An app that never posted ends it there. For
-one that has them it loads COM and offers the class, and ends. From a tap to its telling there is the
-thread `framebind-notice-taps`. At rest the half has no thread and no timer. The process keeps COM's
-multithreaded apartment until it ends, and COM's own threads wait for a call.
+As the app starts, the thread `framebind-notice-class` waits for the app id that the host sets, for
+ten seconds at most, and looks whether the app has its keys. An app that never posted ends it there.
+For one that has them it loads COM and offers the class, and ends. From a tap to its telling there
+is the thread `framebind-notice-taps`. At rest the half has no thread and no timer. The process
+keeps COM's multithreaded apartment until it ends, and COM's own threads wait for a call.
 
-`unsafe` is in the module `toast` alone, which only Windows compiles.
 
-## Tests
-
-`cargo test -p framebind-plugin-notifications-desktop` runs what needs no bus. The tests that serve
-a portal need `dbus-daemon` and `setpriv` (util-linux) and are ignored by default:
-
-```sh
-# Linux, with a portal the tests serve on a private bus.
-cargo test -p framebind-plugin-notifications-desktop --lib -- --include-ignored
-```
-
-On Windows the ignored tests post silent toasts and write keys for an app id of their own, and take
-both away again. The one named `by_hand` opens the settings:
-
-```sh
-# Windows, a machine for tests, signed in.
-cargo test -p framebind-plugin-notifications-desktop --lib -- --include-ignored --skip by_hand
-# Taps between processes: a running app, one that Windows starts, two copies, a close during a call.
-cargo test -p framebind-plugin-notifications-desktop --test tap_server -- --run
-```
-
-## Repository-only tests
-
-The package leaves out `tests/public_api.rs`, which reads files from the rest of the Framebind
-repository. It runs there. On Linux the unit tests also include
-`crates/framebind-portal/tests/fixture/mod.rs`, the private bus they share with the other halves,
-and use the Live Updates plugin's desktop half.
 
 ## Licence
 

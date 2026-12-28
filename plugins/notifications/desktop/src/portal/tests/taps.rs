@@ -1,5 +1,3 @@
-//! What a post says of a tap, what an app is told that it can hear, and the app that a tap starts.
-
 use framebind_plugin_notifications::platform::{ABILITIES, TAPPED};
 use zbus::Variant;
 
@@ -9,7 +7,6 @@ use super::session::{APP, is_app, run_app};
 use super::*;
 use crate::taps::tests::{call_app, tap_body};
 
-/// The id of an app that listens.
 pub(super) const APP_ID: &str = "org.example.App";
 
 /// A bus with a service file for the app, whose program does nothing.
@@ -24,7 +21,6 @@ fn named_desktop_at(address: &Address) -> Desktop {
     }
 }
 
-/// The half of an app with the id [`APP_ID`].
 fn named_driver(address: &Address) -> HalfDriver {
     let bus = Bus::At(address.clone());
     drive_engine(NoticeEngine::new(|sink| {
@@ -125,8 +121,8 @@ fn a_name_that_is_taken_leaves_posts_working() {
     assert!(portal.titles().is_empty());
 }
 
-/// Such a portal has no id for an app that the bus started, whose `clear` would not reach what a run
-/// from the menu posted. That matters more than the place of a tap.
+/// Such a portal has no id for an app that the bus started, whose `clear` would not reach what a
+/// run from the menu posted. That matters more than the place of a tap.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_portal_with_no_registry_gets_no_action() {
@@ -150,7 +146,7 @@ fn a_portal_with_no_registry_gets_no_action() {
     }
 }
 
-/// The caller of each call that the portal got since the last look.
+/// Since the last look.
 fn take_callers(portal: &FakePortal) -> Vec<String> {
     portal.with(|desk| std::mem::take(&mut desk.callers))
 }
@@ -198,7 +194,7 @@ const TAPPED_APP: &str = "tapped";
 /// The same for one that starts locked, and listens after the unlock.
 const LOCKED_APP: &str = "locked";
 
-/// How long the bus of a locked app waits for its name before it kills it, in milliseconds.
+/// How long the bus of a locked app waits for its name before it kills it.
 const START_MS: u32 = 1_000;
 
 /// The app, as its host makes it. Started by hand it posts and quits. Started by the bus it posts
@@ -238,7 +234,6 @@ fn bus_with_app(test: &str, kind: &str, start_ms: u32) -> TestBus {
     })
 }
 
-/// The real half, started by a real `dbus-daemon` from a service file.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn a_tap_starts_a_closed_app() {

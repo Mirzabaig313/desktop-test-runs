@@ -3,17 +3,9 @@ package dev.framebind.lab.energy
 import android.app.Instrumentation
 
 /**
- * Probe 2: the routes probe 1 showed to work on a Test Lab Pixel (user build), where the shell
- * may not call the power-stats HAL and `am`, `cmd` and `input` fail. Its outputs go to
- * `/sdcard/Download/framebind-probe2/`.
- *
- * 1. GPU rails through a Perfetto trace (`android.power`, `collect_power_rails`).
- * 2. `dumpsys powerstats`, the framework service.
- * 3. The gallery started from the test (`Context.startActivity`) with the lab property set.
- * 4. Five flings injected from the test (`UiAutomation.injectInputEvent`).
- * 5. The restart between two arms: the lab app in front, `killBackgroundProcesses`, the
- *    property cleared, the gallery started again, and the plain `am force-stop` once.
- * 6. The property cleared and read back.
+ * Tries the routes that work where the shell may not call the power-stats HAL, `am`, `cmd` or
+ * `input`: Perfetto rails, `dumpsys powerstats`, and starting, flinging and killing the gallery
+ * from the test.
  */
 internal class ProbeTwo(
     private val instrumentation: Instrumentation,
@@ -23,7 +15,6 @@ internal class ProbeTwo(
     private val appContext = instrumentation.targetContext
     private val control = GalleryControl(appContext)
 
-    /** The steps in the order the probe runs them. */
     fun cases(): List<ProbeCase> = listOf(
         ProbeCase("p2s1", "perfettoRails", ::perfettoRails),
         ProbeCase("p2s2", "powerStatsService", ::powerStatsService),
@@ -33,7 +24,6 @@ internal class ProbeTwo(
         ProbeCase("p2s6", "clearProperty", ::clearProperty),
     )
 
-    /** Runs after the steps, also after one threw: clears the lab property. */
     fun cleanup(): String = setProperty("99a-cleanup-set.txt", "99b-cleanup-read.txt", "")
 
     private fun script(vararg names: String, vars: Map<String, String> = emptyMap()) =
@@ -42,8 +32,7 @@ internal class ProbeTwo(
     private fun perfettoRails(): String {
         val first = script("probe2-0-config.sh", "probe2-1-perfetto-rails.sh")
         if (!TRACE_MISSING.containsMatchIn(first)) return first
-        // The stdin route left no trace: write the config to a file and run `perfetto -c <file>`
-        // with the plain `executeShellCommand` (no shell, no stdin).
+        // In case the stdin route leaves no trace.
         val configFile = script("probe2-0-config.sh", "probe2-1b-perfetto-config-file.sh")
         val output = shell.runPlain(PERFETTO_PLAIN_COMMAND)
         shell.writeText(OUTPUT_DIR, "01d-perfetto-plain-output.txt", output)
@@ -91,7 +80,7 @@ internal class ProbeTwo(
         Thread.sleep(SETTLE_AFTER_START_MS)
         appendLine(recordFocus("05i-focus-restart-shell.txt", "05j-focus-restart-a11y.txt"))
         appendLine(pids("05k-pids-after-restart.txt"))
-        // The plain form, once: no `sh`, so it is the shell's own `am` that has to work.
+        // The shell's own `am`, once.
         val forceStop = shell.runPlain("am force-stop $GALLERY")
         shell.writeText(OUTPUT_DIR, "05l-plain-force-stop-output.txt", forceStop)
         appendLine("plain_force_stop_output_bytes=${forceStop.length}")
@@ -108,7 +97,6 @@ internal class ProbeTwo(
 
     private fun pids(file: String) = script("probe2-pids.sh", vars = mapOf("PIDS_FILE" to file))
 
-    /** The focused window, from the shell's `dumpsys window` and from the accessibility root. */
     private fun recordFocus(shellFile: String, accessibilityFile: String): String {
         val shellLines = script("probe2-focus.sh", vars = mapOf("FOCUS_FILE" to shellFile))
         val root = instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()
@@ -138,7 +126,6 @@ internal class ProbeTwo(
         const val PERFETTO_PLAIN_COMMAND = "perfetto --txt -c /data/local/tmp/fb-rails.cfg " +
             "-o /data/misc/perfetto-traces/fb-rails-plain.perfetto-trace"
 
-        /** The line `probe2-1-perfetto-rails.sh` prints when the trace copy is empty or absent. */
         val TRACE_MISSING = Regex("(?m)^trace_copied_bytes=0$")
 
         const val SETTLE_AFTER_START_MS = 5_000L

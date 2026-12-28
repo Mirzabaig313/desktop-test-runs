@@ -1,9 +1,5 @@
-# Probe 4: the Perfetto config of the scheduling trace, for $SCHED_DURATION_MS (default 10 s).
-# The kernel events are sched_switch, cpu_frequency and cpu_idle with compact_sched off, so each
-# switch is a plain event. They go to buffer 0, a ring buffer of 16 MB that keeps the last part of
-# the window; the process list (thread names and the process of each thread) goes to buffer 1, so a
-# wrap of the ring cannot overwrite it. The field names are those of Perfetto's FtraceConfig,
-# ProcessStatsConfig and TraceConfig (checked against its trace-config reference).
+# Perfetto config of the scheduling trace. The events go to a ring buffer and the process list to
+# its own buffer, so a wrap cannot overwrite it.
 sched_config() {
   cat <<CONFIG
 buffers {

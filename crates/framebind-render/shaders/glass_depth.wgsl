@@ -1,8 +1,8 @@
-// Pass B's glass surface (stage 2): `glass.wgsl` with the depth of the instance's paint-order number,
-// composed by build.rs as `quad_depth.wgsl` describes. The instance feeds 16 attributes already, as many
-// as every Vulkan device takes, so its number (`GlassInstance::sequence`, at byte 200) is no attribute:
-// the numbers of a run of surfaces rise by one as their slots do, and `sequence_base` of the push
-// constants is what a slot adds to, wrapping, for its number.
+// `glass.wgsl` with the depth of the instance's paint-order number, composed as `quad_depth.wgsl`
+// describes. The instance already feeds 16 attributes, as many as every Vulkan device takes, so
+// `GlassInstance::sequence` (byte 188) is no attribute. The numbers of a run of surfaces rise by
+// one as their slots do, and `sequence_base` of the push constants is what a slot adds to,
+// wrapping, for its number.
 
 @vertex
 fn vs_main(

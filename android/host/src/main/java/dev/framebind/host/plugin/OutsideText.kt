@@ -1,29 +1,23 @@
 package dev.framebind.host.plugin
 
-/**
- * Why [OutsideText.checkOutsideText] refuses a text. The twin of the Rust
- * `framebind_core::plugin::OutsideTextError`; it names the fault, never the text.
- */
+/** Why a text was refused. The twin of Rust's `OutsideTextError`. */
 enum class OutsideTextError {
-    /** The text is longer than its limit in UTF-8 bytes. */
+    /** Longer than the limit in UTF-8 bytes. */
     TooLong,
 
-    /** The text holds a character that could hide, break or reorder it. */
+    /** Holds a character that could hide, break or reorder the text. */
     BadCharacter,
 }
 
-/**
- * What the lock screen shows of a plugin's notification. The twin of the Rust
- * `framebind_core::plugin::LockScreen`.
- */
+/** What the lock screen shows of a notification. The twin of Rust's `LockScreen`. */
 sealed interface LockScreen {
     /**
-     * Nothing of it on a secure lock screen. With several of an app's notifications Android can
-     * show a summary of its own there: the app's name and icon, no text.
+     * Nothing. For several notifications Android may show its own summary there, with the app's
+     * name and icon.
      */
     data object Hidden : LockScreen
 
-    /** Everything, unless the user hides sensitive content; then [publicTitle] if given. */
+    /** Everything, unless the user hides sensitive content. Then [publicTitle], if given. */
     class UnlessUserHides(val publicTitle: String?) : LockScreen
 
     /** Everything. */
@@ -31,30 +25,21 @@ sealed interface LockScreen {
 }
 
 /**
- * The rule for text that leaves the app: the texts a plugin gives the system, which draws them
- * outside the app and beside text of others. Plain Kotlin with no Android class. Any thread. The
- * Rust half checks the same with `framebind_core::plugin::check_outside_text` and
- * `shows_something`; `plugins/outside-text-vectors.txt` lists both sets of characters, and the
- * Rust and Kotlin tests both read it.
+ * Checks texts that Android draws outside the app, beside those of others. The Rust half has the
+ * same rules, and tests on both sides read `plugins/outside-text-vectors.txt`. Any thread.
  */
 object OutsideText {
-    /**
-     * What is wrong with [text], or null when it passes: at most [maxBytes] UTF-8 bytes, checked
-     * first, and no refused character. An empty text passes.
-     */
+    /** What is wrong with [text], or null. An empty text passes. */
     fun checkOutsideText(text: String, maxBytes: Int): OutsideTextError? = when {
         utf8Length(text) > maxBytes -> OutsideTextError.TooLong
         text.codePoints().anyMatch(::isRefused) -> OutsideTextError.BadCharacter
         else -> null
     }
 
-    /**
-     * Whether [text] holds a character that shows something, which a title needs. An empty text
-     * holds none. A rule beside [checkOutsideText], not part of it.
-     */
+    /** Whether [text] shows anything at all, which a title must. Not part of [checkOutsideText]. */
     fun showsSomething(text: String): Boolean = !text.codePoints().allMatch(::showsNothing)
 
-    /** The length of [text] in UTF-8 bytes, counted without making a copy of it. */
+    /** The length of [text] in UTF-8 bytes, without a copy of it. */
     fun utf8Length(text: String): Int {
         var bytes = 0
         var at = 0
@@ -72,10 +57,11 @@ object OutsideText {
     }
 
     /**
-     * Reads a lock-screen mode as the Rust halves write it: a byte, 0 for [LockScreen.Hidden], 1
-     * for [LockScreen.UnlessUserHides] with an optional text after it, 2 for [LockScreen.Shown].
-     * The title is read, not checked.
-     * @throws DecodeException for any other byte, or bytes that do not decode.
+     * Reads a lock-screen mode: a byte, 0 for [LockScreen.Hidden], 1 for
+     * [LockScreen.UnlessUserHides] and an optional title, 2 for [LockScreen.Shown]. The title is
+     * not checked.
+     *
+     * @throws DecodeException for any other byte, or a message that is cut off.
      */
     fun readLockScreen(reader: MessageReader): LockScreen = when (reader.u8()) {
         LOCK_HIDDEN -> LockScreen.Hidden
@@ -86,9 +72,8 @@ object OutsideText {
     }
 
     /**
-     * A character no text may hold: a control character, a line or paragraph separator, a
-     * direction mark, an embedding, override or isolate, and the invisible characters that hide a
-     * text or pad it with nothing. The two joiners, U+200C and U+200D, are accepted.
+     * Control characters, line and paragraph separators, direction marks, embeddings, overrides,
+     * isolates and invisible characters. The joiners U+200C and U+200D are allowed.
      */
     private fun isRefused(code: Int): Boolean =
         code <= 0x1F || code in 0x7F..0x9F || code == 0x2028 || code == 0x2029 ||
@@ -98,11 +83,10 @@ object OutsideText {
             code == 0xFFA0
 
     /**
-     * A character that shows nothing, for the title rule only (a text may hold them): white space
-     * as Unicode's `White_Space` property has it (`Character.isWhitespace` leaves out the
-     * no-break spaces), the two joiners, the tag characters, the variation selectors, the
-     * Mongolian vowel separator, the combining grapheme joiner, the invisible operators and the
-     * Braille blank. The same set as the Rust `is_blank_character`.
+     * White space, joiners, tag characters, variation selectors, the Mongolian vowel separator, the
+     * combining grapheme joiner, invisible operators and the Braille blank.
+     * `Character.isWhitespace` would leave out the no-break spaces. The same set as Rust's
+     * `is_blank_character`.
      */
     private fun showsNothing(code: Int): Boolean =
         code in 0x09..0x0D || code == 0x20 || code == 0x85 || code == 0xA0 || code == 0x1680 ||

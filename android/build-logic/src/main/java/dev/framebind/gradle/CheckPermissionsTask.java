@@ -20,79 +20,50 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.work.DisableCachingByDefault;
 
 /**
- * {@code checkPermissions<Variant>}: fails when a variant's merged manifest requests a permission
- * that no {@code permission.*} key of the app's manifest lists. The merged manifest holds every
- * permission the app, its plugins and their libraries declare, so none arrives unreviewed. A
- * transform the app's own build file or a later plugin adds after this one is seen by
- * {@link CheckFinalManifestTask}. The {@code AndroidTest} APK has its own manifest, whose
- * permissions {@code checkTestApkManifest<Variant>} checks against the same list.
+ * {@code checkPermissions<Variant>}: fails when the merged manifest requests a permission that the
+ * app's manifest does not list, so that no library adds one unnoticed. It passes the merged
+ * manifest on unchanged, so every task that uses it runs this check first.
  */
 @DisableCachingByDefault(
         because = "Its output is a short report; rerunning the check is cheaper than a cache entry")
 public abstract class CheckPermissionsTask extends DefaultTask {
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public CheckPermissionsTask() {}
 
-    /**
-     * The variant's merged {@code AndroidManifest.xml}.
-     *
-     * @return the merged manifest
-     */
+    /** {@return the merged manifest} */
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
     public abstract RegularFileProperty getMergedManifest();
 
     /**
-     * The app's manifest, whose {@code permission.*} keys are the list. Absolute paths matter:
-     * the failure names the file.
-     *
-     * @return the app's manifest
+     * {@return the app's manifest} Failures name its path, so the absolute path is part of the
+     * input.
      */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getAppManifest();
 
-    /**
-     * The files whose presence reading the app's manifest checks
-     * ({@link AppManifest#getFilesChecked}).
-     *
-     * @return the files, present or not
-     */
+    /** {@return the files that the app's manifest refers to, present or not} */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract ConfigurableFileCollection getFilesChecked();
 
-    /**
-     * The folder of AGP's manifest merger reports, named in the failure's hint. Only its path
-     * is used.
-     *
-     * @return the folder
-     */
+    /** {@return the folder of the merger's reports} Failures name it. */
     @Internal
     public abstract DirectoryProperty getMergeReports();
 
-    /**
-     * The merged manifest passed on, unchanged: the task transforms the variant's merged manifest,
-     * so every task that uses it (each APK, bundle, universal APK, install and the APKs extracted
-     * from a bundle) runs the check first, whatever its name.
-     *
-     * @return the file
-     */
+    /** {@return the merged manifest, passed on unchanged} */
     @OutputFile
     public abstract RegularFileProperty getMergedManifestOut();
 
-    /**
-     * The requested permissions, one per line, written when the check passes.
-     *
-     * @return the report file
-     */
+    /** {@return the requested permissions, one on each line, written when the check passes} */
     @OutputFile
     public abstract RegularFileProperty getReport();
 
-    /** Compares the requested permissions with the listed ones; writes the report. */
+    /** Compares the requested permissions with the listed ones. */
     @TaskAction
     public void check() {
-        // A report on disk is from a passing run of these inputs, never an older one.
+        // So that a failing run leaves no report.
         TaskFiles.delete(getReport().get().getAsFile(), "report");
         File appManifest = getAppManifest().get().getAsFile();
         SortedSet<String> requested =
@@ -116,13 +87,12 @@ public abstract class CheckPermissionsTask extends DefaultTask {
     }
 
     /**
-     * One failure message per requested permission that is not listed.
+     * One message for each requested permission that is not listed.
      *
      * @param appManifest the app's manifest, named in each message
-     * @param requested the permissions the merged manifest requests
-     * @param listed the permissions the app's manifest lists
-     * @param mergeReports the folder of AGP's manifest merger reports, named in a hint
-     * @return the messages, empty when every requested permission is listed
+     * @param requested the permissions that the merged manifest requests
+     * @param listed the permissions that the app's manifest lists
+     * @param mergeReports the folder of the merger's reports, named in a hint
      */
     static List<String> unlistedPermissions(
             File appManifest, SortedSet<String> requested, Set<String> listed, File mergeReports) {

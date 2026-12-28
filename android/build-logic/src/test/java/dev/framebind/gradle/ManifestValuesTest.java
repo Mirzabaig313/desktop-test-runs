@@ -15,13 +15,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * Every failure message of a manifest's values, word for word, on manifests written inline. The
- * fixture files of {@link AppManifestTest} cover the cases the plan names; these cover every other
- * branch of the reader.
- */
+/** Checks every message about a manifest's values word for word. */
 public class ManifestValuesTest {
-    /** The case's root: the Gradle root and the Cargo workspace ({@code ..} from the manifest). */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String VALID =
@@ -33,7 +28,6 @@ public class ManifestValuesTest {
                     "app.rust.crate = example-app-android",
                     "");
 
-    /** What the failure of a malformed {@code plugin.<crate>.module} value says. */
     private static final String MODULE_WHAT =
             "not a Gradle project path such as :plugin-demo or a Maven group:name such as"
                     + " dev.framebind:plugin-https (each part a letter or digit, then letters,"
@@ -157,7 +151,7 @@ public class ManifestValuesTest {
 
     @Test
     public void anEmptyGroupReadsAsAGradlePath() {
-        // ":name" is a Gradle project path, so it never reaches the coordinate rule.
+        // A Gradle project path.
         parse(pluginEntry(":plugin-https"));
     }
 
@@ -217,8 +211,7 @@ public class ManifestValuesTest {
 
     @Test
     public void envNamesTheBuildSetsItselfFail() {
-        // The Cargo task sets these, and AGP and the plugin write these BuildConfig fields; a
-        // manifest value would replace them, or change how cargo and rustc build.
+        // The build sets these itself, or they change how cargo and rustc work.
         for (String name :
                 List.of(
                         "PATH",
@@ -246,7 +239,7 @@ public class ManifestValuesTest {
 
     @Test
     public void envNamesChangingToolchainOrLoaderFail() {
-        // Each changes which compiler, linker, loader or NDK the Cargo build uses.
+        // Each changes which compiler, linker, loader or NDK is used.
         for (String name :
                 List.of(
                         "LD_PRELOAD",
@@ -353,7 +346,7 @@ public class ManifestValuesTest {
 
     @Test
     public void wellFormedEscapesPass() {
-        // A backslash-u escape with four hex digits, and an escaped backslash then a plain u.
+        // An escape with four hex digits, and an escaped backslash before a plain u.
         parse(VALID + "app.env.HOST = a\\u0041\\\\ub\n");
     }
 
@@ -403,8 +396,7 @@ public class ManifestValuesTest {
 
     @Test
     public void verticalTabBeforeAKeyIsPartOfTheKeyAsInProperties() {
-        // Properties counts only space, tab and form feed as blanks, so a vertical tab starts
-        // the key: this is a key of its own, unknown, and not a second app.rust.crate.
+        // Properties does not count a vertical tab as white space, so it belongs to the key.
         assertFails(VALID + "\u000Bapp.rust.crate = other\n", "\\u000bapp.rust.crate: unknown key");
     }
 
@@ -431,7 +423,7 @@ public class ManifestValuesTest {
 
     @Test
     public void fullwidthDigitsAreNotHexDigits() {
-        // Character.digit counts fullwidth digits as digits; Properties takes ASCII hex only.
+        // Properties reads ASCII digits only, unlike Character.digit.
         assertFails(
                 VALID + "app.env.HOST = \\u\uFF10\uFF10\uFF10\uFF11\n",
                 "app.env.HOST: line 5 holds a malformed \\u escape");
@@ -439,8 +431,7 @@ public class ManifestValuesTest {
 
     @Test
     public void malformedEscapeThatPassesTheScanStillFailsInTheMessageForm() {
-        // The load itself, past the scan: a guard against any other disagreement between the
-        // scan and Properties.
+        // Loads without the scan, which would refuse this first.
         GradleException failure =
                 assertThrows(
                         GradleException.class,
@@ -480,7 +471,6 @@ public class ManifestValuesTest {
                 + " dev.framebind.plugin.https.HttpsPlugin\n";
     }
 
-    /** The failure names the key and never the value. */
     private void assertModuleRefused(String module) {
         assertFails(pluginEntry(module), "plugin.framebind-plugin-https.module: " + MODULE_WHAT);
     }
@@ -489,7 +479,7 @@ public class ManifestValuesTest {
         return AppManifest.parse(manifest, text.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Asserts the exact failure: one line per {@code keyAndWhat}, each after the file's prefix. */
+    /** Expects one line for each of {@code keyAndWhat}. */
     private void assertFails(String text, String... keyAndWhat) {
         GradleException failure = assertThrows(GradleException.class, () -> parse(text));
         StringBuilder expected = new StringBuilder();

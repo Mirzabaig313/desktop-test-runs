@@ -3,11 +3,6 @@ package dev.framebind.host.plugin
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/**
- * [MainSources]' scan of code text, the check every plugin module's no-logging test runs on its
- * own `src/main`: comments are stripped, and nothing else, so a call after a literal that holds
- * `//` on the same line is seen.
- */
 class MainSourcesTest {
     private val println = "\\bprintln\\s*\\("
 

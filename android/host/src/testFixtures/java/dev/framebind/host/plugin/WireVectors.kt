@@ -4,21 +4,18 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * Tests only (`:host`'s test fixtures; never in the app): the reader of a plugin's shared wire
- * vectors, `wire-vectors.txt` beside the plugin's `android/` folder. A plugin module applies
- * `android/gradle/wire-vectors.gradle.kts`, which gives its test JVM the file's path in the
- * system property [PROPERTY], relative to the module's folder (the tests' working folder), and
- * declares the file as an input of its test tasks.
+ * For tests: reads a plugin's `wire-vectors.txt`, which its Rust and Kotlin tests share. The plugin
+ * module applies `android/gradle/wire-vectors.gradle.kts`, which passes the file's path in the
+ * system property [PROPERTY].
  */
 object WireVectors {
-    /** The system property that holds the file's path; the shared script sets it. */
+    /** The system property with the file's path. */
     const val PROPERTY = "framebind.wireVectors"
 
     /**
-     * The file's text, read as UTF-8.
+     * The text of the file.
      *
-     * @throws IllegalStateException when [PROPERTY] is not set (the module does not apply the
-     * script) or names no file.
+     * @throws IllegalStateException when [PROPERTY] is not set or names no file.
      */
     fun text(): String {
         val path = System.getProperty(PROPERTY)
@@ -28,19 +25,16 @@ object WireVectors {
         return file.readText(Charsets.UTF_8)
     }
 
-    /** One vector line of the three-part format: `method => middle => last`. */
+    /** A line `method => middle => last`. */
     class Line(val method: String, val middle: String, val last: String)
 
-    /** The lines before the `# invalid` line, and the lines after it. */
+    /** The lines before `# invalid`, and those after it. */
     class Sections(val valid: List<Line>, val invalid: List<Line>)
 
     /**
-     * The vector lines of [text] (the file by default), in the three-part format the connectivity,
-     * file picker and Live Updates plugins share: `#` lines are comments, blank lines are skipped,
-     * the line `# invalid` starts the second section, and every other line is three parts joined
-     * by exactly `" => "`.
+     * The vector lines of [text]. Blank lines and other `#` lines are skipped.
      *
-     * @throws IllegalArgumentException for a line of another number of parts ("bad vector line").
+     * @throws IllegalArgumentException for a line that has not three parts.
      */
     fun sections(text: String = text()): Sections {
         val valid = ArrayList<Line>()
@@ -60,39 +54,30 @@ object WireVectors {
     }
 
     /**
-     * The longest value a `{n}` may make, in bytes: 64 MiB, twice the largest message of a
-     * framework plugin, so a mistyped count fails instead of asking for all the memory there is.
-     * The twin of `MAX_EXPANDED_BYTES` in `framebind-test`'s `wire_vectors`.
+     * 64 MiB, so that a mistyped `{n}` fails and does not use up the memory. Equal to
+     * `MAX_EXPANDED_BYTES` in `framebind-test`.
      */
     const val MAX_EXPANDED_BYTES = 64 * 1024 * 1024
 
     /**
-     * The bytes of plain hex: lowercase digits (`0-9`, `a-f`), two a byte, and nothing else (no
-     * `-`, no `{n}`). An empty text is no bytes. The twin of `framebind-test`'s `hex_bytes`.
+     * The bytes of plain lowercase hex.
      *
-     * @throws IllegalArgumentException for a character that is not a lowercase digit (an
-     * uppercase digit, a sign, a space included) or an odd number of digits.
+     * @throws IllegalArgumentException for any other character or an odd number of digits.
      */
     fun hexBytes(hex: String): ByteArray = readHex(hex, repeats = false)
 
     /**
-     * The bytes of a hex field of the three-part form: `-` is none, and `{n}` after a byte stands
-     * for that byte n times in all (n a decimal count of 1 or more, the value at most
-     * [MAX_EXPANDED_BYTES]). Otherwise as [hexBytes]. The twin of `framebind-test`'s `hex_field`.
+     * The bytes of a hex field: `-` for none, and `{n}` after a byte to repeat it, n times in all.
      *
-     * @throws IllegalArgumentException as [hexBytes], and for a malformed or too large `{n}`.
+     * @throws IllegalArgumentException as [hexBytes], and for a bad or too large `{n}`.
      */
     fun hexField(value: String): ByteArray =
         if (value == "-") ByteArray(0) else readHex(value, repeats = true)
 
-    /**
-     * [bytes] as a hex field: lowercase digits, two a byte, and `-` for none; it writes no `{n}`.
-     * The twin of `framebind-test`'s `hex_text`.
-     */
+    /** [bytes] as a hex field, without `{n}`. */
     fun hexText(bytes: ByteArray): String =
         if (bytes.isEmpty()) "-" else bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-    /** The bytes [hex] gives, with `{n}` read only when [repeats] is set. */
     private fun readHex(hex: String, repeats: Boolean): ByteArray {
         val out = ByteArrayOutputStream(hex.length / 2)
         var last = -1
@@ -118,7 +103,6 @@ object WireVectors {
         return out.toByteArray()
     }
 
-    /** The count of a `{n}`: decimal digits only, 1 or more. */
     private fun repeatCount(digits: String): Int {
         require(digits.isNotEmpty() && digits.all { it in '0'..'9' }) { "a bad repeat count" }
         val count = digits.toIntOrNull() ?: throw IllegalArgumentException("a repeat too large")
@@ -126,7 +110,6 @@ object WireVectors {
         return count
     }
 
-    /** The value of one lowercase hex digit. */
     private fun digit(c: Char): Int = when (c) {
         in '0'..'9' -> c - '0'
         in 'a'..'f' -> c - 'a' + 10

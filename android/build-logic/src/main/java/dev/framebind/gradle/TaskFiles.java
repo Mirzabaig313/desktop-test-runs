@@ -12,18 +12,11 @@ import java.util.Comparator;
 import java.util.stream.Stream;
 import org.gradle.api.GradleException;
 
-/** Writes the checks' outputs; a failure keeps the plugin's form and names the task's setting. */
+/** Reads and writes the tasks' files. Each function takes the task setting that a failure names. */
 final class TaskFiles {
     private TaskFiles() {}
 
-    /**
-     * Writes {@code text} to {@code file} as UTF-8.
-     *
-     * @param file the output
-     * @param key the task's setting that names the output, named in a failure
-     * @param text what to write
-     * @throws GradleException when the file cannot be written
-     */
+    /** Writes {@code text} as UTF-8. */
     static void write(File file, String key, String text) {
         try {
             Files.writeString(file.toPath(), text, StandardCharsets.UTF_8);
@@ -32,15 +25,7 @@ final class TaskFiles {
         }
     }
 
-    /**
-     * Copies a transformed artifact through unchanged: the checks read the merged manifest and
-     * pass it on, so the APK holds exactly what it held without them.
-     *
-     * @param from the artifact as the check received it
-     * @param to the artifact the next consumer receives
-     * @param key the task's setting that names the output, named in a failure
-     * @throws GradleException when the file cannot be copied
-     */
+    /** Passes a checked artifact on unchanged. */
     static void copy(File from, File to, String key) {
         try {
             Files.copy(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
@@ -49,13 +34,7 @@ final class TaskFiles {
         }
     }
 
-    /**
-     * Deletes an output when it exists, so a failing run leaves none from an earlier pass.
-     *
-     * @param file the output
-     * @param key the task's setting that names the output, named in a failure
-     * @throws GradleException when the file exists and cannot be deleted
-     */
+    /** Deletes an output, so that a failing run leaves none from an earlier one. */
     static void delete(File file, String key) {
         try {
             Files.deleteIfExists(file.toPath());
@@ -64,13 +43,7 @@ final class TaskFiles {
         }
     }
 
-    /**
-     * Deletes a folder and everything in it when it exists, deepest first.
-     *
-     * @param folder the folder
-     * @param key the task's setting that names the folder, named in a failure
-     * @throws GradleException when a file in it cannot be deleted
-     */
+    /** Deletes a folder and everything in it. */
     static void deleteFolder(File folder, String key) {
         if (!Files.exists(folder.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             return;
@@ -84,13 +57,7 @@ final class TaskFiles {
         }
     }
 
-    /**
-     * Makes an output folder and its parents; one that exists already is kept.
-     *
-     * @param folder the output folder
-     * @param key the task's setting that names the folder, named in a failure
-     * @throws GradleException when the folder cannot be made
-     */
+    /** Makes a folder and its parents. */
     static void makeFolder(File folder, String key) {
         try {
             Files.createDirectories(folder.toPath());

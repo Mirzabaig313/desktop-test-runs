@@ -17,15 +17,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The first user of `:host`'s test fixtures outside `:host`, written as a plugin author would.
- *
- * [DemoPlugin] runs on the main thread and posts to a main-looper `Handler` (see
- * `DemoPluginTest`); this is a small background, sensitive plugin instead: a method that answers
- * at once, one that waits for a deadline set with [PluginHost.schedule], and a cancel. The guide's
- * example (writing-a-plugin.md §8) is [theDeadlineAnswersOnlyWhenTheTestRunsIt], word for word.
+ * A plugin author's use of `:host`'s test fixtures, on a background, sensitive plugin. The plugin
+ * guide quotes [theDeadlineAnswersOnlyWhenTheTestRunsIt] word for word.
  */
 class PluginFixturesExampleTest {
-    /** Method 1 doubles a u32; method 2 replies only when its scheduled deadline fires. */
     private class DoublerPlugin : Plugin {
         override val channel = "framebind.doubler"
         override val runsOnMain = false

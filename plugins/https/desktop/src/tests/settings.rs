@@ -1,6 +1,3 @@
-//! What libcurl is told for a request, as data: every option of every method, the header lines,
-//! the error table, and that one refused option sends nothing.
-
 use std::cell::Cell;
 
 use framebind_plugin_https::platform::ErrorCode;
@@ -31,7 +28,6 @@ fn shown(wire: &Wire, version: u32) -> Vec<String> {
         .collect()
 }
 
-/// The settings every request gets.
 const ALWAYS: [&str; 25] = [
     "41 = 0",
     "10318 = \"https\"",
@@ -147,7 +143,7 @@ fn the_header_lines_take_libcurls_own_away() {
     let want = [
         "ACCEPT: a/b",
         "Content-type: c/d",
-        // libcurl takes `Name:` as an order to leave the header out.
+        // libcurl would take `Name:` as an order to leave the header out.
         "X-Empty;",
         "X-Blank;",
         "X-Semi: a;",

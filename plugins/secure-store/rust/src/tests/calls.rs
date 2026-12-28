@@ -1,5 +1,4 @@
-//! The store's calls from a worker thread, with `TestNative` as the platform half: what each sends,
-//! what each returns, and what is refused before anything is sent.
+//! The store's calls from a worker thread, with `TestNative` as the platform half.
 
 use std::time::Duration;
 
@@ -17,7 +16,6 @@ use crate::{
     SecureStoreError, StoreSecurity,
 };
 
-/// The `str` and `bytes` of the codec.
 fn field(bytes: &[u8]) -> Vec<u8> {
     let len = u32::try_from(bytes.len()).expect("a short field");
     [&len.to_le_bytes()[..], bytes].concat()
@@ -72,7 +70,7 @@ fn every_store_sends_its_switches() {
         ]
     });
     for (switches, store) in (0..).zip(&stores) {
-        // The reply is a put's and an unlock's; the others are refused after they were sent.
+        // The reply fits a put and an unlock; the others are refused after they were sent.
         let _ = wait_for(store, |store| {
             let cancel = CancelToken::new();
             let _ = store.put("a", b"b", &cancel);
@@ -119,7 +117,6 @@ fn security_is_read() {
 
 #[test]
 fn a_store_works_from_a_worker_thread() {
-    // Two clones on two threads, as two workers of an app have them.
     let (_app, _native, store) = store_with(answering(found_reply(b"secret")));
     let workers = [(), ()].map(|()| {
         on_worker(&store, |store| {
@@ -132,7 +129,6 @@ fn a_store_works_from_a_worker_thread() {
     }
 }
 
-/// What a put, a get and a delete of `name` answer, and that nothing was sent.
 fn refused_name(name: &'static str) {
     let (_app, native, store) = store_with(answering(vec![1]));
     let answers = wait_for(&store, move |store| {
@@ -232,7 +228,6 @@ fn no_half_answers_unavailable() {
 
 #[test]
 fn a_cancelled_call_answers_cancelled() {
-    // Cancelled before: nothing is sent.
     let (_app, native, store) = store_with(answering(vec![1]));
     let cleared = wait_for(&store, |store| {
         let cancel = CancelToken::new();
@@ -241,7 +236,6 @@ fn a_cancelled_call_answers_cancelled() {
     });
     assert_eq!(cleared, Err(SecureStoreError::Cancelled));
     assert_eq!(native.take(), []);
-    // Cancelled while it waits: the half is told.
     let (_app, native, store, announced) = silent_store();
     let cancel = CancelToken::new();
     let token = cancel.clone();

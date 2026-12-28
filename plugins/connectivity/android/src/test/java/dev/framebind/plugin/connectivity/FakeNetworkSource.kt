@@ -1,10 +1,6 @@
 package dev.framebind.plugin.connectivity
 
-/**
- * A [NetworkSource] for the JVM tests: [state] is what `current` reads, and [push] calls the
- * last registered callback, even after `unregister`, as a callback Android had already queued
- * would run.
- */
+/** [push] calls the last callback even after `unregister`, as a report Android had queued would. */
 internal class FakeNetworkSource(
     var state: ConnectivityState = ConnectivityModel.NO_NETWORK,
 ) : NetworkSource {
@@ -30,7 +26,6 @@ internal class FakeNetworkSource(
         unregisters++
     }
 
-    /** Android reports [next] for the default network. */
     fun push(next: ConnectivityState) {
         callback?.invoke(next)
     }

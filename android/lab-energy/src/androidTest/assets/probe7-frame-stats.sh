@@ -1,6 +1,4 @@
-# Probe 7: sets debug.framebind.frame_stats to $FS_VALUE (1 makes the gallery log a `frames=` line
-# a second; empty clears it) and reads it back. The caller sets FS_VALUE and FS_FILE (a file name
-# in the output folder). The gallery reads the property when it starts, so this runs before the arms.
+# The gallery logs a `frames=` line a second when the property is 1. It reads it at start.
 setprop debug.framebind.frame_stats "$FS_VALUE" > "$D/$FS_FILE" 2>&1
 code=$?
 getprop debug.framebind.frame_stats > "$D/$FS_FILE.read" 2>&1

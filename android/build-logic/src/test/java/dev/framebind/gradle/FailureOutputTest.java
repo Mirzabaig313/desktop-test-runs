@@ -17,9 +17,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/** A failed tool's output kept in a file, and the hint a failure message names it with. */
 public class FailureOutputTest {
-    /** The module's folder of each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     @Test
@@ -52,7 +50,7 @@ public class FailureOutputTest {
 
     @Test
     public void aFileThatCannotBeWrittenIsNamedSo() throws IOException {
-        // A regular file where the folder belongs: nothing can be written below it.
+        // A file in the folder's place, so nothing can be written below it.
         File blocker = folder.newFile("blocker");
         FailureOutput kept = new FailureOutput(blocker, folder.getRoot());
         assertEquals(
@@ -117,7 +115,7 @@ public class FailureOutputTest {
     public void aFolderAndAFileLeftOpenToOthersAreMadeTheOwnersOnly() throws IOException {
         assumeTrue(
                 FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
-        // Left by a run without clear(): a folder and a file that others may read.
+        // A folder and a file that others can read, as an earlier run could leave them.
         File file = new File(failures(), "llvm-nm.txt");
         Files.createDirectories(failures().toPath());
         Files.setPosixFilePermissions(

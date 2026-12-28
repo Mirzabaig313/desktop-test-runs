@@ -1,5 +1,3 @@
-//! A tap is two checked numbers, of a notification of this plugin's alone.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::Writer;
@@ -10,7 +8,6 @@ use super::{App, Content, other_plugin};
 
 const PLACE_KEY: &str = "dev.framebind.notifications.place";
 
-/// The event of a tap.
 fn tapped(id: u32, place: u32) -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(1).u32(id).u32(place);

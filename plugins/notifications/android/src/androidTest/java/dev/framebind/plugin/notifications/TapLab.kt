@@ -3,14 +3,8 @@ package dev.framebind.plugin.notifications
 import android.os.SystemClock
 import java.util.UUID
 
-/** The rows about a tap, and about where the texts of a notification are. */
 internal class TapLab(private val phone: LabPhone) {
 
-    /**
-     * A tap with the app in front, behind and ended: each opens the one activity and gives its two
-     * numbers once. Then the tap's activity started by another app's user, the shell's, which
-     * Android refuses; the row is skipped where only a root shell is to be had.
-     */
     fun taps(): String {
         tapWhileOpen(Tap(3, 77))
         phone.shell("input keyevent KEYCODE_HOME")
@@ -21,7 +15,7 @@ internal class TapLab(private val phone: LabPhone) {
         val intent = shown(ended)
         val pid = phone.end()
         phone.tap(intent)
-        // Not asked before, since the question starts the process as well.
+        // Asking would start the process.
         SystemClock.sleep(START_MS)
         gives(emptyList(), ended, creations = 1)
         check(phone.state().pid != pid) { "the process is the old one" }
@@ -44,7 +38,6 @@ internal class TapLab(private val phone: LabPhone) {
         gives(before.taps, tap, before.creations)
     }
 
-    /** The app is in front, and was told [tap] once after [before]. */
     private fun gives(before: List<Tap>, tap: Tap, creations: Int) {
         LabPhone.waitFor(OPENS_MS) {
             phone.state().let { it.isResumed && it.taps.size > before.size }
@@ -60,7 +53,6 @@ internal class TapLab(private val phone: LabPhone) {
         }
     }
 
-    /** False when the shell's user cannot be had, so that nothing was tried. */
     private fun refusesTheShell(): Boolean {
         val before = phone.state()
         val activity = NotificationTapActivity::class.java.name
@@ -72,7 +64,7 @@ internal class TapLab(private val phone: LabPhone) {
         check(after.taps.size == before.taps.size && after.creations == before.creations) {
             "the shell could start the tap's activity"
         }
-        // Not refused for another reason, as a command that is not there: by its user.
+        // Must be refused because of the user, not for another reason.
         check("Permission Denial" in said && "uid=2000" in said) {
             "the start was not refused to the shell's user"
         }
@@ -80,9 +72,8 @@ internal class TapLab(private val phone: LabPhone) {
     }
 
     /**
-     * Whether a text is in what the system tells of itself: while one shows and one waits for its
-     * time, after that time, and after the `clear`. The notification service may have it while it
-     * shows; nothing else may, and nothing after the `clear`.
+     * Where the texts can be found in the system's dumps: only the notification service while one
+     * shows, nowhere after `clear`.
      */
     fun texts(): String {
         val marker = "zq" + UUID.randomUUID().toString().replace("-", "")
@@ -105,7 +96,6 @@ internal class TapLab(private val phone: LabPhone) {
         return said
     }
 
-    /** The names of the [PLACES] that have [marker]. */
     private fun look(marker: String): List<String> = PLACES
         .filter { (_, command) -> phone.countLines(command) { marker in it } > 0 }
         .map { (name, _) -> name }
@@ -122,7 +112,6 @@ internal class TapLab(private val phone: LabPhone) {
         const val COMES_MS = 26_000L
         const val FAR_MS = 3_600_000L
 
-        /** Where a text may be found while it shows. */
         val OF_THE_SERVICE = setOf("notification", "notification_noredact")
         val PLACES = listOf(
             "notification" to "dumpsys notification",

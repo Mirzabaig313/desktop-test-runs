@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Writes the seed corpora of the `secure_store_reply` and `secure_store_request` targets from
-# plugins/secure-store/wire-vectors.txt: one file per line of either section, valid or refused, in
-# the layout the targets read, `[method, u8][message]`. A line named `<method>-reply` is a reply and
-# any other a request. Each file is named for its line number. Runs from any folder and writes into
-# fuzz/corpus/, which is git-ignored.
+# Writes the seeds of `secure_store_reply` and `secure_store_request` into fuzz/corpus/: one file
+# per line of plugins/secure-store/wire-vectors.txt, named for its line number, with the method's
+# number in front.
 set -euo pipefail
 
 command -v xxd >/dev/null || { echo "xxd is missing" >&2; exit 2; }

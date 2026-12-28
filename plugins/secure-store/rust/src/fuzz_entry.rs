@@ -1,8 +1,5 @@
-//! The entries for the `secure_store_reply` and `secure_store_request` fuzz targets in `fuzz/`:
-//! thin functions that take bytes and run the two crate-private readers of outside input, the app's
-//! of a platform half's replies and a platform half's of the app's requests. The module exists only
-//! when cargo-fuzz builds with `--cfg fuzzing`, so the public-API list and the stable build never
-//! see it.
+//! Entry points of the `secure_store_reply` and `secure_store_request` fuzz targets in `fuzz/`.
+//! Built only with `--cfg fuzzing`.
 
 use zeroize::Zeroizing;
 
@@ -11,11 +8,8 @@ use crate::platform::request::Request;
 use crate::platform::{CLEAR, DELETE, GET, PUT, SECURITY, UNLOCK, reply as half_reply};
 use crate::wire::{Switches, reply, request};
 
-/// Reads `bytes` as `[method, u8][reply]`, as the call of that method reads its reply.
-/// `fuzz/seed-secure-store-vectors.sh` writes seeds in this layout.
-///
-/// A reply that decodes is one that a platform half writes, byte for byte, and a secret in it has 1
-/// to `MAX_SECRET_BYTES` bytes.
+/// Reads `bytes` as `[method, u8][reply]`. A reply that decodes has to be the one that a platform
+/// half writes, byte for byte. `fuzz/seed-secure-store-vectors.sh` writes seeds in this layout.
 pub fn secure_store_reply(bytes: &[u8]) {
     let Some((&method, message)) = bytes.split_first() else {
         return;
@@ -42,13 +36,9 @@ pub fn secure_store_reply(bytes: &[u8]) {
     }
 }
 
-/// Reads `bytes` as `[method, u8][request]`, as a platform half written in Rust reads a request,
-/// and makes the checks that need no keeper. `fuzz/seed-secure-store-vectors.sh` writes seeds in
-/// this layout.
-///
-/// A request that is in the layout is the one that the app's side writes for the same fields, byte
-/// for byte. One that passes the checks has a name and a secret within the rules and no unknown
-/// switch.
+/// Reads `bytes` as `[method, u8][request]`. A request that decodes has to be the one that the
+/// app's side writes, byte for byte. One that passes the checks has a name and a secret within the
+/// rules and no unknown switch. `fuzz/seed-secure-store-vectors.sh` writes seeds in this layout.
 pub fn secure_store_request(bytes: &[u8]) {
     let Some((&method, message)) = bytes.split_first() else {
         return;
@@ -100,7 +90,7 @@ fn assert_known(switches: Switches) {
     assert!(switches.0 <= 3);
 }
 
-/// Checked byte by byte here, not with the reader's own rule, so a fault in it shows.
+/// Does not use the reader's own rule, so a fault in that rule shows.
 fn assert_name(name: &str) {
     assert!(!name.is_empty() && name.len() <= MAX_NAME_BYTES);
     assert_ne!(name.as_bytes()[0], b'.');

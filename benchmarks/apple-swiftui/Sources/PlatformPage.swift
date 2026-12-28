@@ -5,13 +5,7 @@ import UniformTypeIdentifiers
 import UIKit
 #endif
 
-/// The Platform page (`--open platform`): the gallery's live update, Permission, Connectivity and
-/// File cards (crates/framebind-gallery/src/plugins/) with the system called directly, as an
-/// ordinary SwiftUI app calls it: `UNUserNotificationCenter`, `NWPathMonitor` and the system's
-/// document picker (`fileImporter`). The words are `PlatformModel.swift`'s. Nothing is logged.
-///
-/// The page owns the cards' state, not the rows: a row that scrolls away keeps its state, and
-/// leaving the page ends what it started.
+/// The gallery's Platform cards, with the system called directly.
 struct PlatformPage: View {
     @StateObject private var live = LiveUpdateStore()
     @StateObject private var permission = PermissionStore()
@@ -37,7 +31,6 @@ struct PlatformPage: View {
             .inlineTitle()
     }
 
-    /// An inset-grouped `List` on iOS, a grouped `Form` on macOS, as the Controls page.
     @ViewBuilder
     private var container: some View {
         #if os(iOS)
@@ -61,7 +54,6 @@ struct PlatformPage: View {
     }
 }
 
-/// A card as a section under the card's title and hint.
 private struct PlatformSection<Content: View>: View {
     let card: PlatformCard
     @ViewBuilder let content: () -> Content
@@ -75,7 +67,6 @@ private struct PlatformSection<Content: View>: View {
     }
 }
 
-/// A card's result line, named to accessibility services as the gallery names it.
 private struct StatusLine: View {
     let name: String
     let line: String
@@ -87,7 +78,6 @@ private struct StatusLine: View {
     }
 }
 
-/// Buttons beside one another, or under one another where they do not fit.
 private struct ButtonRow<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
@@ -142,8 +132,7 @@ private struct PermissionSection: View {
             AppButton(title: PlatformStrings.checkNotificationAccess) { permission.check() }
             AppButton(title: PlatformStrings.askForAccess) { permission.ask() }
             #if os(iOS)
-            // A Mac app has no settings page of its own to open, and the gallery's button does
-            // nothing there.
+            // A Mac app has no settings page of its own to open.
             if permission.status == .denied {
                 AppButton(title: PlatformStrings.openAppSettings) {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

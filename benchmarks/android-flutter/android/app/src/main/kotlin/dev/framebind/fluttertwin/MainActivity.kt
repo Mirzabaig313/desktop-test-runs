@@ -6,11 +6,6 @@ import android.view.WindowManager
 import android.view.contentcapture.ContentCaptureManager
 import io.flutter.embedding.android.FlutterActivity
 
-/**
- * Flutter's own activity with the Compose twin's window settings: out of screenshots and
- * recents unless a local test build opts in, no content capture, no view in the autofill
- * structure. Kotlin never logs.
- */
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -26,10 +21,8 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * The intent's string extra `open` with the value `feed`, `sheets`, `transition` or
-     * `controls` starts Dart on the route `/feed`, `/sheets`, `/transition` or `/controls` (that
-     * page as the only screen); no extra, or any other value, keeps Flutter's own choice (the
-     * route `/`, Home). Runs on the main thread.
+     * The string extra `open` (`feed`, `sheets`, `transition` or `controls`) starts Dart on that
+     * page alone.
      */
     override fun getInitialRoute(): String? =
         intent.getStringExtra(EXTRA_OPEN)?.let { PAGE_ROUTES[it] } ?: super.getInitialRoute()

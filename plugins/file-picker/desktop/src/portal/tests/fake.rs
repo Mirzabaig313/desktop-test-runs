@@ -1,5 +1,3 @@
-//! The portal the test serves on a private bus, and what another program on it can send a pick.
-
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -34,24 +32,18 @@ pub(super) fn respond_as(peer: &Peer, caller: &str, path: &str, uri: &str) {
     peer.wait_for_bus();
 }
 
-/// How the fake portal answers `OpenFile`.
 #[derive(Clone, Copy)]
 pub(super) enum Opening {
-    /// The handle of the caller's token.
     Handle,
-    /// Another request's handle.
     Other(&'static str),
-    /// A text in place of a handle.
     Text,
     /// The `Response` of a closed dialog, and then the handle.
     ClosedFirst,
-    /// The error of this name.
     Error(&'static str),
     /// Nothing, until the test answers.
     Held,
 }
 
-/// What a `Response` carries beside its number.
 pub(super) type Results = Vec<(&'static str, Variant<'static>)>;
 
 pub(super) fn uris(uris: &[&str]) -> Results {
@@ -59,13 +51,12 @@ pub(super) fn uris(uris: &[&str]) -> Results {
     vec![("uris", Variant::from(uris))]
 }
 
-/// One call the portal got.
 pub(super) struct OpenCall {
     message: Message,
     pub(super) caller: String,
     pub(super) parent: String,
     pub(super) title: String,
-    /// The options, as `zvariant` writes them, by name.
+    /// By name, as `zvariant` prints them.
     pub(super) options: HashMap<String, String>,
     /// The path the request has, from the caller's name and token.
     pub(super) path: String,
@@ -103,7 +94,6 @@ fn sender_of(message: &Message) -> String {
     header.sender().expect("the bus names it").to_string()
 }
 
-/// One `Close` the portal got.
 pub(super) struct CloseCall {
     pub(super) caller: String,
     pub(super) path: String,
@@ -115,7 +105,6 @@ struct Script {
     answers_close: bool,
 }
 
-/// The portal on a private bus. Dropped, it leaves the bus.
 pub(super) struct FakePortal {
     script: Arc<Mutex<Script>>,
     opened: Receiver<OpenCall>,
@@ -164,12 +153,11 @@ impl FakePortal {
         self.closed.recv_timeout(LONG).expect("`Close` is called")
     }
 
-    /// The `Close` calls it got so far that no wait took.
+    /// The `Close` calls so far that no wait took.
     pub(super) fn closes(&self) -> usize {
         self.closed.try_iter().count()
     }
 
-    /// Answers a held `OpenFile` with its handle.
     pub(super) fn answer_held(&self, call: &OpenCall) {
         bounded(send_handle(
             self.service.connection(),
@@ -178,28 +166,24 @@ impl FakePortal {
         ));
     }
 
-    /// The end of the dialog of `call`.
     pub(super) fn respond(&self, call: &OpenCall, response: u32, results: Results) {
         self.respond_at(call, &call.path, response, results);
     }
 
-    /// A `Response` to the caller of `call` from the request at `path`.
     pub(super) fn respond_at(&self, call: &OpenCall, path: &str, response: u32, results: Results) {
         self.respond_to(&call.caller, path, response, results);
     }
 
-    /// A `Response` to `caller` from the request at `path`.
     pub(super) fn respond_to(&self, caller: &str, path: &str, response: u32, results: Results) {
         let sent = send_response(self.service.connection(), caller, path, response, results);
         bounded(sent);
     }
 
-    /// Its connection's own name on the bus.
     pub(super) fn name(&self) -> String {
         self.service.name()
     }
 
-    /// A signal of this body in place of a `Response`.
+    /// A signal of another body in place of a `Response`.
     pub(super) fn respond_with_text(&self, call: &OpenCall) {
         let sent = self.service.connection().emit_signal(
             Some(call.caller.as_str()),
@@ -238,7 +222,6 @@ async fn send_response(
         .expect("the signal is sent");
 }
 
-/// What the portal's thread answers by and tells of.
 struct Desk {
     script: Arc<Mutex<Script>>,
     opened: Sender<OpenCall>,

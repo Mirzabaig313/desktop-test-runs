@@ -13,19 +13,18 @@ use framebind_plugin_notifications::{
     Importance, MAX_NOTIFICATIONS, NotificationId, PermissionState,
 };
 
-/// The names of the plugin's notifications, one for each id, the same in every version of the app:
-/// a clear reaches what an earlier run left by its name.
+/// One name for each id, the same in every version of the app: a clear reaches what an earlier run
+/// left by its name.
 pub(crate) const NAMES: Names =
     Names::new("dev.framebind.notifications.", MAX_NOTIFICATIONS as usize);
 
-/// The slot of a notification's name.
 pub(crate) fn slot(id: NotificationId) -> usize {
     // Below `MAX_NOTIFICATIONS`, as every id is.
     id.number() as usize
 }
 
-/// What the center's delegate asks about the plugin's notifications, and where it tells of a tap.
-/// It holds the engine's sink alone, and nothing that keeps the half alive.
+/// Answers the center's delegate about the plugin's notifications, and passes on a tap. It holds
+/// only the engine's sink, which does not keep the half alive.
 #[derive(Default)]
 pub(crate) struct NotificationsOwner {
     /// Set as the half is made, before the delegate is.
@@ -40,7 +39,7 @@ impl NotificationsOwner {
 }
 
 impl NoticeOwner for NotificationsOwner {
-    /// A silent one is in the list only.
+    /// A silent one is only in the list.
     fn present(&self, arrival: Arrival) -> Presentation {
         if arrival.raises_banner {
             Presentation::ListAndBanner
@@ -67,9 +66,9 @@ impl NoticeOwner for NotificationsOwner {
     }
 }
 
-/// `notification`, as much as its lock screen mode lets out: a hidden one has its title only, on
-/// the unlocked screen too, since the user's setting and not the app decides what a locked one
-/// shows. A mode this crate does not know counts as hidden.
+/// `notification`, as much as its lock screen mode lets out. A hidden one has only its title, on
+/// the unlocked screen too: the user's setting decides what a locked one shows, not the app. A mode
+/// this crate does not know counts as hidden.
 pub(crate) fn notice_of<'a>(notification: &PostedNotification<'a>) -> Notice<'a> {
     let shows_text = matches!(
         notification.lock_screen,
@@ -79,7 +78,7 @@ pub(crate) fn notice_of<'a>(notification: &PostedNotification<'a>) -> Notice<'a>
     let mut notice = Notice::new(notification.title);
     notice.text = notification.text.filter(|_| shows_text);
     notice.is_quiet = is_quiet;
-    // An urgent one is as a normal one: the level above needs an entitlement of the app's.
+    // An urgent one is like a normal one: the level above needs an entitlement of the app's.
     notice.has_sound = !is_quiet;
     // An id of the app's code, never a text of the user's.
     notice.thread = Some(notification.channel.id);
@@ -87,7 +86,6 @@ pub(crate) fn notice_of<'a>(notification: &PostedNotification<'a>) -> Notice<'a>
     notice
 }
 
-/// What became of a post.
 pub(crate) fn post_answer(
     answer: Result<ShowAnswer, NoticeError>,
 ) -> Result<PostAnswer, SurfaceError> {
@@ -98,8 +96,7 @@ pub(crate) fn post_answer(
     }
 }
 
-/// What a removal's answer means. One that says anything but that the notification is gone is made
-/// again.
+/// Anything but "it is gone" has the removal made again.
 pub(crate) fn removal(
     answer: Result<framebind_notice_center::Removal, NoticeError>,
 ) -> Result<Removal, SurfaceError> {
@@ -109,7 +106,7 @@ pub(crate) fn removal(
     }
 }
 
-/// What the user allows. The system asks once: after a no, only its settings change it.
+/// The system asks once: after a no, only its settings change it.
 pub(crate) fn access(authorization: Authorization) -> PermissionState {
     match authorization {
         Authorization::Allowed => PermissionState::Granted,

@@ -3,8 +3,6 @@ import 'package:fluttertwin/shell_model.dart';
 
 import 'support/framework_source.dart';
 
-/// The tab shell's back-stack rules (the gallery's `tab_form.rs`): one stack for each tab, a
-/// tab switch drops the pushed pages, Back pops, then shows Home, then leaves.
 void main() {
   test('the tabs are the gallerys in its order', () {
     final source = readFramework('crates/framebind-gallery/src/tab_form.rs');
@@ -49,7 +47,6 @@ void main() {
     m.select(AppTab.pages);
     m.pagePushed();
     expect(m.select(AppTab.pages), TabTap.poppedToRoot);
-    // The pages leave through the navigator, whose observer reports each pop.
     expect(m.pushed, 1);
     m.pagePopped();
     expect(m.select(AppTab.pages), TabTap.none);

@@ -1,5 +1,5 @@
-//! An owned `HINTERNET`: closed once, when it drops; and the check that the numbers `winhttp_rules`
-//! writes by hand, so that every host tests them, are the bindings'.
+//! An owned `HINTERNET`, and a compile-time check of the numbers that `winhttp_rules` writes by
+//! hand against the bindings.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -12,22 +12,21 @@ use crate::winhttp_rules::codes;
 use crate::winhttp_rules::progress::status;
 use crate::winhttp_rules::settings::{self, Setting, Value, option};
 
-/// A session, connection or request handle. A child is closed before its parent: each owner drops
-/// them in that order.
+/// A session, connection or request handle. A child must close before its parent, so each owner
+/// drops them in that order.
 pub(super) struct Handle(NonNull<c_void>);
 
-// SAFETY: a WinHTTP handle belongs to no thread: any thread may call WinHTTP with it ("a call
-// might start from one thread, but any other thread can receive the callback", the
-// `WINHTTP_STATUS_CALLBACK` page). It closes when its one owner drops, so no other call uses it
-// then; a request can close in one of its reports in place of that (`request`).
+// SAFETY: a WinHTTP handle belongs to no thread: any thread may call WinHTTP with it
+// (`WINHTTP_STATUS_CALLBACK`'s documentation). It closes when its one owner drops, so no other call
+// uses it then. A request can close in one of its reports instead (`request`).
 unsafe impl Send for Handle {}
-// SAFETY: as above. A session is the one handle that threads share, and only to make connections
-// from it, at the same time too. No page says so in words; it is the practice of other clients:
-// .NET's `WinHttpHandler` calls `WinHttpConnect` on one session from every thread that sends.
+// SAFETY: as above. Threads share only sessions, and only to make connections from them, also at
+// the same time. Microsoft does not document this in words. .NET's `WinHttpHandler` does the same,
+// calling `WinHttpConnect` on one session from every thread that sends.
 unsafe impl Sync for Handle {}
 
 impl Handle {
-    /// Takes `raw`, which a WinHTTP function just made; `None` for null, its failure.
+    /// Takes ownership of `raw`, which a WinHTTP function just made. `None` for null, its failure.
     pub(super) fn new(raw: *mut c_void) -> Option<Handle> {
         NonNull::new(raw).map(Handle)
     }
@@ -36,7 +35,7 @@ impl Handle {
         self.0.as_ptr()
     }
 
-    /// Sets one option; its Win32 error.
+    /// Sets one option. The error is a Win32 error.
     pub(super) fn set(&self, setting: &Setting) -> Result<(), u32> {
         let bytes = match &setting.value {
             Value::Nothing => return self.set_bytes(setting.option, None),
@@ -47,19 +46,18 @@ impl Handle {
         self.set_bytes(setting.option, Some(bytes))
     }
 
-    /// Sets the value the handle's reports carry; its Win32 error.
+    /// Sets the value the handle's reports carry. The error is a Win32 error.
     pub(super) fn set_context(&self, context: usize) -> Result<(), u32> {
         self.set_words(WinHttp::WINHTTP_OPTION_CONTEXT_VALUE, &[context])
     }
 
-    /// Sets `option` to `words`; its Win32 error.
     pub(super) fn set_words<T: Word>(&self, option: u32, words: &[T]) -> Result<(), u32> {
         self.set_bytes(option, Some(bytes_of(words)))
     }
 
-    /// Sets `option` to `bytes`, which WinHTTP copies.
+    /// WinHTTP copies `bytes`.
     fn set_bytes(&self, option: u32, bytes: Option<&[u8]>) -> Result<(), u32> {
-        // SAFETY: the handle is live (this value owns it), and the bytes are live for the call and
+        // SAFETY: the handle is live, as this value owns it. The bytes are live for the call and
         // have the length the binding passes.
         let set = unsafe { WinHttp::WinHttpSetOption(Some(self.as_ptr()), option, bytes) };
         set.map_err(|error| win32_error(&error))
@@ -68,27 +66,26 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: the handle is live, this is its last use, and no call of WinHTTP runs on it: each
-        // call borrows this value. A failure leaves nothing to do.
+        // SAFETY: the handle is live, this is its last use, and no call of WinHTTP runs on it, as
+        // each call borrows this value. Nothing is left to do after a failure.
         let _ = unsafe { WinHttp::WinHttpCloseHandle(self.as_ptr()) };
     }
 }
 
-/// An integer type, every byte of which is one: no padding.
+/// An integer type with no padding.
 pub(super) trait Word: Copy {}
 impl Word for u32 {}
 impl Word for u64 {}
 impl Word for usize {}
 
-/// The bytes of `words`, which stay aligned as WinHTTP reads them.
 fn bytes_of<T: Word>(words: &[T]) -> &[u8] {
-    // SAFETY: the words are initialised and live as long as the result, have no padding (`Word`),
+    // SAFETY: the words are initialised, live as long as the result and have no padding (`Word`),
     // and the length is theirs.
     unsafe { slice::from_raw_parts(words.as_ptr().cast(), size_of_val(words)) }
 }
 
-/// `RTL_OSVERSIONINFOW` of `winnt.h`. Declared here because the bindings' own needs the `windows`
-/// feature `Win32_System_SystemInformation`.
+/// `RTL_OSVERSIONINFOW` (`winnt.h`). The bindings' own needs the `windows` feature
+/// `Win32_System_SystemInformation`.
 #[repr(C)]
 struct VersionInfo {
     size: u32,
@@ -101,7 +98,7 @@ struct VersionInfo {
 
 windows::core::link!("ntdll.dll" "system" fn RtlGetVersion(version: *mut VersionInfo) -> i32);
 
-/// The number of this Windows' build, whatever version the program's manifest names; 0 when Windows
+/// The build number of this Windows, whatever version the program's manifest names. 0 when Windows
 /// does not say, which reads as an old one.
 pub(super) fn windows_build() -> u32 {
     let mut version = VersionInfo {
@@ -113,12 +110,12 @@ pub(super) fn windows_build() -> u32 {
         service_pack: [0; 128],
     };
     // SAFETY: the pointer is to a writable value of the function's own type, whose first field is
-    // its size, as the page asks.
+    // its size, as the function requires.
     let status = unsafe { RtlGetVersion(&raw mut version) };
     if status == 0 { version.build } else { 0 }
 }
 
-/// The Win32 error in `error`: the low 16 bits of the `HRESULT` that wraps it.
+/// The low 16 bits of the `HRESULT` that wraps the error.
 pub(super) fn win32_error(error: &Error) -> u32 {
     error.code().0.cast_unsigned() & 0xFFFF
 }

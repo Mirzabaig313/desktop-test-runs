@@ -1,12 +1,6 @@
 import SwiftUI
 
-/// The Controls page (`--open controls`; crates/framebind-gallery/src/control_states/): the
-/// segmented control, then the gallery's cards that hold a control the twin builds, in the
-/// gallery's order: the switches, the chips, the avatars, the grouped list's two sections, and
-/// the sliders.
-/// The page's search field (`.searchable`) filters the avatars' people by name. The tokens, top
-/// bar, search field, tab bar, checkbox and radio cards are not built
-/// (`ControlsStrings.leftOutCards`).
+/// The gallery's Controls section, with the cards that have a system control.
 struct ControlsPage: View {
     @State private var mode = ThemeMode.system
     @State private var switches = ControlsStrings.switches.map(\.on)
@@ -22,8 +16,6 @@ struct ControlsPage: View {
             .inlineTitle()
     }
 
-    /// An inset-grouped `List` on iOS. On macOS a grouped `Form`: a `Toggle` in a plain Mac
-    /// list is a checkbox, and only a grouped form draws it as a switch.
     @ViewBuilder
     private var container: some View {
         #if os(iOS)
@@ -66,8 +58,6 @@ struct ControlsPage: View {
         }
     }
 
-    /// The four filters, one chosen at a time, then a chip in each state: at rest, chosen,
-    /// chosen with an icon, and disabled.
     private var chipSection: some View {
         Section {
             HStack(spacing: 8) {
@@ -99,7 +89,6 @@ struct ControlsPage: View {
         }
     }
 
-    /// The people whose name holds the search text, case ignored; all of them while it is empty.
     private var shownPeople: [ControlsStrings.Person] {
         let needle = query.lowercased()
         return needle.isEmpty
@@ -107,7 +96,6 @@ struct ControlsPage: View {
             : ControlsStrings.people.filter { $0.name.lowercased().contains(needle) }
     }
 
-    /// A person's row: Ana Brown's avatar is chosen by a tap on the row, Cy Diaz's always is.
     private func personRow(_ person: ControlsStrings.Person) -> some View {
         let first = person.name == ControlsStrings.people[0].name
         let always = person.name == ControlsStrings.people[2].name
@@ -125,10 +113,6 @@ struct ControlsPage: View {
     }
 }
 
-/// The grouped list card's two sections. "States": a row at rest (an icon, a subtitle, a count
-/// of its taps as its value, a chevron), a selectable row (a tap chooses it; a check while
-/// chosen), a plain row with no tap, and a disabled row. "With a switch": Reduce motion, and a
-/// Theme row with its value and a chevron, whose tap does nothing.
 private struct GroupedListSections: View {
     @State private var taps = 0
     @State private var chosen = false
@@ -187,9 +171,6 @@ private struct GroupedListSections: View {
     }
 }
 
-/// The slider card: the system's `Slider` continuous, with its value written under it; stepped;
-/// and disabled, each under its caption. The label is the slider's name for VoiceOver only: a Mac
-/// form would draw it beside the slider, where the gallery draws none.
 private struct SliderSection: View {
     @State private var values = ControlsStrings.sliders.map(\.value)
 
@@ -224,8 +205,6 @@ private struct SliderSection: View {
     }
 }
 
-/// A row's value and, when it opens something, a chevron (an SF Symbol: a row that is a button
-/// and no `NavigationLink` gets no chevron from the system).
 private struct Trailing: View {
     let value: String
     let chevron: Bool
@@ -243,7 +222,6 @@ private struct Trailing: View {
     }
 }
 
-/// A title over a secondary subtitle.
 private struct TitleAndSubtitle: View {
     let title: String
     let subtitle: String
@@ -257,7 +235,6 @@ private struct TitleAndSubtitle: View {
 }
 
 extension View {
-    /// A button that is a whole row: a Mac button has a bezel, so on macOS it is plain.
     @ViewBuilder
     fileprivate func plainRow() -> some View {
         #if os(macOS)

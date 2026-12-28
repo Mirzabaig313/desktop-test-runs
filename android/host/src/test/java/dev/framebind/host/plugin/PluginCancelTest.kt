@@ -15,18 +15,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * A cancel before, during and after [Plugin.onCall], against the default pools. Main-thread
- * plugins run through a direct executor, as in [PluginBridgeTest]: a main-thread plugin's reply
- * means the pump has handled every earlier message in full.
- */
+/** Main-thread plugins run through a direct executor, as in [PluginBridgeTest]. */
 class PluginCancelTest {
     private val direct = Executor { it.run() }
     private val native = FakeNative()
     private val platform = FakePlatform()
     private var bridge: PluginBridge? = null
 
-    /** Opened in [tearDown], so no plugin thread is left waiting on one after a failed test. */
+    /** Opened in [tearDown], so that a failed test leaves no plugin thread waiting. */
     private val latches = mutableListOf<CountDownLatch>()
 
     @After
@@ -55,10 +51,7 @@ class PluginCancelTest {
     private fun TestPlugin.next(): String =
         seen.poll(5, TimeUnit.SECONDS) ?: error("no hook on $channel")
 
-    /**
-     * A main-thread plugin that answers at once: its reply means the pump handled everything
-     * before.
-     */
+    /** Answers at once. Its reply means that the pump has handled everything before. */
     private fun marker() =
         TestPlugin("framebind.marker", native.log).apply { onCallDo = { it.reply() } }
 
@@ -116,7 +109,6 @@ class PluginCancelTest {
                 super.onCancel(callId)
             }
         }
-        // onCall keeps the call and returns without answering it.
         val isKept = CountDownLatch(1)
         p.onCallDo = {
             keptByPlugin.set(it)
@@ -194,7 +186,6 @@ class PluginCancelTest {
             if (c.id == 1L) {
                 cancelled.await(5, TimeUnit.SECONDS)
                 copy += c.payload.copyOf()
-                // After the cancel: not sent, and wiped.
                 c.reply(lateReply)
             } else {
                 c.reply()
@@ -205,7 +196,7 @@ class PluginCancelTest {
         val first = p.calls.poll(5, TimeUnit.SECONDS)!!
         native.messages += cancel(1, "framebind.secret")
         assertArrayEquals("wiped under the running onCall", secret, copy.poll(5, TimeUnit.SECONDS))
-        // Call 2 runs on the pool's one thread: call 1's runCall, its finally included, is over.
+        // The pool has one thread, so call 1 is over once call 2 runs.
         native.messages += call(2, "framebind.secret", 0, byteArrayOf(1), sensitive = true)
         assertEquals(2L, p.calls.poll(5, TimeUnit.SECONDS)!!.id)
         assertEquals("only call 2 was replied", 2L, nextReply().id)
@@ -215,11 +206,6 @@ class PluginCancelTest {
         assertTrue(native.replies.isEmpty())
     }
 
-    /**
-     * Whatever thread delivers the cancel (`plugin-control` since 4b; a second thread of the
-     * plugin's own pool, `concurrency = 2`, when this test was written), it never zero-fills the
-     * payload under a running onCall.
-     */
     @Test(timeout = 30_000)
     fun aCancelOnAnotherThreadNeverWipesAPayloadUnderARunningOnCall() {
         val secret = byteArrayOf(5, 6, 7, 8)
@@ -236,7 +222,7 @@ class PluginCancelTest {
         }
         p.onCallDo = { c ->
             cancelled.await(5, TimeUnit.SECONDS)
-            // The cancel has run in full (abandon, then onCancel), and onCall still holds the call.
+            // The cancel has run in full, and onCall still holds the call.
             cancelledSeen += c.isCancelled
             heldCopy += c.payload.copyOf()
         }
@@ -250,7 +236,6 @@ class PluginCancelTest {
             secret,
             heldCopy.poll(5, TimeUnit.SECONDS),
         )
-        // Once onCall has returned, runCall's finally wipes it, once.
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (c.payloadWipes == 0) {
             assertTrue("never wiped after onCall returned", System.nanoTime() < deadline)

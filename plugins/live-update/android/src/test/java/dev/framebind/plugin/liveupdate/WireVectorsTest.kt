@@ -12,12 +12,8 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * Every line of `plugins/live-update/wire-vectors.txt`, the file the Rust half's tests read too
- * (read through `:host`'s [WireVectors], from the path `android/gradle/wire-vectors.gradle.kts`
- * gives). A valid request is written by the reference [ShowEncoder] and read back by
- * [LiveContentModel]; a reply is written by [LiveWire]; a refused request must be refused for the
- * reason the line names. The Kotlin half never reads a reply, so the invalid reply lines are
- * counted and skipped.
+ * The vectors the Rust tests read too. Kotlin never reads a reply, so invalid reply lines are only
+ * counted.
  */
 class WireVectorsTest {
     private class Valid(val method: String, val fields: String, val hex: String)
@@ -164,7 +160,6 @@ class WireVectorsTest {
         }
     }
 
-    /** The `key=value` pairs of [fields]; a key outside [allowed] or given twice fails. */
     private fun pairs(fields: String, allowed: Set<String>): Map<String, String> {
         val out = LinkedHashMap<String, String>()
         for (pair in fields.split(" | ")) {

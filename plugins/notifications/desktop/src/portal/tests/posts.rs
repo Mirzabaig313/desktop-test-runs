@@ -1,5 +1,3 @@
-//! What a show puts on the bus, what an app is told, and that nothing is left at rest.
-
 use std::collections::HashMap;
 use std::os::unix::net::{UnixDatagram, UnixListener};
 use std::time::Instant;

@@ -16,8 +16,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'support/app_harness.dart';
 
-/// The Controls page (`--es open controls`): the gallery's Controls section in Material 3 and
-/// Soft's tokens, each control in its states.
 void main() {
   Finder track() => find.byKey(switchTrackKey);
   Finder checks() => find.byWidgetPredicate((w) => w is LucideIcon && w.icon == Lucide.check);
@@ -31,9 +29,6 @@ void main() {
 
   testWidgets('every card shows its header and texts', (t) async {
     await startWithRoute(t, controlsRoute);
-    // A text is drawn, or it names a part (a Semantics label or a tooltip: the semantics tree
-    // leaves out what is scrolled away, the widget tree does not). A selected avatar draws a
-    // check where its initials would be.
     bool shown(String text) =>
         find.text(text).evaluate().isNotEmpty ||
         find.byTooltip(text).evaluate().isNotEmpty ||
@@ -127,7 +122,6 @@ void main() {
       final box = find.descendant(of: find.byElementPredicate((x) => x == e), matching: find.byType(TextField));
       expect(t.getSize(box).height, SearchTokens.height);
     }
-    // "Row 4" shows the clear button; the empty one does not.
     expect(find.byTooltip('Clear search'), findsOneWidget);
     await tapVisible(t, find.byTooltip('Clear search'));
     await t.pump();
@@ -137,7 +131,6 @@ void main() {
     await t.enterText(find.byType(TextField).first, 'abc');
     await t.pump();
     expect(find.byTooltip('Clear search'), findsOneWidget);
-    // The disabled field takes no text.
     expect(t.widget<TextField>(find.descendant(of: fields.last, matching: find.byType(TextField))).enabled, isFalse);
   });
 
@@ -148,7 +141,6 @@ void main() {
     await tapVisible(t, find.text('Ana Brown'));
     await t.pump();
     expect(find.text('AB'), findsNothing);
-    // The row's own check and the avatar's, both drawn once chosen.
     expect(checks().evaluate().length, greaterThan(before));
   });
 
@@ -178,7 +170,6 @@ void main() {
     expect(find.byType(LargeBar), findsNWidgets(2));
     final title = t.widget<Text>(find.text('Gallery').first);
     expect(title.style?.fontSize ?? DefaultTextStyle.of(t.element(find.text('Gallery').first)).style.fontSize, AppType.display.size);
-    // The large bar builds its title twice, expanded and collapsed.
     expect(find.text('9 pages and 2 plugins'), findsWidgets);
     final withButtons = find.byType(LargeBar).last;
     expect(find.descendant(of: withButtons, matching: find.byTooltip('Search')), findsOneWidget);
@@ -198,7 +189,6 @@ void main() {
   testWidgets('the four bar buttons count in one line', (t) async {
     await startWithRoute(t, controlsRoute);
     expect(find.text('Bar buttons tapped: 0'), findsOneWidget);
-    // Two buttons are named Search, one on each bar with buttons.
     expect(find.byTooltip('Search'), findsNWidgets(2));
     for (final button in [
       find.byTooltip('Search').first,

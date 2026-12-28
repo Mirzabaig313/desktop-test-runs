@@ -1,8 +1,4 @@
-# Probe 7, one arm, right after the window's CPU snapshot: stops the thread-history trace instead
-# of waiting for its long duration. SIGINT first (perfetto stops tracing and writes what it holds);
-# when the process is still there after 2 s, SIGTERM, and up to 3 s more. The trace is written into
-# its file as it runs, so a stop that is cut short loses only the last second. Without a pid the
-# trace ends by its duration.
+# Stops the thread-history trace: SIGINT, so that it writes what it holds, then SIGTERM.
 pid="$(tr -dc '0-9' 2> /dev/null < "$D/$PREFIX-task-pid.txt")"
 running() { [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; }
 wait_for_exit() { # wait_for_exit SECONDS

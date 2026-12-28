@@ -1,17 +1,8 @@
-//! The Images page: one measured [`virtual_list`] of a hero, the 36 photos as rows of three
-//! thumbnails, and cards of the other picture sources and widgets: two pictures bundled in the
-//! library, a picture with transparent edges over colour, avatars with photos, illustrations,
-//! three photos drawn on a canvas, a picture fetched over the network, and the hostile card of
-//! refused files. The photos come from the app's assets (`photos`), decoded
-//! by the platform's decoder at the size they are drawn. One tree for both layouts.
+//! The Images page: a [`virtual_list`] of photos from the app's assets, and a card for every other
+//! source of a picture.
 //!
-//! A build can come without the photos: a desktop program whose assets folder is not beside it.
-//! The first photo that is not found then puts one notice in the place of the photos and of the
-//! cards that need them, and the rest of the page stays.
-//!
-//! The page is also a screen of its own, [`lab`], which the lab property's `open=images` starts
-//! on for `compare.sh`'s `page:images`: the list at the top of the screen, so a fling moves the
-//! thumbnails.
+//! A desktop program can run without its assets folder. The first photo that is not found then
+//! replaces the photos with a notice.
 
 use std::rc::Rc;
 
@@ -19,9 +10,9 @@ use framebind_core::image::ImageError;
 use framebind_core::{
     BuildCx, Direction, ElementId, Image, ImageState, LayoutStyle, Signal, View, signal,
 };
-use framebind_widgets::{Look, RADIUS, SPACE, column, image, notice, row, set_look, virtual_list};
+use framebind_widgets::{Look, RADIUS, SPACE, column, image, notice, row, virtual_list};
 
-use crate::{Gallery, top_bar};
+use crate::{Gallery, lone_screen, top_bar};
 
 pub(crate) mod cards;
 pub(crate) mod hostile;
@@ -30,24 +21,20 @@ pub(crate) mod sources;
 
 use photos::{HERO_LABEL, PER_ROW, PHOTOS};
 
-/// The page's title.
 pub(crate) const TITLE: &str = "Images";
 
-/// What a row not yet measured counts as, in dp: a row of three thumbnails on a phone is about
-/// this tall.
+/// The height in dp that a row counts as until it is measured.
 const ESTIMATE_DP: f32 = 130.0;
 
-/// The hero's width over its height.
+/// Width over height.
 const HERO_RATIO: f32 = 16.0 / 9.0;
 
-/// How many rows the thumbnails take.
 const THUMBNAIL_ROWS: usize = PHOTOS.len().div_ceil(PER_ROW);
 
-/// The list's rows, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
     Hero,
-    /// In the hero's place, when the photos are not there.
+    /// In the hero's place, when the photos are missing.
     NoPhotos,
     Thumbnails(usize),
     Bundled,
@@ -59,10 +46,9 @@ enum Part {
     Hostile,
 }
 
-/// How many rows the list has.
 const PARTS: usize = 1 + THUMBNAIL_ROWS + 7;
 
-/// The rows of a build without the photos: what needs none of them. The avatars show initials.
+/// The rows that need no photo from the assets. The avatars show initials.
 const PARTS_WITHOUT_PHOTOS: [Part; 6] = [
     Part::NoPhotos,
     Part::Bundled,
@@ -72,13 +58,11 @@ const PARTS_WITHOUT_PHOTOS: [Part; 6] = [
     Part::Hostile,
 ];
 
-/// What the page says when the photos are not there.
 pub(crate) const NO_PHOTOS: &str = "This build came without its photos: the assets folder is not \
                                     there, or not whole. The pictures below are in the program \
                                     itself.";
 
 impl Part {
-    /// The part at list row `index`.
     fn at(index: usize) -> Part {
         match index {
             0 => Part::Hero,
@@ -96,37 +80,22 @@ impl Part {
     }
 }
 
-/// The page pushed over another one, with Back in its bar.
 pub(crate) fn screen(g: Gallery) -> impl View {
     column((top_bar(g, TITLE), list(None))).grow(1.0)
 }
 
-/// The page as a screen of its own, with `look` installed: a title and the list, padded by the
-/// safe area, with `host` as the network card's picture host. System Back leaves the app.
+/// The page as a screen of its own, for a start with `open=images`. `host` is where the network
+/// card gets its picture.
 pub(crate) fn lab(look: Look, host: Option<&'static str>) -> impl View {
-    move |cx: &mut BuildCx| -> ElementId {
-        set_look(look);
-        let safe_area = cx.env().safe_area;
-        let root = cx.element();
-        crate::bind_fill(cx, root);
-        let content = cx.element();
-        cx.bind_layout(content, move || LayoutStyle {
-            direction: Direction::Column,
-            grow: 1.0,
-            padding: safe_area.get(),
-            ..LayoutStyle::default()
-        });
-        // A page with nothing to go back to has the large title, as the gallery's root pages do.
+    lone_screen(look, move |cx| {
+        // A page with nothing to go back to has the large title.
         let title = framebind_widgets::top_bar(TITLE).large().build(cx);
         let page = column((list(host),)).grow(1.0).build(cx);
-        cx.set_children(content, &[title, page]);
-        cx.set_children(root, &[content]);
-        root
-    }
+        vec![title, page]
+    })
 }
 
-/// The list, with `host` as the network card's picture host (none: the card sends nothing). The
-/// pictures are made once here ([`PageSources`]).
+/// Without a `host` the network card sends nothing.
 fn list(host: Option<&'static str>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let page = Rc::new(PageSources {
@@ -162,18 +131,15 @@ fn list(host: Option<&'static str>) -> impl View {
     }
 }
 
-/// What the page makes once, in its own scope, and its rows share: a list row built again after
-/// a fling reads the same pictures, so it starts no decode and sends no request again.
+/// Made once and shared by the rows, so a row built again starts no second decode or request.
 struct PageSources {
-    /// One image for each photo, in `PHOTOS`' order.
+    /// In the order of `PHOTOS`.
     photos: Vec<Option<Image>>,
-    /// A photo was not found in the app's assets.
     photos_missing: Signal<bool>,
     network: sources::NetworkPicture,
     hostile: Vec<hostile::HostileRow>,
 }
 
-/// The view of list row `part`, 16 dp from the sides with a gap below.
 fn part(part: Part, page: &PageSources) -> Box<dyn View> {
     let shown = &page.photos[..];
     let view: Box<dyn View> = match part {
@@ -193,7 +159,6 @@ fn part(part: Part, page: &PageSources) -> Box<dyn View> {
     Box::new(column((view,)).padding_xy(SPACE.l, SPACE.xs))
 }
 
-/// Sets `missing` when the photo it watches is not found.
 fn watch_for_missing(missing: Signal<bool>) -> impl Fn(ImageState) + 'static {
     move |state| {
         if state == ImageState::Failed(ImageError::NotFound) {
@@ -202,7 +167,6 @@ fn watch_for_missing(missing: Signal<bool>) -> impl Fn(ImageState) + 'static {
     }
 }
 
-/// The hero: the photo [`HERO_LABEL`] as wide as the page.
 fn hero(shown: &[Option<Image>], missing: Signal<bool>) -> Box<dyn View> {
     match photos::index_of(HERO_LABEL).and_then(|i| shown[i].clone()) {
         Some(picture) => Box::new(
@@ -216,7 +180,7 @@ fn hero(shown: &[Option<Image>], missing: Signal<bool>) -> Box<dyn View> {
     }
 }
 
-/// Row `row_index` of the thumbnails: [`PER_ROW`] square photos side by side.
+/// [`PER_ROW`] square photos side by side.
 fn thumbnail_row(
     row_index: usize,
     shown: &[Option<Image>],
@@ -239,15 +203,13 @@ fn thumbnail_row(
     row(cells).gap(SPACE.s)
 }
 
-/// A square that shares a row's width with its siblings, holding `view`. The square takes its
-/// width from the row and its height from the width; a picture in it, which has no ratio of its
-/// own, fills it. The cell carries the ratio, so a refused source's empty box and a picture
-/// take the same square.
+/// A square holding `view`, which shares a row's width with its siblings. The cell carries the
+/// ratio, so a picture and an empty box take the same space.
 fn square_cell(view: Box<dyn View>) -> Box<dyn View> {
     Box::new(column((view,)).grow(1.0).aspect_ratio(1.0))
 }
 
-/// An empty box of the ratio `ratio`, where a picture whose source was refused would be.
+/// Stands in for a picture whose source was refused.
 fn empty_box(ratio: f32) -> Box<dyn View> {
     Box::new(column(Vec::<Box<dyn View>>::new()).aspect_ratio(ratio))
 }

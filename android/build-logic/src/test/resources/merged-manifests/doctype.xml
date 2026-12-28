@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A DOCTYPE could declare an external entity; the parser refuses any DOCTYPE. -->
+<!-- A DOCTYPE could declare an external entity. -->
 <!DOCTYPE manifest [ <!ENTITY name "android.permission.CAMERA"> ]>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.framebind.example">
     <uses-permission android:name="&name;" />

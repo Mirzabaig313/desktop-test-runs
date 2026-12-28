@@ -19,7 +19,6 @@ enum Kind {
 /// How long a post is on its way at most.
 const ON_ITS_WAY_MS: u32 = 900;
 
-/// What goes wrong with the next call of its kind.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trouble {
     Fails,
@@ -33,12 +32,11 @@ enum Trouble {
     IsOff,
 }
 
-/// A post that lands later.
 struct OnItsWay {
     id: NotificationId,
     is_show: bool,
     title: String,
-    /// How long it is on its way; `None` for as long as its surface has said nothing of it.
+    /// `None` for as long as its surface has said nothing of it.
     left_ms: Option<u32>,
     late: Option<LatePost>,
 }
@@ -55,7 +53,6 @@ struct Things {
     is_stuck: bool,
 }
 
-/// A system for the random orders, with every kind of fault.
 struct Model {
     kind: Kind,
     things: Mutex<Things>,
@@ -84,7 +81,6 @@ impl Model {
         drop(waited);
     }
 
-    /// Lands what `is_over` its way.
     fn land(&self, is_over: impl Fn(&OnItsWay) -> bool) {
         let mut things = self.lock();
         let landed: Vec<OnItsWay> = things.on_their_way.extract_if(.., |p| is_over(p)).collect();
@@ -137,7 +133,7 @@ impl Model {
             }
             Some(Trouble::Hangs) => {
                 drop(things);
-                // The id is held by the call alone.
+                // Only the call holds the id.
                 drop(late);
                 self.hang();
                 things = self.lock();
@@ -150,7 +146,6 @@ impl Model {
         Ok(PostAnswer::Taken)
     }
 
-    /// Whether the removal is made.
     fn begin_removal(&self, trouble: Option<Trouble>) -> Result<(), SurfaceError> {
         match trouble {
             Some(Trouble::Hangs) => {
@@ -217,7 +212,6 @@ impl TestSystem for Model {
                 self.land(|post| post.late.is_some());
             }
             _ => {
-                // The time of a scheduled one comes.
                 let at = things.scheduled.iter().position(|(.., can_come)| *can_come);
                 if let Some(at) = at {
                     let (id, title, _) = things.scheduled.remove(at);

@@ -1,9 +1,7 @@
 //! The half over a portal the test serves on a private bus, and over a bus that never answers.
 //!
-//! The tests that need `dbus-daemon` (and `setpriv`, which ties it to the test) are ignored by
-//! default. Run all on Linux with
-//! `cargo test -p framebind-plugin-connectivity-desktop -- --include-ignored`, but for the one that
-//! reads the machine's own network.
+//! The tests that need `dbus-daemon` and `setpriv` are ignored by default. Run them on Linux with
+//! `cargo test -p framebind-plugin-connectivity-desktop --lib -- --include-ignored`.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -23,7 +21,6 @@ use crate::half::ConnectivityHalf;
 
 mod direct;
 mod fake;
-/// The private bus and what else the portal's tests share: `framebind-portal`'s own fixture.
 #[path = "../../../../../../crates/framebind-portal/tests/fixture/mod.rs"]
 mod fixture;
 
@@ -62,15 +59,12 @@ fn driver(address: &Address) -> HalfDriver {
     HalfDriver::new(Arc::new(half(address)))
 }
 
-/// One `state` call's answer.
 fn state(driver: &HalfDriver) -> Result<Vec<u8>, PluginError> {
     driver.call(STATE, Vec::new()).answer()
 }
 
-/// What a source reports, and on which thread.
 type Report = (ThreadId, Option<Connectivity>);
 
-/// A start of `source` whose reports come to the receiver.
 fn start(source: &PortalSource) -> Receiver<Report> {
     let (reports_to, reports) = mpsc::channel();
     source
@@ -94,7 +88,7 @@ fn no_bus_is_missing() {
         let reports = start(&source);
         assert_eq!(next(&reports).1, None, "not known, not offline");
         source.stop();
-        // The watch ended with the bus; a later listen tries again.
+        // The watch ended with the bus. A later listen tries again.
         assert_eq!(next(&start(&source)).1, None);
     }
     assert!(!folder.0.join("made").exists(), "no address's program runs");
@@ -119,7 +113,7 @@ fn every_hook_returns_while_the_bus_is_silent() {
     let watch_end = bus.wait_taken();
     driver.unlisten();
     wait_closed(watch_end);
-    // The thread left its wait for the bus, and did not wait out the bound of a dead one.
+    // The thread left its wait for the bus early.
     assert!(begun.elapsed() < BOUND);
     let _log = driver.listen();
     let watch_end = bus.wait_taken();
@@ -141,7 +135,6 @@ fn a_dropped_half_ends_its_watch() {
     let begun = Instant::now();
     drop(half);
     wait_closed(watch_end);
-    // Ended by the drop, not by the bound of a dead bus.
     assert!(begun.elapsed() < BOUND / 2);
 }
 
@@ -192,7 +185,6 @@ fn a_portal_of_version_2_is_read() {
     }
 }
 
-/// Answers of `GetStatus` that tell no state.
 fn broken_answers() -> Vec<Answer> {
     let with = |key: &'static str, value: Variant<'static>| {
         let Answer::Status(mut status) = online() else {
@@ -293,7 +285,7 @@ fn a_burst_of_changes_ends_at_the_newest() {
     let driver = driver(&bus.address);
     let log = driver.listen();
     portal.wait_call();
-    // The first read waits for its answer while more signals come than `zbus` queues (64).
+    // More signals than `zbus` queues (64) come while the first read waits for its answer.
     portal.signal_changes(200);
     portal.answer("GetStatus", metered());
     portal.signal_changes(1);
@@ -311,7 +303,6 @@ fn a_portal_that_left_is_not_known() {
     assert!(next(&reports).1.is_some_and(|state| state.online));
     drop(portal);
     assert_eq!(next(&reports).1, None, "not known, not offline");
-    // One that comes back is read again, and its signals are heard.
     let portal = FakePortal::serve(&bus, offline());
     assert!(next(&reports).1.is_some_and(|state| !state.online));
     portal.answer("GetStatus", online());
@@ -348,13 +339,12 @@ fn every_hook_returns_while_the_portal_is_silent() {
     driver.cancel(&read);
     driver.close();
     driver.wait_for_hooks();
-    // The hooks waited for none of the two calls, whose bound is not over.
     assert!(begun.elapsed() < BOUND);
     driver.wait_for_calls();
 }
 
-/// A start of `source` whose first report parks its thread until the sender sends; the receiver
-/// tells that it is there, and on which thread.
+/// The first report parks its thread until the sender sends. The receiver tells that it is there,
+/// and on which thread.
 fn start_parked(source: &PortalSource) -> (Receiver<ThreadId>, Sender<()>) {
     let (entered_to, entered) = mpsc::channel();
     let (release_to, release) = mpsc::channel::<()>();
@@ -457,7 +447,7 @@ fn no_executor_thread_of_zbus_runs() {
     assert_eq!(read.answer(), Err(PluginError::Missing));
 }
 
-/// Tells on the receiver when the thread's connection ended, before it decides to end.
+/// Tells when the thread's connection ended, before it decides to end.
 fn tell_at_leave(source: &PortalSource) -> Receiver<()> {
     let (leaving_to, leaving) = mpsc::channel();
     *lock(&source.watch.at_leave) = Some(Box::new(move || {
@@ -476,7 +466,6 @@ fn no_connection_outlives_its_use() {
     let portal = FakePortal::serve(&bus, online());
     let peer = Peer::join(&bus);
     let before = open_sockets();
-    // The sockets more than before, and the callers still on the bus.
     let left = || {
         let callers: Vec<String> = portal.calls().into_iter().map(|call| call.caller).collect();
         assert!(!callers.is_empty(), "the portal was called");
@@ -569,7 +558,6 @@ fn a_strangers_signal_is_not_heard() {
     portal.wait_call();
     signal_change_as(&Peer::join(&bus));
     assert!(portal.is_left_alone(), "a stranger's signal causes no call");
-    // The portal's own does.
     portal.signal_changes(1);
     portal.wait_call();
 }

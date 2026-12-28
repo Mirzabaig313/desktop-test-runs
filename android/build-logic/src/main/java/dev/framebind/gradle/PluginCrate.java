@@ -11,34 +11,31 @@ import java.util.regex.Pattern;
 import org.gradle.api.GradleException;
 
 /**
- * A plugin crate: a package whose {@code [package.metadata.framebind]} says
- * {@code kind = "plugin"}, with the values its native half must match (D-PLUGIN-06).
+ * A crate whose {@code [package.metadata.framebind]} has {@code kind = "plugin"}, with the values
+ * that its Kotlin half must match.
  *
  * @param name the package name
  * @param channel the plugin's channel
  * @param sensitive whether the channel's messages are sensitive
- * @param maxMessage the largest message, in bytes, within Kotlin's {@code Int}
+ * @param maxMessage the largest message in bytes
  */
 record PluginCrate(String name, String channel, boolean sensitive, int maxMessage) {
     private static final String TABLE = "package.metadata.framebind";
     private static final Set<String> KEYS = Set.of("kind", "channel", "sensitive", "max-message");
-    /** The kinds defined; a table of another kind is refused rather than skipped. */
+    /** A table of another kind is refused, not skipped. */
     private static final List<String> KINDS = List.of("plugin");
     private static final int MAX_CHANNEL = 128;
     private static final Pattern CHANNEL = Pattern.compile("[a-z0-9_-]+(\\.[a-z0-9_-]+)+");
     /**
-     * The channel prefix AGENTS.md rule 10 reserves for the framework's own channels; only a crate
-     * named {@link #FRAMEWORK_CRATE_PREFIX}{@code *} may use it. This build-time
-     * check, on the channel in the crate's {@code Cargo.toml} metadata, is the only one: the
-     * Kotlin host's {@code PluginBridge.start} does not check the prefix. The check reads the
-     * crate's name only: it keeps an app's or a third party's plugin off the
-     * framework's channels by mistake, and is no proof of where a crate comes from.
+     * Reserved for the framework's own crates, so that no other plugin takes one of their channels
+     * by mistake. Only the crate's name is checked, which proves nothing about its origin. The
+     * Kotlin host does not check the prefix.
      */
     private static final String FRAMEWORK_CHANNEL_PREFIX = "framebind.";
 
     private static final String FRAMEWORK_CRATE_PREFIX = "framebind-";
     private static final Pattern PACKAGE_NAME = Pattern.compile("[A-Za-z0-9_-]+");
-    /** The longest key a message shows; a longer one is cut and ends in {@code ...}. */
+    /** Longer keys are cut in a message. */
     static final int MAX_KEY_SHOWN = 64;
     private static final Pattern LIST_LINE =
             Pattern.compile(
@@ -47,13 +44,13 @@ record PluginCrate(String name, String channel, boolean sensitive, int maxMessag
     private static final BigInteger LARGEST = BigInteger.valueOf(Integer.MAX_VALUE);
 
     /**
-     * Checks a package's {@code [package.metadata.framebind]} table.
+     * Reads a package's {@code [package.metadata.framebind]} table.
      *
      * @param name the package name
-     * @param cargoToml the package's {@code Cargo.toml}, named in each failure
-     * @param table the table as {@code cargo metadata} printed it
-     * @param problems where each failure message is added
-     * @return the plugin crate, or null when the package is not a plugin or its table is at fault
+     * @param cargoToml the package's {@code Cargo.toml}, named in each message
+     * @param table the table from {@code cargo metadata}
+     * @param problems receives the messages
+     * @return the plugin crate, or null when the table is at fault
      */
     static PluginCrate read(String name, File cargoToml, Object table, List<String> problems) {
         if (!(table instanceof Map<?, ?> fields)) {
@@ -101,9 +98,6 @@ record PluginCrate(String name, String channel, boolean sensitive, int maxMessag
                 maxMessage);
     }
 
-    /**
-     * The channel's form, and the {@code framebind.} prefix kept for the framework's own crates.
-     */
     private static void checkChannel(
             String name, File cargoToml, Object value, List<String> problems) {
         if (!(value instanceof String channel) || !isChannel(channel)) {
@@ -126,11 +120,10 @@ record PluginCrate(String name, String channel, boolean sensitive, int maxMessag
     }
 
     /**
-     * The failure for a second plugin crate on a channel another one holds.
+     * The message about a second plugin crate on the same channel.
      *
      * @param cargoToml the second crate's {@code Cargo.toml}
-     * @param holder the crate that holds the channel
-     * @return the message
+     * @param holder the crate that has the channel
      */
     static String sameChannel(File cargoToml, String holder) {
         return failure(
@@ -139,21 +132,14 @@ record PluginCrate(String name, String channel, boolean sensitive, int maxMessag
                 "the same channel as the plugin crate " + holder + "; each plugin needs its own");
     }
 
-    /**
-     * Whether {@code channel} has the reverse-DNS form {@code Channel::plain}'s doc names
-     * ({@code crates/framebind-core/src/plugin/channel.rs}). The Rust side enforces no form; this
-     * one keeps every channel in {@code plugins.txt}'s character set.
-     */
+    /** Rust accepts any name. This form keeps every channel readable in {@code plugins.txt}. */
     private static boolean isChannel(String channel) {
         return channel.length() <= MAX_CHANNEL && CHANNEL.matcher(channel).matches();
     }
 
     /**
-     * The crate's line in {@code build/framebind/plugins.txt}, the list of the app's plugins.
-     * Every field is validated to {@code [A-Za-z0-9._-]} ({@link #read}), so a line needs no
-     * escaping and no value can start a line or a field.
-     *
-     * @return the line, without its end
+     * The crate's line in {@code build/framebind/plugins.txt}. No field needs an escape, since
+     * {@link #read} allows only letters, digits, dots, dashes and underscores.
      */
     String listLine() {
         return name
@@ -166,13 +152,11 @@ record PluginCrate(String name, String channel, boolean sensitive, int maxMessag
     }
 
     /**
-     * Reads a line {@link #listLine} wrote. The list is the plugin's own output, so a line that
-     * does not match its form means a stale or altered file, not a manifest at fault.
+     * Reads a line that {@link #listLine} wrote. Another form means that the file is old or was
+     * changed.
      *
      * @param list the list's file, named in the failure
-     * @param line one line of the list, without its end
-     * @return the crate
-     * @throws GradleException when the line is not in the form {@link #listLine} writes
+     * @param line one line of the list
      */
     static PluginCrate fromListLine(File list, String line) {
         Matcher match = LIST_LINE.matcher(line);
@@ -195,9 +179,8 @@ record PluginCrate(String name, String channel, boolean sensitive, int maxMessag
     }
 
     /**
-     * The value when it is a whole number from 1 to {@code Integer.MAX_VALUE}, whatever type the
-     * JSON parser chose for it ({@code Integer}, {@code Long}, {@code BigInteger}); null for any
-     * other value, a fraction ({@code BigDecimal}) included.
+     * The value as a whole number from 1 to {@code Integer.MAX_VALUE}, or null. The JSON parser
+     * picks the type by size.
      */
     private static Integer wholeNumberInRange(Object value) {
         if (!(value instanceof Integer || value instanceof Long || value instanceof BigInteger)) {
@@ -210,15 +193,10 @@ record PluginCrate(String name, String channel, boolean sensitive, int maxMessag
         return number.intValue();
     }
 
-    /**
-     * The failure for a key of the table. The key goes through {@link FailureMessage} as a key, so
-     * its control characters are escaped; {@code what} is the plugin's own text.
-     */
     private static String failure(File cargoToml, String key, String what) {
         return FailureMessage.of(cargoToml, TABLE + "." + key, what);
     }
 
-    /** A key from the crate's author, cut to {@link #MAX_KEY_SHOWN} characters. */
     private static String shown(String key) {
         return key.length() > MAX_KEY_SHOWN ? key.substring(0, MAX_KEY_SHOWN) + "..." : key;
     }

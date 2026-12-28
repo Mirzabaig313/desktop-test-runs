@@ -6,10 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The clipboard clear's decisions and the receiver's wiring, through fakes: the JVM has no
- * `ClipboardManager` or `AlarmManager`, and nothing here loads the `Clipboard` object.
- */
 class ClipClearPolicyTest {
     private class FakeClipboard(var timestamp: Long?) : ClipboardAccess {
         var clears = 0
@@ -21,7 +17,7 @@ class ClipClearPolicyTest {
         }
     }
 
-    /** `AlarmManager` with one request code: a `set` replaces the alarm pending. */
+    /** Holds one alarm, as `AlarmManager` does for one request code. */
     private class FakeAlarm : ClearAlarm {
         var pending: Pair<Long, Long>? = null
         var sets = 0
@@ -90,7 +86,6 @@ class ClipClearPolicyTest {
         s.policy.copied(SERIAL + 1, STAMP + 7)
         assertEquals(2, s.alarm.sets)
         assertEquals((5_000L + CLEAR_AFTER_MS) to (STAMP + 7), s.alarm.pending)
-        // The first copy's serial is no longer ours: its handler finds nothing to clear.
         s.clipboard.timestamp = STAMP + 7
         s.policy.clearIfOurs(SERIAL)
         assertEquals(0, s.clipboard.clears)
@@ -165,8 +160,7 @@ class ClipClearPolicyTest {
 
     @Test
     fun anExpiredClipWaitsForFocusWhenUnreadable() {
-        // Resume comes before the window has focus: the clip is cleared by timestamp on the
-        // focus that follows, not blindly on the resume.
+        // Resume comes before the focus, so the clip has to wait for the focus that follows.
         val s = Setup(readable = null)
         s.policy.copied(SERIAL, STAMP)
         s.now += CLEAR_AFTER_MS
@@ -180,7 +174,7 @@ class ClipClearPolicyTest {
 
     @Test
     fun anEmptyClipboardWithFocusEndsThePendingClear() {
-        // With focus a null read means there is no clip: nothing is left to clear.
+        // With the focus, null means that there is no clip.
         val s = Setup(readable = null)
         s.policy.copied(SERIAL, STAMP)
         s.now += CLEAR_AFTER_MS
@@ -243,7 +237,6 @@ class ClipClearPolicyTest {
         val s = Setup(readable = STAMP + 3)
         s.policy.copyTaken(sensitive = true, serial = SERIAL, timestamp = 0L)
         val carried = s.alarm.pending!!.second
-        // A fresh process holds nothing but the intent's value.
         val fresh = Setup(readable = STAMP + 3)
         fresh.policy.clearFromAlarm(carried)
         assertEquals(1, fresh.clipboard.clears)
@@ -251,10 +244,7 @@ class ClipClearPolicyTest {
         assertEquals(1, s.clipboard.clears)
     }
 
-    /**
-     * A copy whose 60 s passed and whose clear ran blind: the clipboard was unreadable and
-     * `clear` was called, which a phone that limits clipboard writes to the foreground drops.
-     */
+    /** The 60 s have passed and a blind clear was called, which some phones ignore. */
     private fun blindClearRan(): Setup {
         val s = Setup(readable = null)
         s.policy.copied(SERIAL, STAMP)
@@ -336,7 +326,7 @@ class ClipClearPolicyTest {
 
     @Test
     fun aBlindClearOfAnUnstampedClipStopsWaiting() {
-        // Without a timestamp a later focused read could not tell our clip from another app's.
+        // Without a timestamp a later read could not tell our clip from another app's.
         val s = Setup(readable = null)
         s.policy.copyTaken(sensitive = true, serial = SERIAL, timestamp = 0L)
         s.now += CLEAR_AFTER_MS

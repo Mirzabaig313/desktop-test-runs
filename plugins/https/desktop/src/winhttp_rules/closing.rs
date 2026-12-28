@@ -1,6 +1,5 @@
-//! Who closes a request's handle. Two can: the pool thread that made it, when it is done with the
-//! request, and WinHTTP's report of a write that must not go out, inside that report. The first to
-//! ask closes it, once.
+//! Who closes a request's handle: the pool thread that made it, or WinHTTP's report of a write that
+//! must not go out. The first to ask closes it, once.
 
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -8,12 +7,10 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 enum Stage {
     #[default]
     Open,
-    /// Someone's close runs.
     Closing,
     Closed,
 }
 
-/// The state of one handle's close.
 #[derive(Default)]
 pub(crate) struct Closing {
     stage: Mutex<Stage>,
@@ -21,8 +18,8 @@ pub(crate) struct Closing {
 }
 
 impl Closing {
-    /// Whether the caller is the one who closes the handle: the first who asks. It says
-    /// [`end`](Self::end) when the handle is closed.
+    /// Whether the caller closes the handle, as the first who asks. It has to call
+    /// [`end`](Self::end) once the handle is closed.
     pub(crate) fn begin(&self) -> bool {
         let mut stage = self.lock();
         let is_first = *stage == Stage::Open;
@@ -32,7 +29,6 @@ impl Closing {
         is_first
     }
 
-    /// The handle is closed.
     pub(crate) fn end(&self) {
         *self.lock() = Stage::Closed;
         self.changed.notify_all();
@@ -48,7 +44,7 @@ impl Closing {
             .unwrap_or_else(PoisonError::into_inner);
     }
 
-    /// Locks the stage. A poisoned lock is recovered: each change under it is whole.
+    /// A poisoned lock is taken over: each change under it is whole.
     fn lock(&self) -> MutexGuard<'_, Stage> {
         self.stage.lock().unwrap_or_else(PoisonError::into_inner)
     }

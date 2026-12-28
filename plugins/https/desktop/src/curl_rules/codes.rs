@@ -1,8 +1,8 @@
-//! What a `CURLcode` means on the wire.
+//! Maps a `CURLcode` to the plugin's error code. The numbers are from `curl/curl.h`.
 
 use framebind_plugin_https::platform::ErrorCode;
 
-/// `CURLE_OK`; every number here is from `curl/curl.h` (`CURLcode`, 8.14.1, lines 519 to 649).
+/// `CURLE_OK`.
 pub(crate) const OK: i32 = 0;
 
 /// `CURLE_COULDNT_RESOLVE_PROXY`, `CURLE_COULDNT_RESOLVE_HOST` and `CURLE_COULDNT_CONNECT`.
@@ -22,9 +22,9 @@ const TLS: [i32; 16] = [
     35, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91, 98, 101,
 ];
 
-/// The wire's code for a transfer that ended with `code`, not [`OK`]. The half's own aborts end a
-/// transfer with `CURLE_WRITE_ERROR` or `CURLE_ABORTED_BY_CALLBACK`; the engine answers those by
-/// the reason it recorded, not by the code here.
+/// For a transfer that ended with `code`, not [`OK`]. The half's own aborts end with
+/// `CURLE_WRITE_ERROR` or `CURLE_ABORTED_BY_CALLBACK`, and the engine answers those by the reason
+/// it recorded.
 pub(crate) fn code_of(code: i32) -> ErrorCode {
     if CONNECT.contains(&code) {
         ErrorCode::Connect

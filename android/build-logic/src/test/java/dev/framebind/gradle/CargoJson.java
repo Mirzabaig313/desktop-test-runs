@@ -4,34 +4,29 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Writes {@code cargo metadata --format-version 1} output in the shape cargo prints, holding only
- * the fields the plugin reads, for the walk and metadata cases. One real output is recorded in
- * {@code src/test/resources/cargo-metadata/framebind.json}.
+ * Writes the output of {@code cargo metadata} with the fields that the plugin reads. {@code
+ * cargo-metadata/framebind.json} is a real one.
  */
 final class CargoJson {
     private final List<String> packages = new ArrayList<>();
     private final List<String> nodes = new ArrayList<>();
     private final List<String> members = new ArrayList<>();
 
-    /** A workspace member: a package that {@code app.rust.crate} may name. */
+    /** A package that {@code app.rust.crate} may name. */
     CargoJson member(String name) {
         members.add(quote(id(name)));
         return this;
     }
 
     /**
-     * A package with its {@code [package.metadata]} as JSON ({@code null} for none) and its
-     * dependencies, each written {@code name} (normal), {@code name:dev} or {@code name:build}, or
-     * {@code name@target} (normal, for one platform).
+     * A package. {@code metadata} is JSON or {@code null}. A dependency is written {@code name},
+     * {@code name:dev}, {@code name:build} or, for one platform, {@code name@target}.
      */
     CargoJson pkg(String name, String metadata, String... dependencies) {
         return pkgVersion(name, "0.1.0", metadata, dependencies);
     }
 
-    /**
-     * A package of another version than {@code 0.1.0}, at {@code /ws/<name>-<version>}; a
-     * dependency on it is written {@code name#version}.
-     */
+    /** A package of another version. A dependency on it is written {@code name#version}. */
     CargoJson pkgVersion(String name, String version, String metadata, String... dependencies) {
         String folder = version.equals("0.1.0") ? name : name + "-" + version;
         packages.add(
@@ -59,7 +54,7 @@ final class CargoJson {
         return this;
     }
 
-    /** Gives the package {@code name} (version {@code 0.1.0}) one target of {@code kind}. */
+    /** Gives the package {@code name} a target of {@code kind}. */
     CargoJson library(String name, String targetName, String kind) {
         String marker = "{\"name\":" + quote(name) + ",\"version\":\"0.1.0\"";
         for (int index = 0; index < packages.size(); index++) {
@@ -81,7 +76,7 @@ final class CargoJson {
         return this;
     }
 
-    /** {@code [package.metadata.framebind]} of a valid plugin on {@code channel}. */
+    /** The metadata of a valid plugin on {@code channel}. */
     static String plugin(String channel) {
         return framebind(
                 "\"kind\":\"plugin\",\"channel\":"
@@ -89,7 +84,7 @@ final class CargoJson {
                         + ",\"sensitive\":false,\"max-message\":1048576");
     }
 
-    /** {@code [package.metadata]} holding a {@code framebind} table with {@code fields}. */
+    /** Metadata with {@code fields} in its {@code framebind} table. */
     static String framebind(String fields) {
         return "{\"framebind\":{" + fields + "}}";
     }

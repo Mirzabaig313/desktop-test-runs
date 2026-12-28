@@ -3,13 +3,9 @@ import 'package:fluttertwin/list_model.dart';
 
 import 'support/framework_source.dart';
 
-/// The List page's model against the gallery's: the shared vectors (`VECTORS` in
-/// `crates/framebind-gallery/src/tests/list_data.rs`, read from that file) and the rules of
-/// `list_data.rs`.
 void main() {
   final vectorSource = readFramework('crates/framebind-gallery/src/tests/list_data.rs');
 
-  /// Every `vector(id, (title, subtitle), (initials, time), (starred, archived), section)`.
   List<List<String>> vectors() {
     final table = vectorSource.substring(vectorSource.indexOf('const VECTORS'));
     final rows = RegExp(
@@ -144,7 +140,6 @@ void main() {
     m.chooseFilter(1);
     m.setQuery('9');
     expect(calls, 6);
-    // No change, no call.
     m.chooseFilter(1);
     m.setQuery('9');
     m.restore(77);

@@ -13,7 +13,6 @@ readme = "README.md"
 framebind-core = { path = "../../../crates/framebind-core", version = "=0.1.0" }
 framebind-plugin-demo = { path = "../rust", version = "=0.1.0" }
 
-# The device's and the system's names, from the registry. Windows only.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Registry"] }
 

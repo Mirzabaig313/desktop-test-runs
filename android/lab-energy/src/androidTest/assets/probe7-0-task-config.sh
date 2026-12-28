@@ -1,11 +1,5 @@
-# Probe 7: the Perfetto config of the thread-history trace, for $TASK_DURATION_MS. It starts
-# before the gallery's process does, so the creation and every rename of its threads are in it:
-# `task/task_newtask` (the new thread's name, and as the event's own pid the thread that made it),
-# `task/task_rename` (old and new name) and `sched/sched_switch` (CPU time per thread). The events
-# are written into the file as they come (`write_into_file`), not kept in a ring, so the start of the
-# trace cannot be overwritten; the file is capped at 64 MB. The process list of buffer 1 holds the
-# processes that run when the trace starts. The field names are those of Perfetto's FtraceConfig,
-# ProcessStatsConfig and TraceConfig (checked against its trace-config reference).
+# Perfetto config of the thread history: creations, renames and scheduling. It starts before the
+# gallery's process, and writes to the file as it goes, so the start is never overwritten.
 task_config() {
   cat <<CONFIG
 buffers {

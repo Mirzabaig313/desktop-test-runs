@@ -1,7 +1,5 @@
-//! The checks of this crate's own tests that make UIKit's document picker, which only the main
-//! thread may do and a harness never does. They show nothing and need no window.
-//!
-//! It compiles the crate's sources again, since what it checks is private to them.
+//! Makes UIKit's document picker, which only the main thread may do. It shows nothing and needs no
+//! window. It compiles the crate's sources again, as what it checks is private to them.
 
 #![cfg_attr(
     all(target_os = "ios", target_abi = "macabi"),

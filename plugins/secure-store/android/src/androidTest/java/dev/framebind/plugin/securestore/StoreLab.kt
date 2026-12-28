@@ -20,15 +20,15 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The steps of the runs on a device. Each throws a [LabFailure], or returns the numbers it read.
- * A step that needs another state than the last one left makes it itself.
+ * The steps run on a device. Each throws [LabFailure] or returns the numbers it read, and sets up
+ * any state it needs.
  */
 internal class StoreLab(private val context: Context, private val seconds: Int) {
     private val store = LabStore(context)
     private val folder get() = File(context.noBackupFilesDir, BlobFiles.FOLDER)
 
     fun run(step: String): String {
-        // What a full disk's step left when it was killed.
+        // Left by a full disk step that was killed.
         filler().delete()
         return when (step) {
             "put-kept" -> putKept()
@@ -53,7 +53,6 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
     private fun expect(expected: String, answer: String) =
         check(expected == answer) { "$answer in place of $expected" }
 
-    /** Secrets for a later run of the app, one byte and the largest. */
     private fun putKept(): String {
         for ((index, size) in KEPT_SIZES.withIndex()) {
             expect(DONE, store.put("kept-$size", valueOf(index + 1, size)))
@@ -68,7 +67,6 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         return ""
     }
 
-    /** The key in the Keystore, looked up beside the store's own code. */
     private fun key(): SecretKey {
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return keys.getKey(KeySpecValues.ALIAS, null) as? SecretKey
@@ -107,7 +105,6 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         }
     }
 
-    /** The Keystore makes every IV and takes none of the app's. */
     private fun ownIv(): String {
         expect(DONE, store.put("iv", valueOf(1, 32)))
         val cipher = Cipher.getInstance(KeySpecValues.TRANSFORMATION)
@@ -119,7 +116,6 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         throw LabFailure("the Keystore took an IV of the app's")
     }
 
-    /** From no key on: hardware holds the new one, or the put is refused and leaves none. */
     private fun inHardware(): String {
         expect(DONE, store.clear())
         expect("NOT_MADE", store.holder())
@@ -138,7 +134,6 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         return "answer=$answer holder=$holder"
     }
 
-    /** Where the files are: in the folder that no backup takes, and nowhere else. */
     private fun files(): String {
         expect(DONE, store.clear())
         expect(DONE, store.put("place", valueOf(1, 32)))
@@ -155,13 +150,12 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         expect(DONE, store.put("changed", valueOf(5, 32)))
         val file = File(folder, "changed.blob")
         val bytes = file.readBytes()
-        // One of the IV, one of the ciphertext and one of the tag.
         for (at in listOf(5, 20, bytes.size - 1)) {
             file.writeBytes(bytes.copyOf().also { it[at] = (it[at].toInt() xor 1).toByte() })
             expect("CORRUPT", store.get("changed"))
         }
         expect(DONE, store.clear())
-        // As a backup would put it back: the key it was made with is gone.
+        // As a backup would restore it: without its key.
         file.writeBytes(bytes)
         expect("KEY_LOST", store.get("changed"))
         expect("NOT_MADE", store.holder())
@@ -171,7 +165,7 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         return ""
     }
 
-    /** Both processes make the first put at once, so both find no folder and no key. */
+    /** Both processes make the first put at once, with no folder and no key yet. */
     private fun twoProcesses(): String {
         val pool = Executors.newSingleThreadExecutor()
         try {
@@ -193,7 +187,6 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         return "rounds=$PROCESS_ROUNDS"
     }
 
-    /** Medians in microseconds. */
     private fun times(): String = listOf(32, 16_384).joinToString(" ") { size ->
         val value = valueOf(7, size)
         val puts = median { expect(DONE, store.put("time", value)) }
@@ -212,8 +205,8 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
     }
 
     /**
-     * Gets and puts while the script kills the Keystore's service. A call may be refused; a key or
-     * a secret that is said to be gone is a failure, and so is one that stays refused.
+     * Gets and puts while the script kills the Keystore service. A call may be refused, but never
+     * for good, and nothing may be reported lost.
      */
     private fun loop(): String {
         expect(DONE, store.put("anchor", valueOf(8, 100)))
@@ -236,7 +229,6 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         return "rounds=$round refused=${counts.values.sum()}"
     }
 
-    /** Puts until the script kills the app. */
     private fun putLoop(): String {
         for (round in generateSequence(0) { (it + 1) % 100 }) {
             expect(DONE, store.put("whole", valueOf(round, LARGEST)))
@@ -254,7 +246,7 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
 
     private fun filler() = File(context.cacheDir, "filler")
 
-    /** Fills the disk, which is an emulator's only: the script runs this step nowhere else. */
+    /** Emulator only: fills the disk. */
     private fun fullDisk(): String {
         expect(DONE, store.put("full", valueOf(1, LARGEST)))
         var refused = 0
@@ -267,7 +259,7 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
                 check(answer == DONE || answer == "IO") { "a put said $answer" }
                 if (answer == "IO") refused++
                 val read = store.get("full")
-                // An `IO` that came after the rename leaves the new one.
+                // An `IO` after the rename leaves the new one.
                 val allowed = listOf(whole(kept, LARGEST), whole(round, LARGEST))
                 check(read in allowed) { "a get said $read" }
                 if (read == whole(round, LARGEST)) kept = round
@@ -287,13 +279,11 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
                 try {
                     while (true) out.write(block)
                 } catch (e: java.io.IOException) {
-                    // Full, to this size.
                 }
             }
         }
     }
 
-    /** A second user of the phone: nothing of the first one's is seen. */
     private fun nothingHere(): String {
         for (size in KEPT_SIZES) expect(NONE, store.get("kept-$size"))
         expect("NOT_MADE", store.holder())
@@ -301,7 +291,6 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
     }
 
     companion object {
-        /** What one run can do with nobody to help. */
         val IN_ONE_RUN = listOf(
             "put-kept", "get-kept", "key-info", "own-iv", "times", "in-hardware", "files",
             "changed-byte", "two-processes",
@@ -310,7 +299,7 @@ internal class StoreLab(private val context: Context, private val seconds: Int) 
         private val KEPT_SIZES = listOf(1, LARGEST)
         private val IN_HARDWARE = listOf("TRUSTED_ENVIRONMENT", "STRONG_BOX")
 
-        /** What a call may answer while the Keystore's service is away. */
+        /** Allowed while the Keystore service is away. */
         private val MAY_FAIL = listOf("UNAVAILABLE", "LOCKED")
         private const val PROCESS_ROUNDS = 20
         private const val TIMED_CALLS = 10

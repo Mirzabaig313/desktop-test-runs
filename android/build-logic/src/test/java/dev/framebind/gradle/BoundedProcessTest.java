@@ -23,15 +23,11 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * A tool run with its output read while it runs: the output capped, the error output's start
- * kept, the time bounded, and the tool ended in each case. Shell scripts stand in for the tools.
- */
+/** Shell scripts stand in for the tools. */
 public class BoundedProcessTest {
-    /** The fake tools. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
-    /** Longer than any case takes unless the tool is left to run to its end. */
+    /** Longer than any case takes, unless the tool is left to run to its end. */
     private static final Duration LONG = Duration.ofSeconds(30);
 
     @Test
@@ -60,8 +56,8 @@ public class BoundedProcessTest {
 
     @Test
     public void whatAToolLeftInItsStreamsBeforeItExitedIsReadWhole() throws Exception {
-        // Waiting first makes the run see an exited tool on its first step: every byte is then
-        // still in the streams, more than one step reads.
+        // The tool has already exited at the first step, with more in the pipes than one step
+        // reads.
         Process process = start("printf '%020000d' 0; printf '%020000d' 0 >&2");
         process.waitFor();
         BoundedProcess.Result result =
@@ -81,7 +77,7 @@ public class BoundedProcessTest {
 
     @Test
     public void anOutputPastTheCapStopsTheToolWhileItRuns() throws Exception {
-        // The tool would sleep past the time limit: only the cap ends it early.
+        // The tool would sleep past the time limit, so only the size limit ends it early.
         Process process = start("printf '%02000d' 0; exec sleep 60");
         BoundedProcess.Result result =
                 BoundedProcess.run(process, new BoundedProcess.Limits(LONG, 1000, 100));
@@ -124,7 +120,7 @@ public class BoundedProcessTest {
 
     @Test
     public void aToolThatReadsItsInputSeesItsEndAtOnce() throws Exception {
-        // Without the input closed, cat would wait for it until the time limit.
+        // cat ends only when its input is closed.
         BoundedProcess.Result result =
                 run("cat; printf done", new BoundedProcess.Limits(LONG, 1000, 100));
         assertEquals(BoundedProcess.Ending.EXITED, result.ending());
@@ -134,7 +130,7 @@ public class BoundedProcessTest {
     @Test
     public void aStoppedToolsChildIsStoppedToo() throws Exception {
         File pidFile = new File(folder.getRoot(), "child.pid");
-        // The child sleeps past the test; only the kill of the tree ends it early.
+        // The child sleeps longer than the test. Only killing the whole tree ends it early.
         Process process =
                 start("sleep 120 & echo $! > '" + pidFile.getPath() + "'; exec sleep 120");
         BoundedProcess.Result result =
@@ -144,7 +140,7 @@ public class BoundedProcessTest {
         long pid = Long.parseLong(Files.readString(pidFile.toPath()).strip());
         Optional<ProcessHandle> child = ProcessHandle.of(pid);
         if (child.isPresent()) {
-            // A killed child may still be reaped; it must end well before its own 120 s.
+            // A killed child may still have to be reaped.
             child.get().onExit().get(20, TimeUnit.SECONDS);
         }
     }
@@ -210,7 +206,7 @@ public class BoundedProcessTest {
         return new ProcessBuilder(List.of(tool.getPath())).start();
     }
 
-    /** A stream that holds {@code bytes} and fails when it is closed. */
+    /** Holds {@code bytes} and fails when it is closed. */
     private static class ClosingFails extends FilterInputStream {
         ClosingFails(byte[] bytes) {
             super(new ByteArrayInputStream(bytes));
@@ -222,7 +218,7 @@ public class BoundedProcessTest {
         }
     }
 
-    /** A process that has exited with code 0, whose output is {@code out}. */
+    /** A process that has exited with code 0. */
     private static final class ExitedProcess extends Process {
         private final InputStream out;
 

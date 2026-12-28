@@ -3,9 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'large_bar.dart';
 import 'theme.dart';
 
-/// The Fields and Lab tabs' root: the twin has no such page, so a large title and a line say so.
-/// The gallery's Fields page is the text fields and its Lab page the renderer's scene set; the
-/// Flutter twin measures the List, Feed, Sheets and Transition pages only.
+/// The Fields and Lab tabs are not built here.
 class PlaceholderPage extends StatelessWidget {
   const PlaceholderPage(this.title, {super.key});
 

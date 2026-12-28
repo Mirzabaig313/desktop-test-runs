@@ -19,12 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/**
- * The Controls page (`--es open controls`): the cards of the gallery's Controls section
- * (crates/framebind-gallery/src/control_states/) in a scrolling column, 16 dp padding and 12 dp
- * between cards, in the order of the gallery's section. The segmented control is Home's Theme
- * card, not repeated here. The theme follows the system setting.
- */
+/** The gallery's Controls section. */
 @Composable
 fun ControlsScreen() {
     Column(
@@ -56,7 +51,6 @@ fun ControlsScreen() {
     }
 }
 
-/** The new tokens on one card: Display and Number text, the five tiles, the labelled colours. */
 @Composable
 private fun TokensCard() {
     val c = AppTheme.colors
@@ -99,7 +93,6 @@ private fun TokensCard() {
     }
 }
 
-/** An icon tile: an 18 dp icon in the symbol colour on [fill], 6 dp around it, 8 dp corners. */
 @Composable
 private fun Tile(icon: IconPaths, fill: Color) {
     Row(
@@ -112,7 +105,6 @@ private fun Tile(icon: IconPaths, fill: Color) {
     }
 }
 
-/** A capsule of [fill] with [label] in [on], Caption type. */
 @Composable
 private fun Swatch(label: String, fill: Color, on: Color) {
     Text(

@@ -1,17 +1,17 @@
-//! The plugin's [`NoticeSurface`] on Windows, over Windows' calls as [`Toasts`]: the order of the
-//! calls, what each answer means to the engine, and how long a removal is looked at. It knows no
-//! Windows, so it is tested on every system, over a fake one.
+//! The plugin's [`NoticeSurface`] on Windows, over Windows' calls as [`Toasts`], so that every
+//! system tests it over a fake.
 //!
 //! **Nothing is written before the first notification.** A show and a schedule ask first whether
 //! notifications are on, then make the app known ([`register`]), then post. No other method writes
-//! to the registry: a removal reaches the toasts of an app id with no key too.
+//! to the registry.
 //!
 //! **A removal is looked at until it is true,** in the notification center and in the schedule, for
-//! at most [`MAX_REMOVAL_WAIT_MS`]. It is [`Removal::Asked`] all the same, so the engine makes it once
-//! more a second later: a scheduled toast whose time has just come can be in neither of the two.
+//! at most [`MAX_REMOVAL_WAIT_MS`]. It is [`Removal::Asked`] all the same, so the engine makes it
+//! once more a second later: a scheduled toast whose time has just come can be in neither of the
+//! two.
 //!
-//! **A post waits for an older one that is on its way** by Windows' own scheduler ([`arrivals`]), at
-//! most a second after its time: it would come on top of the newer one and stay.
+//! **A post waits for an older one that is on its way** by Windows' own scheduler ([`arrivals`]),
+//! at most a second after its time: it would come on top of the newer one and stay.
 //!
 //! **An app with no usable app id** has no notifications: a call is refused as unavailable, and a
 //! removal is done, since nothing can be there.
@@ -31,10 +31,10 @@ use crate::toast_rules::identity::{AppId, ClassId, Program, UserRegistry, forget
 use crate::toast_taps::{ServedClass, TapDoor, Taps};
 
 /// How long a removal waits between two looks at what is left, and a post between two looks at the
-/// close, in milliseconds.
+/// close.
 const LOOK_INTERVAL_MS: u32 = 25;
 
-/// How long a removal is looked at before it has failed, in milliseconds.
+/// How long a removal is looked at before it has failed.
 const MAX_REMOVAL_WAIT_MS: u32 = 2_000;
 
 mod arrivals;
@@ -46,19 +46,19 @@ pub(crate) use arrivals::Waiting;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NoToast;
 
-/// Windows' calls, or what stands for them in a test. None holds a lock that another one waits for.
+/// Windows' calls, or a test's stand-in. None holds a lock that another one waits for.
 ///
-/// Windows can carry a call out after it returned, but one program's calls in their order: a removal
-/// takes no toast away that was shown after it. Microsoft's pages do not say so; a test on Windows
-/// looks (`a_show_behind_a_removal_stays`). Its scheduler is not in that line ([`arrivals`]).
+/// The surface relies on Windows carrying out one program's calls in their order: a removal takes
+/// no toast away that was shown after it. Microsoft's pages do not say so; a test on Windows checks
+/// it (`a_show_behind_a_removal_stays`). Windows' scheduler does not keep that order
+/// ([`arrivals`]).
 pub(crate) trait Toasts: UserRegistry + Send + Sync + 'static {
     /// The app id that the host gave the process.
     fn app_id(&self) -> Option<String>;
 
-    /// The title of the app's window. It can wait for the UI thread.
+    /// It can wait for the UI thread.
     fn window_title(&self) -> Option<String>;
 
-    /// The path of the program's file.
     fn program_path(&self) -> Option<String>;
 
     /// A new random class id.
@@ -68,16 +68,15 @@ pub(crate) trait Toasts: UserRegistry + Send + Sync + 'static {
     /// does not know has none turned off.
     fn is_on(&self, app: &AppId) -> Result<bool, NoToast>;
 
-    /// Shows a toast in the place of the one with its id.
+    /// Replaces the toast with the same id.
     fn show(&self, app: &AppId, toast: &Toast<'_>) -> Result<(), NoToast>;
 
-    /// Has Windows show a toast in `after_ms`.
     fn schedule(&self, app: &AppId, toast: &Toast<'_>, after_ms: u32) -> Result<(), NoToast>;
 
-    /// Removes the toast of `id` from the notification center. None there is no error.
+    /// From the notification center. None there is no error.
     fn remove(&self, app: &AppId, id: NotificationId) -> Result<(), NoToast>;
 
-    /// Removes every toast of the plugin's from the notification center.
+    /// Every toast of the plugin's, from the notification center.
     fn remove_every(&self, app: &AppId) -> Result<(), NoToast>;
 
     /// The ids whose toasts the notification center has.
@@ -87,17 +86,17 @@ pub(crate) trait Toasts: UserRegistry + Send + Sync + 'static {
     /// did not let go can be there at the next call.
     fn unschedule(&self, app: &AppId, ids: &[NotificationId]) -> Result<Vec<Waiting>, NoToast>;
 
-    /// Opens Windows' page for notifications.
     fn open_settings(&self) -> Result<(), NoToast>;
 
-    /// Has Windows bring this program the calls of `class`, which go to `door`, until it is revoked.
+    /// Has Windows bring this program the calls of `class`, which go to `door`, until it is
+    /// revoked.
     fn serve(&self, class: ClassId, door: Arc<dyn TapDoor>) -> Result<ServedClass, NoToast>;
 
-    /// Takes a class back. A call that runs goes on, and its door says that it is closed.
+    /// A call that runs goes on, and its door says that it is closed.
     fn revoke(&self, served: ServedClass);
 
-    /// Brings the app's window to the front, as far as Windows lets the program: one that is minimised
-    /// is restored. It can wait for the UI thread.
+    /// Restores the app's window and brings it to the front, as far as Windows lets the program. It
+    /// can wait for the UI thread.
     fn raise_window(&self);
 
     fn now(&self) -> Instant;
@@ -118,7 +117,7 @@ fn every_id() -> Vec<NotificationId> {
 ///
 /// # Errors
 ///
-/// `is_gone` failed, or something is there still.
+/// `is_gone` failed, or something is still there.
 fn wait_until_gone<T: Toasts>(
     toasts: &T,
     is_hurried: impl Fn() -> bool,
@@ -135,15 +134,14 @@ fn wait_until_gone<T: Toasts>(
     Ok(())
 }
 
-/// Whether the notification center has none of `ids`. A look that fails proves nothing, so the next
-/// one counts.
+/// A look that fails proves nothing, so the next one counts.
 fn has_none_of(toasts: &impl Toasts, app: &AppId, ids: &[NotificationId]) -> bool {
     let shown = toasts.shown(app);
     shown.is_ok_and(|shown| !shown.iter().any(|id| ids.contains(id)))
 }
 
-/// Removes the plugin's toasts, shown and scheduled, looks until they are gone, and then removes the
-/// app's keys. Each is tried, whatever became of the one before.
+/// Removes the plugin's toasts, shown and scheduled, looks until they are gone, and then removes
+/// the app's keys. Each is tried, whatever became of the one before.
 pub(crate) fn forget_app<T: Toasts>(toasts: &T, app: &AppId) -> Result<(), NoToast> {
     let ids = every_id();
     let has_none_scheduled = |toasts: &T| Ok(toasts.unschedule(app, &ids)?.is_empty());
@@ -155,7 +153,6 @@ pub(crate) fn forget_app<T: Toasts>(toasts: &T, app: &AppId) -> Result<(), NoToa
     unscheduled.and(removed).and(forgotten)
 }
 
-/// Windows' toasts as the plugin's notifications.
 pub(crate) struct ToastSurface<T: Toasts> {
     toasts: Arc<T>,
     taps: Taps<T>,
@@ -166,8 +163,8 @@ pub(crate) struct ToastSurface<T: Toasts> {
 }
 
 impl<T: Toasts> ToastSurface<T> {
-    /// A surface that tells `sink` of each tap. It writes nothing yet; a thread of its own looks
-    /// whether the app has its keys, for the taps.
+    /// Tells `sink` of each tap. It writes nothing yet; a thread of its own looks whether the app
+    /// has its keys, for the taps.
     pub(crate) fn new(toasts: T, sink: TapSink) -> ToastSurface<T> {
         let toasts = Arc::new(toasts);
         ToastSurface {
@@ -196,8 +193,8 @@ impl<T: Toasts> ToastSurface<T> {
         Some(self.title.get_or_init(|| title).clone())
     }
 
-    /// Makes the app ready for a post, and for its tap. `Some` when none can be made, with its answer.
-    /// A class that is not served stops no post: the next one tries again.
+    /// Makes the app ready for a post, and for its tap. `Some` when none can be made, with its
+    /// answer. A class that is not served stops no post: the next one tries again.
     fn prepare(&self, app: &AppId) -> Result<Option<PostAnswer>, SurfaceError> {
         if !self.toasts.is_on(app).map_err(failed)? {
             return Ok(Some(PostAnswer::NotificationsOff));
@@ -253,7 +250,7 @@ impl<T: Toasts> ToastSurface<T> {
 
 impl<T: Toasts> NoticeSurface for ToastSurface<T> {
     /// A tap tells its place where Windows brings this program the app's taps, and before the first
-    /// notification too: that one makes them come, or fails.
+    /// notification too: that one sets this up, or fails.
     fn abilities(&self) -> SystemAbilities {
         let mut abilities = SystemAbilities::none();
         if let Some(app) = self.app() {
@@ -264,7 +261,7 @@ impl<T: Toasts> NoticeSurface for ToastSurface<T> {
         abilities
     }
 
-    /// No show pays for the look at the keys.
+    /// Overridden so that no show pays for the look at the keys.
     fn can_schedule(&self) -> bool {
         self.app().is_some()
     }
@@ -353,7 +350,7 @@ impl<T: Toasts> NoticeSurface for ToastSurface<T> {
         self.taps.begin();
     }
 
-    /// A post under way goes out no more, a removal looks once, and no tap is told.
+    /// A post under way does not go out any more, a removal looks once, and no tap is told.
     fn close(&self) {
         self.is_closing.store(true, Ordering::SeqCst);
         self.taps.close();

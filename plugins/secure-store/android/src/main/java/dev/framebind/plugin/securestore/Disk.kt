@@ -14,61 +14,53 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * The calls of the file system that the store makes, each one step: a process that is killed has
- * made the steps before it and none after.
+ * The file system calls the store makes, one step each. A killed process has done the steps before
+ * and none after.
  */
 internal interface Disk {
-    /** Whether [path] is there. "No" is certain: a doubt is an exception. */
+    /** False is certain: a doubt throws. */
     @Throws(IOException::class)
     fun isThere(path: Path): Boolean
 
-    /** Makes the folder [path]; nothing when it is there. */
     @Throws(IOException::class)
     fun makeFolder(path: Path)
 
-    /** Waits until no other process holds the lock of the file [path], and holds it. */
+    /** Waits for the lock. */
     @Throws(IOException::class)
     fun lock(path: Path): Closeable
 
-    /** The names in the folder [path]. */
     @Throws(IOException::class)
     fun names(path: Path): List<String>
 
-    /** The first [max] bytes of the file [path], or all it has. */
+    /** At most [max] bytes. */
     @Throws(IOException::class)
     fun read(path: Path, max: Int): ByteArray
 
-    /** Makes the empty file [path], which is not there. */
     @Throws(IOException::class)
     fun create(path: Path): NewFile
 
-    /** Gives the file [from] the name [to], in place of a file that has it, in one step. */
+    /** Atomic, replacing [to]. */
     @Throws(IOException::class)
     fun rename(from: Path, to: Path)
 
-    /** Deletes the file [path]; whether it was there. */
     @Throws(IOException::class)
     fun delete(path: Path): Boolean
 
-    /** Waits until the names in the folder [path] are kept as they are now. */
+    /** Waits until the folder's names are durable. */
     @Throws(IOException::class)
     fun syncFolder(path: Path)
 }
 
-/** A file that was just made. [write] and [keep] are two steps on the one open file. */
 internal interface NewFile : Closeable {
     @Throws(IOException::class)
     fun write(bytes: ByteArray)
 
-    /** Waits until the file's bytes are on the disk, and survive a power cut. */
+    /** Waits until the bytes survive a power cut. */
     @Throws(IOException::class)
     fun keep()
 }
 
-/**
- * The real one, on `java.nio.file` and not on `java.io.File`, whose `exists` and `delete` answer
- * false for every failure.
- */
+/** On `java.nio.file`, since `java.io.File` answers false for every failure. */
 internal object FileDisk : Disk {
     override fun isThere(path: Path): Boolean = try {
         Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -81,7 +73,7 @@ internal object FileDisk : Disk {
         try {
             Files.createDirectory(path)
         } catch (e: FileAlreadyExistsException) {
-            // Made by an earlier call or by another process.
+            // Made earlier, or by another process.
         }
     }
 
@@ -93,7 +85,7 @@ internal object FileDisk : Disk {
             channel.close()
             throw e
         }
-        // The lock ends with its channel, and with the process.
+        // The lock ends with its channel or the process.
         return channel
     }
 

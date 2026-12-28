@@ -14,11 +14,7 @@ import androidx.compose.ui.unit.dp
 
 private val Paragraphs = TextPageModel.paragraphs()
 
-/**
- * The text page (crates/framebind-gallery/src/scene_set/text_page.rs): 18 Body paragraphs with
- * 12 dp between them and 16 dp around them, in a scrolling `Column` as Home is. The page has no
- * top bar: Back is the system's.
- */
+/** The gallery's text page (scene S4). */
 @Composable
 fun TextScreen() {
     Column(

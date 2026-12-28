@@ -1,5 +1,4 @@
-//! The engine over a fake keeper, run by the driver as a host runs a half: what each request is
-//! answered with and in which order it is judged, the threads, and that no copy of a secret stays.
+//! The engine over a fake keeper, run by the driver as a host runs a half.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -27,14 +26,13 @@ mod wipes;
 
 pub(crate) use fake::{FakeKeeper, Rig, rig};
 
-/// A hang guard only: every wait ends by the event it waits for.
+/// Only stops a hang: every wait ends by the event it waits for.
 pub(super) const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// The guard of a keeper that hangs on purpose: longer than the tests' own, so a test that waits
-/// for the wrong thing fails by its own guard and never passes by this one.
+/// For a keeper that hangs on purpose. Longer than `HANG_GUARD`, so a test that waits for the wrong
+/// thing fails and does not pass by this one.
 pub(super) const KEEPER_GUARD: Duration = Duration::from_secs(30);
 
-/// A secret of the wipe tests, which nothing else in a message looks like.
 pub(super) const MARKER: &str = "marker of a stored secret";
 
 const NAME: &str = "refresh-token";
@@ -43,10 +41,8 @@ const APP_ONLY: Strength = Strength::app_only();
 const HARDWARE: Strength = Strength::any_strength().in_hardware();
 const BOTH: Strength = Strength::app_only().in_hardware();
 
-/// The method and the payload of a call.
 type Call = (u32, Vec<u8>);
 
-/// What a call is answered with.
 type Answer = Result<Vec<u8>, PluginError>;
 
 /// The seam in every thread of the engine: a test can have the system refuse one, and learns when
@@ -59,17 +55,14 @@ pub(in crate::platform) struct ThreadSeam {
     ended: Mutex<Option<Sender<EndedThread>>>,
 }
 
-/// A thread of the engine that ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct EndedThread {
     pub(super) name: String,
-    /// The blocks it freed that held the marker.
     pub(super) freed: u32,
 }
 
 impl ThreadSeam {
-    /// What the thread `name` runs in place of `body`: `body`, watched. `None` when the test has it
-    /// refused, and `body` has dropped then.
+    /// `None` when the test has the thread refused; `body` has dropped then.
     pub(in crate::platform) fn around(
         &self,
         name: &str,
@@ -112,12 +105,10 @@ fn next<T>(from: &Receiver<T>, what: &str) -> T {
     from.recv_timeout(HANG_GUARD).expect(what)
 }
 
-/// What a platform half answers with `code`.
 fn refused(code: ErrorCode) -> Answer {
     Err(code.into())
 }
 
-/// The version alone.
 fn done() -> Answer {
     Ok(vec![1])
 }
@@ -160,7 +151,6 @@ fn unlock(strength: Strength) -> Call {
     (super::UNLOCK, request.finish())
 }
 
-/// A call made by hand, on the host's `flag` of its cancel; its answer goes to the receiver.
 fn call_by_hand(
     id: u64,
     (method, payload): Call,

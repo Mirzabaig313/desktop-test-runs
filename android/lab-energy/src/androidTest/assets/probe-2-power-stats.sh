@@ -1,4 +1,4 @@
-# Step 2: the whole power-stats dump, and whether the shell was refused.
+# The whole power-stats dump, and whether the shell was refused.
 file="$D/02-power-stats-dump.txt"
 dumpsys "$POWER_STATS" > "$file" 2>&1
 code=$?

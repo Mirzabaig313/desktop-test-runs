@@ -1,6 +1,5 @@
-//! The heap operations of a pick with a size hint: a file's bytes are read into one buffer,
-//! which is the reply. A binary of its own, since the crate's unit tests install another
-//! allocator.
+//! Counts the heap operations of a pick. A binary of its own, as the crate's unit tests install
+//! another allocator.
 
 use std::io::{self, Read};
 use std::sync::Arc;
@@ -14,7 +13,6 @@ use framebind_test::heap::{CountingAllocator, count};
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// A picker whose user picks a file of `len` bytes with `hint`.
 #[derive(Clone, Copy)]
 struct Picks {
     len: u64,
@@ -34,7 +32,6 @@ impl PickedItem for Picks {
     }
 }
 
-/// The heap operations of one pick, its reply's free included.
 fn pick_ops(len: u64, hint: Option<u64>) -> u64 {
     let engine = FilePickerEngine::new(Picks { len, hint });
     let reply = HalfReply::new(
@@ -57,7 +54,7 @@ fn a_right_hint_makes_one_buffer() {
     pick_ops(1, Some(1));
     let one_byte = pick_ops(1, Some(1));
     assert_eq!(pick_ops(FILE_BYTES, Some(FILE_BYTES)), one_byte);
-    // 64 KiB of room, doubled four times to 1 MiB: each growth makes one block and frees one. The
+    // 64 KiB of room, doubled four times to 1 MiB. Each growth makes one block and frees one. The
     // bytes before the file's double too, which leaves room for the read that finds the end.
     assert_eq!(pick_ops(FILE_BYTES, None), one_byte + 2 * 4);
 }

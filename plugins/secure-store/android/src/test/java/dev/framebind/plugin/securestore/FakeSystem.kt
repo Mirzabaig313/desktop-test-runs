@@ -19,16 +19,13 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.concurrent.thread
 
-/** The Keystore, with an AES key of the JDK's: a JVM has no other. */
 internal class FakeKeys(private val steps: Steps) : KeySource {
     @Volatile var key: SecretKey? = null
     @Volatile var holder = KeyHolder.TRUSTED_ENVIRONMENT
     val made = AtomicInteger()
 
-    /** Takes the place of [key] once that was found. */
     @Volatile var nextKey: SecretKey? = null
 
-    /** What holds a key, where one of them differs. */
     val holders = ConcurrentHashMap<SecretKey, KeyHolder>()
 
     @Volatile var findFailure: Throwable? = null
@@ -67,22 +64,18 @@ internal class FakeKeys(private val steps: Steps) : KeySource {
     }
 }
 
-/** The JDK's cipher, with every array that held a secret recorded and a failure at each stage. */
+/** Records every array that held a secret. */
 internal class FakeCiphers(private val steps: Steps) {
     enum class Stage { BEGIN, ASSOCIATED_DATA, FINISH }
 
-    /** Each array that a seal was given or an open gave out. */
     val secrets: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
 
     @Volatile var failure: Pair<Stage, Throwable>? = null
 
-    /** A key that the Keystore lists and cannot use. */
     @Volatile var unusableKey: SecretKey? = null
 
-    /** What the cipher gives in place of what it made. */
     @Volatile var change: (ByteArray) -> ByteArray? = { it }
 
-    /** What the cipher says its IV is, in place of the true one. */
     @Volatile var fakeIv: ByteArray? = null
 
     fun make(): KeyCipher = object : KeyCipher {
@@ -127,9 +120,8 @@ internal class FakeCiphers(private val steps: Steps) {
     }
 }
 
-/** The real file system below a folder of the test's, a step for each call. */
+/** The real file system, with a step for each call. */
 internal class StepDisk(private val steps: Steps) : Disk {
-    /** Throws at the call it names. */
     @Volatile var failure: Pair<String, Throwable>? = null
 
     override fun isThere(path: Path) = at("isThere") { FileDisk.isThere(path) }
@@ -151,7 +143,7 @@ internal class StepDisk(private val steps: Steps) : Disk {
     override fun create(path: Path): NewFile {
         val file = at("create") { FileDisk.create(path) }
         return object : NewFile, Closeable by file {
-            /** A process that dies here leaves the first half of the file. */
+            /** A process dying here leaves half the file. */
             override fun write(bytes: ByteArray) {
                 if (steps.isLast) file.write(bytes.copyOf(bytes.size / 2))
                 at("write") { file.write(bytes) }
@@ -174,10 +166,7 @@ internal class StepDisk(private val steps: Steps) : Disk {
     }
 }
 
-/**
- * One phone: a Keystore, a folder, and the turns of one process of the app. The plugins of
- * [plugin] are those of the activities in it.
- */
+/** A Keystore, a folder and one process's turns. Its plugins stand for activities. */
 internal class FakeSystem(val parent: File) {
     val steps = Steps()
     val keys = FakeKeys(steps)
@@ -185,25 +174,20 @@ internal class FakeSystem(val parent: File) {
     val disk = StepDisk(steps)
     val turns = Turns()
 
-    /** Each copy that a plugin made of a put's secret. */
     val copies: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
 
-    /** Each reply that a plugin made of a secret. */
     val replies: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
 
-    /** What ended a thread of a plugin's, as it ends the app on a phone. */
     val deaths: MutableList<Throwable> = Collections.synchronizedList(ArrayList())
 
     @Volatile var isUserUnlocked: () -> Boolean = { true }
 
-    /** What the system throws in place of a new thread. */
     @Volatile var threadFailure: Throwable? = null
 
     val folder = File(parent, BlobFiles.FOLDER)
 
     fun file(name: String) = File(folder, "$name.blob")
 
-    /** What is in the folder but the lock's file. */
     fun files(): List<String> = (folder.list() ?: emptyArray()).filter { it != ".lock" }.sorted()
 
     fun store() =
@@ -228,7 +212,6 @@ internal class FakeSystem(val parent: File) {
     }
 }
 
-/** One call and the answers it got. */
 internal class Made(val call: PluginCall, private val answers: BlockingQueue<PluginAnswer>) {
     fun answer(): PluginAnswer =
         checkNotNull(answers.poll(HANG_S, TimeUnit.SECONDS)) { "no answer" }
@@ -238,7 +221,6 @@ internal class Made(val call: PluginCall, private val answers: BlockingQueue<Plu
 
 private val nextId = AtomicInteger(1)
 
-/** Runs a call as the bridge does, on this thread. */
 internal fun SecureStorePlugin.make(request: Request): Made {
     val made = prepare(request)
     PluginTesting.runOnCall(this, made.call)
@@ -253,7 +235,6 @@ internal fun SecureStorePlugin.prepare(request: Request, id: Long? = null): Made
     return Made(call, answers)
 }
 
-/** Runs a call on a thread of its own, as a bridge's `plugin-bg` does, and tells [steps]. */
 internal fun SecureStorePlugin.makeBeside(request: Request, steps: Steps): Made {
     val made = prepare(request)
     thread(isDaemon = true) {
@@ -263,7 +244,6 @@ internal fun SecureStorePlugin.makeBeside(request: Request, steps: Steps): Made 
     return made
 }
 
-/** What the bridge does when Rust cancels. */
 internal fun SecureStorePlugin.cancel(made: Made) {
     PluginTesting.cancelForTest(made.call)
     onCancel(made.call.id)
@@ -271,7 +251,6 @@ internal fun SecureStorePlugin.cancel(made: Made) {
 
 internal fun SecureStorePlugin.ask(request: Request): PluginAnswer = make(request).answer()
 
-/** The same, made again while the plugin is busy with the work of a call that was left. */
 internal fun SecureStorePlugin.askUntilFree(request: Request): PluginAnswer {
     val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_S)
     while (true) {
@@ -282,7 +261,7 @@ internal fun SecureStorePlugin.askUntilFree(request: Request): PluginAnswer {
     }
 }
 
-/** A call's method and payload, written field by field as the head of the vectors says. */
+/** Written field by field as the vectors' header says. */
 internal class Request(val method: Int, val payload: ByteArray)
 
 internal const val ANY = 0

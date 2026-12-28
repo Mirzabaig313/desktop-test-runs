@@ -1,5 +1,4 @@
-//! The avatar in a list's rows: at rest, selected by a tap, selected always, and alone with a label.
-//! The avatar is not tappable: a row's tap selects it.
+//! The avatar at rest, selected by a tap on its row, always selected, and alone with a label.
 
 use framebind_core::{Align, View, signal};
 use framebind_widgets::{SPACE, avatar, caption, card, list_row, list_section, row};
@@ -9,7 +8,6 @@ use crate::card_header;
 #[cfg(test)]
 mod tests;
 
-/// The card: a section of three rows with an avatar each, and a labelled avatar beside a caption.
 pub(super) fn avatar_card() -> impl View {
     let chosen = signal(false);
     card((

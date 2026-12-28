@@ -1,6 +1,3 @@
-//! What a put, a get, a delete and a `clear` do to what is kept, the cap, and that an error deletes
-//! nothing.
-
 use framebind_core::plugin::PlatformHalf;
 
 use super::fake::{Entry, lock};
@@ -131,7 +128,7 @@ fn an_error_deletes_nothing() {
                 .holding(NAME, Entry::in_hardware(b"old"))
                 .when(step, move || Err(code));
             let rig = rig(keeper);
-            // Each step belongs to one of these, which ends there with the keeper's own code.
+            // Each step belongs to one of these calls, which ends there with the keeper's own code.
             let call = match step {
                 "get" => get(ANY, NAME),
                 "delete" => delete(NAME),

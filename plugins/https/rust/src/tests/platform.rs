@@ -1,8 +1,3 @@
-//! The `platform` module, which a platform half written in Rust uses: the request reader and its
-//! check against the half's own allowed hosts, against the request and unsent lines of
-//! `plugins/https/wire-vectors.txt` and one refusal per rule; the reply writer against the reply
-//! lines; the error codes.
-
 use framebind_core::plugin::Writer;
 use framebind_test::free_spy::watch;
 
@@ -21,16 +16,15 @@ use crate::{
     Method,
 };
 
-/// The marker text of the wipe tests; a `'static` literal, so the test holds no heap copy of it.
+/// A literal, so the test holds no heap copy of it.
 const MARKER: &str = "framebind-https-platform-secret";
 
-/// The byte a test writes where it then puts a byte that is not UTF-8; no other field holds it.
+/// Stands where a test then puts a byte that is not UTF-8. No other field holds it.
 const PLACEHOLDER: u8 = b'~';
 
-/// The body cap of the default configuration, as the wire carries it.
 const DEFAULT_CAP: u32 = MAX_BODY_BYTES as u32;
 
-/// The fields of a SEND request, owned, in the order of the wire.
+/// The fields of a SEND request in the order of the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Fields {
     pub(super) host: String,
@@ -45,8 +39,6 @@ pub(super) struct Fields {
     pub(super) body: Option<Vec<u8>>,
 }
 
-/// A `method` request to `api.example.com` on port 443 for `path`, with the default
-/// configuration's limits and nothing else.
 pub(super) fn to(method: Method, path: &str) -> Fields {
     Fields {
         host: "api.example.com".to_owned(),
@@ -62,7 +54,6 @@ pub(super) fn to(method: Method, path: &str) -> Fields {
     }
 }
 
-/// `fields` with the headers `headers`.
 pub(super) fn with_headers(fields: Fields, headers: &[(&str, &[u8])]) -> Fields {
     Fields {
         headers: headers
@@ -73,8 +64,8 @@ pub(super) fn with_headers(fields: Fields, headers: &[(&str, &[u8])]) -> Fields 
     }
 }
 
-/// The request each request line's comment states, field by field, written from the comment and
-/// not from the encoder.
+/// The request each request line's comment states, written from the comment and not from the
+/// encoder.
 pub(super) fn stated(name: &str) -> Option<Fields> {
     let items = "/v1/items/7";
     Some(match name {
@@ -123,7 +114,6 @@ pub(super) fn stated(name: &str) -> Option<Fields> {
     })
 }
 
-/// The fields `request` holds.
 fn fields_of(request: &WireRequest<'_>) -> Fields {
     Fields {
         host: request.host().to_owned(),
@@ -147,7 +137,7 @@ fn fields_of(request: &WireRequest<'_>) -> Fields {
     }
 }
 
-/// The method's byte on the wire, from the file's header, not from the crate's encoder.
+/// From the file's header, not from the crate's encoder.
 fn method_byte(method: Method) -> u8 {
     match method {
         Method::Get => 0,
@@ -158,7 +148,6 @@ fn method_byte(method: Method) -> u8 {
     }
 }
 
-/// `fields` in the request layout, with the version byte `version` and the method byte `method`.
 fn write_raw(version: u8, method: u8, fields: &Fields) -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(version)
@@ -184,12 +173,11 @@ fn write_raw(version: u8, method: u8, fields: &Fields) -> Vec<u8> {
     w.finish()
 }
 
-/// `fields` in the request layout, version 1.
 pub(super) fn write(fields: &Fields) -> Vec<u8> {
     write_raw(1, method_byte(fields.method), fields)
 }
 
-/// `bytes` with its one `PLACEHOLDER` byte replaced by 0xff, which no UTF-8 text holds.
+/// Replaces the one `PLACEHOLDER` byte by 0xff, which no UTF-8 text holds.
 fn not_utf8(mut bytes: Vec<u8>) -> Vec<u8> {
     let at: Vec<usize> = (0..bytes.len())
         .filter(|&i| bytes[i] == PLACEHOLDER)
@@ -199,18 +187,15 @@ fn not_utf8(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// Where the header count of `fields`' message starts: after the version, the host, the port,
-/// the method and the path.
+/// After the version, the host, the port, the method and the path.
 fn header_count_at(fields: &Fields) -> usize {
     1 + 4 + fields.host.len() + 4 + 1 + 4 + fields.path.len()
 }
 
-/// The allowed hosts of the file's default configuration.
 pub(super) fn vector_hosts() -> AllowedHosts {
     AllowedHosts::new(&["api.example.com", "api.example.com:8443"]).expect("valid entries")
 }
 
-/// What the reader says of `bytes`, with the request dropped.
 fn decoded(bytes: &[u8]) -> Result<(), WireRequestError> {
     decode_request(bytes).map(drop)
 }
@@ -222,7 +207,6 @@ fn check_of(fields: &Fields) -> Result<(), WireRequestError> {
     request.check(&vector_hosts())
 }
 
-/// The `name => hex` lines whose name starts with `prefix`.
 pub(super) fn lines_starting(prefix: &str) -> Vec<(&'static str, &'static str)> {
     let found: Vec<_> = lines()
         .into_iter()
@@ -431,7 +415,7 @@ fn an_unlisted_host_or_port_is_refused() {
         ("other.example.com", 443),
         ("api.example.com", 444),
         ("api.example.com", 0),
-        // 65,979 is 443 once cut to 16 bits; compared as the u32 it is.
+        // 65,979 is 443 once cut to 16 bits.
         ("api.example.com", 65_979),
         ("api.example.com", u32::MAX),
         ("api.example.com.", 443),
@@ -750,8 +734,8 @@ fn a_refused_header_list_leaves_nothing_unwiped() {
 
 #[test]
 fn the_url_is_built_without_an_unwiped_copy() {
-    // The marker in the host too: a buffer that grew after the host was written would free a
-    // copy holding it. `url` does not check the host, so any host serves.
+    // The marker is in the host too: a buffer that grew after the host was written would free a
+    // copy holding it. `url` does not check the host.
     let path = format!("/v1/{MARKER}?q={MARKER}");
     let bytes = write(&Fields {
         host: MARKER.to_owned(),
@@ -767,8 +751,7 @@ fn the_url_is_built_without_an_unwiped_copy() {
     assert_eq!(freed, 0, "every buffer that held the URL is wiped");
 }
 
-/// What `ReplyWriter` writes for `status`, `kept` and `body` with the cap `cap`, the body pushed
-/// in chunks of `chunk` bytes.
+/// Pushes the body in chunks of `chunk` bytes.
 fn written(
     status: i64,
     kept: &[Option<&str>],
@@ -892,10 +875,10 @@ fn a_kept_value_is_wiped_when_the_writer_drops() {
     assert_eq!(freed, 0, "a writer dropped after a refusal is wiped");
 }
 
-/// The room of one of the writer's pieces, `PIECE_BYTES` of `platform/pieces.rs`.
+/// `PIECE_BYTES` of `platform/pieces.rs`.
 const PIECE: usize = 64 * 1024;
 
-/// A reply with `kept` and `body` as the wire's layout has it, written without the writer.
+/// The expected message, written without the writer.
 fn laid_out(kept: &[Option<&str>], body: &[u8]) -> Vec<u8> {
     let mut bytes = vec![1];
     let len = |len: usize| u32::try_from(len).expect("a test's length").to_le_bytes();
@@ -933,13 +916,11 @@ fn a_reply_is_the_same_however_its_body_comes() {
         // No length named, one too small, the right one, one too large, and one over the cap.
         for hint in [0, len / 2, len.saturating_sub(1), len, len + 1, usize::MAX] {
             for chunk in [1_000, PIECE - 1, PIECE, PIECE + 1, usize::MAX] {
-                // The last length is the cap.
                 let cap = u32::try_from(3 * PIECE).expect("a cap of the wire");
                 let mut writer = ReplyWriter::new(200, &kept, hint, cap).expect("valid");
                 for part in whole[..len].chunks(chunk) {
                     writer.push_body(part).expect("within the cap");
                 }
-                // An empty chunk adds nothing.
                 writer.push_body(&[]).expect("within the cap");
                 assert!(
                     writer.finish() == expected,

@@ -1,12 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No permissions: the twin collects, stores and sends nothing.
-         hardwareAccelerated is left at the platform default (on): it is how every views app
-         runs. The gallery turns it off only because it draws its own surface (see the comment
-         in android/gallery/src/main/AndroidManifest.xml); a fairness note, not a handicap to copy.
-         configChanges as the gallery's activity: none of these recreate the activity, which
-         re-applies colours and text sizes in onConfigurationChanged instead. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

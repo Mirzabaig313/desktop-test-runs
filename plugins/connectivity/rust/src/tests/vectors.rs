@@ -1,6 +1,5 @@
-//! Checks `plugins/connectivity/wire-vectors.txt` against this crate. The request is written by
-//! `connectivity`; the replies and events are read by `wire`, and `platform`'s own tests
-//! write them.
+//! Checks `plugins/connectivity/wire-vectors.txt` against this crate. The replies and events are
+//! only read here. The tests of `platform` write them.
 
 use framebind_core::plugin::PluginError;
 use framebind_test::plugin::sent_calls;
@@ -13,12 +12,10 @@ use super::{Phone, STATE, ask};
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// The valid lines and the invalid lines of the file, in file order.
 pub(crate) fn vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     sections(VECTORS).expect("every vector line has three parts")
 }
 
-/// The bytes a hex field gives; `-` is none.
 pub(crate) fn bytes(hex: &str) -> Vec<u8> {
     hex_field(hex).unwrap_or_else(|e| panic!("{e}: {hex}"))
 }
@@ -42,7 +39,6 @@ fn kind(value: &str) -> NetworkKind {
     }
 }
 
-/// The state that a valid line's fields describe.
 pub(crate) fn state(fields: &str) -> Connectivity {
     let pairs = pairs(fields).unwrap_or_else(|e| panic!("{e}: {fields}"));
     let keys: Vec<&str> = pairs.iter().map(|(key, _)| *key).collect();

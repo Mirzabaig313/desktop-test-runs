@@ -3,12 +3,11 @@
 use framebind_core::plugin::codec::{DecodeError, Reader, Writer};
 use libfuzzer_sys::fuzz_target;
 
-/// The most reads one input scripts.
+/// The most reads in one input.
 const MAX_OPS: usize = 32;
 
-// An input is `[count][op; count][message]`: the first byte is the number of reads, then one
-// byte per read (modulo 11, in the order of `read_one`), then the message the reads run on.
-// `seed-codec-vectors.sh` writes the seeds from `plugins/codec-vectors.txt`.
+// An input is `[count][op; count][message]`: the number of reads, a byte for each read (see
+// `read_one`), and the message to read.
 fuzz_target!(|data: &[u8]| {
     let Some((&count, rest)) = data.split_first() else {
         return;
@@ -21,10 +20,8 @@ fuzz_target!(|data: &[u8]| {
     run(ops, message);
 });
 
-/// Reads `message` with the scripted `ops`. Every read that succeeds is written back; when all
-/// of them succeed, the writer's bytes are the bytes the reader consumed. A read that fails
-/// ends the script, and it must have left the reader where it was (`Reader`'s `Debug` is its
-/// position and length), so what it did read still matches.
+/// Reads `message` with `ops` and writes back what was read, which must give the same bytes. A read
+/// that fails ends the run and must not move the reader, which its `Debug` output shows.
 fn run(ops: &[u8], message: &[u8]) {
     let mut reader = Reader::new(message);
     let mut writer = Writer::new();
@@ -46,12 +43,11 @@ fn run(ops: &[u8], message: &[u8]) {
     let written = writer.finish();
     assert_eq!(written.as_slice(), &message[..written.len()]);
     assert_eq!(written.len(), consumed);
-    // `finish` agrees with how much was consumed.
     assert_eq!(reader.finish().is_ok(), written.len() == message.len());
 }
 
-/// One scripted read, written back; the size in bytes it consumed. `left` is how many bytes
-/// the message had left before it.
+/// Makes one read, writes the value back, and returns the bytes it took. `left` is what the message
+/// had before it.
 fn read_one(
     reader: &mut Reader<'_>,
     writer: &mut Writer,
@@ -106,9 +102,8 @@ fn read_one(
     })
 }
 
-/// A list count read with `min_item_bytes`. `list_len`'s rule, which keeps a forged count from
-/// making a caller allocate: an accepted count's items, at their smallest size, fit in what is
-/// left after the count.
+/// Reads a list count. An accepted count must fit in the rest of the message, so that a forged one
+/// cannot make a caller allocate.
 fn list(
     reader: &mut Reader<'_>,
     writer: &mut Writer,
@@ -116,7 +111,7 @@ fn list(
     min_item_bytes: usize,
 ) -> Result<usize, DecodeError> {
     let count = reader.list_len(min_item_bytes)?;
-    // The count's own four bytes were read, so `left >= 4` here.
+    // The count itself took four bytes.
     let after = (left - 4) as u64;
     assert!(
         u64::from(count) * min_item_bytes as u64 <= after,

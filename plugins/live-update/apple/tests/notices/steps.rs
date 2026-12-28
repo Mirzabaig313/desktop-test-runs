@@ -12,10 +12,8 @@ use framebind_test::plugin::half::HalfDriver;
 
 use super::app;
 
-/// How long the person has for a step.
 const LOOK: Duration = Duration::from_secs(8);
-/// How long a step has to show, or to go, before the person is asked: longer than the second after
-/// which an end is made once more.
+/// Longer than the second after which an end is made once more.
 const SETTLED: Duration = Duration::from_secs(3);
 /// Long enough to lock the Mac, look, and come back.
 const LOCKED: Duration = Duration::from_secs(60);
@@ -26,8 +24,6 @@ const NOT_ALLOWED: i32 = 2;
 const HIDDEN: u8 = 0;
 const SHOWN: u8 = 2;
 
-/// A run of the check app: the half, and whether it answered right so far and the person saw what
-/// they should.
 struct Check {
     driver: HalfDriver,
     passed: bool,
@@ -97,13 +93,11 @@ pub fn run(case: &str, asks: bool) {
 }
 
 impl Check {
-    /// Notes whether the half answered right, and prints `see`.
     fn note(&mut self, see: &str, is_right: bool) {
         println!("{}: {see}", if is_right { "ok   " } else { "WRONG" });
         self.passed &= is_right;
     }
 
-    /// Notes the same, and leaves the person time or asks what they saw.
     fn step(&mut self, see: &str, is_right: bool) {
         self.note(see, is_right);
         if !self.asks {
@@ -123,7 +117,6 @@ impl Check {
         self.come_to_front();
     }
 
-    /// Prints what the person does, and gives them `time`, or as long as they need.
     fn wait_for(&self, request: &str, time: Duration) {
         println!("{request}");
         if self.asks {
@@ -212,7 +205,7 @@ impl Check {
         self.step("SEE neither of them", ended);
     }
 
-    /// A quit as the Mac host makes one: it tells the half to close, waits for nothing, and ends.
+    /// A quit as the Mac host makes one: it tells the half to close, does not wait, and ends.
     fn quit(mut self) {
         let shown = self.shows(1, "Left by a quit", SHOWN);
         self.step("SEE a banner \"Left by a quit\"", shown);
@@ -241,7 +234,7 @@ impl Check {
         self.step("SEE no alert. DO: undo the two settings", ended);
     }
 
-    /// Whether a show is answered as shown. The answer comes a second after the post.
+    /// The answer comes a second after the post.
     fn shows(&self, id: u32, title: &str, lock_screen: u8) -> bool {
         let show = self.driver.call(SHOW, content(id, title, lock_screen));
         show.answer().is_ok_and(|reply| reply.first() == Some(&0))
@@ -251,7 +244,6 @@ impl Check {
         self.ends("end_all", END_ALL, Vec::new())
     }
 
-    /// Whether an end succeeds. Prints how long it took.
     fn ends(&self, name: &str, method: u32, payload: Vec<u8>) -> bool {
         let started = Instant::now();
         let is_done = self.driver.call(method, payload).answer() == Ok(Vec::new());

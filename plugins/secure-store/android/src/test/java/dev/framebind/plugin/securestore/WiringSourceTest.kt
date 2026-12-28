@@ -6,13 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The lines that name Android's own classes, word for word: a JVM runs none of them, so a wrong
- * folder, an unlock that is not asked, a key made another way or a level that is not read would
- * pass every other test. That the lines do what they say is for a device to show
- * (`scripts/lab-secure-store.sh`).
+ * A JVM runs none of the Android lines, so they are matched word for word. A device shows that they
+ * work (`scripts/lab-secure-store.sh`).
  */
 class WiringSourceTest {
-    /** The code of the source [name], with no comment and each run of white space one space. */
     private fun code(name: String): String {
         val file = MainSources.files().single { it.name == name }
         return MainSources.stripComments(file.readText()).replace(Regex("\\s+"), " ")
@@ -44,7 +41,6 @@ class WiringSourceTest {
         )
     }
 
-    /** The whole call, so that a setter that is added shows too. */
     @Test
     fun theKeyIsMadeWithTheseValuesAlone() {
         assertHolds(
@@ -83,7 +79,7 @@ class WiringSourceTest {
         assertHolds("AndroidKeySource.kt", "private val sdk: Int = Build.VERSION.SDK_INT,")
     }
 
-    /** No test sees a power cut, so that a sync is one is held here. */
+    /** No test can see a power cut, so the syncs are pinned here. */
     @Test
     fun theSyncsReachTheDisk() {
         assertHolds("Disk.kt", "override fun keep() = file.force(true)")

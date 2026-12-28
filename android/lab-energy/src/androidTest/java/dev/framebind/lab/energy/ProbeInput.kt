@@ -8,19 +8,15 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 
 /**
- * Touch input from the test itself, through [UiAutomation.injectInputEvent]. The shell's
- * `input swipe` is out on Test Lab: a process started from the shell cannot take binder
- * callbacks.
+ * Touch input injected by the test, since on Test Lab `input swipe` from the shell does not work.
  */
 internal class ProbeInput(
     private val automationSource: () -> UiAutomation,
     private val widthPx: Int,
     private val heightPx: Int,
 ) {
-    /** How many events [flingUp] or [tap] sent and how many the system accepted. */
     class Counts(val accepted: Int, val total: Int)
 
-    /** A tap at ([x], [y]) in screen pixels: a down and an up 50 ms later. */
     fun tap(x: Float, y: Float): Counts {
         val downTime = SystemClock.uptimeMillis()
         var accepted = if (send(downTime, MotionEvent.ACTION_DOWN, x, y)) 1 else 0
@@ -29,10 +25,8 @@ internal class ProbeInput(
         return Counts(accepted, 2)
     }
 
-    /** A tap at [point] (screen pixels). */
     fun tap(point: PointF): Counts = tap(point.x, point.y)
 
-    /** The Back key: a down and an up 50 ms later, as `input keyevent KEYCODE_BACK` sends it. */
     fun back(): Counts {
         val downTime = SystemClock.uptimeMillis()
         var accepted = if (sendKey(downTime, KeyEvent.ACTION_DOWN)) 1 else 0
@@ -47,17 +41,9 @@ internal class ProbeInput(
         return automationSource().injectInputEvent(event, true)
     }
 
-    /**
-     * One upward fling of the screen centre, as `scripts/measure.sh` sends it: half the screen
-     * height in about 100 ms. Runs on the instrumentation thread; each event is injected with
-     * `sync = true`, so the call returns once the system has handled it.
-     */
+    /** Half the height in about 100 ms. Returns once the system has handled it. */
     fun flingUp(): Counts = fling(LIST_FROM, LIST_TO, LIST_FLING_MS)
 
-    /**
-     * A vertical swipe at the screen's centre from [startFraction] to [endFraction] of the height
-     * over about [durationMs], in moves about 12 ms apart. Same threading as [flingUp].
-     */
     fun fling(startFraction: Float, endFraction: Float, durationMs: Long): Counts {
         val downTime = SystemClock.uptimeMillis()
         val moves = sweep(downTime, startFraction, endFraction, durationMs)
@@ -67,11 +53,7 @@ internal class ProbeInput(
         return Counts(accepted, moves.total + 1)
     }
 
-    /**
-     * A vertical swipe like [fling] that stops before it lifts: after the last move the finger
-     * rests [holdMs] and one more move at the same place is sent, so the lift carries no speed and
-     * the page does not coast on after the finger. Same threading as [flingUp].
-     */
+    /** A swipe that rests before lifting, so the page does not coast. */
     fun drag(
         startFraction: Float,
         endFraction: Float,
@@ -89,7 +71,6 @@ internal class ProbeInput(
         return Counts(accepted, moves.total + 2)
     }
 
-    /** The down and the moves of a vertical swipe at the screen's centre, without the lift. */
     private fun sweep(
         downTime: Long,
         startFraction: Float,
@@ -124,13 +105,12 @@ internal class ProbeInput(
         const val MIN_MOVE_STEPS = 8
         const val MOVE_INTERVAL_MS = 12L
 
-        // The List fling of scripts/compare.sh: 75% to 25% of the height in 100 ms.
         const val LIST_FROM = 0.75f
         const val LIST_TO = 0.25f
         const val LIST_FLING_MS = 100L
         const val TAP_HOLD_MS = 50L
 
-        // Longer than the velocity tracker's look-back (100 ms), so a drag lifts at no speed.
+        // Longer than the velocity tracker looks back.
         const val DRAG_HOLD_MS = 150L
     }
 }

@@ -13,10 +13,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The summary of a default network from its capability and transport numbers (the platform's
- * constants, which compile to plain numbers, so the model runs on the JVM).
- */
 class ConnectivityModelTest {
     private val unmetered = setOf(NET_CAPABILITY_NOT_METERED)
 
@@ -40,7 +36,6 @@ class ConnectivityModelTest {
         assertTrue(ConnectivityModel.summary(online, setOf(TRANSPORT_CELLULAR)).metered)
         val paid = setOf(TRANSPORT_CELLULAR)
         assertFalse(ConnectivityModel.summary(online + unmetered, paid).metered)
-        // No default network: nothing is metered.
         assertFalse(ConnectivityModel.NO_NETWORK.metered)
     }
 
@@ -52,7 +47,7 @@ class ConnectivityModelTest {
         assertEquals(ConnectivityModel.KIND_OTHER, kindOf(TRANSPORT_BLUETOOTH))
         assertEquals(ConnectivityModel.KIND_OTHER, kindOf(TRANSPORT_VPN))
         assertEquals(ConnectivityModel.KIND_OTHER, kindOf())
-        // A VPN over Wi-Fi reports both: the carrying network names the kind.
+        // A VPN over Wi-Fi reports both transports.
         assertEquals(ConnectivityModel.KIND_WIFI, kindOf(TRANSPORT_VPN, TRANSPORT_WIFI))
         assertEquals(ConnectivityModel.KIND_CELLULAR, kindOf(TRANSPORT_VPN, TRANSPORT_CELLULAR))
         assertEquals(ConnectivityModel.KIND_NONE, ConnectivityModel.NO_NETWORK.kind)

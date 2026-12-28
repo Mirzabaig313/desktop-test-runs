@@ -14,21 +14,14 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * The three guards on what a variant packages: the permission check, the variant's manifest check
- * (the screenshot refusal and the final application id) and the merged-manifest rules. Each
- * transforms the variant's merged manifest, so every task that packages, installs or bundles the
- * variant runs them. The checks of the final manifest, the network security config and the
- * packaged libraries are tied to those tasks by name.
- */
+/** Checks that every task that packages, installs or bundles a variant runs the checks first. */
 public class PackagingGuardsTest {
-    /** The fixture project; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String CAMERA =
             "    <uses-permission android:name=\"android.permission.CAMERA\" />\n";
 
-    /** Every task that makes, installs or extracts an artifact of a variant, by name. */
+    /** The tasks that make, install or extract an artifact of a variant. */
     private static final List<String> PACKAGING_TASKS =
             List.of(
                     "assemble%s",
@@ -69,9 +62,8 @@ public class PackagingGuardsTest {
     }
 
     /**
-     * Each task the final check is tied to by name has it as a direct dependency. A dry run shows
-     * the whole graph, where one consumer reaching another would hide a renamed one; this reads
-     * each task's own {@code dependsOn}.
+     * Reads each task's own {@code dependsOn}. A dry run would hide a renamed task that another one
+     * still reaches.
      */
     @Test
     public void eachNamedTaskDependsOnTheFinalCheckDirectly() throws IOException {
@@ -128,11 +120,7 @@ public class PackagingGuardsTest {
         assertTrue(output, output.contains(":app:checkTestApkLibrariesDebug SKIPPED"));
     }
 
-    /**
-     * The tasks the final check is tied to by name: the three that read the final merged manifest,
-     * and the packaging tasks themselves, so an artifact is still stopped if AGP renames one of
-     * the three.
-     */
+    /** The three tasks that read the final merged manifest, and the packaging tasks. */
     private static final List<String> FINAL_CHECK_DEPENDENTS =
             List.of(
                     "process%sManifest",
@@ -144,7 +132,7 @@ public class PackagingGuardsTest {
                     "package%sUniversalApk",
                     "install%s");
 
-    /** Prints, for every task of the app, one line per task it names in its own dependsOn. */
+    /** Prints what each task of the app depends on by itself. */
     private static final String PRINT_EDGES =
             String.join(
                     "\n",
@@ -173,8 +161,7 @@ public class PackagingGuardsTest {
     @Test
     public void aRealBuildOfAConsumerFailsOnAnUnlistedPermission() throws IOException {
         fixture.writeAndroidManifest("app", GradleFixture.APP_APPLICATION + CAMERA);
-        // processDebugManifestForPackage consumes the merged manifest to package it; the guard
-        // stops it, not only a dry run's task graph.
+        // Stops a real run, not only a dry one.
         String output = fixture.runner(
                 ":app:processDebugManifestForPackage").buildAndFail().getOutput();
         assertTrue(output, output.contains(unlisted("android.permission.CAMERA")));

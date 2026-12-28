@@ -5,11 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/**
- * The info array `HostActivity` hands to `nativeCreate`, filled from a fake source (plain
- * Kotlin: the activity's own source reads `Context` and `Build`, which run on a phone only), and
- * the colour resources the accent is read from at each API level.
- */
 class HostValuesTest {
     private class Fake(
         override val filesDir: String? = "/data/files",
@@ -44,8 +39,6 @@ class HostValuesTest {
 
     @Test
     fun theAccentResourcesFollowCompose() {
-        // Material 3's dynamic schemes read the primary pair from 34, the accent palette's 600
-        // and 200 tones from 31; below 31 there is no accent.
         assertArrayEquals(
             intArrayOf(
                 android.R.color.system_primary_light,

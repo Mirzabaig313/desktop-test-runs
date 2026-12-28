@@ -1,21 +1,14 @@
 #!/usr/bin/env bash
-# Tests forge-update.sh on a forge release this test makes (version 0.2.3, against a pin on
-# 0.2.2): a stand-in plugin, a throwaway signing key made with the real ssh-keygen (a stub that
-# only returns 1 would make the bad-signature cases empty), and the real shasum and tar. Stubs:
-# curl serves the release folder and records its arguments; git hands out a tar of this test's
-# repository folder (the script builds from HEAD); rustc prints the recorded -vV; uname says
-# "Darwin arm64"; df says how much disk is free; and forge-test-host.sh, build-android.sh and
-# build-apple.sh inside that repository record their call (and the FORGE_HOME and pin they saw) and
-# fail when STUB_FAIL names them. HOME and TMPDIR point into the test's folder. Needs no device, no
-# network and no forge.
-# The test's folder must have no folder above it that its group or others can write (the plugin
-# rule of forge-pin.sh): TMPDIR on macOS (/var/folders/...) qualifies; /tmp does not.
+# Tests forge-update.sh on a stand-in release 0.2.3 against a pin on 0.2.2. ssh-keygen, shasum and
+# tar are real; curl, git, rustc, uname, df and the three scripts it runs are stubs. No network and
+# no forge. TMPDIR must have no folder above it that others can write, which forge-pin.sh refuses.
+# The macOS default is fine, /tmp is not.
 # Usage: scripts/forge-update-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixtures="$here/fixtures/forge-pin"
-# The system bash on macOS is 3.2, the oldest the scripts have to run under.
+# bash 3.2 on macOS is the oldest the scripts have to run under.
 shell=/bin/bash
 if [ ! -x "$shell" ]; then shell=bash; fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/forge-update-test.XXXXXX")"
@@ -48,7 +41,6 @@ check() {
   fi
 }
 
-# yes when text $1 contains $2, else no.
 has() {
   if [[ $1 == *"$2"* ]]; then echo yes; else echo no; fi
 }
@@ -59,7 +51,6 @@ repo="$work/repo"
 scripts="$repo/framebind/scripts"
 mkdir -p "$work/bin" "$work/home" "$work/tmp" "$scripts/forge" "$work/stub"
 
-# The tools: stubs first on PATH.
 cat >"$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -111,8 +102,8 @@ echo "stub 1 1 ${STUB_DF_KB:-900000000} 1% /"
 STUB
 chmod +x "$work/bin/curl" "$work/bin/git" "$work/bin/rustc" "$work/bin/uname" "$work/bin/df"
 
-# The build scripts of the repository's HEAD: each records its name, the forge home and the pin
-# version it saw, and fails when STUB_FAIL names it.
+# Each records its name, the forge home and the pin version it saw, and fails when STUB_FAIL names
+# it.
 cat >"$work/stub/forge-test-host.sh" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -148,7 +139,6 @@ chmod +x "$work/stub/"*.sh
 cp "$work/stub/"*.sh "$scripts/"
 cp "$here/forge-pin.sh" "$here/forge-update.sh" "$scripts/" 2>/dev/null || true
 
-# The release: an archive in the installer's layout, its SHA256SUMS.txt, and their signatures.
 ssh-keygen -q -t ed25519 -N '' -C forge-update-test -f "$work/release-key"
 ssh-keygen -q -t ed25519 -N '' -C forge-update-test-other -f "$work/other-key"
 signer=releases@forge.prismsdk.dev
@@ -166,8 +156,8 @@ sign() {
   ssh-keygen -q -Y sign -f "$1" -n file "$2" >/dev/null 2>&1
 }
 
-# Writes release $1 of the new version: PLUGIN_TEXT is the stand-in plugin, MANIFEST_RUSTC the
-# manifest's rustc_toolchain; SHA256SUMS.txt and the asset are signed with key $2.
+# Writes a release of the new version into folder $1, signed with key $2. PLUGIN_TEXT is the
+# stand-in plugin, MANIFEST_RUSTC the manifest's rustc_toolchain.
 PLUGIN_TEXT="stand-in plugin rustc 1.100.1 (20ddd0171 2026-11-25) @rpath/$driver"
 MANIFEST_RUSTC=1.100.1
 make_release() {
@@ -191,7 +181,6 @@ make_release() {
 }
 make_release "$work/release" "$work/release-key"
 
-# The repository's pin, on 0.2.2, and its signer file.
 cat >"$scripts/forge/pin.txt" <<PIN
 # forge-update-test
 version=0.2.2
@@ -214,8 +203,7 @@ printf '%s namespaces="file" %s\n' "$signer" "$(cut -d' ' -f1,2 "$work/release-k
 cp "$scripts/forge/pin.txt" "$work/pin.before"
 cp "$scripts/forge/allowed_signers" "$work/signers.before"
 
-# Runs forge-update.sh with the stubs on version $1 (and the case's STUB_* variables); prints the
-# output (both streams) and then "exit=<code>".
+# Runs forge-update.sh on version $1 and prints its output (both streams) and then "exit=<code>".
 update() {
   local code=0
   rm -f "$work/stub.log" "$work/curl.log"
@@ -235,8 +223,8 @@ ran() { awk '{ printf "%s ", $1 }' "$work/stub.log"; }
 home_state() { find "$work/home" | sort | tr '\n' ' '; }
 leftovers() { find "$work/tmp" -mindepth 2 -maxdepth 2 | sed "s|^$work/tmp/[^/]*/||" | sort | tr '\n' ' '; }
 
-# Checks a refused run $1 of case name $2: exit 1, the last line names step $3 and a log, no
-# later stub ran beyond $4, and nothing about moving the pin was printed.
+# Expects output $1 of case $2 to show a failure in step $3 with no later stub than $4 and nothing
+# about moving the pin.
 refused() {
   check "$2: exit 1" "$(exit_of "$1")" "exit=1"
   check "$2: the last line names step $3" "$(has "$(last_line "$1")" "step $3 failed")" yes
@@ -246,7 +234,6 @@ refused() {
   check "$2: removes the trees" "$(leftovers | grep -c 'tree' || true)" 0
 }
 
-# A pass.
 home_before="$(home_state)"
 out="$(update "$new")"
 check "pass: exit 0" "$(exit_of "$out")" "exit=0"
@@ -287,19 +274,18 @@ check "pass: keeps the pin and the logs, nothing else" "$(leftovers)" "logs pin.
 check "pass: keeps a log of each step" "$(find "$(dirname "$candidate")/logs" -type f | sed 's|.*/||' | sort | tr '\n' ' ')" \
   "android.log apple.log host-tests.log pinned-android.log plugin.log signatures.log tree.log "
 
-# A bad signature: SHA256SUMS.txt signed by another key.
 make_release "$work/release-sig" "$work/release-key"
 sign "$work/other-key" "$work/release-sig/SHA256SUMS.txt"
 out="$(STUB_RELEASE="$work/release-sig" update "$new")"
 refused "$out" "a bad signature of SHA256SUMS.txt" signatures ""
 
-# A bad signature of the asset: the sums are good.
+# The asset's signature is bad, the sums are good.
 make_release "$work/release-asig" "$work/release-key"
 sign "$work/other-key" "$work/release-asig/$asset"
 out="$(STUB_RELEASE="$work/release-asig" update "$new")"
 refused "$out" "a bad signature of the asset" signatures ""
 
-# A bad hash: the asset is signed, and the signed sums name other bytes for it.
+# The asset is signed, and the signed sums name other bytes for it.
 make_release "$work/release-hash" "$work/release-key"
 {
   printf '%s  %s\n' 0000000000000000000000000000000000000000000000000000000000000000 "$asset"
@@ -318,7 +304,7 @@ out="$(update "$new")"
 refused "$out" "a signer key with another fingerprint" signatures ""
 mv "$work/signers.keep" "$scripts/forge/allowed_signers"
 
-# A plugin built for another rustc: another driver, another commit, another toolchain.
+# Another driver, another commit, another toolchain.
 PLUGIN_TEXT="stand-in plugin rustc 1.100.1 (20ddd0171 2026-11-25) @rpath/librustc_driver-ffffffffffffffff.dylib"
 make_release "$work/release-driver" "$work/release-key"
 out="$(STUB_RELEASE="$work/release-driver" update "$new")"
@@ -334,23 +320,20 @@ out="$(STUB_RELEASE="$work/release-toolchain" update "$new")"
 refused "$out" "a manifest for another toolchain" plugin ""
 MANIFEST_RUSTC=1.100.1
 
-# A failing guard: the host run stops the update, so no build runs.
+# The host tests stop the update, so no build runs.
 out="$(STUB_FAIL=forge-test-host update "$new")"
 refused "$out" "a failing guard" host-tests "forge-test-host "
-# A failing Android build: the Apple build and the pinned build do not run.
 out="$(STUB_FAIL=build-android update "$new")"
 refused "$out" "a failing Android build" android "forge-test-host build-android "
-# A failing Apple build: the pinned build does not run.
 out="$(STUB_FAIL=build-apple update "$new")"
 refused "$out" "a failing Apple build" apple "forge-test-host build-android build-apple "
 
-# The pinned build is a comparison only: its failure is told, and the new version still passes.
+# The pinned build is a comparison only, so the new version still passes.
 out="$(STUB_FAIL=pinned-android update "$new")"
 check "a failing pinned build: exit 0" "$(exit_of "$out")" "exit=0"
 check "a failing pinned build: the table says so" "$(has "$out" "failed, log: ")" yes
 check "a failing pinned build: the new version's row still holds its size" "$(has "$out" "8069253 bytes")" yes
 
-# Refusals before any download.
 out="$(update)"
 check "no version: exit 64" "$(exit_of "$out")" "exit=64"
 out="$(update 0.2)"

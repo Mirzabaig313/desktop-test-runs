@@ -1,5 +1,5 @@
-//! The half over a portal the test serves on a private bus, over a bus that never answers, and
-//! over none.
+//! The half over a portal the test serves on a private bus, over a bus that never answers, and over
+//! none.
 //!
 //! The tests that need `dbus-daemon` (and `setpriv`, which ties it to the test) are ignored by
 //! default. Run all on Linux with
@@ -33,7 +33,6 @@ use fixture::{SilentBus, TestBus, TestFolder, addresses_of_no_bus, wait_closed};
 
 const BOUND: Duration = Duration::from_millis(MAX_NOTIFY_CALL_MS as u64);
 
-/// A bound for a test that waits it out.
 const SHORT_MS: u32 = 200;
 
 const HIDDEN: &[u8] = &[0];
@@ -41,11 +40,10 @@ const HIDDEN: &[u8] = &[0];
 const UNLESS_HIDDEN: &[u8] = &[1, 1, 1, 0, 0, 0, b'P'];
 const SHOWN: &[u8] = &[2];
 
-/// The engine's answers to a show: shown, or notifications are off; no promotion on this system.
+/// Shown, or notifications are off; no promotion on this system.
 const IS_SHOWN: [u8; 2] = [0, 3];
 const IS_OFF: [u8; 2] = [1, 3];
 
-/// The portal's name of a slot's notification.
 fn id(slot: usize) -> String {
     format!("framebind-live-update-test_app-{slot}")
 }
@@ -87,7 +85,6 @@ fn driver_within(address: &Address, bound_ms: u32) -> HalfDriver {
     }))
 }
 
-/// A bus with a portal on it, and the half.
 fn served() -> (TestBus, FakePortal, HalfDriver) {
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus.address);
@@ -95,7 +92,6 @@ fn served() -> (TestBus, FakePortal, HalfDriver) {
     (bus, portal, driver)
 }
 
-/// A show of live update `id` with every field.
 fn content(id: u32, title: &str, lock_screen: &[u8]) -> Vec<u8> {
     let mut w = Writer::new();
     w.u32(id).str(title).some().str("B").some().str("C");
@@ -110,7 +106,7 @@ fn show(driver: &HalfDriver, id: u32, title: &str) -> CallTicket {
     driver.call(SHOW, content(id, title, SHOWN))
 }
 
-/// Posts a show and leaves its answer waiting for the interval.
+/// Leaves its answer waiting for the interval.
 fn post(driver: &HalfDriver, id: u32, title: &str) -> CallTicket {
     let show = show(driver, id, title);
     driver.wait_for_calls();
@@ -153,7 +149,7 @@ fn the_other_calls_say_what_linux_has() {
 
 #[test]
 fn the_start_of_a_name_never_changes() {
-    // What an earlier version of the app left on screen is found by it alone.
+    // What an earlier version of the app left on screen is found only by it.
     assert_eq!(NAME_PREFIX, "framebind-live-update");
 }
 

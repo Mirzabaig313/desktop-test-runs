@@ -10,7 +10,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** Every rule of [LiveContentModel], one negative test each (the same cases as the Rust crate). */
 class LiveContentModelTest {
     private fun refusal(block: () -> Unit): ContentRefusal {
         try {
@@ -35,8 +34,6 @@ class LiveContentModelTest {
         segments: List<Segment> = listOf(Segment(10, 0)),
         points: List<Point> = emptyList(),
     ) = content(progress = Progress.Journey(value, segments, points))
-
-    // Defaults.
 
     @Test
     fun aTitleAloneIsValid() = assertAccepted(content())
@@ -65,8 +62,6 @@ class LiveContentModelTest {
         assertEquals(1_024, LiveContentModel.MAX_MESSAGE_BYTES)
     }
 
-    // Title.
-
     @Test
     fun anEmptyTitleIsRefused() = assertRefused(Fault.EmptyTitle, null, content(title = ""))
 
@@ -89,8 +84,7 @@ class LiveContentModelTest {
         }
     }
 
-    // Characters that show nothing and are accepted in a text: a title of only these, white
-    // space and joiners is empty. The ranges are the Rust crate's.
+    // The Rust crate's ranges of characters that show nothing.
     private val blankCharacters: List<Int> =
         (0xE0000..0xE007F).toList() + (0xFE00..0xFE0F) + (0xE0100..0xE01EF) +
             listOf(0x180E, 0x034F, 0x2061, 0x2062, 0x2063, 0x2064, 0x2800)
@@ -156,14 +150,10 @@ class LiveContentModelTest {
 
     @Test
     fun theLimitCountsBytesNotCharacters() {
-        // 49 characters of 2 bytes each: 98 bytes.
         assertRefused(Fault.TooLong, Field.Title, content(title = "\u00E4".repeat(49)))
         assertAccepted(content(title = "\u00E4".repeat(48)))
-        // 33 characters of 3 bytes each: 99 bytes.
         assertRefused(Fault.TooLong, Field.Title, content(title = "\u2603".repeat(33)))
     }
-
-    // Text, chip text, public title, channel name.
 
     @Test
     fun theTextLimitIsEnforced() {
@@ -203,8 +193,6 @@ class LiveContentModelTest {
         assertEquals("TooLong(ChannelName)", refusal { name("a".repeat(97)) }.vectorName)
         assertEquals("OutOfRange(ChannelName)", refusal { name("") }.vectorName)
     }
-
-    // Characters.
 
     private val refusedCharacters: List<Int> =
         (0x00..0x1F) + 0x7F + (0x80..0x9F) + listOf(0x2028, 0x2029, 0x200E, 0x200F, 0x061C) +
@@ -253,8 +241,6 @@ class LiveContentModelTest {
         val long = "a".repeat(97) + "\u0007"
         assertRefused(Fault.TooLong, Field.Title, content(title = long))
     }
-
-    // Progress.
 
     @Test
     fun aDeterminateProgressIsChecked() {
@@ -331,8 +317,6 @@ class LiveContentModelTest {
         assertAccepted(journey(value = 10))
     }
 
-    // Countdown and stale-after time.
-
     @Test
     fun theCountdownIsChecked() {
         assertAccepted(content(countdownMs = 1))
@@ -355,8 +339,6 @@ class LiveContentModelTest {
         val c = content(title = "", text = "a".repeat(193), staleAfterMs = 0)
         assertRefused(Fault.EmptyTitle, null, c)
     }
-
-    // The wire.
 
     @Test
     fun aShowIsReadFieldByField() {
@@ -411,7 +393,6 @@ class LiveContentModelTest {
                 LiveContentModel.readShow(bad)
                 fail("read")
             } catch (e: DecodeException) {
-                // refused
             }
         }
     }
@@ -435,12 +416,9 @@ class LiveContentModelTest {
                 LiveContentModel.readEnd(bad)
                 fail("read")
             } catch (e: DecodeException) {
-                // refused
             }
         }
     }
-
-    // Timeout and printing.
 
     @Test
     fun plainContentTimesOutAtStaleTime() {

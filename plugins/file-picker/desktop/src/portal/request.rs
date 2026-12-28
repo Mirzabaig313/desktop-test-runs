@@ -1,4 +1,4 @@
-//! What goes to the portal's `OpenFile` and what its `Response` may say.
+//! The arguments of the portal's `OpenFile`, and the reading of its `Response`.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -12,34 +12,30 @@ use zbus::{OwnedObjectPath, Variant};
 use super::Failure;
 use crate::picked_path::PickedPath;
 
-/// The dialog's title. An empty one is no better: KDE's portal shows its own "Save File" for it.
+/// Never empty: KDE's portal shows its own "Save File" for an empty title.
 const TITLE: &str = "Open File";
 
-/// The type that offers every file.
 const ANY_TYPE: &str = "*/*";
 
-/// The kind of a filter given as a MIME type.
 const MIME_FILTER: u32 = 1;
 
-/// The bytes of a token's random part.
 const TOKEN_BYTES: usize = 16;
 
-/// The random part keeps the token from being guessed by other programs on the bus, as the
-/// portal's page asks.
+/// The random part keeps other programs on the bus from guessing the token, as the portal's
+/// documentation asks.
 pub(super) fn new_token() -> io::Result<String> {
     let mut random = [0; TOKEN_BYTES];
     File::open("/dev/urandom")?.read_exact(&mut random)?;
     Ok(format!("framebind_{:032x}", u128::from_ne_bytes(random)))
 }
 
-/// The path the portal gives the request of `caller` with `token`.
 pub(super) fn request_path(caller: &UniqueName<'_>, token: &str) -> Option<OwnedObjectPath> {
     let sender = caller.trim_start_matches(':').replace('.', "_");
     OwnedObjectPath::try_from(format!("{PORTAL_PATH}/request/{sender}/{token}")).ok()
 }
 
-/// `OpenFile`'s arguments: the parent window (none), the title and the options, which offer
-/// `types` as one filter. A filter that takes every file is left out.
+/// `OpenFile`'s arguments: the parent window (none), the title and the options. `types` become one
+/// filter, which is left out when it takes every file.
 pub(super) fn open_arguments<'a>(
     types: &[&'a str],
     token: &'a str,
@@ -61,11 +57,10 @@ pub(super) fn open_arguments<'a>(
     ("", TITLE, options)
 }
 
-/// The file a `Response` gives; `None` when the dialog ended with none.
+/// The file a `Response` gives, or `None` when the dialog ended with none.
 ///
-/// Its number is 1 when the user cancelled and 2 when the dialog "was ended in some other way".
-/// Both read as closed: GTK's portal (`src/filechooser.c`, 1.15.3) answers 2 for the window's close
-/// button, and after a fault of the portal's own the dialog is gone too, with no file picked.
+/// The number is 1 when the user cancelled and 2 when the dialog ended in some other way. Both read
+/// as closed: GTK's portal answers 2 for the window's close button.
 ///
 /// # Errors
 ///

@@ -12,7 +12,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 
-/** The grouped list card: a section of four rows and a section with a switch row. */
 @Composable
 fun GroupedListCard() {
     val c = AppTheme.colors
@@ -62,7 +61,6 @@ fun GroupedListCard() {
     }
 }
 
-/** The avatar card: three rows with an avatar each, and a labelled avatar beside a caption. */
 @Composable
 fun AvatarCard() {
     val c = AppTheme.colors

@@ -1,33 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The renderer needs Vulkan 1.1 (0x401000 = 1.1.0) and uses a newer
-         version when the phone has one. Required, so the Play Store does not
-         offer the app to phones without it. -->
+    <!-- The renderer needs Vulkan 1.1 (0x401000). Required, so that Google Play does not offer the
+         app to phones without it. -->
     <uses-feature
         android:name="android.hardware.vulkan.version"
         android:version="0x401000"
         android:required="true" />
 
-    <!-- HIDE_OVERLAY_WINDOWS (Android 12, API 31; a normal permission, granted at install):
-         HostActivity hides other apps' overlay windows while the gallery is in front, so
-         nothing draws over its buttons. Without the permission the host still drops the
-         touches an overlay covers. Listed in framebind-app.properties. -->
+    <!-- Lets HostActivity hide other apps' overlay windows while the gallery is in front. Android
+         12 and later, granted at install. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
-    <!-- enableOnBackInvokedCallback: back reaches HostActivity's OnBackInvokedCallback (API
-         33+) instead of onBackPressed, which predictive back needs; it is ignored below 33.
-         memtagMode: Arm's memory tagging, which catches memory-safety bugs in the unsafe and C
-         code, on phones that have it and run with it on (Pixel 8 and newer; elsewhere the
-         attribute does nothing). build.gradle.kts sets the placeholder per build type: sync in
-         debug, where a fault is reported at the faulting access, and async in release, which
-         costs little at run time. The Gradle plugin fails a release build whose merged manifest
-         names no memtagMode (off is allowed).
-         networkSecurityConfig and usesCleartextTraffic: the gallery requests INTERNET (the HTTPS
-         plugin), so the Gradle plugin requires both. build.gradle.kts sets the placeholder: the
-         system-anchors config in a normal build, and in a measure build (one given the measure
-         server's certificate through scripts/build-android.sh) the generated config that also
-         trusts that throwaway certificate for localhost. -->
+    <!-- memtagMode: Arm's memory tagging finds memory bugs in native code on phones that support it
+         (Pixel 8 and later). build.gradle.kts sets sync for debug builds, which reports the exact
+         access, and async for release builds, which costs little.
+         networkSecurityConfig and usesCleartextTraffic: the Gradle plugin requires both, since the
+         gallery requests INTERNET.
+         enableOnBackInvokedCallback: predictive back needs it, from Android 13. -->
     <application
         android:allowBackup="false"
         android:memtagMode="${framebindMemtag}"
@@ -39,25 +29,10 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.Gallery">
 
-        <!-- configChanges: rotation and resizing reach the renderer as
-             surfaceChanged, and a system light/dark switch (uiMode) or a new
-             text size (fontScale) reaches onConfigurationChanged, instead of
-             recreating the Activity. A hardware keyboard connected or removed
-             (keyboard, keyboardHidden, navigation) changes nothing the app
-             draws, and recreating would lose what the fields hold. Nor do the
-             accessibility settings display size (density) and bold text
-             (fontWeightAdjustment) recreate it: both reach onConfigurationChanged.
-             A language change (locale, layoutDirection) reaches it too: Rust reads
-             the new locale for Env::locale, and the app keeps its state.
-             stateHidden: no keyboard when the app opens. adjustResize: the window never
-             pans for the keyboard; its height reaches the page as a bottom inset
-             (HostActivity), which shrinks above it.
-             hardwareAccelerated="false": HostActivity draws into the window's own surface
-             itself, so Android's renderer would draw nothing; for an accelerated activity the
-             system still starts it with a GPU context of its own, which only costs memory
-             (about 10 MB on the test phone). HostActivity needs it, and fails a
-             debuggable build's start without it, or without orientation|screenSize|
-             smallestScreenSize|screenLayout in configChanges. -->
+        <!-- configChanges: each of these reaches the running activity. Without it the activity would be
+             recreated and lose what its fields hold.
+             adjustResize: the keyboard arrives as a bottom inset, and the window never pans.
+             HostActivity needs hardwareAccelerated="false" and explains it. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|fontWeightAdjustment|keyboard|keyboardHidden|navigation|locale|layoutDirection"

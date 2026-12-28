@@ -4,15 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The twin's tokens against the framework's own (soft.rs for the colours and the type scale,
- * theme.rs for the spacing and the radii), so a token change there fails here.
- */
 class ThemeTest {
     private val theme: String by lazy { RepoSource.read("crates/framebind-widgets/src/theme.rs") }
     private val soft: String by lazy { RepoSource.read("crates/framebind-widgets/src/soft.rs") }
 
-    /** The body of `const|pub const NAME: Type = Type { ... };` in [source]. */
     private fun block(source: String, name: String): String {
         val start = Regex("""const $name: \w+ = \w+ \{""").find(source)
             ?: error("no const $name")
@@ -20,7 +15,6 @@ class ThemeTest {
         return source.substring(start.range.last + 1, end)
     }
 
-    /** soft.rs's named colours: `const ZINC_50: Rgba = Rgba(250, 250, 250, 255);`. */
     private val named: Map<String, Int> by lazy {
         Regex("""const (\w+): Rgba = Rgba\((\d+), (\d+), (\d+), (\d+)\);""")
             .findAll(soft)
@@ -30,7 +24,6 @@ class ThemeTest {
             }
     }
 
-    /** The colours of soft.rs's `LIGHT` or `DARK`, by field: a named constant or a literal. */
     private fun colors(name: String): Map<String, Int> =
         Regex("""(\w+): (?:([A-Z][A-Z0-9_]*)|Rgba\((\d+), (\d+), (\d+), (\d+)\)),""")
             .findAll(block(soft, name))
@@ -64,7 +57,6 @@ class ThemeTest {
         "separator" to c.separator,
     )
 
-    /** What the twin copies of a theme's [colors]: the roles it uses, no others. */
     private fun copied(name: String): Map<String, Int> {
         val all = colors(name)
         return twin(Tokens.light).keys.associateWith { all[it] ?: error("no field $it in $name") }
@@ -75,7 +67,6 @@ class ThemeTest {
         assertEquals(copied("LIGHT"), twin(Tokens.light))
         assertEquals(copied("DARK"), twin(Tokens.dark))
 
-        // soft.rs's `TYPE_TOUCH`: five `style(size, line dp, weight)` calls, title first.
         val start = soft.indexOf("const TYPE_TOUCH: TypeScale")
         assertTrue("TYPE_TOUCH in soft.rs", start >= 0)
         val scale = Regex("""style\(([\d.]+), ([\d.]+), (\d+)\)""")

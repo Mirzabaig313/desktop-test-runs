@@ -13,34 +13,30 @@ import org.gradle.api.GradleException;
 import org.gradle.api.Project;
 
 /**
- * The Android settings every Framebind app shares, from two Gradle properties that
- * {@code scripts/build-android.sh} passes: the processor types the APK carries
- * ({@code framebind.abis}) and whether a local test build allows screenshots
- * ({@code framebind.allowScreenshots}).
+ * The Android settings that every Framebind app shares. The Gradle properties {@code
+ * framebind.abis} and {@code framebind.allowScreenshots} change them.
  */
 final class AndroidSettings {
-    /** The processor types the APK carries, comma-separated. */
+    /** The processor types in the APK, separated by commas. */
     static final String ABIS_PROPERTY = "framebind.abis";
-    /** {@code true} for a local test build that allows screenshots (no {@code FLAG_SECURE}). */
+    /** {@code true} leaves out {@code FLAG_SECURE}, for test builds. */
     static final String ALLOW_SCREENSHOTS_PROPERTY = "framebind.allowScreenshots";
 
-    /** The build-config field the app's activity reads to allow screenshots. */
+    /** The field of {@code BuildConfig} that the app's activity reads. */
     static final String ALLOW_SCREENSHOTS_FIELD = "ALLOW_SCREENSHOTS";
 
     private static final Set<String> BUILT_ABIS = Set.of("arm64-v8a", "x86_64");
-    /** One processor type by default (phones), so an APK holds no library its phone cannot run. */
+    /** Phones only, so that the APK holds no library that its phone cannot run. */
     private static final String DEFAULT_ABI = "arm64-v8a";
 
     private AndroidSettings() {}
 
     /**
-     * Sets the ABI filters, the {@code BuildConfig.ALLOW_SCREENSHOTS} flag and, for a build that
-     * allows screenshots, the {@code -screenshots} version-name suffix, so such a build cannot be
-     * mistaken for a real one.
+     * Sets the processor types and {@code BuildConfig.ALLOW_SCREENSHOTS}. A build that allows
+     * screenshots gets the version name suffix {@code -screenshots}, so that nobody takes it for a
+     * release.
      *
-     * @param project the app module
-     * @param android the module's Android settings
-     * @throws GradleException when {@code framebind.abis} names another processor type
+     * @return the processor types
      */
     static List<String> apply(Project project, ApplicationExtension android) {
         List<String> abis =
@@ -60,14 +56,7 @@ final class AndroidSettings {
     }
 
     /**
-     * Refuses a module whose own ABI settings change the processor types the property chose:
-     * filters of its own in {@code defaultConfig}, a build type or a flavour, or ABI splits. Run
-     * once the module's build file has run, as the NDK version check is.
-     *
-     * @param buildFile the module's build file, named in the failure
-     * @param dsl the module's Android settings, final
-     * @param abis the processor types {@link #apply} set
-     * @throws GradleException naming the setting at fault
+     * Refuses a module that chooses processor types itself. Call it once the settings are final.
      */
     static void checkModuleKeepsTheAbis(
             File buildFile, ApplicationExtension dsl, List<String> abis) {
@@ -102,12 +91,7 @@ final class AndroidSettings {
                                 + "; remove this setting"));
     }
 
-    /**
-     * Adds each {@code app.env.<NAME>} as the {@code BuildConfig} string field {@code <NAME>}.
-     *
-     * @param android the module's Android settings
-     * @param env the manifest's build values, by name
-     */
+    /** Adds each {@code app.env.<NAME>} as a string to {@code BuildConfig}. */
     static void applyEnv(ApplicationExtension android, Map<String, String> env) {
         env.forEach(
                 (name, value) ->
@@ -116,32 +100,19 @@ final class AndroidSettings {
     }
 
     /**
-     * {@code value} as a Java string literal, quoted, with each backslash and quote escaped. The
-     * manifest refuses control characters, so nothing else needs escaping; an escaped backslash
-     * keeps a {@code \\u} in the value from being read as a Unicode escape.
-     *
-     * @param value the value
-     * @return the literal
+     * {@code value} as a Java string literal. The manifest refuses control characters, so only
+     * backslashes and quotes need an escape.
      */
     static String javaStringLiteral(String value) {
         return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
-    /**
-     * Whether {@code -Pframebind.allowScreenshots=true} was passed.
-     *
-     * @param project the app module
-     * @return the setting
-     */
     static boolean screenshotsRequested(Project project) {
         return "true".equals(
                 project.getProviders().gradleProperty(ALLOW_SCREENSHOTS_PROPERTY).getOrNull());
     }
 
-    /**
-     * The processor types from the property's value: {@code arm64-v8a} when absent. The failure
-     * does not repeat the value, which comes from the command line.
-     */
+    /** The failure does not repeat the property's value. */
     private static List<String> packagedAbis(File buildFile, String property) {
         List<String> abis = new ArrayList<>();
         for (String abi : (property == null ? DEFAULT_ABI : property).split(",")) {

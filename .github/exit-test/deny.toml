@@ -1,0 +1,34 @@
+# What `cargo deny check` holds an app to: the file docs/guides/app-agent-brief.md gives an app.
+# The licences are those of the framework's own deny.toml, with no licence more.
+[graph]
+targets = [
+  "aarch64-linux-android",
+  "aarch64-apple-darwin",
+  "aarch64-apple-ios",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+# On Linux: merged into zbus 6, which accesskit_unix does not use yet. No known hole.
+ignore = ["RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372"]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "ISC", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.93
+
+# The app's own crates carry no licence and are not published.
+[licenses.private]
+ignore = true
+
+[[licenses.exceptions]]
+crate = "framebind-test"
+allow = ["OFL-1.1"]
+
+[[licenses.exceptions]]
+crate = "framebind-apple"
+allow = ["BSD-3-Clause"]
+
+[[licenses.exceptions]]
+crate = "framebind-accesskit-android"
+allow = ["BSD-3-Clause"]

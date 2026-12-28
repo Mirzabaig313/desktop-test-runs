@@ -7,12 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/**
- * The Kotlin codec against `plugins/codec-vectors.txt`, the vectors the Rust codec's tests read
- * (its header documents the format). Every line of the file runs.
- */
+/** Runs every line of `plugins/codec-vectors.txt`, which Rust's codec tests read too. */
 class CodecTest {
-    /** One op of a valid line. */
+    /** One field of a valid line. */
     private sealed class Op {
         data class U8(val v: Int) : Op()
         data class U32(val v: Long) : Op()
@@ -28,7 +25,7 @@ class CodecTest {
         object Some : Op()
     }
 
-    /** A bare read of the invalid section; `List` carries `list_min`. */
+    /** One read of an invalid line. `List` carries `list_min`. */
     private sealed class ReadOp {
         object U8 : ReadOp()
         object U32 : ReadOp()
@@ -51,7 +48,7 @@ class CodecTest {
     )
 
     private fun parseOp(op: String): Op {
-        // Split at the FIRST '=': a str value may hold more.
+        // At the first '=', since a str value may hold more.
         val eq = op.indexOf('=')
         val kind = if (eq < 0) op else op.substring(0, eq)
         val value = if (eq < 0) "" else op.substring(eq + 1)
@@ -192,7 +189,7 @@ class CodecTest {
     @Test
     fun everyVectorEncodesToItsHexAndDecodesBack() {
         val (valid, _) = vectors()
-        // The file has 33 valid lines today; a parser that skipped most of them would fail here.
+        // Fails when the parser skips most lines.
         assertTrue("${valid.size} valid vectors", valid.size >= 16)
         for (v in valid) {
             val w = MessageWriter()
@@ -235,8 +232,8 @@ class CodecTest {
             val readOps = asReadOps(v.ops)
             for (cut in 0 until v.bytes.size) {
                 val r = MessageReader(v.bytes.copyOf(cut))
-                // A cut message is always short of something: it never decodes clean, and any
-                // throw other than DecodeException fails the test as it propagates.
+                // A cut message always lacks something. Any throw but DecodeException fails the
+                // test.
                 try {
                     readBlind(r, readOps)
                     r.finish()
@@ -302,14 +299,14 @@ class CodecTest {
             MessageReader(ByteArray(4)).listLen(0)
             fail("minItemBytes 0 accepted")
         } catch (e: IllegalArgumentException) {
-            // expected: 0 would check nothing
+            // expected
         }
     }
 
     @Test
     fun strIsStrictUtf8WhateverTheRuntimeDecoder() {
         fun str(h: String) = MessageReader(hexBytes("%02x000000".format(h.length / 2) + h)).str()
-        // Valid edges: U+007F, U+0080, U+07FF, U+0800, U+D7FF, U+E000, U+FFFF, U+10000, U+10FFFF.
+        // The first and last code point of each length, and those beside the surrogates.
         val valid = mapOf(
             "7f" to "\u007f", "c280" to "\u0080", "dfbf" to "\u07ff", "e0a080" to "\u0800",
             "ed9fbf" to "\ud7ff", "ee8080" to "\ue000", "efbfbf" to "\uffff",

@@ -40,30 +40,9 @@ The documents of Framebind (the `framebind-*` UI framework) and its hosts for An
 - [Brief for coding agents](guides/app-agent-brief.md): a self-contained rulebook and recipe set an app developer copies into their own repository as `AGENTS.md` or `CLAUDE.md`.
 - [The component contract](component-contract.md): the rules every widget meets (theme roles, accessibility, keyboard, touch targets, settings, no allocation at rest, the one-secret rule, tests and a gallery page), how to check each, and how to write a widget and a custom-drawn widget.
 
-### Guide examples compiled
+### The guides' examples
 
-No check compiles the code in the guides: a change to a public signature searches the guides for the old form by hand (`AGENTS.md`, "Verify a change", step 10). This list records which examples were compiled, when, and how; an example not listed is not compiled.
-
-| Example | Compiled | How |
-| --- | --- | --- |
-| Every Rust example of [`extending.md`](guides/extending.md) as it stood then | 2026-11-15 | Compiled and its tests run, as the guide's introduction says; its Kotlin was not compiled |
-| [`building-an-app.md`](guides/building-an-app.md) §16, the complete app (part E's lines) | 2026-11-17 | Pasted into a scratch test in `framebind-gallery`, `cargo test --no-run`, then deleted (the docs review of parts B and E) |
-| [`app-agent-brief.md`](guides/app-agent-brief.md), the form example | 2026-11-17 | Wrapped in a function in a scratch test and compiled, then deleted (the same review) |
-| [`writing-a-plugin.md`](guides/writing-a-plugin.md) §5.3, the battery plugin's Kotlin half (`BatteryPlugin.kt`) | 2026-11-19 | Kept word for word in `:plugin-demo`'s test sources and compiled with them; `BatteryPluginGuideTest` fails when the guide's block and the copy differ, and runs the paths a JVM reaches (O-127). Its Rust half is not compiled |
-| [`building-an-app.md`](guides/building-an-app.md) §16, with the built-in root (`.safe_area().background(..)`) and the navigator's root handle | 2026-11-19 | `include!`d into a scratch test in `framebind-widgets`, `cargo test` and `cargo clippy -- -D warnings` clean, then removed (part K, fix round 1 of tasks 4 and 1a) |
-| [`building-an-app.md`](guides/building-an-app.md) §15 (`count_line`, `note_row`) and §18 (each mistake and its fix); [`extending.md`](guides/extending.md) §8.3, the `ui_channel` worker `start_word_counter` with its build line; [`component-contract.md`](component-contract.md), the custom-drawn strength meter | 2026-11-23 | A scratch crate outside the workspace (path dependencies, the workspace's `Cargo.lock`, Rust 1.100.0), `cargo check` and `cargo clippy -- -D warnings` (each §18 mistake checked alone to record its message), then deleted. On 2026-11-24 the names in these examples (`LiveRegion`, `Dimension::Dp`, `start` and `end`, the `bind_*` methods) were renamed by name; they have not been compiled since |
-| [`building-an-app.md`](guides/building-an-app.md), the `AppConfig::with_renderer` example | 2026-11-25 | The same call compiled as the doc-test of `AppConfig::with_renderer` (`cargo test -p framebind-host --doc`), with `notes::app` replaced by the gallery and no stage; the `with_stage` line is covered by the unit tests of `RendererConfig`, not compiled in the guide's form |
-| [`building-an-app.md`](guides/building-an-app.md), the `AppConfig::with_fling_curve` example | 2026-12-01 | The same call compiled as the doc-test of `AppConfig::with_fling_curve` (`cargo test -p framebind-host --doc`), with `notes::app` replaced by the gallery |
-| [`testing.md`](guides/testing.md) §3's test (the widget-pack's `src/tests/harness.rs`) and the `heap` module's example in `framebind-test` | 2026-11-24 | Both run: the first is a test of `examples/widget-pack`, the second a doc-test of `framebind-test`. The other snippets of `testing.md` are not compiled |
-| [`building-an-app.md`](guides/building-an-app.md) §3, "Values a subtree inherits" (`page`, `grid`) | 2026-12-16 | Pasted into a scratch test in `framebind-widgets` that shows `page` and reads its text, `cargo test` and `cargo clippy -- -D warnings` clean, then removed; the doc-test of `provide` compiles the same example with `BuildCx::text` |
-| [`building-an-app.md`](guides/building-an-app.md) §4, "Aspect ratio and width classes" (`notes_and_secrets` on `width_layout`) | 2026-12-17 | Pasted into a scratch test in `framebind-widgets`, built and run at 320 dp (`cargo test`), then deleted |
-| [`building-an-app.md`](guides/building-an-app.md) §4 and the reference's `width_layout` section, `tally` (state kept outside `make`) | 2026-12-17 | The doc-test on `width_layout` itself (`cargo test -p framebind-widgets --doc width_layout`): it taps Add at 320 dp, widens the window to 700 dp and finds "Taps: 1" |
-| [`building-an-app.md`](guides/building-an-app.md) §5 and the reference's `theme_override` section, `danger_buttons` | 2026-12-18 | The doc-test on `theme_override` itself (`cargo test -p framebind-widgets --doc theme_override`) compiles the same function and row, with the line split as `rustfmt` splits it |
-| [`building-an-app.md`](guides/building-an-app.md) §13, "Secrets" and "Notifications" (every Rust example) | 2026-12-28 | Pasted into a scratch crate of the workspace on Linux: `cargo test` (the first screen with seven answers of a stand-in store, the notifications' buttons with a stand-in half) and `cargo clippy -- -D warnings` clean, then deleted. The `app!` line with `forget_registration` was compiled for Linux only |
-
-Not compiled in the guide's form: [`building-an-app.md`](guides/building-an-app.md) §1.2 (the counter and its test, which are the app template's with a fixed name, shortened) and §1.9 (the desktop crate), and the counter in the [`README`](../README.md) (2026-12-26).
-
-Not compiled: the `spawn` example and the counting-hook tests in [`extending.md`](guides/extending.md) §8.3 (its `ui_channel` worker is compiled, row above), and the `ui_channel` and `spawn` snippets of [`reference/framebind-core.md`](reference/framebind-core.md) §17 (2026-11-19, part C's documentation; a docs-only pass with no cargo run); every other example changed after the date in its row.
+No check compiles the code in the guides, except the battery plugin's Kotlin in [`writing-a-plugin.md`](guides/writing-a-plugin.md), which a test compares with a compiled copy. After a change to a public signature, search the guides for the old form.
 
 ## Reference
 

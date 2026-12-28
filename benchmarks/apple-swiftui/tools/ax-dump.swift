@@ -1,33 +1,26 @@
-// ax-dump: reads an app's accessibility tree through the Mac's Accessibility API (AXUIElement) and
-// prints one tab-separated line per element, in depth-first order. scripts/ax-compare.ts reads the
-// output of two apps (the gallery, on Mac Catalyst or native, and the SwiftUI twin) and compares them.
+// ax-dump prints an app's accessibility tree, one tab-separated line per element.
+// scripts/ax-compare.ts compares two dumps.
 //
-// Build: DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer xcrun swiftc -O -warnings-as-errors \
-//          benchmarks/apple-swiftui/tools/ax-dump.swift -o target/apple/tools/ax-dump
+// Build: DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer xcrun swiftc -O \
+//          -warnings-as-errors benchmarks/apple-swiftui/tools/ax-dump.swift \
+//          -o target/apple/tools/ax-dump
 // Usage: ax-dump --pid <pid> [--press <label>] [--repeat <n>]
 //        ax-dump --self-test
-//   --press performs AXPress on the first element with that title that has the action, waits, then dumps.
-//   --repeat times n walks of the whole tree and prints a `# walks=` line; the dump is of the first walk.
-//   --self-test checks the line format and the walk on a fake tree, with no grant and no app.
-// Exit codes: 0 done, 1 bad arguments, an app that cannot be read or a process that is not one of the
-// four apps, 2 no Accessibility permission.
+//   --press performs AXPress on the first element with that title, waits, then dumps.
+//   --repeat times n walks of the tree; the dump is of the first one.
+// Exit codes: 0 done, 1 bad arguments, an unreadable app or a refused one, 2 no Accessibility grant.
 //
-// The line: depth, AXRole, AXSubrole, actions (comma-separated), frame (x,y,w,h, points rounded),
-// title (AXTitle, else AXDescription), value, flags (`modal`, `disabled`). An absent field is `-`.
-// The value column never holds a value's text: it is the character count of a text value, `#` for a
-// value that is not text, and `*` for a secure text field, whose value is not even read.
-// The title column does hold labels and static text in full: SwiftUI and Catalyst carry a static
-// text's text there. So the tool reads only the gallery and the SwiftUI twin (their bundle
-// identifiers are listed below) and refuses any other process: an app that shows a note or a
-// revealed secret as static text would be printed. A tool that reads every app's screen must not
-// become a way to copy a password out of one.
+// Line: depth, role, subrole, actions, frame, title, value, flags. `-` is an absent field.
+// A value's text is never printed, only its length, and a secure field's value is not read. Titles
+// and static text are printed in full, so only the gallery and the SwiftUI twin are read: a tool
+// that reads any app's screen could copy a password out of one.
 import AppKit
 import ApplicationServices
 import Foundation
 
 let noGrantMessage = "ax-dump: the Accessibility permission is missing. Open System Settings, Privacy & Security, Accessibility, "
     + "turn on the app that runs this command (the terminal), and run it again."
-/// The only apps this tool reads: the gallery on Mac Catalyst and as a native Mac app, and the SwiftUI twin as both.
+/// The only apps this tool reads.
 let allowedBundleIdentifiers: Set<String> = [
     "dev.framebind.gallery", "dev.framebind.gallery.mac", "dev.framebind.swiftuitwin", "dev.framebind.swiftuitwin.mac",
 ]
@@ -35,10 +28,10 @@ let refusedMessage = "ax-dump: refused: this tool reads only the gallery and the
     + "on-screen text in full."
 let usageMessage = "usage: ax-dump --pid <pid> [--press <label>] [--repeat <n>] | ax-dump --self-test"
 
-/// The tree is walked to at most this depth and this many elements, so a loop or a huge app stops it.
+/// Stops a loop or a huge app.
 let maxDepth = 60
 let maxElements = 20_000
-/// A SwiftUI page change is animated; the tree is read after this wait (microseconds).
+/// Lets a page change animate first (microseconds).
 let settleAfterPressMicroseconds: useconds_t = 500_000
 let maxTitleCharacters = 200
 let maxRepeat = 1_000
@@ -59,21 +52,19 @@ enum ValueKind {
     }
 }
 
-/// Keeps only what a value is: its length when it is text. The text itself goes no further than this call.
+/// Only the length of a text leaves this function.
 func kindOfValue(_ raw: Any?) -> ValueKind {
     guard let raw else { return .none }
     if let text = raw as? String { return .text(text.count) }
     return .other
 }
 
-/// The refusal line for a process whose bundle identifier is not one of the four apps, or nil when it is read.
 func gateRefusal(bundleIdentifier: String?) -> String? {
     guard let bundleIdentifier, allowedBundleIdentifiers.contains(bundleIdentifier) else { return refusedMessage }
     return nil
 }
 
-/// Rounded to points. An app controls these numbers, and `Int(_:)` traps on NaN, infinity and a value
-/// out of range, so a part that is not a sane number makes the whole frame absent.
+/// `Int(_:)` traps on NaN, infinity and out of range, and the app controls these numbers.
 func roundedFrame(_ rect: CGRect) -> String? {
     var parts: [String] = []
     for value in [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height] {
@@ -83,7 +74,7 @@ func roundedFrame(_ rect: CGRect) -> String? {
     return parts.joined(separator: ",")
 }
 
-/// A label or an action name: one line, no tab, no comma (the actions column is comma-separated), at most 200 characters.
+/// One line, no tab, no comma unless allowed, at most 200 characters.
 func cleaned(_ text: String, commas: Bool = false) -> String? {
     var out = text.map { $0 == "\t" || $0 == "\n" || $0 == "\r" ? " " : $0 }
     if commas { out = out.map { $0 == "," ? ";" : $0 } }
@@ -91,7 +82,6 @@ func cleaned(_ text: String, commas: Bool = false) -> String? {
     return trimmed.isEmpty ? nil : trimmed
 }
 
-/// One element, as the walk sees it. `AXNode` reads the real API; the self-test uses a fake.
 protocol TreeNode {
     var role: String { get }
     var subrole: String? { get }
@@ -99,7 +89,7 @@ protocol TreeNode {
     var actionNames: [String] { get }
     var frameColumn: String? { get }
     var flags: [String] { get }
-    /// Called for no secure field: the walk does not ask a secure field for its value.
+    /// Never called for a secure field.
     func valueKind() -> ValueKind
     func children() -> [TreeNode]
     func press() -> Bool
@@ -125,7 +115,7 @@ struct WalkResult {
     var truncated = false
 }
 
-/// The menu bar is the same in every app and holds hundreds of items, so its line is printed and its items are not walked.
+/// The menu bar's items are not walked.
 func walk(_ node: TreeNode, depth: Int, into result: inout WalkResult, collect: Bool) {
     guard result.count < maxElements else {
         result.truncated = true
@@ -150,8 +140,6 @@ func findPressable(_ node: TreeNode, label: String, depth: Int = 0) -> TreeNode?
     }
     return nil
 }
-
-// MARK: - The real tree
 
 final class AXNode: TreeNode {
     let element: AXUIElement
@@ -203,8 +191,6 @@ final class AXNode: TreeNode {
 
     func press() -> Bool { AXUIElementPerformAction(element, "AXPress" as CFString) == .success }
 }
-
-// MARK: - Self-test
 
 final class FakeNode: TreeNode {
     let role: String
@@ -312,8 +298,6 @@ func runSelfTest() -> Int32 {
     for name in failures { FileHandle.standardError.write(Data("ax-dump: self-test failed: \(name)\n".utf8)) }
     return 1
 }
-
-// MARK: - Command line
 
 struct Options {
     var pid: pid_t?

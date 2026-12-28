@@ -1,6 +1,6 @@
 //! Taps between processes, on a real Windows: this program is the app that Windows calls and starts
-//! for a tap, and with `--run` the user who taps. It has no test harness, since Windows starts it with
-//! an argument that the harness does not know.
+//! for a tap, and with `--run` the user who taps. It has no test harness, since Windows starts it
+//! with an argument that the harness does not know.
 //!
 //! ```sh
 //! # Windows, a machine for tests, signed in.

@@ -18,7 +18,6 @@ static SPY: FreeSpy = FreeSpy;
 
 const MARKER: &str = "marker text";
 
-/// What the surface does with a post.
 #[derive(Clone, Copy, Debug)]
 enum Does {
     Post,
@@ -31,7 +30,6 @@ struct Surface {
     does: Does,
     /// Where a post says that it came, and what it waits for.
     gate: Option<Mutex<(Sender<()>, Receiver<()>)>>,
-    /// A post got the text.
     saw_text: Arc<AtomicBool>,
 }
 
@@ -92,8 +90,7 @@ impl NoticeSurface for Surface {
     }
 }
 
-/// A request with `marker` in every text, at the lock screen's mode `lock_screen`. An `id` past 23
-/// breaks a rule.
+/// A request with `marker` in every text. An `id` past 23 breaks a rule.
 fn request(marker: &str, method: u32, id: u32, lock_screen: u8) -> Vec<u8> {
     let mut w = Writer::sensitive();
     w.u8(1).u32(id);
@@ -112,8 +109,8 @@ fn half_call(call: (u32, Vec<u8>), is_cancelled: bool) -> HalfCall {
     HalfCall::new(1, call.0, true, call.1, reply)
 }
 
-/// Runs one call and drops the engine. How many blocks were freed holding the marker, and whether
-/// the surface got the text.
+/// Runs one call and drops the engine. Returns how many blocks were freed holding the marker, and
+/// whether the surface got the text.
 fn freed_by(does: Does, call: (u32, Vec<u8>), is_cancelled: bool) -> (u32, bool) {
     let saw_text = Arc::new(AtomicBool::new(false));
     let surface = Surface {

@@ -1,6 +1,3 @@
-//! The Lists page: where it sits on Home, what it opens with, and its fixtures. The screens the
-//! page opens have a test file each beside this one.
-
 use accesskit::Role;
 use framebind_core::BackEvent;
 use framebind_widgets::icons;
@@ -15,8 +12,7 @@ mod mixed;
 mod refresh;
 mod sections;
 
-/// The titles of the list items in the tree, in tree order, with the size of the list that holds
-/// the item named `list`.
+/// The titles of the list items, and the size of the list that holds `list`.
 fn list_items(p: &mut Phone, list: &str) -> (Vec<String>, Option<usize>) {
     let u = tree(&mut p.app);
     let titles = u
@@ -39,7 +35,7 @@ fn lists_page_is_after_list_on_home() {
     assert_eq!(Page::Lists.icon().name, icons::LAYOUT_GRID.name);
     assert_eq!(Page::Lists.count(), None);
 
-    // The rows below the fold are in the tree once Home scrolls to them.
+    // Rows below the fold are in the tree only once Home scrolls to them.
     let mut p = phone();
     p.show_page_row("Lists");
     let (titles, size) = list_items(&mut p, "Pages");
@@ -56,7 +52,6 @@ fn lists_page_opens_with_its_bar() {
 
     let u = tree(&mut p.app);
     one(&u, Role::Heading, "Lists");
-    // The grouped list holds the rows of the screens built so far.
     let (titles, rows) = list_items(&mut p, "Screens");
     assert_eq!(
         titles,
@@ -64,7 +59,6 @@ fn lists_page_opens_with_its_bar() {
     );
     assert_eq!(rows, Some(4));
 
-    // A page at rest paints nothing.
     p.now += FRAME_NS;
     assert!(p.app.frame(p.now).is_none(), "a frame at rest");
 

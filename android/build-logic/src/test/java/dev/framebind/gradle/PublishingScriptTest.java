@@ -21,17 +21,10 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 /**
- * The shared release script ({@code android/gradle/publishing.gradle.kts}) that {@code :host},
- * {@code :plugin-https} and the Gradle plugin apply: the version from the Cargo workspace, the
- * group, the POM fields Maven Central asks for, the repository URL property, the plugin's website
- * and VCS URL, the staging repository, and signing only from keys outside the repository. Each case
- * builds a small Java library or Gradle plugin in a folder laid out as
- * {@code framebind/android/<module>}, offline, publishing into its own local repository or the
- * module's staging repository; the cases of a module three folders deep add
- * {@code framebind/plugins/deep/android}, laid out as a plugin's Kotlin half is.
+ * Applies {@code android/gradle/publishing.gradle.kts} to small modules in a folder laid out like
+ * this repository, and publishes them to local repositories.
  */
 public class PublishingScriptTest {
-    /** The fixture tree; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String VERSION = "9.8.7";
@@ -65,10 +58,8 @@ public class PublishingScriptTest {
     }
 
     /**
-     * Writes the module {@code :plugin}, a Gradle plugin that is published and names no
-     * {@code signing}, as build-logic does.
-     *
-     * @param beforeScript a line before the one that applies the shared script
+     * Writes the module {@code :plugin}, a Gradle plugin that names no {@code signing}, as
+     * build-logic does. {@code beforeScript} comes before the line that applies the script.
      */
     private void writePlugin(String beforeScript) throws IOException {
         write(android, "plugin/build.gradle.kts", String.join("\n",
@@ -88,8 +79,8 @@ public class PublishingScriptTest {
     }
 
     /**
-     * Adds the module {@code :deep} in {@code framebind/plugins/deep/android}, three folders below
-     * {@code framebind/}, as the settings of a root include a plugin's Kotlin half.
+     * Adds the module {@code :deep} three folders below the root, where a plugin's Kotlin half
+     * lies.
      */
     private void writeDeepModule() throws IOException {
         write(android, "settings.gradle.kts", String.join("\n",
@@ -111,8 +102,8 @@ public class PublishingScriptTest {
     }
 
     /**
-     * Leaves {@code :plugin} the only module, so nothing but it can refuse a build: Gradle
-     * configures every module, and {@code :lib} applies {@code signing} itself.
+     * Leaves {@code :plugin} as the only module. {@code :lib} applies {@code signing} and could
+     * fail the build first.
      */
     private void keepOnlyThePlugin() throws IOException {
         write(android, "settings.gradle.kts",
@@ -123,10 +114,7 @@ public class PublishingScriptTest {
         return new File(android, "plugin/build/staging-repo");
     }
 
-    /**
-     * The files below {@code folder}, as sorted paths with {@code /}, without
-     * {@code maven-metadata.xml} and its checksums.
-     */
+    /** The sorted paths of the files below {@code folder}, without {@code maven-metadata.xml}. */
     private static TreeSet<String> filesOf(File folder) throws IOException {
         try (Stream<Path> files = Files.walk(folder.toPath())) {
             return files.filter(Files::isRegularFile)
@@ -136,7 +124,7 @@ public class PublishingScriptTest {
         }
     }
 
-    /** Asserts that {@code folder} holds the fixture plugin and its marker, unsigned. */
+    /** The fixture plugin and its marker, unsigned. */
     private static void assertHoldsThePlugin(File folder) throws IOException {
         String jar = "dev/framebind/plugin/" + VERSION + "/plugin-" + VERSION;
         String marker = "dev/framebind/fixture/dev.framebind.fixture.gradle.plugin/" + VERSION
@@ -232,7 +220,7 @@ public class PublishingScriptTest {
 
     @Test
     public void aKeyWithoutTheReleaseSwitchSignsNothing() throws IOException {
-        // Fake, non-secret values: signing with either would fail or start gpg.
+        // Not real keys. Signing with either would fail or start gpg.
         runner(":lib:publishToMavenLocal",
                 "-PsigningKey=not-a-key",
                 "-PsigningPassword=not-a-password",
@@ -254,7 +242,7 @@ public class PublishingScriptTest {
     @Test
     public void aPluginAndItsMarkerAreStagedUnsigned() throws IOException {
         write(staging(), "dev/framebind/plugin/0.0.1/plugin-0.0.1.jar", "of an earlier publish");
-        // Fake, non-secret values: signing with either would fail or start gpg.
+        // Not real keys. Signing with either would fail or start gpg.
         runner(":plugin:publishAllPublicationsToStagingRepository",
                 "-PsigningKey=not-a-key",
                 "-Psigning.gnupg.keyName=not-a-key-name").build();
@@ -280,7 +268,7 @@ public class PublishingScriptTest {
         assertFalse(staging().exists());
     }
 
-    /** Build-logic is an included build of the root the release is run from. */
+    /** A release runs from a root that includes build-logic. */
     @Test
     public void theReleaseSwitchReachesAnIncludedBuild() throws IOException {
         keepOnlyThePlugin();
@@ -296,9 +284,8 @@ public class PublishingScriptTest {
     }
 
     /**
-     * With the switch and a key both publications have a signing task. A dry run: no key exists
-     * for a test, and nothing is signed. The key is named for gpg, which only a signing task
-     * starts; Gradle reads one given in memory as soon as the project is configured.
+     * A dry run, since a test has no key. The key is named for gpg, because Gradle reads one in
+     * memory while it configures.
      */
     @Test
     public void theReleaseSwitchSignsThePluginAndItsMarker() throws IOException {
@@ -316,7 +303,10 @@ public class PublishingScriptTest {
         assertTrue(output, output.contains(":plugin:checkSecretProperties SKIPPED"));
     }
 
-    /** Publishes with {@code line} in the root {@code gradle.properties}: refused, no value. */
+    /**
+     * Publishes with {@code line} in the root {@code gradle.properties}, which must be refused
+     * without showing the value.
+     */
     private void assertRefused(String line, String key) throws IOException {
         write(android, "gradle.properties", line + "\n");
         BuildResult result = runner(":lib:publishToMavenLocal").buildAndFail();
@@ -396,8 +386,7 @@ public class PublishingScriptTest {
         assertFalse(result.getOutput(), result.getOutput().contains(SECRET_MARKER));
     }
 
-    // Assumes no folder above the system's temporary folder holds a Cargo.toml: the script's walk
-    // goes up to the file system root, so such a file would be found instead and the build pass.
+    // Fails when a folder above the system's temporary folder holds a Cargo.toml.
     @Test
     public void noCargoManifestAboveFailsNamingTheFolder() throws IOException {
         Files.delete(new File(framebind, "Cargo.toml").toPath());

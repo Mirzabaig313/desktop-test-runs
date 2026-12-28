@@ -40,66 +40,45 @@ import dev.framebind.host.plugin.PluginPlatform
 import dev.framebind.host.plugin.requestedPermissions
 
 /**
- * The Activity that hosts a Rust app: it owns the surface, the frame loop, input, the keyboard,
- * the clipboard, back and accessibility, and passes each to the app's native library. An app
- * subclasses it and names its library ([nativeLibrary]); its manifest declares the subclass.
+ * The Activity that runs a Framebind app. Subclass it, name the app's native library in
+ * [nativeLibrary] and declare the subclass in the manifest.
  *
- * The UI is drawn into the window's own surface (`Window.takeSurface`), not into a
- * `SurfaceView`: the window has one layer and one set of buffers, the renderer's. The view
- * hierarchy then draws nothing; its one view, [HostView], keeps the focus, the keyboard, the
- * accessibility nodes and the insets. The surface is taken only once the native host exists,
- * so a start that fails before that still shows its message.
+ * The app draws into the window's own surface (`Window.takeSurface`), so views added to this
+ * activity are never drawn. Everything here runs on the main thread.
  *
- * The app's manifest declares, on the subclass:
- * - `android:hardwareAccelerated="false"`. The host draws the window itself, so Android's
- *   renderer would draw nothing, yet for an accelerated activity the system still starts it
- *   (`HardwareRenderer.preload`) with its own GPU context: about 10 MB on the test
- *   phone. A start with it on fails in a debuggable build.
- * - `android:configChanges` with at least `orientation|screenSize|smallestScreenSize|
- *   screenLayout` (the gallery's list adds the theme, text size, density, keyboard and
- *   language changes). Without them a change of size alone recreates the activity in the old
- *   window, kept for it: the new activity gets the window's surface holder but never
- *   `surfaceCreated`, because the surface already exists. The host then starts drawing at the
- *   window's first `surfaceChanged` or redraw request; until one comes nothing is drawn (the
- *   window shows the old activity's last frame, or nothing), and a release build does not say
- *   why. A debuggable build refuses to start without them.
- * - `android:windowSoftInputMode="adjustResize"` (with `stateHidden`): the keyboard reaches the
- *   page as a bottom inset and the window never pans.
- * The host asks for a window without a title or an action bar itself, and lays the page out
- * edge to edge on every Android version, so [HostView] covers the window and the surface.
+ * The manifest sets on the subclass:
+ * - `android:hardwareAccelerated="false"`. Android's own renderer would draw nothing and still take
+ *   about 10 MB.
+ * - `android:configChanges` with at least `orientation|screenSize|smallestScreenSize|screenLayout`.
+ *   Without them a resize recreates the activity in its old window, which can stay empty.
+ * - `android:windowSoftInputMode="adjustResize"`, best with `stateHidden`: the keyboard then
+ *   arrives as a bottom inset and the window does not pan.
+ *
+ * A debuggable build refuses to start without the first two.
  */
 abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer.FrameCallback {
     /** The app's native library, without `lib` and `.so`. */
     protected abstract val nativeLibrary: String
 
     /**
-     * True only in local test builds that must take screenshots: it skips `FLAG_SECURE`. Never
-     * true in a store build.
+     * True allows screenshots and shows the app in the recent apps, by leaving out `FLAG_SECURE`.
+     * Return true only in builds for testing.
      */
     protected open val allowScreenshots: Boolean
         get() = false
 
     /**
-     * The app's plugins, the native halves of its plugin channels: listed once, read once in
-     * `onCreate`. Two with one channel name, or an empty name, fail the start
-     * (`IllegalStateException`).
+     * The app's plugins, read once in `onCreate`. The start fails with `IllegalStateException` when
+     * a channel name is empty or used twice.
      *
-     * Request codes 0x7000 to 0xFFFF belong to the plugin bridge (`PluginHost.requestPermission`
-     * and `startForResult`): a subclass must not use them, and one that overrides
-     * `onActivityResult` or `onRequestPermissionsResult` must call `super`, which routes the
-     * bridge's results. A result in that range that no request is waiting for (one meant for an
-     * activity since recreated) is dropped.
+     * Plugins own the request codes 0x7000 to 0xFFFF. Do not use them in a subclass, and call
+     * `super` when you override `onActivityResult` or `onRequestPermissionsResult`.
      */
     protected open val plugins: List<Plugin>
         get() = emptyList()
 
     private var host = 0L
     private var hasSurface = false
-    /**
-     * The posted frame callback and the rules that post and remove it ([FrameScheduling]); Rust
-     * runs the vsync callbacks of this host on API 33 and later, once `nativeVsyncStart`
-     * succeeded (`rustVsync`).
-     */
     private val frames = FrameScheduling(object : FramePoster {
         override fun postRust() = RustBridge.nativePostVsync(host)
 
@@ -123,105 +102,80 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         }
     })
     /**
-     * Java's vsync callback with the present times, for the frames while a finger is down
-     * ([FrameScheduling.onTouch]). Null where Rust runs no vsync callback (`rustVsync`):
-     * every frame is then Java's plain frame callback.
+     * Java's vsync callback with the present times, for frames while a finger is down. Null below
+     * API 33 and where Rust runs no vsync callback.
      */
     private var timedVsync: TimedVsync? = null
-    /** The `OnBackInvokedCallback` (API 33+; typed `Any` so older phones never load the class). */
+    /** An `OnBackInvokedCallback`, typed `Any` because the class is missing below API 33. */
     private var backCallback: Any? = null
     private var backRegistered = false
     private var view: HostView? = null
-    /** Whether the keyboard shows, from the window insets. */
     private var imeVisible = false
-    /** [drainRequests] is running (a paste or a copy it answers calls back into it). */
+    /** A paste or a copy that [drainRequests] answers calls back into it. */
     private var draining = false
     private val request = LongArray(REQUEST_ARRAY_LENGTH)
-    /** The plugin channel's Kotlin half; null without a host, and once shut down. */
+    /** Null without a host, and after the shutdown. */
     private var pluginBridge: PluginBridge? = null
-    /** [scheduleFrame] runs for a plugin delivery that ran nothing: it asks for no other. */
+    /** The running plugin delivery had nothing to do, so [scheduleFrame] posts no other. */
     private var quietDelivery = false
-    /** Between `onStart` and `onStop`; the host draws no frame while stopped. */
+    /** Between `onStart` and `onStop`. The host draws no frame while stopped. */
     private var started = false
-    /** Scratch for `nativeEditorInfo` when a key asks whether a field is focused. */
     private val editorInfo = IntArray(4)
     /**
-     * The renderer could not start on the window's surface. Saved with the instance state: the
-     * activity is recreated to show its message, since a window whose surface was taken never
-     * draws a view (see [surfaceCreated]).
+     * The renderer could not start on the window's surface. Saved with the instance state, for the
+     * activity that replaces this one ([rendererFailed]).
      */
     private var graphicsFailed = false
-    /**
-     * The window's "drawn" reports waiting for the frame they asked for (see
-     * [surfaceRedrawNeededAsync]).
-     */
+    /** The window's "drawn" reports that wait for a frame ([surfaceRedrawNeededAsync]). */
     private val drawnReports = ArrayList<Runnable>()
-    /** The frame [drawnReports] wait for, as `nativeSubmittedFrames` numbers it. */
+    /** The number of the frame that [drawnReports] wait for. */
     private var reportFrame = 0L
-    /** `SystemClock.uptimeMillis` after which [drawnReports] run anyway; 0 while none wait. */
+    /** `SystemClock.uptimeMillis` at which [drawnReports] run anyway, 0 while none wait. */
     private var reportDeadline = 0L
 
-    /** The battery-saver receiver, registered from `onStart` to `onStop` ([PowerSaving]). */
     private var powerReceiver: BroadcastReceiver? = null
-    /** The animation-setting observer, registered from `onStart` to `onStop` ([ReduceMotion]). */
     private var motionObserver: ContentObserver? = null
-    /** [reportCheck] is posted. */
     private var reportPosted = false
     private val reportCheck = Choreographer.FrameCallback {
         reportPosted = false
         checkDrawnReports()
     }
-    /** Whether the bar icons were last made for a dark page; null before the first time. */
+    /** Null before the bar icons are set for the first time. */
     private var barsDark: Boolean? = null
-    /**
-     * The flings the platform's scroller runs for the UI; scrollers are made at the first
-     * fling.
-     */
     private val flings = PlatformFlings(
         { OverScrollerFlingScroller(this) },
         MsClock(AnimationUtils::currentAnimationTimeMillis),
     )
-    /** Each frame's fling reports for `nativeFlingSamples`, made once. */
     private val flingOut = FloatArray(PlatformFlings.MAX_SAMPLE_FLOATS)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ManifestCheck.verify(this)
-        // The UI covers the whole window, as the surface it draws to does; before the content.
         requestWindowFeature(Window.FEATURE_NO_TITLE)
-        // The JNI entry points live in the app's library: loaded before the first call into it.
-        // Loading it again (a recreated Activity) does nothing. A library that is missing or
-        // does not load (an undefined symbol) is a failed start, not a crash: see below.
+        // A library that is missing or does not load is a failed start with a message, not a crash.
         val loaded = try {
             System.loadLibrary(nativeLibrary)
             true
         } catch (e: UnsatisfiedLinkError) {
             false
         }
-        // Keep the app's content out of screenshots and the recents thumbnail. Only local test
-        // builds that set [allowScreenshots] skip this. Set here, before the window and its
-        // surface exist (they are made after onResume), so no frame is ever drawn without it.
+        // Set before the window has a surface, so no frame is ever drawn without it.
         if (!allowScreenshots) {
             window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE,
             )
         }
-        // FLAG_SECURE already limits content capture to activity-level events; a build with
-        // screenshots allowed has no FLAG_SECURE, so capture is turned off for the app here
-        // too. The view excludes itself as well (HostView). Not kept across a reboot,
-        // so every launch asks again.
+        // FLAG_SECURE limits content capture, but a build that allows screenshots does not have it.
+        // A reboot resets this setting, so each start sets it again.
         getSystemService(ContentCaptureManager::class.java)?.setContentCaptureEnabled(false)
         hideOverlayWindows()
-        // The activity this one replaces failed to start the renderer (see surfaceCreated):
-        // this one only shows why, in a window it leaves to the view hierarchy.
+        // The activity this one replaces could not start the renderer. Only the message is shown.
         if (savedInstanceState?.getBoolean(STATE_GRAPHICS_FAILED) == true) {
             graphicsFailed = true
             showMessage(R.string.vulkan_unsupported)
             return
         }
-        // Without the library no native call is made, in any callback: `host` stays 0, which
-        // every one of them checks first, and the view that would call in is never made.
         if (!loaded) {
             showMessage(R.string.app_failed)
             return
@@ -231,31 +185,24 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             showMessage(R.string.font_missing)
             return
         }
-        // A library without the host's entry points (its crate has no `framebind_android::app!`)
-        // loads, and fails here: treated as a failed start, as 0 is. The host values (folders,
-        // version, device, accent) go in the same call, so the app's first screen reads them.
+        // A library without `framebind_android::app!` loads, and fails here.
         host = try {
             HostValues.create(this, fontPath)
         } catch (e: UnsatisfiedLinkError) {
             0L
         }
         if (host == 0L) {
-            // The font file or the app itself failed; Rust logs which (font_error=… or
-            // render_error=AppInit), so the message stays generic. A missing entry point is
-            // not logged.
+            // Rust logs the cause, except for a missing entry point.
             showMessage(R.string.app_failed)
             return
         }
-        // The app's pictures in the APK's assets/ folder are read through this, from Rust. A
-        // library built without the entry point throws here: its pictures from assets then fail
-        // (`ImageError::Unavailable`), and the app runs on.
+        // Without this entry point pictures from the APK's assets fail to load, and the app runs
+        // on.
         try {
             RustBridge.nativeSetAssets(host, assets)
         } catch (e: UnsatisfiedLinkError) {
-            // Nothing to hand over to; Kotlin never logs.
+            // Pictures from assets report `ImageError::Unavailable`.
         }
-        // Frames come from Rust's vsync callback where it exists (API 33 and later), so each
-        // frame's present can ask for the time of its vsync; older phones keep Java's.
         frames.rustVsync = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && try {
             RustBridge.nativeVsyncStart(host, this)
         } catch (e: UnsatisfiedLinkError) {
@@ -263,14 +210,10 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         }
         if (frames.rustVsync) timedVsync = TimedVsync(::timedFrame)
         val view = HostView(this, { host }, { wanted -> scheduleFrame(wanted) })
-        // The renderer draws into the window's own surface; the callbacks below come from the
-        // window. Only now that the host exists (the messages above need the view hierarchy to
-        // draw), and before the window is shown, which is the last moment the window reads it.
+        // Only after the last message above, since the view hierarchy no longer draws from here on.
         window.takeSurface(this)
-        // Edge to edge on every version (see edgeToEdge). The page keeps its content off the
-        // bars. The keyboard counts as a bottom inset, so the page shrinks above it and the
-        // focused field's scroll view keeps the caret in sight. The keyboard's own height goes
-        // to Rust too, so the app can tell it from the bars.
+        // The keyboard counts as a bottom inset, so the page shrinks above it. Rust also gets the
+        // keyboard's height alone, to tell it from the bars.
         edgeToEdge()
         view.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(
@@ -280,7 +223,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             imeVisible = insets.isVisible(WindowInsets.Type.ime())
             if (host != 0L) {
                 val bottom = maxOf(bars.bottom, ime.bottom)
-                // Both calls run: either may change what the app shows.
+                // Both calls have to run, so no `||` between them.
                 val inset = RustBridge.nativeInsets(host, bars.left, bars.top, bars.right, bottom)
                 val keyboard = RustBridge.nativeKeyboardInset(host, ime.bottom)
                 scheduleFrame(inset || keyboard)
@@ -288,20 +231,17 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             insets
         }
         setContentView(view)
-        // The keyboard binds to the focused view.
         view.requestFocus()
         this.view = view
         applyConfig(resources.configuration)
-        // Before the first frame (onStart reads it again, as a change can come while stopped).
         syncPowerSaving()
         syncReduceMotion()
         startPlugins()
     }
 
     /**
-     * Attaches the plugins and starts their pump in one step: Rust holds the calls the app made
-     * at start-up until now and sends them at once, so each must find its plugin attached.
-     * Always started, with no plugins too: the pump answers a call for a channel nobody serves.
+     * Attaches the plugins and starts their pump, also without plugins: the pump answers calls to a
+     * channel that nobody serves. Rust holds the calls made at start-up until then.
      */
     private fun startPlugins() {
         val handler = Handler(Looper.getMainLooper())
@@ -312,25 +252,20 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         }
     }
 
-    /**
-     * Before `nativeDestroy`, once (the field is cleared): closes the queue, joins the pump,
-     * detaches the plugins and releases the handle. Called from every path that destroys the
-     * host.
-     */
+    /** Joins the pump thread and detaches the plugins. Must run before `nativeDestroy`. */
     private fun shutdownPlugins() {
         val bridge = pluginBridge ?: return
         pluginBridge = null
         bridge.shutdown()
     }
 
-    /** What the plugin bridge needs from the activity; main thread only, but [isGranted]. */
+    /** Main thread only, except [isGranted]. */
     private inner class ActivityPlatform : PluginPlatform {
         override val activity: Activity
             get() = this@HostActivity
 
-        // As after every other native call: the frame, the back callback, the requests. A
-        // delivery that ran nothing (`frameWanted` is false) asks for no further delivery:
-        // without a surface each would post the next for ever.
+        // When nothing ran, no further delivery is asked for: without a surface each would post the
+        // next for ever.
         override fun delivered(frameWanted: Boolean) {
             quietDelivery = !frameWanted
             try {
@@ -352,12 +287,11 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             try {
                 startActivityForResult(intent, requestCode)
             } catch (e: ActivityNotFoundException) {
-                // Nothing on the phone handles it: answered as cancelled, not a crash.
                 pluginBridge?.onActivityResult(requestCode, RESULT_CANCELED, null)
             }
         }
 
-        // Any thread: the package manager's check is.
+        // Runs on any thread.
         override fun isGranted(permission: String) =
             checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -372,7 +306,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         permissions: Array<String>,
         grantResults: IntArray,
     ) {
-        // Empty results: the request was interrupted, which counts as declined.
+        // Empty results mean that the request was interrupted. That counts as declined.
         val granted =
             grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
         if (pluginBridge?.onPermissionResult(requestCode, granted) != true) {
@@ -392,23 +326,16 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         if (graphicsFailed) outState.putBoolean(STATE_GRAPHICS_FAILED, true)
     }
 
-    // configChanges includes uiMode, fontScale and fontWeightAdjustment, so a system theme
-    // switch, a new text size or bold text arrives here instead of recreating the Activity. A
-    // hardware keyboard connected or removed arrives here too and needs nothing: the soft
-    // keyboard's space comes as an inset, and a keyboard restart as a new input connection.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyConfig(newConfig)
     }
 
-    // Going to the background masks a revealed password again, then wipes what was shown, and
-    // the host draws nothing until the return (see `Host::foreground`); plugin work goes on
-    // through posted deliveries meanwhile ([PluginDelivery]).
     override fun onStart() {
         super.onStart()
         started = true
         if (host != 0L) {
-            // Registered while started only; a change missed while stopped is read now.
+            // A change while stopped was missed, so both are read again below.
             if (powerReceiver == null) {
                 powerReceiver = PowerSaving.register(this) { syncPowerSaving() }
             }
@@ -440,21 +367,18 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     override fun onResume() {
         super.onResume()
         Clipboard.clearExpired(this, windowFocused = false)
-        // `Env::lifecycle` reads `Active` again (a dialog or the recent apps went).
         if (host != 0L) scheduleFrame(RustBridge.nativeActive(host, true))
     }
 
-    // Under memory pressure the laid-out text goes (it holds what was shown); Rust decides
-    // which levels count. Merely leaving the screen keeps it.
+    // Rust decides which levels drop the laid-out text.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (host != 0L) scheduleFrame(RustBridge.nativeTrimMemory(host, level))
     }
 
     override fun onPause() {
-        // A press left open would keep asking for frames.
+        // An open press would keep asking for frames.
         cancelTouch()
-        // `Env::lifecycle` reads `Inactive` while a dialog or the recent apps cover the app.
         if (host != 0L) scheduleFrame(RustBridge.nativeActive(host, false))
         super.onPause()
     }
@@ -470,17 +394,12 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * Hardware keys go to the UI first, whether or not a field is focused: Tab moves the focus
-     * (from nothing focused too), the arrows and a D-pad move it, Enter, Space and the D-pad
-     * centre click, Menu and Shift+F10 open a context menu. Repeats of a held key are marked,
-     * so a held Enter clicks once. What the UI does not handle (Back, Escape unless a key claim
-     * in the app takes it, any key while nothing is focusable) goes on to the platform; an
-     * Escape the app takes gets no Back from the platform after it. A D-pad's centre in a field shows the
-     * keyboard, as Android's `TextView` does. A key marked `FLAG_SOFT_KEYBOARD` came from the
-     * keyboard, which [RustInputConnection] already offered to the UI (as a soft key) and
-     * passed on here because it was not taken: it goes straight to the platform. A dead key
-     * goes to Rust as it came, which composes it with the next key; a key after a held accent
-     * may want a frame (the accent went in) and still go on to the platform (Escape).
+     * Offers a hardware key to the UI first, focused field or not. What the UI does not take goes
+     * on to the platform.
+     *
+     * A key marked `FLAG_SOFT_KEYBOARD` was already offered by [RustInputConnection], so it goes
+     * straight to the platform. A D-pad's centre shows the keyboard in a field, as in Android's
+     * `TextView`.
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (host != 0L && (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) == 0) {
@@ -507,12 +426,10 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
     override fun onDestroy() {
         stopFrames()
-        // Before super, which would save the session of an activity that finishes.
+        // Before super, which would save the autofill session of an activity that finishes.
         view?.hostAutofill?.end()
         flings.stopAll()
         finishDrawnReports()
-        // configChanges keeps the Activity across rotation, theme and text-size changes; any
-        // other change recreates it and comes through here like a real destroy.
         shutdownPlugins()
         if (host != 0L) {
             RustBridge.nativeDestroy(host)
@@ -522,11 +439,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         super.onDestroy()
     }
 
-    /**
-     * API 30–32 only: from API 33, `enableOnBackInvokedCallback` sends back to the callback
-     * from [syncBack] instead. Rust says whether a screen popped; otherwise the system's default
-     * (the app leaves).
-     */
+    /** Runs on API 30 to 32 only. From API 33 the callback from [syncBack] gets the back. */
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         if (!sendBack(BACK_INVOKED, 0f, EDGE_NONE)) systemBack()
@@ -537,7 +450,9 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         super.onBackPressed()
     }
 
-    /** Sends one back event. The UI may start moving, so a frame is asked for either way. */
+    /**
+     * Returns whether the UI took it. The UI may start to move either way, so a frame is asked for.
+     */
     private fun sendBack(kind: Int, fraction: Float, edge: Int): Boolean {
         if (host == 0L) return false
         val handled = RustBridge.nativeBack(host, kind, fraction, edge)
@@ -546,9 +461,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * API 33+: registers the back callback while the UI has a screen to pop, and removes it
-     * otherwise, so a back on the root screen goes straight to the system (with its
-     * back-to-home animation). Called after every call into the host, from [scheduleFrame].
+     * Registers the back callback only while the UI has a screen to pop. On the root screen a back
+     * goes to the system, with its back-to-home animation.
      */
     private fun syncBack() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
@@ -571,7 +485,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         backRegistered = registered
     }
 
-    /** API 34+: the whole predictive gesture. API 33: the back alone. */
+    /** API 34 and later report the whole gesture, API 33 only the back itself. */
     @TargetApi(Build.VERSION_CODES.TIRAMISU)
     private fun newBackCallback(): OnBackInvokedCallback =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -584,8 +498,6 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     private fun newBackAnimationCallback(): OnBackInvokedCallback =
         object : OnBackAnimationCallback {
             override fun onBackStarted(backEvent: BackEvent) {
-                // The edge as is: EDGE_LEFT, EDGE_RIGHT, or EDGE_NONE (API 36, 3-button
-                // navigation); Rust treats any other value as none.
                 sendBack(BACK_STARTED, backEvent.progress, backEvent.swipeEdge)
             }
 
@@ -603,8 +515,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         }
 
     /**
-     * A back from the callback. The callback is registered only while Rust can pop, but if
-     * that changed since, the back gets the system's default instead of being lost.
+     * The UI may have lost its last screen to pop since the callback was registered. The back then
+     * gets the system's default.
      */
     private fun invokeBack() {
         if (!sendBack(BACK_INVOKED, 0f, EDGE_NONE)) systemBack()
@@ -624,17 +536,13 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * The size changed, or the surface was replaced while valid: the window then reports a
-     * change only, with the same `Surface` over a new native window, and Rust moves to that
-     * window (see `nativeSurfaceChanged`). A change with no surface drawn to yet (no
-     * `surfaceCreated`, see the class comment on `configChanges`) starts drawing as a creation
-     * would.
+     * Also called when the window gets a new surface without `surfaceCreated`: the `Surface` object
+     * stays the same over a new native window, and Rust moves to it.
      */
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         followSurface(holder, width, height)
     }
 
-    /** [surfaceChanged]'s work, also for a redraw request that comes before any surface. */
     private fun followSurface(holder: SurfaceHolder, width: Int, height: Int) {
         if (host == 0L) return
         if (!RustBridge.nativeSurfaceChanged(host, holder.surface, width, height)) {
@@ -650,15 +558,12 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         cancelTouch()
         stopFrames()
         if (host != 0L) RustBridge.nativeSurfaceDestroyed(host)
-        // No frame comes for them now; the window must not wait for one.
         finishDrawnReports()
     }
 
     /**
-     * The renderer could not start on the window's surface. The window's surface is taken, so
-     * a view put in it would never be drawn: the activity is recreated in a new window, and
-     * the new instance shows the message (onCreate, from the saved state). Posted, not run
-     * inside the SurfaceHolder callback.
+     * A view put into this window would never be drawn, since its surface is taken. A new instance
+     * shows the message instead. Posted, since this runs inside a surface callback.
      */
     private fun rendererFailed() {
         hasSurface = false
@@ -674,21 +579,15 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * The window waits for a drawn frame before it is shown, resized or rotated: it calls this
-     * and shows the window once [drawingFinished] runs. The frame is built and handed to the
-     * render thread now, and [drawingFinished] runs once the renderer has presented that frame
-     * or a newer one (`nativePresentedFrames`, checked at each vsync), so the window is never
-     * revealed over a surface without it. A renderer that stopped presents nothing more and
-     * answers at once; a frame that never comes (a lost device, a driver that hangs) is not
-     * waited for longer than [REPORT_TIMEOUT_MS].
+     * The window stays hidden, or at its old size, until [drawingFinished] runs. The report waits
+     * until the renderer has presented this frame or a newer one, so the window never shows a
+     * surface without it.
      *
-     * Nothing here blocks the main thread, so it cannot deadlock against the render thread.
-     * Every report runs exactly once: with its frame, at the time limit, or as soon as there
-     * is no surface or host to draw it (surfaceDestroyed, a failed renderer, onDestroy).
+     * Each report runs exactly once: with its frame, after [REPORT_TIMEOUT_MS], or as soon as there
+     * is no surface or host. The main thread never waits for the render thread.
      */
     override fun surfaceRedrawNeededAsync(holder: SurfaceHolder, drawingFinished: Runnable) {
-        // A window kept for a recreated activity may ask before any surfaceCreated (see the
-        // class comment on configChanges): its surface is drawn to from here.
+        // The window of a recreated activity may ask before any surfaceCreated.
         if (host != 0L && !hasSurface && holder.surface.isValid) {
             val frame = holder.surfaceFrame
             followSurface(holder, frame.width(), frame.height())
@@ -699,28 +598,20 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         }
         handOver()
         drawnReports.add(drawingFinished)
-        // Every waiting report waits for the frame handed over last; the time limit stays the
-        // oldest report's.
+        // All waiting reports take the newest frame, but keep the time limit of the oldest.
         reportFrame = RustBridge.nativeSubmittedFrames(host)
         if (reportDeadline == 0L) reportDeadline = SystemClock.uptimeMillis() + REPORT_TIMEOUT_MS
         checkDrawnReports()
     }
 
-    /**
-     * Below Android 8 only: from API 26 the window calls [surfaceRedrawNeededAsync] instead, so
-     * this never runs on the host's minSdk (30). The interface requires it; it hands a frame
-     * over at once.
-     */
+    /** The interface requires it. Android 8 and later call [surfaceRedrawNeededAsync] instead. */
     override fun surfaceRedrawNeeded(holder: SurfaceHolder) {
         handOver()
     }
 
     /**
-     * Builds a frame now instead of at the next vsync and hands it to the render thread.
-     * `System.nanoTime` is Choreographer's clock; the next vsync's frame time can be a little
-     * older, which the UI treats as no time passing. Called from inside the window's draw, so
-     * it does none of the work that follows a frame (the keyboard and clipboard requests, the
-     * accessibility events, the back callback): the vsync frame it asks for does that.
+     * Builds a frame now instead of at the next vsync. This runs inside the window's draw, so the
+     * work that follows a frame (keyboard, clipboard, back) is left to the vsync frame it asks for.
      */
     private fun handOver() {
         if (host == 0L || !hasSurface) return
@@ -728,10 +619,6 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         requestFrame()
     }
 
-    /**
-     * Runs the waiting "drawn" reports once their frame is presented, nothing will be, or the
-     * time limit passed; otherwise looks again at the next vsync.
-     */
     private fun checkDrawnReports() {
         if (drawnReports.isEmpty()) return
         val presented = host == 0L || !hasSurface ||
@@ -744,7 +631,6 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         }
     }
 
-    /** Runs every waiting "drawn" report once and stops the wait for them. */
     private fun finishDrawnReports() {
         if (reportPosted) {
             Choreographer.getInstance().removeFrameCallback(reportCheck)
@@ -758,10 +644,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * Sends every pointer with its id, tool type and the event time (uptime ns, the clock the
-     * frame times use); the UI decides which pointers count. A move also sends the samples
-     * batched into it (`getHistorical*`), oldest first and each with its own time, before the
-     * current ones, so velocity sees every sample.
+     * A move also sends the samples batched into it, oldest first and with their own times, so the
+     * velocity counts every sample.
      */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (host == 0L) return false
@@ -811,11 +695,9 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * Hides other apps' (non-system) overlay windows while this activity is in front, on Android
-     * 12 and later when the app declares `HIDE_OVERLAY_WINDOWS` (a normal permission, granted at
-     * install). `Window.setHideOverlayWindows` throws `SecurityException` without it, so the
-     * grant is read first. Without the permission nothing changes: Rust still drops the touches
-     * an overlay covers. Runs on the main thread, from `onCreate`.
+     * Hides other apps' overlay windows while this activity is in front, from Android 12 and only
+     * when the app declares `HIDE_OVERLAY_WINDOWS`. `setHideOverlayWindows` throws without the
+     * permission. Rust drops the touches that an overlay covers in any case.
      */
     private fun hideOverlayWindows() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
@@ -824,7 +706,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         if (granted) window.setHideOverlayWindows(true)
     }
 
-    /** The event time in ns: exact from API 34, the ms time × 1 000 000 before it. */
+    /** Exact from API 34, in whole milliseconds before it. */
     private fun eventTimeNanos(event: MotionEvent): Long =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             event.eventTimeNanos
@@ -832,7 +714,6 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             event.eventTime * 1_000_000L
         }
 
-    /** Historical sample `h`'s time in ns, as [eventTimeNanos]. */
     private fun historicalEventTimeNanos(event: MotionEvent, h: Int): Long =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             event.getHistoricalEventTimeNanos(h)
@@ -851,19 +732,11 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         )
     }
 
-    /**
-     * Tells the UI whether to use less ([PowerSaving]); Rust writes only a change, and a change
-     * asks for a frame so what reads the value is redrawn.
-     */
     private fun syncPowerSaving() {
         if (host == 0L) return
         scheduleFrame(RustBridge.nativePowerSaving(host, PowerSaving.read(this)))
     }
 
-    /**
-     * Tells the UI whether the user turned animations off ([ReduceMotion]); Rust writes only a
-     * change, and a change asks for a frame so what reads the value is redrawn.
-     */
     private fun syncReduceMotion() {
         if (host == 0L) return
         scheduleFrame(RustBridge.nativeReduceMotion(host, ReduceMotion.read(this)))
@@ -871,7 +744,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
 
     private fun applyConfig(config: Configuration) {
         val density = resources.displayMetrics.density
-        // Before the host check, so the first density is the one at start.
+        // Before the host check, so that the first density is the one at the start.
         flings.useDensity(density)
         if (host == 0L) return
         val dark =
@@ -886,15 +759,14 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             minPx = vc.scaledMinimumFlingVelocity,
             maxPx = vc.scaledMaximumFlingVelocity,
         )
-        // A language change arrives here too (`locale|layoutDirection` in `configChanges`); Rust
-        // reads the locale itself. The accent follows the wallpaper's palette.
+        // A language change arrives here too. Rust reads the locale itself.
         val localeChanged = RustBridge.nativeLocale(host)
         val accentChanged = HostValues.syncAccent(host, this)
         scheduleFrame(configChanged || flingChanged || localeChanged || accentChanged)
         syncBarIcons()
     }
 
-    /** Bold text: `Configuration.fontWeightAdjustment` (Android 12 and later), 0 when unset. */
+    /** Bold text on Android 12 and later, 0 when unset. */
     private fun fontWeightAdjustment(config: Configuration): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0
         val adjustment = config.fontWeightAdjustment
@@ -902,11 +774,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * The bars sit over the page (edge to edge on every version, see [edgeToEdge]), with no
-     * background of their own (the window's view hierarchy, which drew one below Android 15,
-     * draws nothing), so their icons follow the page: light on a dark page, dark on a light
-     * one. Rust says which from the last frame's background, the page's own theme choice
-     * included, and the system's setting before the first frame. Changed only when it changes.
+     * The bars have no background of their own, so their icons follow the page: light on a dark
+     * page, dark on a light one. Before the first frame Rust answers with the system's setting.
      */
     private fun syncBarIcons() {
         if (host == 0L) return
@@ -918,10 +787,6 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
     }
 
-    /**
-     * [timedVsync]'s frame: keeps its present time for the frame, as Rust's callback does for
-     * its own, then draws.
-     */
     private fun timedFrame(frameTimeNanos: Long, presentNanos: Long, nextPresentNanos: Long) {
         if (host != 0L) {
             RustBridge.nativeVsyncTimes(host, frameTimeNanos, presentNanos, nextPresentNanos)
@@ -930,11 +795,8 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * The frame callback, from Java's choreographer (a delayed deadline post, every frame while
-     * a finger is down, through [timedFrame], and every frame below API 33) and from Rust's
-     * vsync callback (`nativePostVsync`, through the interface). Rust's callback and
-     * [timedFrame] keep the frame's present time first, and `nativeFrame` gives it to the
-     * frame. A vsync that already had its frame draws nothing and asks for the next one.
+     * Called by Java's choreographer and, through `nativePostVsync`, by Rust. A vsync that already
+     * had its frame draws nothing and asks for the next one.
      */
     override fun doFrame(frameTimeNanos: Long) {
         val first = frames.onFrame(frameTimeNanos)
@@ -954,22 +816,11 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
     }
 
     /**
-     * After a native call: the back callback follows whether the UI can go back ([syncBack]),
-     * then the next vsync when it wanted a frame, otherwise a frame at the UI's next timer
-     * deadline, if it has one. Timers fire only in frames, and the UI asks for the
-     * vsync itself once a deadline is within a frame, so one delayed callback per deadline is
-     * enough; when the callback runs a little early, that frame asks for the next one. Two
-     * deadlines get no such lead: a sleeping ticker's wake time (a stepped animation) and the
-     * end of a press's delay inside a scrollable (a finger held on a list row). A frame that
-     * comes before either draws nothing and wants no next one, so the deadline is asked for
-     * again here and a new delayed callback posted. Last, the accessibility events the call
-     * (or the frame) queued are raised.
+     * Follows every native call: updates the back callback, posts the next frame or a delayed one
+     * for the UI's next timer, answers the UI's requests and raises the accessibility events.
      *
-     * Without a surface, or while stopped (the host draws nothing in the background), no frame
-     * comes, and frames are what run plugin work queued by a call into the app (a call Rust
-     * refused at once, as over its limit or after close, is answered through that queue): so
-     * one plugin delivery is posted instead, except after a delivery that ran nothing, which
-     * would only post the next ([PluginDelivery]).
+     * Plugin work queued by a call into the app runs in frames. Without a surface or while stopped
+     * none comes, so one plugin delivery is posted instead ([PluginDelivery]).
      */
     private fun scheduleFrame(wanted: Boolean) {
         syncBack()
@@ -979,12 +830,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         view?.flushAccessibility()
     }
 
-    /**
-     * Carries out the requests the UI queued (the keyboard, the clipboard, flings to start or
-     * stop, the host actions of [PlatformActions]), oldest first, then those Rust makes for
-     * Android's autofill ([HostAutofill]). Called after every native
-     * call, from [scheduleFrame].
-     */
+    /** Carries out the requests that the UI and [HostAutofill]'s Rust half queued, oldest first. */
     private fun drainRequests() {
         if (draining) return
         draining = true
@@ -1013,7 +859,7 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             REQUEST_FLING_STOP -> { flings.stop(request[SLOT_FLING_ID]); return }
         }
         val view = view ?: return
-        // The host actions: a start waits for a started activity, else it is dropped.
+        // What starts another activity is dropped unless this one is started.
         if (!PlatformActions.runs(kind, started)) return
         when (kind) {
             REQUEST_OPEN_URL -> { PlatformActions.openUrl(this, view, text); return }
@@ -1053,8 +899,9 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
             REQUEST_COPY -> {
                 val serial = request[SLOT_COPY_SERIAL]
                 val sensitive = request[SLOT_COPY_SENSITIVE] == 1L
-                // Only a copy the clipboard took is confirmed: a cut's text goes then. A refused
-                // one (too large, or a secret below API 33) gets the paste refusal's buzz.
+                // Confirmed only when the clipboard took it, since a cut removes the text then. A
+                // refused copy (too large, or a secret below API 33) buzzes as a refused paste
+                // does.
                 if (text != null) {
                     if (!Clipboard.copy(this, text, sensitive, serial)) {
                         PlatformActions.refuse(view)
@@ -1077,56 +924,42 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         }
     }
 
-    /**
-     * Posts one frame callback for the next vsync; none are posted while the scene is idle.
-     * Through Rust where `rustVsync` says so, else (or when Rust cannot post) through Java. A
-     * frame callback that is still pending here is a delayed Java one: it is replaced.
-     */
     private fun requestFrame() = frames.requestFrame(hasSurface)
 
-    /** Posts (or moves) one frame callback for the next timer deadline, or removes it. */
     private fun requestDeadlineFrame() =
         frames.requestDeadlineFrame(host != 0L, hasSurface, deadlineDelayMs)
 
-    /** Kept, not made for each call: every frame and touch that wants no frame asks. */
+    /** Kept, since every frame and touch that wants no frame asks for it. */
     private val deadlineDelayMs: () -> Long? = {
         val deadline = RustBridge.nativeNextDeadlineNanos(host)
         if (deadline < 0) {
             null
         } else {
-            // Rounded up to whole ms, and capped: a far deadline (a timer of hours, or an
-            // infinite one) wakes once a minute and asks again, instead of overflowing the
-            // delay.
+            // Rounded up to whole milliseconds. The cap keeps a deadline far away from overflowing
+            // the delay: it wakes once a minute and asks again.
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) 0L else minOf(remaining / 1_000_000L + 1, MAX_DEADLINE_DELAY_MS)
         }
     }
 
-    /** A posted vsync callback of Rust's cannot be removed: it arrives and does nothing. */
+    /** Rust's posted vsync callback cannot be removed. It arrives and does nothing. */
     private fun stopFrames() = frames.stop()
 
     /**
-     * Lays the page out edge to edge, as Android 15 and later do by themselves (16 always, 15
-     * unless the theme opts out): the view covers the whole window, as the surface does, so
-     * touches, accessibility bounds and the surface share one origin, and every inset reaches
-     * the view's listener unconsumed. Deprecated from API 35 for that reason; still needed for
-     * API 30 to 34, and for a theme that opts out on 35.
+     * Android 16 lays every window out edge to edge, and Android 15 unless the theme opts out. This
+     * does it for the others, so the view and the surface share one origin.
      */
     @Suppress("DEPRECATION")
     private fun edgeToEdge() {
         window.setDecorFitsSystemWindows(false)
     }
 
-    /**
-     * Replaces the content with a message, for a start that failed. Only from a path that has
-     * not taken the window's surface, so the view hierarchy draws it (in software: the host's
-     * activity is not hardware accelerated).
-     */
+    /** Shows why the start failed. Only for a window whose surface was not taken. */
     private fun showMessage(text: Int) {
         val view = TextView(this)
         view.setText(text)
         view.setPadding(48, 48, 48, 48)
-        // Android 15 and later lay every window out edge to edge: the message stays off the bars.
+        // The message stays off the bars, which cover the window from Android 15 on.
         view.setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
@@ -1141,33 +974,30 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         private const val MAX_DEADLINE_DELAY_MS = 60_000L
 
         /**
-         * The longest the window waits for its frame to be presented (see
-         * [surfaceRedrawNeededAsync]): far beyond a cold first frame or a swapchain rebuilt
-         * for a rotation, short enough that a renderer that hangs does not hold the window.
+         * Longer than a cold first frame or a swapchain rebuilt for a rotation takes, and short
+         * enough that a renderer that hangs does not hold the window.
          */
         private const val REPORT_TIMEOUT_MS = 500L
 
-        /** The saved-state key for [graphicsFailed]. */
         private const val STATE_GRAPHICS_FAILED = "framebind.host.graphicsFailed"
 
-        // The codes, slots and haptic numbers below cross JNI. Their Rust twins are in
-        // `framebind-android`'s `host/mod.rs` (`BACK_*`, `EDGE_NONE`) and `ime/request.rs` (the
-        // rest), under the same names; both sides' tests read one shared list of them,
-        // `src/test/resources/request-and-back-codes.txt`. Internal so that test reads them.
+        // The codes and slots below cross JNI. Their Rust twins have the same names, in
+        // `framebind-android`'s `host/mod.rs` and `ime/request.rs`. Tests on both sides compare
+        // them with `src/test/resources/request-and-back-codes.txt`.
 
-        /** `nativeBack` kinds. */
+        /** The kinds of `nativeBack`. */
         internal const val BACK_STARTED = 0
         internal const val BACK_PROGRESS = 1
         internal const val BACK_CANCELLED = 2
         internal const val BACK_INVOKED = 3
 
-        /** `BackEvent.EDGE_NONE`'s value (API 36), for events that carry no edge. */
+        /** `BackEvent.EDGE_NONE`, which exists only from API 36. */
         internal const val EDGE_NONE = 2
 
-        /** The length of `nativeTakeRequest`'s array: the kind, then four numbers. */
+        /** The kind, then four numbers. */
         internal const val REQUEST_ARRAY_LENGTH = 5
 
-        /** `nativeTakeRequest` kinds, the array's slot 0. */
+        /** The kinds of `nativeTakeRequest`, in slot 0 of its array. */
         internal const val REQUEST_NONE = -1
         internal const val REQUEST_START_INPUT = 0
         internal const val REQUEST_HIDE_KEYBOARD = 1
@@ -1180,34 +1010,25 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         internal const val REQUEST_FLING_STOP = 8
         internal const val REQUEST_RESTART_INPUT = 9
 
-        /**
-         * The host actions: open a link and share a text (each with its text), play a haptic
-         * ([SLOT_HAPTIC_KIND]), open the app's settings page.
-         */
         internal const val REQUEST_OPEN_URL = 10
         internal const val REQUEST_SHARE_TEXT = 11
         internal const val REQUEST_HAPTIC = 12
         internal const val REQUEST_OPEN_APP_SETTINGS = 13
 
-        /**
-         * For Android's autofill ([HostAutofill]): the user is in a hinted field, left it or began
-         * to type in it ([SLOT_AUTOFILL_ID]), and the form has gone.
-         */
         internal const val REQUEST_AUTOFILL_ENTER = 14
         internal const val REQUEST_AUTOFILL_EXIT = 15
         internal const val REQUEST_AUTOFILL_CANCEL = 16
 
         /**
-         * Slots of the request array, by kind. Start input, restart input and selection
-         * changed: the selection and the composing range in UTF-16 units (-1 and -1 without
-         * one).
+         * The slots of the request array, by kind. For start input, restart input and selection
+         * changed: UTF-16 units, -1 and -1 without a composing range.
          */
         internal const val SLOT_SELECTION_START = 1
         internal const val SLOT_SELECTION_END = 2
         internal const val SLOT_COMPOSING_START = 3
         internal const val SLOT_COMPOSING_END = 4
 
-        /** Copy: 1 when the text is sensitive, and the copy's serial. */
+        /** Copy. */
         internal const val SLOT_COPY_SENSITIVE = 1
         internal const val SLOT_COPY_SERIAL = 2
 
@@ -1215,21 +1036,21 @@ abstract class HostActivity : Activity(), SurfaceHolder.Callback2, Choreographer
         internal const val SLOT_CLEAR_CLIPBOARD_SERIAL = 2
 
         /**
-         * Fling start: the id, the speed in px/s, the axis and the time of the finger `Up` in ns
-         * (0 for none). Fling stop: the id.
+         * Fling start: the speed in px/s, and the time of the finger's `Up` in ns or 0. Fling stop
+         * has the id alone.
          */
         internal const val SLOT_FLING_ID = 1
         internal const val SLOT_FLING_SPEED_PX = 2
         internal const val SLOT_FLING_AXIS = 3
         internal const val SLOT_FLING_UP_NS = 4
 
-        /** Haptic: the kind's number, one of the `HAPTIC_*` below. */
+        /** Haptic: one of the `HAPTIC_*` below. */
         internal const val SLOT_HAPTIC_KIND = 1
 
-        /** Autofill enter and exit: the field's autofill id. */
+        /** Autofill enter and exit. */
         internal const val SLOT_AUTOFILL_ID = 1
 
-        /** A haptic's kind numbers, one per Rust `Haptic` in its order. */
+        /** One for each Rust `Haptic`, in its order. */
         internal const val HAPTIC_TAP = 0
         internal const val HAPTIC_LONG_PRESS = 1
         internal const val HAPTIC_SELECTION = 2

@@ -1,5 +1,3 @@
-//! The marker's folder over real files, in a temporary folder.
-
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -11,7 +9,6 @@ use crate::first_run::folder::MarkerFolder;
 const MARKER: &str = "secure-store-installed";
 const PENDING: &str = "secure-store-pending";
 
-/// A folder of this test's own, gone when it drops.
 struct Home(PathBuf);
 
 impl Home {
@@ -24,7 +21,6 @@ impl Home {
         Home(path)
     }
 
-    /// The app's folder in it, which is not there.
     fn support(&self) -> PathBuf {
         self.0.join("Application Support")
     }
@@ -94,7 +90,7 @@ fn a_missing_folder_cannot_be_synced() {
 }
 
 /// What the system keeps in no file system of a disk takes no sync, so an answer that is no `Ok`
-/// shows that the system was asked. Linux says that it cannot; macOS has several numbers for it.
+/// shows that the system was asked.
 #[test]
 fn each_sync_asks_the_system() {
     let home = Home::new();

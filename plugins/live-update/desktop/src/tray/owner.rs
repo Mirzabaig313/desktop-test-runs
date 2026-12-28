@@ -1,5 +1,3 @@
-//! The app's own window, which the icon and the button belong to.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use framebind_text::unwind::drop_panic_payload;
@@ -11,11 +9,9 @@ use windows::core::BOOL;
 
 use crate::tray_rules::WindowFacts;
 
-/// Room for a class's name with its NUL: a class has at most 256 characters (`WNDCLASSEXW`,
-/// Microsoft's page).
+/// Room for a class's name with its NUL: a class has at most 256 characters (`WNDCLASSEXW`).
 const MAX_CLASS_UNITS: usize = 257;
 
-/// The first top-level window that is the app's own, `None` for none.
 pub(super) fn app_window() -> Option<HWND> {
     let mut found: Option<HWND> = None;
     // SAFETY: `look_at` is called on this thread before the call returns, with the address of
@@ -26,7 +22,7 @@ pub(super) fn app_window() -> Option<HWND> {
     found
 }
 
-/// Whether `window` is one of this process. One that is gone is not.
+/// A window that is gone is not.
 pub(super) fn is_ours(window: HWND) -> bool {
     let mut process = 0;
     // SAFETY: the call takes any window handle, also one of a window that is gone, and then
@@ -35,7 +31,7 @@ pub(super) fn is_ours(window: HWND) -> bool {
     process == std::process::id()
 }
 
-/// `EnumWindows`' callback: ends the search at the app's window and puts it in `found`.
+/// Ends the search at the app's window and puts it in `found`.
 ///
 /// # Safety
 ///

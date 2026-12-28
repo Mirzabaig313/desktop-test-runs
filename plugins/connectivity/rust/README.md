@@ -3,52 +3,47 @@
 The connectivity plugin for Framebind apps: whether the device is online, whether its network is
 metered, and the network's kind (none, Wi-Fi, cellular, wired or other).
 
-This crate is the Rust half of the plugin. `connectivity` asks once and answers through a
-callback; `watch` returns a signal that is `None` until the first answer and then follows every
-change while the scope it was made in lives.
+This crate is the Rust half of the plugin. `connectivity` asks once and answers through a callback.
+`watch` returns a signal that is `None` until the first answer and then follows every change while
+the scope it was made in lives.
 
 ## What it reports
 
-- **Online** means the default network has internet and the system has validated it, so a
-  network behind a captive portal reads offline.
+- **Online** means that the default network has internet access. On Android, Linux and Windows the
+  system has checked it, so a network behind a captive portal reads offline. Apple systems do not
+  tell, so it reads online there.
 - **Metered** is the platform's own flag: the network's data may cost the user.
 - **A blocked network reads as no network.** On Android, a network the system blocks for the app
-  (data saver, a background data restriction) reports offline, not metered, kind none, as
-  `ConnectivityManager.getActiveNetwork` reads null for it.
-- **A VPN reports the network beneath it.** On Android a network with several transports (a VPN
-  over Wi-Fi) reports the first of Wi-Fi, cellular and wired it has; a network reported with the
-  VPN transport alone is `NetworkKind::Other`.
-- **Nothing leaves the app.** The request has no payload, and the reply and the change events
-  carry only the three values of `Connectivity`: no network name, address or other identifier.
-  The channel, `framebind.connectivity`, is not sensitive. Nothing is logged, on either side.
+  (data saver, a background data restriction) reports offline, not metered, kind none.
+- **A VPN** on Android reports the first of Wi-Fi, cellular and wired beneath it, and
+  `NetworkKind::Other` when the system names none. The READMEs of the other halves say what it
+  reports there.
+- **Nothing leaves the app.** The request has no payload, and the reply and the change events carry
+  only the three values of `Connectivity`: no network name, address or other identifier. Nothing is
+  logged.
 
 ## Platform halves
 
-The Android half is the Kotlin class `dev.framebind.plugin.connectivity.ConnectivityPlugin`,
-published as `dev.framebind:plugin-connectivity`. It reads `ConnectivityManager` and, while the
-Rust half listens, registers a default network callback.
+| Platform | Half |
+| --- | --- |
+| Android | The Kotlin class `dev.framebind.plugin.connectivity.ConnectivityPlugin`, published as `dev.framebind:plugin-connectivity` |
+| iPhone, Mac Catalyst, macOS | `framebind-plugin-connectivity-apple` |
+| Windows, Linux | `framebind-plugin-connectivity-desktop` |
 
-The crate's API names no platform. On a platform other than Android the half is written in Rust,
-and the app registers it with `AppConfig::platform_half`.
-
-Where no half is registered, every host answers a call with `PluginError::Missing`:
-`connectivity` answers `Missing` and `watch` stays `None`. An app treats `Missing` and `None` as
-"not known", never as "offline".
+With no half registered, `connectivity` answers `PluginError::Missing` and `watch` stays `None`.
+Treat `Missing` and `None` as "not known", never as "offline".
 
 ### Writing a platform half in Rust
 
-The module `platform` holds what such a half shares with every other: the method and event
-numbers, the request reader, the writer of the reply and the event, and `ConnectivityEngine`, a
-`PlatformHalf` over a `NetworkSource`. The half implements `NetworkSource` over its platform's
-calls (`read`, `start` with a change callback, `stop`) and hands its calls and hooks to the
-engine. The engine answers the last reported state while the app listens and reads once otherwise,
-starts the source at the first listener and stops it at the last one's end or the host's close,
-and sends an event only when the state changed. A source whose platform does not know the state
-reports `None`: a call then answers `PluginError::Missing`, no event goes out, and the signal of
-`watch` keeps its last value. `start` and `stop` run on the one control thread every half shares,
-so they return promptly and wait for no I/O; a source that needs I/O does it on a thread of its
-own and reports through the callback. The engine holds no lock while `start` or `stop` runs, so
-a platform whose stop waits for a running callback does not deadlock.
+Implement `platform::NetworkSource` over the platform's calls (`read`, `start` with a change
+callback, `stop`) and forward every method of `PlatformHalf` to a `platform::ConnectivityEngine`
+over it. The engine starts the source at the first listener, stops it at the end of the last one or
+at the host's close, and sends an event only when the state changed. A source whose platform does
+not know the state reports `None`.
+
+`start` and `stop` run on the one control thread every half shares, so they must return promptly and
+wait for no I/O. A source that needs I/O does it on a thread of its own and reports through the
+callback.
 
 ## Registering the plugin in an Android app
 
@@ -65,22 +60,16 @@ a platform whose stop waits for a running callback does not deadlock.
    permission.android.permission.ACCESS_NETWORK_STATE = true
    ```
 
-   For the published artifact, `.module` names its `group:name` with no version; the version
-   stays in the app module's own dependency line. For a module in the same Gradle build,
-   `.module` names its Gradle path, `:plugin-connectivity`.
+   For the published artifact, `.module` is its `group:name` with no version, which stays in the app
+   module's own dependency line. For a module in the same Gradle build, `.module` is its Gradle
+   path, `:plugin-connectivity`.
 
-   The module's manifest declares `ACCESS_NETWORK_STATE`, which Android grants at install with
-   no prompt, so the build refuses an app without the permission key.
+   The module's manifest declares `ACCESS_NETWORK_STATE`, which Android grants at install with no
+   prompt. The build refuses an app without the permission key.
 4. The activity's `plugins` list holds `ConnectivityPlugin()`.
 
-The Gradle plugin then checks that the plugin entry matches this crate, and its generated unit
-test compares the channel, the message limit and the sensitive flag of `ConnectivityPlugin` with
-this crate's `[package.metadata.framebind]`.
-
-## Repository-only tests
-
-The package leaves out `tests/public_api.rs`, which reads files from the rest of the Framebind
-repository. It runs there.
+The Gradle plugin then checks that the plugin entry matches this crate, and that both halves declare
+the same channel, message limit and sensitive flag.
 
 ## Licence
 

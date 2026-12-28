@@ -4,12 +4,6 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 
-/**
- * A wrapping row (the platform has none), as the gallery's `row(...).wrap().gap(..)`: children
- * left to right with [gapPx] between them, wrapping onto the next line when the next child does
- * not fit, with [gapPx] between lines too; each line as tall as its tallest child, children
- * centred in their line. Measures and lays out without allocating.
- */
 class FlowLayout(context: Context, private val gapPx: Int) : ViewGroup(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val maxWidth = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
@@ -48,7 +42,6 @@ class FlowLayout(context: Context, private val gapPx: Int) : ViewGroup(context) 
         var lineStart = 0
         var y = paddingTop
         while (lineStart < childCount) {
-            // One line: find its end and height, then place it.
             var end = lineStart
             var x = 0
             var lineHeight = 0

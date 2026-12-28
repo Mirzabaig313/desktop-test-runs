@@ -35,12 +35,6 @@ private fun ChipFill.color(c: AppColors): Color = when (this) {
     ChipFill.SURFACE -> c.surface
 }
 
-/**
- * Soft's filter chip on Material 3's `FilterChip`: a capsule 32 dp tall with a 1 dp `Outline`
- * line, the label at 14 sp, `ChipOn` and its label while chosen. A chip that is not [enabled]
- * shows a faint label (a chosen one, the chip-on colours at 0.38). Material keeps its own label
- * padding, its ripple in place of `FillPressed`, and its 48 dp touch height, as Soft does.
- */
 @Composable
 fun SoftChip(
     label: String,
@@ -90,13 +84,11 @@ fun SoftChip(
     )
 }
 
-/** The chips' card: a row that chooses one of four, and a chip in each state the design draws. */
 @Composable
 fun ChipCard() {
     var choice by remember { mutableIntStateOf(0) }
     AppCard {
         CardHeader("Chips", "one choice of four")
-        // 8 dp between chips, and 4 dp at the sides for the focus ring's room, as `chip_row`.
         Row(
             Modifier
                 .semantics { contentDescription = "Filter" }

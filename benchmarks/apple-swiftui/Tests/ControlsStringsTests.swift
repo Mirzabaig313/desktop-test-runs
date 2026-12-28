@@ -2,8 +2,6 @@ import XCTest
 
 @testable import TwinModel
 
-/// The Controls page's words against the gallery's Controls section (`control_states/`), read
-/// as text.
 final class ControlsStringsTests: XCTestCase {
     private func source(_ part: String) throws -> String {
         try rustSource("crates/framebind-gallery/src/control_states/\(part)/mod.rs")
@@ -40,7 +38,6 @@ final class ControlsStringsTests: XCTestCase {
         let cards = try regexMatches(#"(\w+)::\w+_card\(\),"#, in: section).map { $0[0] }
         XCTAssertEqual(
             cards.count, ControlsStrings.builtCards.count + ControlsStrings.leftOutCards.count)
-        // Every card is built or stated as left out, and the built ones keep the gallery's order.
         XCTAssertEqual(
             Set(cards), Set(ControlsStrings.builtCards + ControlsStrings.leftOutCards))
         XCTAssertEqual(cards.filter(ControlsStrings.builtCards.contains), ControlsStrings.builtCards)
@@ -73,7 +70,6 @@ final class ControlsStringsTests: XCTestCase {
         let captions = try regexMatches(#"column\(\(\s*caption\("([^"]*)"\)"#, in: card).map { $0[0] }
         XCTAssertEqual(captions, sliders.map(\.caption))
 
-        // The continuous slider: its start value is a signal of its own, and it sets no range.
         let volume = try regexMatches(#"let volume = signal\(([\d.]+)_f32\)"#, in: card)
         XCTAssertEqual(volume.map { Double($0[0]) }, [sliders[0].value])
         XCTAssertEqual(try regexMatches(#"\bslider\("([^"]*)"\)"#, in: card), [[sliders[0].label]])
@@ -81,7 +77,6 @@ final class ControlsStringsTests: XCTestCase {
         XCTAssertNil(sliders[0].step)
         XCTAssertTrue(sliders[0].enabled)
 
-        // The other two: name, start value, enabled, and the range and step where one is set.
         let kept = try regexMatches(
             #"kept\("([^"]*)", signal\(([\d.]+)\), (true|false)\)(?:\.range\(([\d.]+), ([\d.]+)\)\.step\(([\d.]+)\))?"#,
             in: card)

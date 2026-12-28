@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// The Desktop page's expander section (crates/framebind-gallery/src/desktop/expanders.rs): two
-/// `DisclosureGroup`s, "Details" closed and "Shortcuts" open at start, under a header line that
-/// says which are open, with the gallery card's words.
+/// The Desktop page's expander section.
 struct DesktopExpanders: View {
     @State private var details = false
     @State private var shortcuts = true
@@ -28,7 +26,6 @@ struct DesktopExpanders: View {
         }
     }
 
-    /// Which of the two groups are open, as the gallery's header reads it.
     private var openLine: String {
         func word(_ open: Bool) -> String { open ? "open" : "closed" }
         return "Details \(word(details)), Shortcuts \(word(shortcuts))"

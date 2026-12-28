@@ -2,10 +2,13 @@
 
 The notifications plugin's platform half for Apple systems (iPhone, Mac Catalyst and macOS), in Rust
 over the app's notification center (UserNotifications). It answers the Rust half
-`framebind-plugin-notifications` on its channel, `framebind.notifications`.
+`framebind-plugin-notifications`.
 
-In a program with no bundle identifier, such as a command line tool, and on every other system, the
-half answers every call as with no half: the app reads `NotificationError::Unavailable`.
+In a program with no bundle identifier, such as a command line tool, and on every other system,
+every call is `NotificationError::Unavailable`.
+
+**No person has looked at the lock screen, the sounds, the taps and the settings.** Shows, removes,
+clears and schedules were tried on a Mac and in the iPhone simulator.
 
 ## Registering the half in an Apple app
 
@@ -50,8 +53,8 @@ notifications; its name is not used.
 
 Apple has no way to keep one notification off the lock screen: the user's "Show Previews" setting
 decides what a locked screen shows of all of them. **A notification left at `LockScreen::Hidden`,
-the default, is posted with its title and never with its text**, on the unlocked screen either. A
-title that must not show on a locked screen does not go in a notification.
+the default, is posted with its title and never with its text**, on the unlocked screen either. Put
+nothing in a title that must not show on a locked screen.
 
 | Mode | Posted |
 | --- | --- |
@@ -68,19 +71,19 @@ earlier ones. It touches nothing of the app's own or of another plugin's.
   post of this run, and at the first `clear` of a run. The system takes a post before it lists it. A
   scheduled one whose time comes leaves the list of the scheduled ones, and is in no list until it
   is on screen. While the app is in front neither gets there: the half refuses it.
-- **On an iPhone the half keeps the app awake for it.** An app that locks as it leaves the screen
-  is suspended within the second, before a removal is over. So `framebind-notice-center` holds a
+- **On an iPhone the half keeps the app awake for it.** An app that locks as it leaves the screen is
+  suspended within the second, before a removal is over. So `framebind-notice-center` holds a
   background task (`beginBackgroundTask`) from each post and each removal until the second removal
   is made. An app calls `clear` as it goes to the background and holds no task for it. The system
   gives about 30 seconds, of which the half uses 20: it lets go with 10 left, since the system kills
-  an app that lets go too late. What is owed then is made without a task, or when the app runs again:
-  a text that a `clear` could not take away in 20 seconds can stay until then. For 10 seconds after
-  the system took the time back no new task begins, since the system would kill the app with it.
-  **An app with background tasks of its own,** for an upload say, shares the 30 seconds with these:
-  they are the app's, not a task's. Clear before a long task has used them up. An app extension gets
-  no such time. The half begins the task when its call begins, on a thread of the host's: a very busy
-  phone can suspend the app before that, and then the `clear` runs when the app comes back (seen once
-  in 7 runs on an overloaded simulator).
+  an app that lets go too late. What is owed then is made without a task, or when the app runs
+  again: a text that a `clear` could not take away in 20 seconds can stay until then. For 10 seconds
+  after the system took the time back no new task begins, since the system would kill the app with
+  it. **An app with background tasks of its own,** for an upload say, shares the 30 seconds with
+  these: they are the app's, not a task's. Clear before a long task has used them up. An app
+  extension gets no such time. The half begins the task when its call begins, on a thread of the
+  host's: a very busy phone can suspend the app before that, and then the `clear` runs when the app
+  comes back.
 - **A show right behind a `clear` or a `remove` of its id can wait up to a second,** as a schedule
   does: a removed one that is still on its way would come on top of it. Any other show waits for
   nothing.
@@ -113,8 +116,8 @@ earlier ones. It touches nothing of the app's own or of another plugin's.
 - What a `clear` did not get to on a device so busy that the app gets no turn for 15 seconds. The
   system then kills the app, as it does any app that holds a background task there, and the next run
   clears.
-- What another device shows. Whether a removal reaches a watch or a mirrored Mac is not known, nor is
-  a history of the system's own.
+- What another device shows. Whether a removal reaches a watch or a mirrored Mac is not known, nor
+  is a history of the system's own.
 - Two running copies of one Mac app share the names: a `clear` in one removes the other's.
 
 ## Taps
@@ -138,15 +141,16 @@ where the app has none, and every plugin of Framebind's shares it.
 ### 64 scheduled ones
 
 The system keeps 64 scheduled notifications for an app, those of the app's own code among them. One
-more takes the place of the oldest, and nobody is told (seen in the iOS 26.5 simulator). The plugin
-has 24, so an app gets there only with 41 of its own.
+more replaces the oldest, and nobody is told. The plugin has 24, so an app gets there only with 41
+of its own.
 
 ## What leaves the app
 
-**Who can read it, or hear it.** Everyone who sees the screen, a locked one as far as "Show Previews"
-lets out. On an iPhone also a paired Apple Watch, a Mac with iPhone Mirroring, and Siri, who reads a
-notification aloud into headphones or a car where the user turned "Announce Notifications" on. The
-app cannot turn any of these off for one notification. At `Hidden` all of them have the title alone.
+**Who can read it, or hear it.** Everyone who sees the screen, a locked one as far as "Show
+Previews" lets out. On an iPhone also a paired Apple Watch, a Mac with iPhone Mirroring, and Siri,
+who reads a notification aloud into headphones or a car where the user turned "Announce
+Notifications" on. The app cannot turn any of these off for one notification. At `Hidden` all of
+them have the title alone.
 
 The title, and the text where the table above has it, go to notification services, with the
 channel's id and three numbers in `userInfo`: the notification's place, the run of the app that
@@ -161,56 +165,6 @@ of the system's, and `Debug` shows counts.
 Every call to the system runs on a thread that the plugin's engine starts for it, never on the UI
 thread. The delegate is read and set on the main thread. At rest there is no thread of the half's
 and no timer: a scheduled notification waits in the system.
-
-The crate forbids `unsafe`; the calls are in `framebind-notice-center`.
-
-## Tests
-
-`cargo test -p framebind-plugin-notifications-apple` runs the half with a fake notification center
-on every host, and `cargo test -p framebind-notice-center` the calls, on a Mac with
-UserNotifications' own objects. Neither posts anything. `FRAMEBIND_NOTICE_ORDERS=2000` makes more of
-the random orders.
-
-One program posts real notifications and reads the system's own lists after each step, on a Mac or
-in an iPhone simulator, with a quiet permission that asks nobody. Nobody has to look:
-
-```sh
-plugins/notifications/apple/tests/system/run.sh mac                # on this Mac, and takes them away
-plugins/notifications/apple/tests/system/run.sh simulator          # in a simulator of its own
-plugins/notifications/apple/tests/system/run.sh simulator "--due"  # one case; `list` names them
-plugins/notifications/apple/tests/system/run.sh activity           # with Live Updates' extension
-```
-
-It covers shows, removes, clears, schedules and a clear at the due time, a show at the due time, an
-app that ends and the next run's clear, a clear and a quit, both plugins in one app and an app with
-a delegate of its own, each in front and behind another app where that differs. It cannot see
-banners, a locked screen, a sound or a click, nor turn the app off in the settings. Another program
-is for a person who follows what it prints:
-
-```sh
-plugins/notifications/apple/tests/notices/run.sh --calls    # shows, a remove and clears
-plugins/notifications/apple/tests/notices/run.sh --behind   # with another app in front
-plugins/notifications/apple/tests/notices/run.sh --taps     # taps while the app runs
-plugins/notifications/apple/tests/notices/run.sh --tap      # one for a tap that starts the app
-plugins/notifications/apple/tests/notices/run.sh --tapped   # whether that tap was told
-plugins/notifications/apple/tests/notices/run.sh --schedule # scheduled ones, and clears
-plugins/notifications/apple/tests/notices/run.sh --leave    # ends as a kill does, some left
-plugins/notifications/apple/tests/notices/run.sh --clean    # the run after it, which clears
-plugins/notifications/apple/tests/notices/run.sh --lock     # to look at the lock screen
-plugins/notifications/apple/tests/notices/run.sh --delegate # an app with a delegate of its own
-plugins/notifications/apple/tests/notices/run.sh --both     # with the Live Updates plugin
-plugins/notifications/apple/tests/notices/run.sh --after    # a show right after a clear
-plugins/notifications/apple/tests/notices/run.sh --off      # turned off in the settings, and on
-plugins/notifications/apple/tests/notices/run.sh --quit     # a post, a clear and at once a quit
-```
-
-A person followed `--calls`, `--after`, `--schedule` and `--quit` on a Mac with macOS 27.3 on
-2026-12-27 and saw every point, but one of `--after`: a show at the due time of its id's scheduled
-one, which was changed since and is what `--due` checks. Nobody has looked at the others: the lock
-screen, the sounds, the taps and the settings are not seen by anyone yet.
-
-The package leaves out `tests/`, whose files read the rest of the Framebind repository. They run
-there.
 
 ## Licence
 

@@ -16,14 +16,9 @@ import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * The walk of {@code cargo metadata}'s output from the app's crate, the plugin crates' metadata,
- * and the comparison with the manifest's {@code plugin.*} entries.
- */
 public class CargoMetadataTest {
     private static final File MANIFEST = new File("/ws/app/framebind-app.properties");
 
-    /** Where a failed run's output is kept. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
     private static final String DEMO = CargoJson.plugin("example.demo");
     private static final String CHANNEL_FORM =
@@ -31,7 +26,7 @@ public class CargoMetadataTest {
                     + " '_' or '-',"
                     + " at most 128 characters";
 
-    /** The app depends on a widget crate that depends on the plugin crate: the transitive case. */
+    /** The app reaches the plugin crate through another crate. */
     private static CargoJson transitive() {
         return new CargoJson()
                 .member("example-app")
@@ -179,7 +174,7 @@ public class CargoMetadataTest {
 
     @Test
     public void anUnknownKeyIsWrittenAsAKeyWithItsControlCharactersEscaped() {
-        // A key holding ": " and a newline: before, the text after ": " went into the message raw.
+        // The text after the ": " in the key must be escaped too.
         assertMetadataFails(plugin("1") + ",\"a: \\nb\":1", "a: \\u000ab: unknown key");
     }
 
@@ -264,8 +259,7 @@ public class CargoMetadataTest {
 
     @Test
     public void aDependencyOnNoPackageIsOfAnotherShape() {
-        // The graph has a node for the dependency, but no package: only the package check
-        // catches it, not the missing-node check.
+        // The graph has the dependency, but the packages do not.
         String json =
                 new CargoJson()
                         .member("example-app")
@@ -427,7 +421,6 @@ public class CargoMetadataTest {
                 failure.getMessage());
     }
 
-    /** The rule of this check, the only one on the prefix since the Kotlin host's was removed. */
     private static final String RESERVED_PREFIX =
             "the prefix framebind. is reserved for the framework's own crates, whose names start"
                     + " with framebind-; choose a channel with your own prefix";

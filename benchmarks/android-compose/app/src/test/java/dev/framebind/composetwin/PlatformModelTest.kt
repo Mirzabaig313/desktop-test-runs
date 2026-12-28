@@ -12,7 +12,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** The Platform page's plain parts: the byte sum, the connectivity summary and the texts. */
 class PlatformModelTest {
     @Test
     fun theFixedBytesSumToTheSharedValue() {
@@ -158,13 +157,9 @@ class PlatformModelTest {
     fun aRefusalIsBlockedOnlyWithoutTheRationaleAfter() {
         fun refusal(before: Boolean, after: Boolean, earlier: Boolean) =
             PlatformModel.refusal(before, after, earlier)
-        // A first refusal: the rationale turns true.
         assertEquals(Access.DENIED, refusal(before = false, after = true, earlier = false))
-        // A dismissed first ask: false before and after.
         assertEquals(Access.DENIED, refusal(before = false, after = false, earlier = false))
-        // A second refusal: true before, false after.
         assertEquals(Access.BLOCKED, refusal(before = true, after = false, earlier = false))
-        // An earlier refusal in this process, and no dialog now.
         assertEquals(Access.BLOCKED, refusal(before = false, after = false, earlier = true))
         assertEquals(Access.DENIED, refusal(before = true, after = true, earlier = true))
     }

@@ -1,4 +1,4 @@
-# Step 5: which device and build the lab gave. The values stay in the file; the log gets sizes only.
+# Device and build. The values stay in the file.
 file="$D/05-device-facts.txt"
 {
   echo "ro.product.model=$(getprop ro.product.model)"

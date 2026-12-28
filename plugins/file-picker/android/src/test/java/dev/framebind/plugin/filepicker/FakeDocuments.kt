@@ -21,21 +21,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertTrue
 
-/** The bound of every wait on another thread: a hang guard only (guideline 66). */
+/** A hang guard only. */
 const val WAIT_S = 10L
 
-/** The app's own uid in the fakes, and a provider uid of another app. */
 const val APP_UID = 10_123
 const val OTHER_UID = 10_456
 
-/** The authority of a provider of another app, which every fake resolves to [OTHER_UID]. */
 const val FOREIGN_AUTHORITY = "com.android.externalstorage.documents"
 
-/**
- * A read of a fake document: [size] is what `open` answers as `statSize`, [data] the stream's
- * bytes, [name] and [type] the provider's display name and type. Records the thread each step
- * ran on, how many stream reads ran, and every cancel and close.
- */
+/** Records the thread of each step, the stream reads and every cancel and close. */
 internal class FakeRead(
     val size: Long,
     data: InputStream,
@@ -55,7 +49,6 @@ internal class FakeRead(
     val closes = AtomicInteger()
     val closed = CountDownLatch(1)
 
-    /** How many times the plugin read the stream. */
     val streamReads: Int get() = stream.reads.get()
 
     override fun open(): Long {
@@ -88,7 +81,7 @@ internal class FakeRead(
     }
 }
 
-/** Counts the reads of [inner]; a read after [close] throws, as a closed descriptor's does. */
+/** A read after [close] throws, as on a closed descriptor. */
 internal class CountingStream(private val inner: InputStream) : InputStream() {
     val reads = AtomicInteger()
 
@@ -112,7 +105,7 @@ internal class CountingStream(private val inner: InputStream) : InputStream() {
     }
 }
 
-/** [count] bytes of [fill], made as they are read: a file past the cap with no array behind it. */
+/** A file past the cap without an array behind it. */
 internal class FilledStream(private var count: Long, private val fill: Byte = 0x61) :
     InputStream() {
     override fun read(): Int {
@@ -130,7 +123,7 @@ internal class FilledStream(private var count: Long, private val fill: Byte = 0x
     }
 }
 
-/** A stream that blocks in `read` until [close], then throws, as a closed descriptor does. */
+/** Blocks in `read` until [close], then throws. */
 internal class BlockingStream : InputStream() {
     val started = CountDownLatch(1)
     private val closedLatch = CountDownLatch(1)
@@ -148,7 +141,6 @@ internal class BlockingStream : InputStream() {
     override fun close() = closedLatch.countDown()
 }
 
-/** A picked document with a URI of [scheme] and [authority]; [newRead] hands out [read]. */
 internal class FakeDocument(
     override val scheme: String? = "content",
     override val authority: String? = FOREIGN_AUTHORITY,
@@ -162,11 +154,6 @@ internal class FakeDocument(
     }
 }
 
-/**
- * The platform in the JVM tests: records each picker request and hands [document] back for any
- * result with data; [FOREIGN_AUTHORITY] resolves to [OTHER_UID], each of [uids] to its uid, and
- * any other authority to none.
- */
 internal class FakeSource(
     private val document: PickedDocument? = FakeDocument(),
     private val uids: Map<String, Int> = emptyMap(),
@@ -177,7 +164,6 @@ internal class FakeSource(
 
     override val appUid = APP_UID
 
-    /** The intent [intentFor] made last. */
     @Volatile var lastIntent: Intent? = null
 
     override fun intentFor(request: OpenDocumentRequest): Intent {
@@ -195,17 +181,14 @@ internal class FakeSource(
     }
 }
 
-/** One PICK call and the answers it got. */
 internal class PendingPick(val call: PluginCall, val answers: BlockingQueue<PluginAnswer>) {
-    /** The call's answer, waited for with a hang guard. */
     fun answer(): PluginAnswer =
         checkNotNull(answers.poll(WAIT_S, TimeUnit.SECONDS)) { "no answer" }
 }
 
 /**
- * A plugin on [source], attached to a sensitive [TestPluginHost], with the plugin's real
- * `framebind-file-picker` executor wrapped so a test can wait for each read task to end, and
- * every array the plugin allocates recorded.
+ * Wraps the plugin's real read executor so that a test can wait for each read, and records every
+ * array allocated.
  */
 internal class Harness(val source: FakeSource, cap: Int = FilePickerPlugin.MAX_PICKED_FILE_BYTES) {
     val host = TestPluginHost()
@@ -230,7 +213,6 @@ internal class Harness(val source: FakeSource, cap: Int = FilePickerPlugin.MAX_P
 
     private fun allocate(size: Int): ByteArray = ByteArray(size).also { allocated += it }
 
-    /** Runs a PICK with [payload] through the plugin, as the bridge would. */
     fun call(payload: ByteArray, id: Long = 1, method: Int = FilePickerPlugin.PICK): PendingPick {
         val answers = LinkedBlockingQueue<PluginAnswer>()
         val call = PluginTesting.forTest(plugin, id, method, payload) { answers += it }
@@ -238,20 +220,15 @@ internal class Harness(val source: FakeSource, cap: Int = FilePickerPlugin.MAX_P
         return PendingPick(call, answers)
     }
 
-    /** Runs a PICK offering [types]. */
     fun pick(types: List<String> = emptyList(), id: Long = 1) = call(requestOf(types), id)
 
-    /** The picker the plugin started, waited for with a hang guard. */
     fun picker(): ActivityResultRequest =
         checkNotNull(host.activityResultRequests.poll(WAIT_S, TimeUnit.SECONDS)) { "no picker" }
 
-    /** Whether a picker was started that the test has not taken. */
     fun pickerStarted(): Boolean = host.activityResultRequests.isNotEmpty()
 
-    /** Waits for the plugin's read task to end. */
     fun awaitReadEnd() = assertTrue("read ended", ended.tryAcquire(WAIT_S, TimeUnit.SECONDS))
 
-    /** Picks [types], answers the picker with a document, and returns the call's answer. */
     fun pickAndRead(types: List<String> = emptyList()): PluginAnswer {
         val pending = pick(types)
         picker().answer(RESULT_OK, Intent())
@@ -260,23 +237,19 @@ internal class Harness(val source: FakeSource, cap: Int = FilePickerPlugin.MAX_P
     }
 
     companion object {
-        /** `Activity.RESULT_OK` and `RESULT_CANCELED`. */
         const val RESULT_OK = -1
         const val RESULT_CANCELED = 0
     }
 }
 
-/** A PICK request offering [types], written field by field as the wire header says. */
 fun requestOf(types: List<String>, version: Int = 1): ByteArray {
     val w = MessageWriter().u8(version).listLen(types.size)
     for (t in types) w.str(t)
     return w.finish()
 }
 
-/** The fields of a picked reply. */
 class Picked(val name: String, val type: String, val data: ByteArray)
 
-/** Reads a picked reply strictly; throws on anything else. */
 fun pickedOf(answer: PluginAnswer): Picked {
     val reply = answer as? PluginAnswer.Reply ?: error("not a reply: $answer")
     val r = MessageReader(reply.payload)
@@ -291,6 +264,5 @@ fun pickedOf(answer: PluginAnswer): Picked {
     return Picked(name, type, data)
 }
 
-/** The code of a plugin error answer. */
 fun codeOf(answer: PluginAnswer): Int =
     (answer as? PluginAnswer.Error ?: error("not an error: $answer")).code

@@ -9,7 +9,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The plugin's calls, events and listening on a [FakeNetworkSource]. */
 class ConnectivityPluginTest {
     private val wifi = ConnectivityState(online = true, metered = false, kind = 1)
     private val cellular = ConnectivityState(online = true, metered = true, kind = 2)
@@ -116,7 +115,6 @@ class ConnectivityPluginTest {
         assertEquals(2, source.unregisters)
         source.push(portal)
         assertEquals(0, host.events.size)
-        // Nothing is registered now: a late unlisten unregisters nothing twice.
         plugin.onUnlisten()
         assertEquals(2, source.unregisters)
     }

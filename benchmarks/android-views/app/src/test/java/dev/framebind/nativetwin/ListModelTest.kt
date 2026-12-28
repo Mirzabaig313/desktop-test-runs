@@ -15,14 +15,10 @@ class ListModelTest {
         assertEquals(10_000, items[9_999].id)
         assertEquals("Row 10000", items[9_999].title)
         assertEquals("Item 10000 of 10000 · tap, or swipe right to delete", items[9_999].subtitle)
-        // The strings are stored, not built by the getters: the row reached by index and the
-        // row reached by id hand out the identical instance (a computed `get() = "Row $id"`
-        // would give two). So a bind reads prebuilt strings.
         val byIndex = items[41]
         val byId = items.first { it.id == 42 }
         assertSame(byIndex.title, byId.title)
         assertSame(byIndex.subtitle, byId.subtitle)
-        // Rebuilding gives the same text.
         assertEquals(items.map { it.title }, ListModel.items().map { it.title })
     }
 

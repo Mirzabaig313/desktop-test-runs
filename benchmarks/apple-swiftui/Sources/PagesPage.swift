@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The Pages page (crates/framebind-gallery/src/pages_glass.rs): the large title and one grouped
-/// section of the twelve pages, rows as on Home.
+/// The gallery's Pages page.
 struct PagesPage: View {
     var body: some View {
         Form { PagesSection() }
@@ -11,8 +10,6 @@ struct PagesPage: View {
     }
 }
 
-/// The Pages section: a row for each page in the order of the gallery's `Page::ALL`. Home and the
-/// Pages page both show it.
 struct PagesSection: View {
     var body: some View {
         Section {
@@ -23,8 +20,6 @@ struct PagesSection: View {
     }
 }
 
-/// A page's row: its symbol in its tile colour, its title, its count where it has one, and the
-/// system's chevron. A tap pushes the page on the navigation stack the row is in.
 private struct PageRow: View {
     let page: SidebarPage
 
@@ -44,7 +39,6 @@ private struct PageRow: View {
 }
 
 extension Tile {
-    /// The system colour of the same name.
     var color: Color {
         switch self {
         case .blue: .blue

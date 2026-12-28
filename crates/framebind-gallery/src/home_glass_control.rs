@@ -1,13 +1,9 @@
-//! The glass controls of the Glass home screen's Appearance group: the material (Regular, Clear,
-//! Blur), the Transparency slider with its percentage and a "Default" button that resets it, and
-//! a still sample: a glass bar and two floating glass buttons over colours and text, one that
-//! adds one to the counter and one that shows a glass snackbar. Both choices act on every glass surface
-//! of the app at once, through `Env::glass_material` and `Env::glass_level_override`, and last
-//! as long as the app runs.
+//! The glass controls on the Glass home screen: the material, the transparency, and a sample to
+//! judge them by. They act on every glass surface of the app and last until it restarts.
 //!
-//! The slider reads 100 % at the clearest end and 0 % at the most tinted, the reverse of
-//! [`GlassLevel::fraction`]. Under Reduce Transparency, Increase Contrast or power saving the
-//! look draws no see-through glass, so the controls are disabled and a line says why.
+//! The slider runs from tinted (0 %) to clear (100 %), the reverse of [`GlassLevel::fraction`].
+//! While a system setting keeps the look from drawing glass, the controls are disabled and a line
+//! says why.
 
 use framebind_core::{
     Align, BuildCx, Dimension, ElementId, GlassLevel, GlassMaterial, Justify, LayoutStyle, Offsets,
@@ -21,18 +17,16 @@ use framebind_widgets::{
 
 use crate::Gallery;
 
-/// The materials in the order the segmented control shows them.
 pub(crate) const GLASS_MATERIALS: [(GlassMaterial, &str); 3] = [
     (GlassMaterial::Regular, "Regular"),
     (GlassMaterial::Clear, "Clear"),
     (GlassMaterial::Blur, "Blur"),
 ];
 
-/// The sample's height, in dp.
 const SAMPLE_H: f32 = 112.0;
 
 impl Gallery {
-    /// The place of the app's glass material in [`GLASS_MATERIALS`], tracked.
+    /// The place of the app's glass material in [`GLASS_MATERIALS`].
     pub(crate) fn glass_choice(self) -> usize {
         let now = self.env.glass_material.get();
         GLASS_MATERIALS
@@ -41,8 +35,6 @@ impl Gallery {
             .unwrap_or(0)
     }
 
-    /// Chooses the `index`th of [`GLASS_MATERIALS`] for the whole app; an index past the end, or
-    /// the material already chosen, changes nothing.
     pub(crate) fn choose_glass(self, index: usize) {
         if let Some((material, _)) = GLASS_MATERIALS.get(index)
             && self.env.glass_material.get_untracked() != *material
@@ -51,13 +43,12 @@ impl Gallery {
         }
     }
 
-    /// The app's transparency, 0 (the most tinted) to 1 (the clearest), tracked.
+    /// From 0 (the most tinted) to 1 (the clearest).
     pub(crate) fn transparency(self) -> f32 {
         1.0 - self.env.glass_level.get().fraction()
     }
 
-    /// Sets the app's glass level from a transparency of 0 to 1. Written only when the level
-    /// changes: an equal write would rerun every glass binding for nothing.
+    /// An equal write would rerun every glass binding, so only a changed level is written.
     pub(crate) fn set_transparency(self, transparency: f32) {
         let level = GlassLevel::from_fraction(1.0 - transparency);
         if self.env.glass_level_override.get_untracked() != Some(level) {
@@ -65,15 +56,14 @@ impl Gallery {
         }
     }
 
-    /// Gives the glass level back to the default (the system's), when the app set one.
+    /// Goes back to the system's glass level.
     pub(crate) fn reset_transparency(self) {
         if self.env.glass_level_override.get_untracked().is_some() {
             self.env.glass_level_override.set(None);
         }
     }
 
-    /// Why the glass controls have no effect now, tracked: the display setting that makes the
-    /// look draw no see-through glass, or `None` while they work.
+    /// The system setting that keeps the look from drawing glass, or `None`.
     pub(crate) fn glass_blocked(self) -> Option<&'static str> {
         if self.env.reduce_transparency.get() {
             Some("Reduce Transparency is on in the system's settings, so glass is frosted.")
@@ -87,13 +77,10 @@ impl Gallery {
     }
 }
 
-/// The transparency as the percentage shown beside the slider, "62 %".
 pub(crate) fn percent(transparency: f32) -> String {
     format!("{} %", (transparency.clamp(0.0, 1.0) * 100.0).round())
 }
 
-/// The glass controls: the material, the Transparency slider with its percentage and Default, the
-/// line that says why they are disabled, and the sample.
 pub(crate) fn glass_controls(g: Gallery) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let open = memo(move || g.glass_blocked().is_none());
@@ -133,7 +120,6 @@ pub(crate) fn glass_controls(g: Gallery) -> impl View {
     }
 }
 
-/// The material choice: a segment for each of [`GLASS_MATERIALS`], the chosen one selected.
 fn material_control(g: Gallery) -> Segmented {
     segmented(GLASS_MATERIALS.map(|(_, name)| segment(name)))
         .selected(move || g.glass_choice())
@@ -141,9 +127,7 @@ fn material_control(g: Gallery) -> Segmented {
         .label("Glass material")
 }
 
-/// The sample: bands of the look's tile colours with lines of text on them, and over them a
-/// bar of the look's bar material and two floating buttons of its floating material, so the
-/// material and the level can be judged. Screen readers read the bar's words and the buttons.
+/// A glass bar and two floating glass buttons over bands of colour and text.
 fn sample(g: Gallery) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let source = theme_source(cx);
@@ -152,9 +136,7 @@ fn sample(g: Gallery) -> impl View {
             height: Dimension::Dp(SAMPLE_H),
             shrink: 0.0,
             justify: Justify::Center,
-            // The bar hugs its words, so the floating buttons at the bottom end lie over the
-            // colours, clear of the bar; at a phone's width they are clear of both lines of text
-            // too (in a 320 dp window the second line reaches under the first button).
+            // The bar hugs its words, which keeps it clear of the buttons at the bottom end.
             align_items: Align::Start,
             padding: framebind_core::Edges::all(SPACE.l),
             ..LayoutStyle::default()
@@ -209,9 +191,6 @@ fn sample(g: Gallery) -> impl View {
     }
 }
 
-/// Two floating glass buttons at the sample's bottom end, over the colours beside the second line
-/// of text: one more on the counter (named apart from the Counter group's "Add one") and a glass
-/// snackbar.
 fn floating_buttons(g: Gallery) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let corner = cx.element();

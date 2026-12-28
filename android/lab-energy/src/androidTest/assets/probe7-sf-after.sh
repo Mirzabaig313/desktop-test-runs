@@ -1,12 +1,5 @@
-# Probes 7 and 8, one arm, just after the window: the compositor's view of the arm app's layer. The
-# caller sets PREFIX and PKG. Two readings, and the exit codes and sizes show which the shell may take:
-#   --timestats -dump   per-layer totalFrames and droppedFrames since probe7-sf-before.sh cleared them
-#   --latency <layer>   the timestamps of the layer's last 127 frames (CLOCK_MONOTONIC, ns)
-# The layer is chosen from `dumpsys SurfaceFlinger --list` (on Android 16 the lines are
-# `RequestedLayerState{<name> parentId=<n>}`; a name may start with a hex token and a space). A
-# SurfaceView's buffer layer `SurfaceView[<package>/<activity>]@0(BLAST)#<n>` comes first, because a
-# Flutter app's frames go there; otherwise the first name that starts with "<package>/" (a window's
-# frame layer may carry the prefix "VRI-") and ends in "#<number>". The names go to files only.
+# SurfaceFlinger's frame counts and latencies for the app's layer. A SurfaceView's buffer layer is
+# preferred, since Flutter draws there.
 dumpsys SurfaceFlinger --timestats -dump > "$D/$PREFIX-sf-timestats.txt" 2>&1
 code=$?
 echo "sf_timestats_exit=$code sf_timestats_bytes=$(bytes "$D/$PREFIX-sf-timestats.txt")"

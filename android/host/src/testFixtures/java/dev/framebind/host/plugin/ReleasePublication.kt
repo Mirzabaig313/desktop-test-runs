@@ -3,25 +3,19 @@ package dev.framebind.host.plugin
 import java.io.File
 
 /**
- * Tests only (`:host`'s test fixtures; never in the app): the checks of what a module publishes
- * to Maven Central, shared by every published module's `ReleasePublicationTest` (`:host` and the
- * plugins). The module applies `android/gradle/release-publication.gradle.kts`, which publishes
- * the release variant to the unit tests' file repository before they run and passes the release
- * POM and that repository in the system properties `framebind.test.releasePom` and
- * `framebind.test.unitTestRepository`. Each check throws [AssertionError] on a mismatch, with the
- * text it looked in.
+ * For tests: checks what a module publishes to Maven Central. Each published module has a
+ * `ReleasePublicationTest`. The module applies `android/gradle/release-publication.gradle.kts`,
+ * which publishes to a local folder before the tests run. A failed check throws [AssertionError]
+ * with the text it looked in.
  *
- * The version is read from the Rust workspace's `Cargo.toml`, not passed in by the build, so a
- * wrong version source fails; [workspaceManifest] is its fixed path from the module's folder
- * (the tests' working folder), not the build script's walk up to the nearest `Cargo.toml`, so a
- * stray manifest in between fails too.
+ * The version comes from the Rust workspace's `Cargo.toml` at a fixed path and not from the build,
+ * so that a build that reads the wrong version fails.
  *
- * @param artifactId the publication's artifact id in group `dev.framebind`.
- * @param pomName the POM's whole `<name>`.
+ * @param artifactId the artifact id in the group `dev.framebind`.
+ * @param pomName the POM's `<name>`.
  * @param descriptionStart the first words of the POM's `<description>`.
  * @param workspaceManifest the path of the root `Cargo.toml` from the module's folder.
- * @param publishesTestFixtures whether the module publishes its own test fixtures (`:host` does,
- * for plugin authors; a plugin publishes none).
+ * @param publishesTestFixtures true for `:host` only, whose fixtures plugin authors use.
  */
 class ReleasePublication(
     private val artifactId: String,
@@ -50,7 +44,7 @@ class ReleasePublication(
             ?: error("$manifest: [workspace.package] version: missing")
     }
 
-    /** The POM's group, artifact id, version (the workspace's) and `aar` packaging. */
+    /** The POM's group, artifact id, version and packaging. */
     fun checkCoordinates() {
         expectIn(pom, "<groupId>dev.framebind</groupId>")
         expectIn(pom, "<artifactId>$artifactId</artifactId>")
@@ -58,7 +52,7 @@ class ReleasePublication(
         expectIn(pom, "<packaging>aar</packaging>")
     }
 
-    /** The POM fields Maven Central asks for: name, description, URL, licences, developer, SCM. */
+    /** The POM fields that Maven Central asks for. */
     fun checkCentralFields() {
         expectIn(pom, "<name>$pomName</name>")
         expectIn(pom, "<description>$descriptionStart")
@@ -70,9 +64,8 @@ class ReleasePublication(
     }
 
     /**
-     * A plugin's POM: `dev.framebind:host` at the workspace's version in scope `compile`, the
-     * Kotlin standard library the Kotlin plugin adds (as it does to `:host`'s POM), and nothing
-     * else (no test dependency, no test fixtures).
+     * A plugin depends on `dev.framebind:host` and the Kotlin standard library, and on nothing
+     * else.
      */
     fun checkDependsOnHostOnly() {
         val dependencies = Regex("""(?s)<dependency>(.*?)</dependency>""")
@@ -85,7 +78,7 @@ class ReleasePublication(
         expect(others.isEmpty()) { "expected no other dependency, found $others" }
     }
 
-    /** A plugin's Gradle module file: it names `host`, and no test fixtures and no JUnit. */
+    /** A plugin's Gradle module file names `host`, and neither test fixtures nor JUnit. */
     fun checkModuleFileNamesNoTestFixtures() {
         val module = publishedFolder().resolve("$artifactId-$workspaceVersion.module").readText()
         expectIn(module, "\"module\": \"host\"")
@@ -94,10 +87,8 @@ class ReleasePublication(
     }
 
     /**
-     * The published folder holds every file Central needs, each with its `.md5` and `.sha1`: the
-     * `aar`, the sources and javadoc JARs, the POM, the module file, and the test fixtures' `aar`
-     * when [publishesTestFixtures]; no signature (signing runs only with -Pframebind.sign=true,
-     * which no test build passes) and no other file.
+     * The published folder holds the files that Maven Central needs with their checksums, and no
+     * other. There is no signature, since test builds do not sign.
      */
     fun checkPublishedFolder() {
         val folder = publishedFolder()
@@ -117,7 +108,6 @@ class ReleasePublication(
             }
         }
         if (!publishesTestFixtures) {
-            // The module's tests use :host's test fixtures; none of the module's own is published.
             expect(names.none { it.contains("test-fixtures") }) { names.toString() }
         }
         expect(names.none { it.endsWith(".asc") }) { names.toString() }

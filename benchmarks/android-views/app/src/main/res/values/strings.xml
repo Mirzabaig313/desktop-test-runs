@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Framebind Native Twin</string>
-    <!-- The row's custom accessibility action, as the gallery's row offers a Delete button. -->
     <string name="action_delete">Delete</string>
 </resources>

@@ -1,28 +1,21 @@
 #!/usr/bin/env bash
-# Tests battery-ab.sh and battery-ab-device.sh on recorded and hand-made output. Needs no
-# device: the host's `adb` is a shell function, and the phone is a folder ($work/phone, standing
-# for /data/local/tmp) whose shell is ksh (the nearest shell to the phone's mksh on this Mac)
-# with fake `dumpsys`, `input`, `am`, `pm`, `settings`, `getprop`, `setprop`, `uiautomator`,
-# `wm`, `sleep` and `date` first on its PATH. Those fakes are this file, run with --fake: they
-# log every call, serve the fixtures, and keep the phone's state in files.
-# Fixtures: the recorded `dumpsys battery` and `dumpsys thermalservice` and the Home and List
-# page dumps are compare.sh's (scripts/fixtures/compare/); handmade-windows.txt,
-# handmade-power.txt and handmade-results.tsv (scripts/fixtures/battery-ab/) were written by hand:
-# no run on battery power has been recorded. So are the dumps of the gallery's S6 and Lab pages
-# there (handmade-ui-dump-s6-gallery.xml, handmade-ui-dump-lab-gallery.xml) and of S2's card feed
-# (handmade-ui-dump-s2-gallery.xml): the Home and List dumps are recorded, the other three are
-# made from the page code and not seen on the phone.
+# Tests battery-ab.sh and battery-ab-device.sh without a device. The host's `adb` is a shell
+# function. The phone is the folder $work/phone, whose shell is ksh (close to the phone's mksh) with
+# fake `dumpsys`, `input`, `am` and others first on its PATH. The fakes are this file, run with
+# --fake: they log every call, serve the fixtures and keep the phone's state in files. The
+# `handmade-*` fixtures in scripts/fixtures/battery-ab/ were written by hand, the others in
+# scripts/fixtures/compare/ recorded on a phone.
 # Usage: scripts/battery-ab-test.sh (exits non-zero when a case fails); BATTERY_AB_TESTS="<name>
 # ..." runs only the named cases.
-# Each case, and the helpers it calls, runs through run_test "<name>", which ShellCheck does not
-# follow.
+#
+# ShellCheck does not see that run_test calls the cases.
 # shellcheck disable=SC2329
 set -euo pipefail
 
-# --- The fake phone commands (run as their own processes) -------------------------------------
-# State files in $FAKE_DIR: clock (s), app (the focused package), page (home or list), props,
-# counters, and the triggers a case sets (lost_at, asleep_at, replug_at, low_at, saver_at,
-# no_charge_at, setprop_noop, setprop_fail_from, getprop_fails, tap_missed, hold).
+# The fake phone commands run as their own processes. State files in $FAKE_DIR: clock (s), app (the
+# focused package), page (home or list), props, counters, and the triggers a case sets (lost_at,
+# asleep_at, replug_at, low_at, saver_at, no_charge_at, setprop_noop, setprop_fail_from,
+# getprop_fails, tap_missed, hold).
 fget() { command cat "$FAKE_DIR/$1" 2>/dev/null || printf '%s' "${2:-}"; }
 fput() { printf '%s' "$2" >"$FAKE_DIR/$1"; }
 # Increments counter $1 and prints its new value.
@@ -52,7 +45,7 @@ fake_dumpsys() {
       fsection "$kind" "$FAKE_FX/handmade-windows.txt" | sed "s/PKG/$pkg/g"
       ;;
     power)
-      # A system message on stderr: the run must keep it out of its log.
+      # A system message, which the run must keep out of its log.
       echo "dumpsys power: note PRIVATE-NOISE com.example.notes" >&2
       n="$(fcount power_n)"
       kind=awake
@@ -61,7 +54,7 @@ fake_dumpsys() {
       ;;
     battery)
       n="$(fcount battery_n)"
-      # battery_cost: seconds each reading takes, so a check cycle runs longer than its sleep.
+      # Seconds each reading takes, so a check cycle runs longer than its sleep.
       fput clock $(($(fget clock 0) + $(fget battery_cost 0)))
       usb=false
       if [ "$n" -le "$(fget unplug_after 1)" ] || reached "$n" replug_at; then usb=true; fi
@@ -86,8 +79,7 @@ fake_settings() {
       if reached "$n" saver_at; then echo 1; else fget saver 0; echo; fi
       ;;
     "get system screen_off_timeout") fget timeout 1800000; echo ;;
-    # The run raises the timeout of a rest workload; settings_put_fail_from makes that call, and
-    # every later one, fail.
+    # From this call on, settings_put_fail_from makes the command fail.
     "put system screen_off_timeout "*)
       if reached "$(fcount settings_put_n)" settings_put_fail_from; then return 1; fi
       fput timeout "$4"
@@ -100,8 +92,6 @@ fake_settings() {
 fake_am() {
   case "$1" in
     force-stop) if [ "$(fget app)" = "$2" ]; then fput app ""; fi ;;
-    # The gallery started with open=s6 or open=s2 in the lab property opens on that frame;
-    # otherwise on its Home page.
     start)
       fput app "${4%%/*}"
       if command grep -q '^debug.framebind.renderer=.*open=s6' "$FAKE_DIR/props" 2>/dev/null; then
@@ -119,7 +109,7 @@ fake_am() {
 fake_sleep() {
   local s="${1%%.*}" i
   fput clock $(($(fget clock 0) + s))
-  # The fling workload sleeps 3 s between flings; the rest workload sleeps 30 s between checks.
+  # The fling workload sleeps 3 s between flings, the rest workload 30 s between checks.
   if { [ "$s" = 3 ] || [ "$s" = 30 ]; } && [ -e "$FAKE_DIR/hold" ]; then
     : >"$FAKE_DIR/held"
     for ((i = 0; i < 800; i++)); do
@@ -127,12 +117,10 @@ fake_sleep() {
       /bin/sleep 0.025
     done
   fi
-  # Waits for another process (start's wait for the pid, stop's wait) take real time. Not
-  # `command sleep`: the phone's PATH finds this fake first.
+  # Waits for another process take real time. `command sleep` would find this fake.
   if [ "$s" = 1 ]; then /bin/sleep 0.05; fi
 }
-# The phone's `sh`: ksh running the script $0 with its arguments, its built-in sleep removed.
-# The quotes keep $0 and $@ for ksh.
+# Removes ksh's built-in sleep, which would bypass the fake. The quotes keep $0 and $@ for ksh.
 # shellcheck disable=SC2016
 KSH_NO_BUILTIN_SLEEP='builtin -d sleep; . "$0" "$@"'
 fake_main() {
@@ -152,8 +140,8 @@ fake_main() {
       sed -n "s/^$1=//p" "$FAKE_DIR/props" 2>/dev/null | head -n 1
       ;;
     setprop)
-      # setprop_noop: the call succeeds and changes nothing; setprop_fail_from: from that call on,
-      # it fails.
+      # setprop_noop: the call succeeds and changes nothing. setprop_fail_from: it fails from that
+      # call on.
       if [ -e "$FAKE_DIR/setprop_noop" ]; then return 0; fi
       if reached "$(fcount setprop_n)" setprop_fail_from; then return 1; fi
       command grep -v "^$1=" "$FAKE_DIR/props" >"$FAKE_DIR/props.tmp" 2>/dev/null || true
@@ -167,8 +155,7 @@ fake_main() {
     date) fget clock 0; echo ;;
     wm) printf 'Physical size: 1268x2756\r\n' ;;
     uiautomator)
-      # dump_page makes a case show another page than the app's own (home, home-redesign, lab, s6
-      # or s2); the s6, s2 and lab dumps are handmade, the others recorded.
+      # dump_page makes a case show another page than the app's own.
       page="$(fget dump_page "$(fget page home)")"
       if [ "$(fget app)" != dev.framebind.gallery ]; then
         command cat "$FAKE_FXC/ui-dump-$page-twin.xml" >"$2"
@@ -179,7 +166,6 @@ fake_main() {
       fi
       echo "UI hierchary dumped to: $2"
       ;;
-    # ksh93 has a built-in sleep, which would bypass the fake; the phone's mksh calls toybox's.
     sh) exec ksh -c "$KSH_NO_BUILTIN_SLEEP" "$@" ;;
     *) echo "$name $*" >>"$FAKE_DIR/unexpected"; return 1 ;;
   esac
@@ -190,7 +176,6 @@ if [ "${1:-}" = --fake ]; then
   exit $?
 fi
 
-# --- The test harness --------------------------------------------------------------------------
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 self="$here/$(basename "${BASH_SOURCE[0]}")"
 work="$(mktemp -d "${TMPDIR:-/tmp}/battery-ab-test.XXXXXX")"
@@ -206,7 +191,7 @@ for name in dumpsys settings am pm getprop setprop input sleep date wm uiautomat
   printf '#!/bin/bash\nexec /bin/bash "%s" --fake %s "$@"\n' "$self" "$name" >"$work/bin/$name"
   chmod +x "$work/bin/$name"
 done
-# A phone command that must never run: adb on the phone's PATH. The fake's own $* and $FAKE_DIR.
+# adb must never run on the phone.
 # shellcheck disable=SC2016
 printf '#!/bin/bash\necho "adb $*" >>"$FAKE_DIR/unexpected"\nexit 1\n' >"$work/bin/adb"
 chmod +x "$work/bin/adb"
@@ -225,7 +210,6 @@ trap 'kill_runs; rm -rf "$work"' EXIT
 map() { printf '%s' "${1//\/data\/local\/tmp\//$PHONE_ROOT/}"; }
 # Runs command line $1 in the phone's shell.
 phone() { env PATH="$PHONE_PATH" FAKE_DIR="$FAKE_DIR" FAKE_FX="$FAKE_FX" FAKE_FXC="$FAKE_FXC" ksh -c "$(map "$1")"; }
-# The host's adb: every call logged; devices from $FAKE_DIR/devices.
 adb() {
   printf 'adb %s\n' "$*" >>"$FAKE_DIR/calls"
   case "$1" in
@@ -236,7 +220,6 @@ adb() {
     *) echo "adb $*" >>"$FAKE_DIR/unexpected"; return 1 ;;
   esac
 }
-# A fresh phone: nothing pushed, every fake state at its default, one device attached.
 fresh_phone() {
   kill_runs
   rm -rf "$PHONE_ROOT" "$FAKE_DIR"
@@ -251,18 +234,15 @@ push_device() {
   adb push "$DEVICE" /data/local/tmp/framebind-battery-ab.sh
 }
 dev() { phone "sh /data/local/tmp/framebind-battery-ab.sh $*"; }
-# The arguments of a one-minute, one-round run (A B B A): gallery with coords=1 against gallery
-# with the property empty. Tap positions are the gallery's List control (compare's fixture).
+# One minute, one round: the gallery with coords=1 against the gallery with an empty property. The
+# taps are its List control in compare.sh's fixture.
 ARGS_1="1 1 634 2067 689 dev.framebind.gallery 189 594 coords=1 dev.framebind.gallery 189 594 -"
-# The arguments of a one-minute, one-round rest run: both arms the gallery with open=s6 as the
-# last key, the taps placeholders (a rest arm sends none), the workload last.
+# The taps are placeholders, since a rest arm sends none.
 ARGS_REST="1 1 634 2067 689 dev.framebind.gallery 1 1 coords=1,open=s6 dev.framebind.gallery 1 1 open=s6 rest"
-# The arguments of a one-minute, one-round feed run: as ARGS_REST with open=s2 and the workload feed.
 ARGS_FEED="1 1 634 1653 1102 dev.framebind.gallery 1 1 coords=1,open=s2 dev.framebind.gallery 1 1 open=s2 feed"
-# The screen timeout a one-minute, one-round rest run asks for, in ms: the unplug wait (300 s),
-# the settle (120 s), four arms of 60 s and a margin of 600 s.
+# In ms: the unplug wait (300 s), the settle (120 s), four arms of 60 s and a margin of 600 s.
 REST_TIMEOUT_MS=1260000
-# Waits (a hang guard of 10 s) until file $1 exists.
+# Waits at most 10 s until file $1 exists.
 wait_file() {
   local i
   for ((i = 0; i < 400; i++)); do
@@ -272,7 +252,7 @@ wait_file() {
   echo "timed out waiting for $1"
   return 1
 }
-# Waits until the run has released its lock (the worker ended), then prints its state.
+# Waits until the run has released its lock, then prints its state.
 wait_end() {
   local i
   for ((i = 0; i < 1200; i++)); do
@@ -286,7 +266,7 @@ wait_end() {
   return 1
 }
 state() { command cat "$RUN_DIR/state"; }
-# The names in folder $1, one line each (none when it is empty or missing).
+# The names in folder $1, one a line.
 names_in() {
   local f
   for f in "$1"/*; do
@@ -294,7 +274,6 @@ names_in() {
   done
 }
 prop_now() { sed -n "s/^$PROP=//p" "$FAKE_DIR/props"; }
-# The call log's lines matching $1, counted.
 calls_n() { command grep -cE "$1" "$FAKE_DIR/calls" || true; }
 
 expect() {
@@ -337,7 +316,6 @@ run_test() {
 host() { BATTERY_AB_SOURCE_ONLY=1 source "$HOST"; }
 dev_fn() { phone "AB_SOURCE_ONLY=1 . /data/local/tmp/framebind-battery-ab.sh; $1"; }
 
-# --- The A/B measure -----------------------------------------------------------------------------
 parses_the_charge_counter_in_microampere_hours() {
   push_device
   local rec="$FAKE_FXC/battery.txt"
@@ -355,7 +333,6 @@ an_arm_is_mah_from_before_minus_after() {
   out="$(cmd_report "$FAKE_FX/handmade-results.tsv")"
   expect_match arm-a "$out" 'arm A dev\.framebind\.gallery renderer=-: mAh 41\.0 41\.4 median 41\.2 spread 0\.4 \(2 valid of 2\)'
   expect_match arm-b "$out" 'arm B dev\.framebind\.gallery renderer=coords=1: mAh 39\.5 39\.3 median 39\.4 spread 0\.2 \(2 valid of 2\)'
-  # Each row with its duration, flings, level, voltage and thermal status.
   expect_match row "$out" 'step 1 round 1 arm A: 41\.0 mAh, 600 s, 200 flings, level 77 to 76, 4207 to 4190 mV, thermal 0 to 0; valid'
 }
 the_spread_is_the_range_of_repeats_and_a_smaller_difference_is_no_verdict() {
@@ -377,7 +354,7 @@ a_thermal_status_above_zero_before_an_arm_marks_it_invalid() {
   host
   local hot out
   hot="$work/hot.tsv"
-  # Step 1 hot before (and its brightness odd: an invalid row sets no baseline); step 2 hot after.
+  # Step 1 is hot before, step 2 only after. Step 1's odd brightness must not become the baseline.
   awk -F '\t' -v OFS='\t' 'NR == 2 { $15 = 1; $18 = 100 } NR == 3 { $16 = 2 } { print }' "$FAKE_FX/handmade-results.tsv" >"$hot"
   out="$(cmd_report "$hot")"
   expect_match invalid "$out" 'step 1 round 1 arm A: .*; invalid: thermal'
@@ -385,15 +362,12 @@ a_thermal_status_above_zero_before_an_arm_marks_it_invalid() {
   expect_match a-one-valid "$out" 'arm A .*mAh 41\.4 .*\(1 valid of 2\)'
   expect_match b-valid "$out" 'arm B .*\(2 valid of 2\)'
   expect_match no-verdict "$out" 'verdict: no verdict \(fewer than two valid repeats of an arm\)'
-  # On the phone: the arm's row carries the status read before it.
   push_device
   fput thermal 2
   dev start "$ARGS_1" >/dev/null
   wait_end >/dev/null
   expect row-thermal "$(awk -F '\t' 'NR == 2 { print $15 }' "$RUN_DIR/results.tsv")" 2
 }
-# Rows the report refuses to count: an unreadable counter, a counter that did not fall, an
-# unknown or automatic brightness mode, a brightness that changed.
 a_counter_that_is_unreadable_or_did_not_fall_marks_the_arm_invalid() {
   host
   local bad out
@@ -404,19 +378,17 @@ a_counter_that_is_unreadable_or_did_not_fall_marks_the_arm_invalid() {
   expect_match unreadable "$out" 'step 1 round 1 arm A: -- mAh.*; invalid: charge_unreadable'
   expect_match unchanged "$out" 'step 2 round 1 arm B: .*; invalid: charge_unchanged'
   expect_match mode-unknown "$out" 'step 3 round 1 arm B: .*; invalid: brightness_mode_unknown'
-  # The baseline is the first valid row's brightness (step 1's here).
+  # The baseline is the first valid row's brightness, step 1's here.
   awk -F '\t' -v OFS='\t' 'NR == 5 { $18 = 90 } { print }' "$FAKE_FX/handmade-results.tsv" >"$bad"
   expect_match brightness-changed "$(cmd_report "$bad")" 'step 4 round 1 arm A: .*; invalid: brightness_changed'
   awk -F '\t' -v OFS='\t' 'NR == 2 { $10 = $9 + 1000 } { print }' "$FAKE_FX/handmade-results.tsv" >"$bad"
   expect_match rose "$(cmd_report "$bad")" 'step 1 round 1 arm A: .*; invalid: charge_rose'
-  # On the phone: a counter that cannot be read after an arm stops the run, and no row is kept.
   push_device >/dev/null
   fput no_charge_at 11
   dev start "$ARGS_1" >/dev/null
   expect stopped "$(wait_end)" "state=stopped reason=no_charge_counter round=1/1 step=1/4 arm=A restored=prop:ok apps:stopped"
   expect rows "$(wc -l <"$RUN_DIR/results.tsv" | tr -d ' ')" 1
 }
-# A lost focus at the third fling's check, for every kind of window that can take it.
 a_lost_focus_stops_the_arm_and_is_reported() {
   local kind
   for kind in shade lock call install playprotect screensaver anr crash prefix private null none launcher; do
@@ -426,7 +398,7 @@ a_lost_focus_stops_the_arm_and_is_reported() {
     fput lost_kind "$kind"
     dev start "$ARGS_1" >/dev/null
     expect "$kind-state" "$(wait_end)" "state=stopped reason=focus round=1/1 step=1/4 arm=A restored=prop:ok apps:stopped"
-    # The tap and two flings; nothing after the check that found another window.
+    # The tap and two flings, and nothing after the check that found another window.
     expect "$kind-inputs" "$(calls_n '^input ')" 3
     expect "$kind-prop" "$(prop_now)" ""
     if command grep -rq 'PRIVATE' "$RUN_DIR"; then echo "  $kind: a window name was written on the phone"; return 1; fi
@@ -447,9 +419,8 @@ the_list_page_is_checked_after_the_tap() {
   expect dump-removed "$([ -e "$RUN_DIR/ui.xml" ] && echo yes || echo no)" no
 }
 the_list_marker_finds_a_joined_row_name() {
-  # The redesign's rows are named by their title, subtitle and value joined with ", " (recorded
-  # on the Poco on 2026-12-11), the older pages and the twins by their title alone: the marker
-  # finds Row 1 in both forms, never Row 10, and never on the Home page.
+  # A row's name goes on after a comma in newer pages. The marker finds Row 1 in both forms, never
+  # Row 10, and never on the Home page.
   local marker
   marker="$(sed -n "s/^LIST_MARKER='\\(.*\\)'$/\\1/p" "$DEVICE")"
   expect marker-read "$([ -n "$marker" ] && echo yes || echo no)" yes
@@ -472,8 +443,7 @@ unknown_arguments_are_refused() {
   done
   expect host-sent-nothing "$(calls_n '^adb (shell|push|pull)')" 0
   push_device >/dev/null
-  # The host refuses shell characters before they reach the phone's shell; these are words the
-  # device must refuse on its own.
+  # The host refuses shell characters. These are words the device must refuse on its own.
   for a in "bogus" "status extra" "stop extra" "start" "start ${ARGS_1% *}" \
     "start ${ARGS_1/dev.framebind.gallery/com.example.app}" "start ${ARGS_1/coords=1/COORDS}" \
     "start ${ARGS_1/coords=1/coords=1.5}" \
@@ -495,7 +465,6 @@ the_device_script_never_resets_batterystats() {
   expect run-done "$(wait_end)" "state=done restored=prop:ok apps:stopped"
   expect no-reset-call "$(calls_n 'reset|unplug|batterystats')" 0
 }
-# The arms of each round run A B B A, after SETTLE_S on battery that no arm counts.
 each_round_runs_a_b_b_a_after_an_uncounted_settle() {
   push_device >/dev/null
   dev start "${ARGS_1/1 1 634/1 2 634}" >/dev/null
@@ -512,7 +481,6 @@ each_round_runs_a_b_b_a_after_an_uncounted_settle() {
   expect no-input-while-settling "$(awk '/^input / { exit } /^sleep 5$/ { n++ } END { print n + 0 }' "$FAKE_DIR/calls")" 24
 }
 
-# --- The phone rules ---------------------------------------------------------------------------
 every_input_follows_a_focus_check_on_an_awake_screen() {
   push_device >/dev/null
   dev start "$ARGS_1" >/dev/null
@@ -527,7 +495,6 @@ a_run_changes_only_the_recorded_property_and_restores_it_at_the_end() {
   dev start "$ARGS_1" >/dev/null
   expect run-done "$(wait_end)" "state=done restored=prop:ok apps:stopped"
   expect prop "$(prop_now)" ""
-  # Each row holds the value read back after setting it, "-" for empty.
   expect renderer-column "$(awk -F '\t' 'NR > 1 { printf "%s ", $5 }' "$RUN_DIR/results.tsv")" "coords=1 - - coords=1 "
   expect arm-props "$(command grep -c "^setprop $PROP coords=1\$" "$FAKE_DIR/calls")" 2
   expect setprops "$(calls_n '^setprop ')" 4
@@ -544,7 +511,6 @@ a_start_refuses_a_set_property_and_two_arms_of_one_value() {
   expect_match same-value "$(dev start "${ARGS_1/coords=1/-}" 2>&1 || true)" 'refused: both arms run the same app with the same renderer value'
   expect nothing-changed "$(calls_n '^(setprop|am|input) ')" 0
   expect no-lock "$(names_in "$RUN_DIR")" ""
-  # A property that does not take the arm's value stops the run before its count.
   : >"$FAKE_DIR/setprop_noop"
   dev start "$ARGS_1" >/dev/null
   expect not-set "$(wait_end)" "state=stopped reason=prop_not_set round=1/1 step=1/4 arm=A restored=prop:ok apps:stopped"
@@ -570,8 +536,7 @@ a_signal_restores_and_a_hangup_is_ignored() {
   wait_file "$FAKE_DIR/held"
   local pid
   pid="$(command cat "$RUN_DIR/pid")"
-  # Without its HUP ignored (by nohup and by the script), the worker would end at once, even
-  # while it waits for a child.
+  # Without HUP ignored the worker would end at once, even while it waits for a child.
   kill -HUP "$pid"
   command sleep 0.3
   expect alive-after-hup "$(kill -0 "$pid" 2>/dev/null && echo yes || echo no)" yes
@@ -598,10 +563,9 @@ a_killed_run_is_found_and_restored_by_stop() {
   expect lock-gone "$([ -d "$RUN_DIR/lock" ] && echo yes || echo no)" no
   expect status-after "$(status_of cmd_status)" 0
 }
-# The liveness check counts only another live process: not a dead pid, not its own (a pid the
-# system gave again to the status or stop that reads it). Where /proc exists (the phone) it also
-# requires a worker of this script: the last process below is alive and is none. A Mac has no /proc,
-# so there that part runs on Linux only.
+# A dead pid does not count, nor the caller's own, which the system may have reused. Where /proc
+# exists the process must also be a worker of this script. The last process below is alive and is
+# none.
 run_alive_counts_only_another_live_process() {
   push_device >/dev/null
   mkdir -p "$RUN_DIR"
@@ -627,11 +591,9 @@ run_alive_counts_only_another_live_process() {
     kill "$other"
     wait "$other" 2>/dev/null || true
   fi
-  # On exit the lock goes before the pid file: a status between the two reads "no run", never
-  # "killed". The window is too short for a fake to hold, so the order is read in on_exit.
+  # The window between the two is too short for a fake to hold, so the order is read in on_exit.
   expect exit-order "$(awk '/^on_exit\(\)/ { f = 1 } f && /rmdir "\$AB_DIR\/lock"/ { print "lock"; } f && /rm -f "\$AB_DIR\/pid"/ { print "pid" } f && /^}/ { exit }' "$DEVICE" | tr '\n' ' ')" "lock pid "
 }
-# A restore that fails keeps the run's files, the only record of the value to set back.
 pull_and_clean_refuse_until_the_property_is_restored() {
   push_device >/dev/null
   fput lost_at 6
@@ -644,7 +606,6 @@ pull_and_clean_refuse_until_the_property_is_restored() {
   expect pull-refused "$(status_of cmd_pull "$work/failed.tsv")" 1
   expect clean-refused "$(status_of cmd_clean)" 1
   expect saved-kept "$(command cat "$RUN_DIR/saved")" "$(printf 'prop=\napps=dev.framebind.gallery dev.framebind.gallery')"
-  # With setprop working again, stop restores the property and keeps the stop's reason.
   rm -f "$FAKE_DIR/setprop_fail_from"
   expect_match restored "$(cmd_stop)" 'state=stopped reason=focus round=1/1 step=1/4 arm=A restored=prop:ok apps:stopped'
   expect prop "$(prop_now)" ""
@@ -655,8 +616,8 @@ pull_and_clean_refuse_until_the_property_is_restored() {
 }
 a_power_source_low_battery_or_saver_stops_and_restores() {
   local t reason
-  # Battery reads: 1 at the start, 2 the unplug check, 3 to 6 the settle, 7 and 8 the arm's
-  # start, 9 after ten flings. Saver reads: 1, 2 to 5, 6 and 7, 8.
+  # Battery reads: 1 at the start, 2 the unplug check, 3 to 6 the settle, 7 and 8 the arm's start, 9
+  # after ten flings. Saver reads: 1, 2 to 5, 6 and 7, 8.
   for t in replug_at:power low_at:level saver_at:saver; do
     fresh_phone
     push_device >/dev/null
@@ -711,7 +672,6 @@ start_refuses_low_battery_saver_short_timeout_missing_apps_and_old_results() {
     fput "${t% *}" "${t#* }"
     expect "refused $t" "$(status_of dev start "$ARGS_1")" 3
     expect "unchanged $t" "$(calls_n '^(setprop|am|input) ')" 0
-    # The start releases its lock and removes its pid on every refusal.
     expect "released $t" "$(names_in "$RUN_DIR")" ""
   done
   fresh_phone
@@ -734,8 +694,7 @@ start_refuses_low_battery_saver_short_timeout_missing_apps_and_old_results() {
 it_writes_only_under_data_local_tmp_and_pull_and_clean_remove_it() {
   expect dirs "$(command grep -E '^(AB_DIR|SELF_PATH)=' "$DEVICE")" \
     "$(printf 'AB_DIR=/data/local/tmp/framebind-battery-ab\nSELF_PATH=/data/local/tmp/framebind-battery-ab.sh')"
-  # Every write target of the device script: its folder, /dev/null or stderr. The patterns
-  # match the script's literal "$AB_DIR".
+  # The patterns match the script's literal "$AB_DIR".
   # shellcheck disable=SC2016
   expect device-targets "$(command grep -vhE '^[[:space:]]*#' "$DEVICE" | command grep -oE '(^| )[0-9]?>>?&?[^ ;)]*' |
     command grep -vE '^ ?[0-9]?>>?("\$AB_DIR/[a-z.]+"|/dev/null|&[12])$' || true)" ""
@@ -760,8 +719,7 @@ it_logs_numbers_and_fixed_words_only() {
   fput lost_kind private
   dev start "$ARGS_1" >/dev/null
   wait_end >/dev/null
-  # Each token a fixed word, or a fixed key with a number or fixed word after = or :. The fake
-  # `dumpsys power` writes a message on stderr at every call.
+  # Each token is a fixed word, or a fixed key with a number or fixed word after = or :.
   local token='[a-z_]+([=:][A-Za-z0-9_/.:=,-]+)?'
   expect log-lines "$(command grep -cvE "^[0-9]+ $token( $token)*\$" "$RUN_DIR/log" || true)" 0
   expect state-line "$(command grep -cvE "^state=$token( $token)*\$" "$RUN_DIR/state" || true)" 0
@@ -785,9 +743,8 @@ more_than_one_device_needs_android_serial() {
   printf 'List of devices attached\n' >"$FAKE_DIR/devices"
   expect no-device "$(status_of cmd_status)" 1
 }
-# The phone's focus check gives compare.sh's answers: its focus_ok (the host side) and the
-# command its focus_guard runs on the phone. All three match the window name unanchored after
-# "Window{<id> u<n> ".
+# Compares the phone's focus check with compare.sh's focus_ok and with the command its focus_guard
+# runs on the phone.
 the_focus_check_matches_compare_sh() {
   push_device >/dev/null
   local win line ours theirs guard
@@ -805,7 +762,6 @@ the_focus_check_matches_compare_sh() {
 a_full_ab_run_pulls_and_reports() {
   host
   local out
-  # An older copy on the phone: run pushes the current one before it starts.
   printf 'echo stale\n' >"$PHONE_ROOT/framebind-battery-ab.sh"
   out="$(cmd_run gallery/compose 1)"
   expect pushed "$(sed "s#/data/local/tmp/#$PHONE_ROOT/#g" "$DEVICE" | cmp - "$PHONE_ROOT/framebind-battery-ab.sh" >/dev/null && echo same || echo differs)" same
@@ -813,7 +769,6 @@ a_full_ab_run_pulls_and_reports() {
   expect run-done "$(wait_end)" "state=done restored=prop:ok apps:stopped"
   expect arms "$(awk -F '\t' 'NR > 1 { printf "%s%s%s ", $1, $3, $4 }' "$RUN_DIR/results.tsv")" \
     "1Adev.framebind.gallery 2Bdev.framebind.composetwin 3Bdev.framebind.composetwin 4Adev.framebind.gallery "
-  # The compose arm taps the twin dump's List control; the gallery arm its own.
   expect compose-tap "$(calls_n '^input tap 188 605$')" 2
   expect gallery-tap "$(calls_n '^input tap 189 594$')" 2
   expect flings "$(calls_n '^input swipe 634 2067 634 689 100$')" 80
@@ -824,7 +779,6 @@ a_full_ab_run_pulls_and_reports() {
   expect_match report-row "$out" 'step 2 round 1 arm B: [0-9.]+ mAh, 6[0-9] s, 20 flings, level 77 to 77, [0-9]+ to [0-9]+ mV, thermal 0 to 0; valid'
 }
 
-# --- The rest workload ---------------------------------------------------------------------------
 # The start line the host sent the phone, without the folder.
 start_line() { command grep '^adb shell sh .*framebind-battery-ab.sh start ' "$FAKE_DIR/calls" | sed 's/^.*framebind-battery-ab.sh //'; }
 rest_workload_appends_open_s6_to_both_arms() {
@@ -832,16 +786,13 @@ rest_workload_appends_open_s6_to_both_arms() {
   cmd_run gallery:coords=1/gallery 1 --workload rest >/dev/null
   expect start "$(start_line)" "start 1 1 634 2067 689 dev.framebind.gallery 1 1 coords=1,open=s6 dev.framebind.gallery 1 1 open=s6 rest"
   expect run-done "$(wait_end)" "state=done workload=rest restored=prop:ok apps:stopped timeout:ok"
-  # Each row holds the value read back after setting it; the rest rows carry the workload's key.
   expect renderer-column "$(awk -F '\t' 'NR > 1 { printf "%s ", $5 }' "$RUN_DIR/results.tsv")" \
     "coords=1,open=s6 open=s6 open=s6 coords=1,open=s6 "
   # A B B A sets the property three times (the second B finds it set) and restores it once.
   expect arm-props "$(calls_n "^setprop $PROP (coords=1,)?open=s6\$")" 3
-  # A rest arm needs no List control, so no app is started to find one; its only UI dump is the
-  # S6 check, one per arm.
+  # Its only UI dump is the check of the opened frame, one per arm.
   expect ui-dumps "$(calls_n '^uiautomator ')" 4
   expect_match saved "$(command cat "$RUN_DIR/saved")" 'workload=rest'
-  # The report prints each arm's renderer value, open=s6 included.
   cmd_pull "$work/rest.tsv" >/dev/null
   expect_match report "$(cmd_report "$work/rest.tsv")" 'arm A dev\.framebind\.gallery renderer=coords=1,open=s6: '
 }
@@ -872,11 +823,11 @@ rest_workload_refuses_an_over_long_combined_value() {
   local v83="" v84
   while [ ${#v83} -lt 83 ]; do v83+=k; done
   v84="${v83}k"
-  # The arm alone fits (84 bytes); with ",open=s6" it is 92 bytes, over MAX_PROP_BYTES (91).
+  # The arm alone fits (84 bytes). With ",open=s6" it has 92, over MAX_PROP_BYTES (91).
   expect_match too-long "$(main run "gallery:$v84/gallery" 1 --workload rest 2>&1 || true)" 'error: --workload rest: arm A value with open=s6 is 92 bytes; the most is 91'
   expect status "$(status_of main run "gallery:$v84/gallery" 1 --workload rest)" 2
   expect nothing-sent "$(calls_n '^adb ')" 0
-  # 83 + 8 is exactly 91 bytes: accepted.
+  # 83 + 8 is exactly 91 bytes.
   main run "gallery:$v83/gallery" 1 --workload rest >/dev/null
   expect start "$(start_line)" "start 1 1 634 2067 689 dev.framebind.gallery 1 1 $v83,open=s6 dev.framebind.gallery 1 1 open=s6 rest"
   expect run-done "$(wait_end)" "state=done workload=rest restored=prop:ok apps:stopped timeout:ok"
@@ -888,20 +839,18 @@ a_rest_arm_sends_no_input_or_flings() {
   expect inputs "$(calls_n '^input ')" 0
   expect ui-dumps "$(calls_n '^uiautomator ')" 4
   expect rows "$(awk -F '\t' 'NR > 1 { printf "%s%s%s:%s ", $1, $2, $3, $8 }' "$RUN_DIR/results.tsv")" "11A:0 21B:0 31B:0 41A:0 "
-  # The first charge reading follows about 5 s of the gallery's start-up run and the one UI dump
-  # of the arm (the S6 check): no dump inside the measured window.
+  # No dump may fall inside the measured window.
   expect startup-wait "$(awk '/^am start / { s = 1 } s && /^sleep 5$/ { w = 1 } s && /^uiautomator / { u = 1 }
     s && /^dumpsys battery$/ { print w + 0, u + 0; exit }' "$FAKE_DIR/calls")" "1 1"
-  # Each dump follows the wait and a focus check (dumpsys window), as the List page's does.
+  # Each dump follows the wait and a focus check.
   expect dump-after-the-wait "$(awk '/^sleep 5$/ { w = 1 } /^uiautomator / { print p, w + 0; w = 0 } { p = $0 }' "$FAKE_DIR/calls" | sort -u)" "dumpsys window 1"
   expect dump-removed "$([ -e "$RUN_DIR/ui.xml" ] && echo yes || echo no)" no
-  # From an arm's first thermal reading (its measured window opens) to the next app start, no dump.
+  # From an arm's first thermal reading to the next app start.
   expect no-dump-while-measuring "$(awk '/^am start / { m = 0 } /^dumpsys thermalservice$/ { m = 1 } /^uiautomator / && m { bad++ }
     END { print bad + 0 }' "$FAKE_DIR/calls")" 0
   # Until an arm's end: the focus check, 30 s, the on-battery check, twice a minute.
   expect check-cycle "$(awk '/^date / { next } /^sleep 30$/ { n++; if (p != "dumpsys window") bad++; want = 1; p = $0; next }
     want { if ($0 != "dumpsys battery") bad++; want = 0 } { p = $0 } END { print n + 0, bad + 0 }' "$FAKE_DIR/calls")" "8 0"
-  # A rest arm that finds another window at a focus check stops, with no input.
   fresh_phone
   push_device >/dev/null
   fput lost_at 4
@@ -923,7 +872,6 @@ a_rest_run_raises_and_restores_the_screen_timeout() {
   expect after "$(fget timeout)" 600000
   expect puts "$(calls_n '^settings put ')" 2
   expect only-the-timeout "$(calls_n '^settings put ')" "$(calls_n '^settings put system screen_off_timeout ')"
-  # A timeout that is long enough is left alone.
   fresh_phone
   push_device >/dev/null
   dev start "$ARGS_REST" >/dev/null
@@ -965,7 +913,7 @@ stop_restores_a_killed_rest_run_timeout() {
 a_failed_timeout_restore_keeps_the_record() {
   push_device >/dev/null
   fput timeout 600000
-  # The first put raises the timeout; the second, the restore, and every later one fail.
+  # The first put raises the timeout. The second, the restore, fails, and so does every later one.
   fput settings_put_fail_from 2
   dev start "$ARGS_REST" >/dev/null
   expect failed "$(wait_end)" "state=done workload=rest restored=prop:ok apps:stopped timeout:failed"
@@ -1027,16 +975,14 @@ the_phone_refuses_an_invalid_rest_start() {
 }
 a_rest_arm_ends_when_its_minutes_end() {
   push_device >/dev/null
-  # Each charge reading takes 2 s, so a check cycle (30 s of sleep and a reading) is 32 s and
-  # does not divide 120 s: an arm that sleeps a whole 30 s at the end runs 130 s.
+  # Each charge reading takes 2 s, so a check cycle is 32 s and does not divide 120 s. An arm that
+  # sleeps a whole 30 s at the end would run 130 s.
   fput battery_cost 2
   dev start "${ARGS_REST/1 1 634/2 1 634}" >/dev/null
   expect run-done "$(wait_end)" "state=done workload=rest restored=prop:ok apps:stopped timeout:ok"
   expect_match durations "$(awk -F '\t' 'NR > 1 { printf "%s ", $7 - $6 }' "$RUN_DIR/results.tsv")" '^(12[0-5] ){4}$'
 }
 a_rest_arm_stops_when_s6_is_not_shown() {
-  # The markers: the Home page's title and the Lab page's caption; S6 (the feed with a
-  # spinner) shows neither.
   expect home-marker "$(command grep -c 'content-desc="Gallery"' "$FAKE_FXC/ui-dump-home-redesign-gallery.xml")" 1
   expect lab-marker "$(command grep -c 'content-desc="Choose a frame\.' "$FAKE_FX/handmade-ui-dump-lab-gallery.xml")" 1
   expect s6-no-marker "$(command grep -c 'content-desc="Gallery"\|Choose a frame' "$FAKE_FX/handmade-ui-dump-s6-gallery.xml" || true)" 0
@@ -1049,7 +995,7 @@ a_rest_arm_stops_when_s6_is_not_shown() {
     expect "$page-state" "$(wait_end)" "state=stopped reason=s6_not_shown round=1/1 step=1/4 arm=A workload=rest restored=prop:ok apps:stopped timeout:ok"
     expect "$page-inputs" "$(calls_n '^input ')" 0
     expect "$page-dump-removed" "$([ -e "$RUN_DIR/ui.xml" ] && echo yes || echo no)" no
-    # Stopped before the first charge reading: the arm kept no row.
+    # Stopped before the first charge reading, so the arm kept no row.
     expect "$page-rows" "$(wc -l <"$RUN_DIR/results.tsv" | tr -d ' ')" 1
     expect "$page-prop" "$(prop_now)" ""
   done
@@ -1059,7 +1005,7 @@ both_failed_restores_are_reported_by_status() {
   fput timeout 600000
   fput lost_at 4
   fput lost_kind shade
-  # The property restore (the second setprop) and the timeout restore (the second put) fail.
+  # The restores of the property and of the timeout both fail.
   fput setprop_fail_from 2
   fput settings_put_fail_from 2
   dev start "$ARGS_REST" >/dev/null
@@ -1075,7 +1021,6 @@ both_failed_restores_are_reported_by_status() {
   expect status-after "$(status_of cmd_status)" 0
 }
 
-# --- The feed workload ---------------------------------------------------------------------------
 feed_workload_appends_open_s2_to_both_arms() {
   host
   cmd_run gallery:coords=1/gallery 1 --workload feed >/dev/null
@@ -1085,7 +1030,6 @@ feed_workload_appends_open_s2_to_both_arms() {
     "coords=1,open=s2 open=s2 open=s2 coords=1,open=s2 "
   # A B B A sets the property three times (the second B finds it set) and restores it once.
   expect arm-props "$(calls_n "^setprop $PROP (coords=1,)?open=s2\$")" 3
-  # The feed needs no List control, so no app is started to find one.
   expect saved "$(command cat "$RUN_DIR/saved")" "$(printf 'prop=\napps=dev.framebind.gallery dev.framebind.gallery\nworkload=feed')"
   expect no-settings-write "$(calls_n '^settings (put|delete|reset)')" 0
   cmd_pull "$work/feed.tsv" >/dev/null
@@ -1117,7 +1061,7 @@ feed_workload_refuses_an_over_long_value() {
   expect_match too-long "$(main run "gallery:$v84/gallery" 1 --workload feed 2>&1 || true)" 'error: --workload feed: arm A value with open=s2 is 92 bytes; the most is 91'
   expect status "$(status_of main run "gallery:$v84/gallery" 1 --workload feed)" 2
   expect nothing-sent "$(calls_n '^adb ')" 0
-  # 83 + 8 is exactly 91 bytes: accepted.
+  # 83 + 8 is exactly 91 bytes.
   main run "gallery:$v83/gallery" 1 --workload feed >/dev/null
   expect start "$(start_line)" "start 1 1 634 1653 1102 dev.framebind.gallery 1 1 $v83,open=s2 dev.framebind.gallery 1 1 open=s2 feed"
   expect run-done "$(wait_end)" "state=done workload=feed restored=prop:ok apps:stopped"
@@ -1126,41 +1070,36 @@ a_feed_arm_flings_and_counts_flings() {
   push_device >/dev/null
   dev start "$ARGS_FEED" >/dev/null
   expect run-done "$(wait_end)" "state=done workload=feed restored=prop:ok apps:stopped"
-  # No List tap and no List check: the only dump of an arm is the S2 check.
+  # The only dump of an arm is the check of the opened frame.
   expect taps "$(calls_n '^input tap ')" 0
   expect inputs "$(calls_n '^input ')" 80
   expect ui-dumps "$(calls_n '^uiautomator ')" 4
   expect flings "$(awk -F '\t' 'NR > 1 { printf "%s%s%s:%s ", $1, $2, $3, $8 }' "$RUN_DIR/results.tsv")" "11A:20 21B:20 31B:20 41A:20 "
-  # Up, then down, and so on from the feed's top: 40 of each, none repeated, an arm starting up.
+  # Up and down in turn from the feed's top, in every arm.
   expect directions "$(awk '/^input swipe / { d = ($4 > $6) ? "up" : "down"; if (d == "up") u++; else w++; if (d == p) bad++; if (!f) f = d; p = d }
     END { print u + 0, w + 0, bad + 0, f }' "$FAKE_DIR/calls")" "40 40 0 up"
-  # The feed's swipe is gentler than the List's (which stays 634 2067 634 689 100): 60% to 40% of
-  # the 2756 px height (551 px) over 300 ms, so one fling stays inside the feed.
+  # 60% to 40% of the 2756 px height over 300 ms. The List's stays 634 2067 634 689 100.
   expect up-swipe "$(calls_n '^input swipe 634 1653 634 1102 300$')" 40
   expect down-swipe "$(calls_n '^input swipe 634 1102 634 1653 300$')" 40
   expect no-list-swipe "$(calls_n '^input swipe 634 2067 634 689 100$')" 0
-  # Every input follows a focus check on an awake screen, as the fling workload's do.
   expect unchecked "$(awk '/^input / && !(p1 == "dumpsys window" && p2 == "dumpsys power") { n++ }
     { p2 = p1; p1 = $1 " " $2 } END { print n + 0 }' "$FAKE_DIR/calls")" 0
-  # One dump per arm, after the wait and a focus check, none inside the measured window.
   expect dump-after-the-wait "$(awk '/^sleep 5$/ { w = 1 } /^uiautomator / { print p, w + 0; w = 0 } { p = $0 }' "$FAKE_DIR/calls" | sort -u)" "dumpsys window 1"
   expect no-dump-while-measuring "$(awk '/^am start / { m = 0 } /^dumpsys thermalservice$/ { m = 1 } /^uiautomator / && m { bad++ }
     END { print bad + 0 }' "$FAKE_DIR/calls")" 0
   expect dump-removed "$([ -e "$RUN_DIR/ui.xml" ] && echo yes || echo no)" no
-  # Its inputs keep the screen on: the operator's timeout is never changed.
   expect no-settings-write "$(calls_n '^settings (put|delete|reset)')" 0
 }
 a_feed_arm_stops_unless_s2_shows() {
-  # The markers: the feed's first card; the Home page's title and the Lab page's caption are the
-  # pages that must not show. A recorded List page dump has neither page marker nor "Card 1": the
-  # check must stop on the missing "Card 1" alone.
+  # A List page dump has neither page marker nor "Card 1", so the missing card alone must stop the
+  # run.
   expect feed-marker "$(command grep -c 'content-desc="Card 1"' "$FAKE_FX/handmade-ui-dump-s2-gallery.xml")" 1
   expect s2-no-page-marker "$(command grep -c 'content-desc="Gallery"\|Choose a frame' "$FAKE_FX/handmade-ui-dump-s2-gallery.xml" || true)" 0
   expect home-marker "$(command grep -c 'content-desc="Gallery"' "$FAKE_FXC/ui-dump-home-redesign-gallery.xml")" 1
   expect lab-marker "$(command grep -c 'content-desc="Choose a frame\.' "$FAKE_FX/handmade-ui-dump-lab-gallery.xml")" 1
   expect list-no-feed-marker "$(command grep -c 'content-desc="Card 1"' "$FAKE_FXC/ui-dump-list-gallery.xml" || true)" 0
   expect list-no-page-marker "$(command grep -c 'content-desc="Gallery"\|Choose a frame' "$FAKE_FXC/ui-dump-list-gallery.xml" || true)" 0
-  # S6 is the same feed with a spinner, so its dump holds "Card 1" and passes this check.
+  # The resting frame is the same feed with a spinner, so its dump passes this check.
   expect s6-feed-marker "$(command grep -c 'content-desc="Card 1"' "$FAKE_FX/handmade-ui-dump-s6-gallery.xml")" 1
   local page
   for page in home-redesign lab list; do
@@ -1171,11 +1110,10 @@ a_feed_arm_stops_unless_s2_shows() {
     expect "$page-state" "$(wait_end)" "state=stopped reason=s2_not_shown round=1/1 step=1/4 arm=A workload=feed restored=prop:ok apps:stopped"
     expect "$page-inputs" "$(calls_n '^input ')" 0
     expect "$page-dump-removed" "$([ -e "$RUN_DIR/ui.xml" ] && echo yes || echo no)" no
-    # Stopped before the first charge reading: the arm kept no row.
+    # Stopped before the first charge reading, so the arm kept no row.
     expect "$page-rows" "$(wc -l <"$RUN_DIR/results.tsv" | tr -d ' ')" 1
     expect "$page-prop" "$(prop_now)" ""
   done
-  # The feed's own dump passes, and the run goes on to its end.
   fresh_phone
   push_device >/dev/null
   fput dump_page s2

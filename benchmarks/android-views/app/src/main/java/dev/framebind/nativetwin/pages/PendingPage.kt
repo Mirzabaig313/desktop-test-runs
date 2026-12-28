@@ -5,10 +5,7 @@ import dev.framebind.nativetwin.MainActivity
 import dev.framebind.nativetwin.Page
 import dev.framebind.nativetwin.Ui
 
-/**
- * A page that is not built (plan tasks 6a to 6d): its top bar only, so the Pages card opens
- * every page.
- */
+/** A page that is not built here: its top bar only. */
 class PendingPage(app: MainActivity, ui: Ui, title: String) : Page(ui) {
     override val view: LinearLayout = ui.column()
 

@@ -1,5 +1,3 @@
-//! The rule over a fake phone, step by step.
-
 use std::io::ErrorKind;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Barrier};
@@ -33,7 +31,7 @@ fn secret() -> Secret {
     Secret::new(b"new".to_vec().into())
 }
 
-/// A phone whose app was deleted: its items are there, and its folder is not.
+/// Its items are there, and its folder is not.
 fn after_an_uninstall() -> Device {
     Device::new().holding(&[
         Item::of(SERVICE, OLD, b"x"),
@@ -41,7 +39,6 @@ fn after_an_uninstall() -> Device {
     ])
 }
 
-/// The first call of a new process.
 fn first_call(device: &Device) -> Result<usize, ErrorCode> {
     Process::on_an_iphone(device).keeper().count()
 }
@@ -72,8 +69,7 @@ fn another_apps_items_are_not_erased() {
     assert_eq!(device.state().items, [theirs]);
 }
 
-/// A restart of the app or of the phone, and an update of the app or of the system: the folder is
-/// as it was.
+/// After a restart, and after an update of the app or the system, the folder is as it was.
 #[test]
 fn a_marker_keeps_the_items() {
     let device = after_an_uninstall();
@@ -101,7 +97,6 @@ fn a_restored_phone_starts_with_none() {
     assert!(device.state().files.marker);
 }
 
-/// A marker beside a pending file is not known to occur. The marker decides.
 #[test]
 fn a_marker_beside_a_pending_file_keeps_the_items() {
     let device = after_an_uninstall();
@@ -126,7 +121,7 @@ fn an_existing_pending_file_goes_on() {
     assert!(device.state().files.marker);
 }
 
-/// Fails `step` with `kind`, and looks that nothing was erased and no later step was made.
+/// Fails `step` with `kind`, and checks that nothing was erased and no later step was made.
 fn erases_nothing_when(step: &'static str, kind: ErrorKind) {
     let device = after_an_uninstall();
     device.fails(step, Fault::File(kind));
@@ -187,7 +182,6 @@ fn a_failed_delete_writes_no_marker() {
         assert_eq!(put(&keeper, "new"), Err(code), "{status:?}");
         assert_eq!(device.steps(), RULE[..5]);
         assert!(!device.state().files.marker);
-        // The next call begins again, and finishes.
         device.works_again();
         assert_eq!(put(&keeper, "new"), Ok(()));
         assert_eq!(device.kept().into_keys().collect::<Vec<_>>(), ["new"]);
@@ -323,7 +317,6 @@ fn a_marker_that_cannot_be_made_stops_a_put() {
     }
 }
 
-/// Only a finished rule says that what is there is this install's.
 #[test]
 fn an_unfinished_rule_prepares_no_put() {
     let device = after_an_uninstall();
@@ -367,7 +360,6 @@ fn no_put_comes_before_the_note() {
     assert!(!steps.contains(&"update"), "the put itself began");
 }
 
-/// Whether the note is there is as certain as whether the marker is.
 #[test]
 fn a_note_that_cannot_be_sought_erases_nothing() {
     for (status, code) in [
@@ -383,7 +375,6 @@ fn a_note_that_cannot_be_sought_erases_nothing() {
     }
 }
 
-/// A disk that can sync leaves no note, so the next install does start empty.
 #[test]
 fn a_disk_that_can_sync_leaves_no_note() {
     let device = Device::new();

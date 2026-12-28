@@ -6,28 +6,10 @@ import android.os.SystemClock
 import kotlin.math.abs
 
 /**
- * Probe 10: the source probe of the Live Updates measure (design section 12). It
- * answers one question per Perfetto source: does it reach a trace recorded from this
- * instrumentation (the shell user's rights, as probes 2, 4 and 7 record theirs) on the Test Lab
- * Pixel's user build, with the release APKs, while a live update is started and advanced? The
- * sources are
- * `android.input.inputevent`, the ftrace event `binder/binder_transaction` and the atrace category
- * `aidl` (`probe10-0-source-config.sh`); `scripts/lab-energy-sources-report.ts` reads the traces.
- *
- * Two arms, the gallery (its Plugins page, reached from Home) and the Compose twin (`open` extra
- * `live-update`). Each arm: the notification permission is granted with `pm grant` when the app
- * lacks it (no dialog to answer; it is revoked in [cleanup] when the probe granted it, so the phone
- * ends as it was found), the app is started, the page is dragged until Start and Advance are both
- * on screen and clear of the system bars (wherever they sit), the trace starts, Start is tapped,
- * Advance is tapped twice (found again before each tap) with a gap longer than the pacing's second,
- * and the trace stops. `dumpsys notification` after Start and after the last Advance is the
- * positive control: a source that is missing from the trace says nothing when no notification
- * record exists. An arm that would start after [MAX_TEST_MS] is skipped, so [cleanup] runs inside
- * Test Lab's 10 minutes. The log lines hold fixed words and numbers only.
- *
- * What the trace holds besides the live update: the accessibility connection's own binder traffic
- * (the test reads the screen through it, also while the trace runs), and, in the gallery, the
- * release build's `FLAG_SECURE`, which the Compose twin does not set.
+ * Which Perfetto sources reach a trace on a lab phone while a live update is started and advanced:
+ * input events, binder transactions and `aidl`. `dumpsys notification` is the control that
+ * something was posted. A permission the probe granted is revoked in [cleanup]. Note that the trace
+ * also holds the accessibility connection's own traffic.
  */
 internal class ProbeTen(
     private val instrumentation: Instrumentation,
@@ -38,22 +20,15 @@ internal class ProbeTen(
     private val page = LiveUpdatePage(instrumentation, shell, automation, OUTPUT_DIR)
     private val startedAtMs = SystemClock.elapsedRealtime()
 
-    /** The packages the probe granted the permission to: [cleanup] revokes exactly these. */
     private val grantedByProbe = mutableSetOf<String>()
 
-    /** The prefix of the trace that is running, so [cleanup] ends it when an arm threw. */
     private var runningTrace: String? = null
 
-    /** The two arms. */
     fun cases(): List<ProbeCase> = listOf(
         ProbeCase("p10a1", "armGallery") { runArm(1, GALLERY_APP) },
         ProbeCase("p10a2", "armCompose") { runArm(2, COMPOSE_APP) },
     )
 
-    /**
-     * Runs after the arms, also after one threw: ends a trace that is still running, stops the
-     * apps, revokes the permission where the probe granted it, and clears the lab property.
-     */
     fun cleanup(): String {
         val log = StringBuilder()
         runningTrace?.let { log.appendLine(stopTrace(it)) }
@@ -79,7 +54,7 @@ internal class ProbeTen(
             }
             completed = true
         } finally {
-            // Also after an arm threw: the trace it left is listed by the report.
+            // The report lists the trace an arm left.
             meta.add("completed=${flag(completed)}")
             shell.writeText(OUTPUT_DIR, "$prefix-meta.txt", meta.joinToString("\n"))
         }
@@ -101,10 +76,9 @@ internal class ProbeTen(
         }
     }
 
-    /** True after [MAX_TEST_MS]: no new arm starts, so [cleanup] still runs. */
+    /** So that [cleanup] still runs within Test Lab's limit. */
     private fun pastDeadline() = SystemClock.elapsedRealtime() - startedAtMs > MAX_TEST_MS
 
-    /** Grants the permission when it is missing and stops the apps; true when it is held. */
     private fun prepareApp(
         app: LiveUpdateApp,
         prefix: String,
@@ -125,7 +99,6 @@ internal class ProbeTen(
         return held
     }
 
-    /** Starts the app, opens the Live update page, and finds Start and Advance; null on failure. */
     private fun openAndFindButtons(
         app: LiveUpdateApp,
         prefix: String,
@@ -140,7 +113,7 @@ internal class ProbeTen(
         return buttons
     }
 
-    /** The trace brackets the taps only: Start once, Advance twice. */
+    /** Start once, Advance twice. */
     private fun tapWithTrace(
         app: LiveUpdateApp,
         prefix: String,
@@ -170,10 +143,7 @@ internal class ProbeTen(
         }
     }
 
-    /**
-     * Where Advance is now: Start can change the card, so the button is found again before each
-     * tap and the log says whether it moved; the position found before the trace is the fallback.
-     */
+    /** Start can change the card, so the button is found again. */
     private fun currentAdvance(recorded: PointF, number: Int, log: StringBuilder): PointF {
         val found = page.findAdvance()
         val point = found ?: recorded
@@ -184,11 +154,7 @@ internal class ProbeTen(
         return point
     }
 
-    /**
-     * Starts the trace. The start script tries the input section first and, when the session does
-     * not start with it, again without it: the meta file keeps how many attempts it took and
-     * whether the session that runs has the input section.
-     */
+    /** The meta file records how many attempts it took. */
     private fun startTrace(prefix: String, app: LiveUpdateApp, meta: MutableList<String>): String {
         val vars = scriptVars(prefix, app) + ("SOURCE_MS" to TRACE_BOUND_MS.toString())
         val output = shell.run(
@@ -203,7 +169,6 @@ internal class ProbeTen(
         return output
     }
 
-    /** Ends the trace (SIGINT, then SIGTERM) and copies it out; probe 7's scripts do both. */
     private fun stopTrace(prefix: String): String {
         runningTrace = null
         val vars = mapOf("PREFIX" to prefix, "SKIP_WM_SIZE" to "1")
@@ -220,7 +185,6 @@ internal class ProbeTen(
         return shell.run(assets.script(OUTPUT_DIR, "probe10-notifications.sh", vars = vars))
     }
 
-    /** The records the notification service still holds for either app, after the revoke. */
     private fun notificationRecordsAfterCleanup(): String {
         val vars = mapOf(
             "PREFIX" to "99",
@@ -255,25 +219,23 @@ internal class ProbeTen(
         const val GALLERY = "dev.framebind.gallery"
         const val COMPOSE = "dev.framebind.composetwin"
 
-        /** The gallery sets `report=0` as every arm probe does; the twin reads no property. */
         val GALLERY_APP = LiveUpdateApp("G", GALLERY, "report=0", null, viaPlugins = true)
         val COMPOSE_APP = LiveUpdateApp("C", COMPOSE, "", "live-update", viaPlugins = false)
 
         const val STOP_SETTLE_MS = 500L
 
-        /** After Start: the post, the shade's record and the platform's own settling. */
+        /** Time for the post to settle. */
         const val POST_SETTLE_MS = 4_000L
 
-        /** Longer than the plugin's one-second pacing, as design section 12's measure 2 asks. */
+        /** Longer than the plugin's one second pacing. */
         const val ADVANCE_GAP_MS = 2_500L
 
-        /** A position that differs from the recorded one by more than this counts as moved. */
         const val MOVED_PX = 1f
 
-        /** No arm starts after this: Test Lab's timeout is 10 minutes, and [cleanup] must run. */
+        /** Test Lab stops at 10 minutes. */
         const val MAX_TEST_MS = 420_000L
 
-        /** A bound only: the arm stops its trace itself (a few seconds after the taps). */
+        /** An upper bound. */
         const val TRACE_BOUND_MS = 120_000L
     }
 }

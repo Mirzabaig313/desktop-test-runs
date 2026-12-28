@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The host declares no activity: the app's manifest declares its HostActivity subclass, with
-     the configChanges and windowSoftInputMode HostActivity relies on.
-     ClipClearReceiver clears a sensitive clip when its alarm fires. It has no intent filter and
-     exported="false": only the host's own PendingIntent reaches it. It is not directBootAware
-     (the merged-manifest rules refuse that), and it needs no permission. -->
+<!-- The app declares its own subclass of HostActivity. ClipClearReceiver clears a sensitive clip
+     when its alarm fires. It is not exported, so only the host's own PendingIntent reaches it. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <receiver

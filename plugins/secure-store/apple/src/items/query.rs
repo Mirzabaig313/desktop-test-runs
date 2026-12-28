@@ -1,17 +1,17 @@
-//! The dictionaries that the keychain is given, as plain values, each made in this file alone.
+//! The dictionaries that the keychain is given.
 //!
 //! Every search names the class, the app's service, the data protection keychain and "not in iCloud
 //! Keychain". None names an access group: a new item goes to the app's default group, and a search
-//! reads every group of the app's, where the service, which holds the bundle id, keeps two apps of
-//! one developer apart. None names an accessibility class but the two that write one, so an item
-//! that was made with another class is found, replaced and deleted.
+//! reads every group of the app, where the service, which holds the bundle id, keeps two apps of
+//! one developer apart. No search names an accessibility class, so an item with another class is
+//! found, replaced and deleted too.
 
 use std::fmt;
 
 use framebind_plugin_secure_store::Secret;
 
-/// The service of one app's items, and beside it that of the first-run rule's note, which is no
-/// item of the app's: nothing counts it, and no `clear` deletes it.
+/// The service of one app's items, and that of the first-run rule's note, which nothing counts and
+/// no `clear` deletes.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Service {
     items: String,
@@ -33,7 +33,6 @@ impl Service {
     }
 }
 
-/// A key of a dictionary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Key {
     Class,
@@ -49,7 +48,6 @@ pub(crate) enum Key {
     ReturnPersistentRef,
 }
 
-/// The value of a key.
 #[derive(Clone, Copy)]
 pub(crate) enum Value<'a> {
     GenericPassword,
@@ -61,13 +59,12 @@ pub(crate) enum Value<'a> {
     Secret(&'a Secret),
 }
 
-/// A search, or a new item with all it is made of.
+/// A search, or a new item with everything in it.
 pub(crate) struct Query<'a>(Vec<(Key, Value<'a>)>);
 
 impl<'a> Query<'a> {
-    /// Every item of the app: for a delete. The keychain takes a limit from `SecItemCopyMatching`
-    /// alone and refuses it from the other functions on an iPhone; a delete takes every match by
-    /// itself (`Security.framework/Headers/SecItem.h:1261`).
+    /// Every item of the app. It has no limit: a delete takes every match anyway, and an iPhone's
+    /// keychain refuses a limit in any call but `SecItemCopyMatching`.
     pub(crate) fn every(service: &'a Service) -> Query<'a> {
         Query::all_of(&service.items)
     }
@@ -81,24 +78,21 @@ impl<'a> Query<'a> {
         ])
     }
 
-    /// The item under `name`.
     pub(crate) fn one(service: &'a Service, name: &'a str) -> Query<'a> {
         Query::every(service).with(Key::Account, Value::Text(name))
     }
 
-    /// The first-run rule's note.
     #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), test))]
     pub(crate) fn note(service: &'a Service) -> Query<'a> {
         Query::all_of(&service.note).with(Key::Account, Value::Text("keep"))
     }
 
-    /// The note to add. `content` is no secret.
+    /// `content` is no secret.
     #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), test))]
     pub(crate) fn new_note(service: &'a Service, content: &'a Secret) -> Query<'a> {
         Query::note(service).with_changes(Changes::to(content))
     }
 
-    /// The bytes of the item under `name`.
     pub(crate) fn data(service: &'a Service, name: &'a str) -> Query<'a> {
         Query::one(service, name)
             .with(Key::MatchLimit, Value::LimitOne)
@@ -112,7 +106,6 @@ impl<'a> Query<'a> {
             .with(Key::ReturnPersistentRef, Value::Flag(true))
     }
 
-    /// The item to add under `name`.
     pub(crate) fn new_item(service: &'a Service, name: &'a str, secret: &'a Secret) -> Query<'a> {
         Query::one(service, name).with_changes(Changes::to(secret))
     }
@@ -132,12 +125,11 @@ impl<'a> Query<'a> {
     }
 }
 
-/// What an update writes into an item.
 pub(crate) struct Changes<'a>(Vec<(Key, Value<'a>)>);
 
 impl<'a> Changes<'a> {
-    /// What a put writes. The class goes with the secret each time, so an item that was made with
-    /// another one gets today's.
+    /// The class goes with the secret each time, so an item that was made with another one gets
+    /// this one.
     pub(crate) fn to(secret: &'a Secret) -> Changes<'a> {
         let mut changes = Changes::none();
         changes.0.push((Key::ValueData, Value::Secret(secret)));
@@ -154,7 +146,7 @@ impl<'a> Changes<'a> {
     }
 }
 
-/// The keys alone.
+/// Shows the keys alone.
 impl fmt::Debug for Query<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()

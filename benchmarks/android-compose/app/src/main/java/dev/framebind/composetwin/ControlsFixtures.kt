@@ -1,13 +1,7 @@
 package dev.framebind.composetwin
 
-/**
- * The Controls page's cards and the texts they show, as the gallery's Controls section has them
- * (crates/framebind-gallery/src/control_states/). ControlsFixturesTest reads those files and fails
- * when a header, a text, a filter, a tab or the card order differs. Plain Kotlin, so the JVM
- * tests can read it.
- */
+/** The cards of the gallery's Controls section. */
 object ControlsFixtures {
-    /** A card: its gallery file, its header's title and status, and the texts it shows. */
     class Card(
         val file: String,
         val title: String,
@@ -17,7 +11,6 @@ object ControlsFixtures {
 
     val FILTERS = listOf("All", "Today", "Starred", "Archived")
 
-    /** The switch card's four switches: label, on at the start, enabled. */
     val SWITCH_STATES = listOf(
         Triple("Off", false, true),
         Triple("On", true, true),
@@ -25,7 +18,6 @@ object ControlsFixtures {
         Triple("Disabled on", true, false),
     )
 
-    /** The tab bar card's tabs: label and icon, as `tab_bar/mod.rs` builds them. */
     val TAB_BAR_TABS = listOf(
         "Home" to Lucide.HOUSE,
         "Pages" to Lucide.LAYOUT_GRID,
@@ -33,7 +25,6 @@ object ControlsFixtures {
         "Lab" to Lucide.FLASK_CONICAL,
     )
 
-    /** The checkbox card's state rows: label, state at the start, enabled. */
     val CHECKBOX_STATES = listOf(
         Triple("Unchecked", CheckState.OFF, true),
         Triple("Checked", CheckState.ON, true),
@@ -42,14 +33,8 @@ object ControlsFixtures {
         Triple("Disabled, checked", CheckState.ON, false),
     )
 
-    /** The items under "All reminders". */
     val REMINDERS = listOf("Morning", "Noon", "Evening")
 
-    /**
-     * One group of the radio card, as `Group` in `radio/mod.rs`: its name for accessibility
-     * services, the caption above it, its labels, the index chosen at the start, the index of the
-     * radio that takes no input, and whether the group takes input.
-     */
     data class RadioCase(
         val name: String,
         val note: String,
@@ -66,14 +51,13 @@ object ControlsFixtures {
         RadioCase("Size", "The whole group disabled", listOf("Small", "Medium", "Large"), 1, null, false),
     )
 
-    /** The slider card's values at the start; "Rating" goes from 0 to [RATING_MAX] by [RATING_STEP]. */
     const val VOLUME = 0.4f
     const val RATING = 3f
     const val RATING_MAX = 10f
     const val RATING_STEP = 1f
     const val BRIGHTNESS = 0.6f
 
-    const val TOKENS_TITLE = "New tokens"
+    const val TOKENS_TITLE = "Tokens"
     const val TOKENS_STATUS = "type and colour roles"
     const val DISPLAY_TEXT = "Display, a page's title"
     const val NUMBER_FIGURE = "1,284"

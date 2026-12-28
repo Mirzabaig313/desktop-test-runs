@@ -21,14 +21,7 @@ import dev.framebind.nativetwin.Tokens
 import dev.framebind.nativetwin.TypeRole
 import dev.framebind.nativetwin.Ui
 
-/**
- * The List page (crates/framebind-gallery/src/list.rs): the top bar, the header line, and
- * 10 000 rows of 72 dp in the platform `ListView`, which recycles its row views. A tap names the
- * row in the header; a swipe to the right deletes it, and the count follows.
- *
- * The items are built once when the page opens and dropped when it is popped. Rows have stable
- * ids (the item ids), so a row mid-swipe stays with its item as the gallery keys rows by id.
- */
+/** The gallery's List page, with the platform `ListView` and 72 dp rows. */
 class ListPage(app: MainActivity, ui: Ui) : Page(ui), SwipeRow.Host {
     override val view: LinearLayout = ui.column()
 
@@ -48,24 +41,19 @@ class ListPage(app: MainActivity, ui: Ui) : Page(ui), SwipeRow.Host {
         view.addView(ui.topBar("List") { app.pop() })
         header = ui.text(headerLine(), TypeRole.CAPTION, ColorRole.ON_SURFACE_MUTED, oneLine = true)
         header.setPadding(ui.dp(Tokens.space.l), 0, ui.dp(Tokens.space.l), ui.dp(Tokens.space.s))
-        // A tap or a delete changes it: services announce it without the user moving to it.
         header.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         view.addView(header)
 
-        // The row draws its own divider and pressed colour; the list's own are off.
         list.divider = null
         list.dividerHeight = 0
         list.selector = ColorDrawable(Color.TRANSPARENT)
         list.cacheColorHint = Color.TRANSPARENT
-        // No scrollbar: the gallery draws none, and the fading bar would draw about 30 frames
-        // after every fling that the gallery never draws (parity; see benchmarks/README.md).
         list.isVerticalScrollBarEnabled = false
         list.adapter = adapter
         view.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         ui.bind {
             view.setBackgroundColor(ui.colors.background)
-            // Rows on screen take the new colours on their next bind (they compare generations).
             adapter.notifyDataSetChanged()
         }
     }

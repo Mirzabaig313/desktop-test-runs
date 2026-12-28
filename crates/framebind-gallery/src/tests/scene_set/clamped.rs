@@ -1,7 +1,5 @@
-//! The scene set under stage 1 (clamped clip): the reference's clamped routing draws every frame
-//! byte for byte as the position-coordinate routing does, which is the one the golden hashes
-//! hold, so stage 1 adds no golden hash of its own; and the cost model never prices a frame
-//! higher with the clamped pipelines than with the clip test.
+//! The scene set with clips clamped in the vertex stage instead of tested in the fragment stage.
+//! Every image has to be the same byte for byte, and no frame may cost more in the model.
 
 use std::sync::OnceLock;
 
@@ -16,22 +14,20 @@ use super::weights::{
 use super::{THEMES, drawn_once, every_frame, frame_key};
 use crate::scene_set::{Config, SceneId};
 
-/// What one frame came to under both routings.
+/// A frame drawn both ways.
 struct ClampedFrame {
     /// Scene, frame, configuration and theme, for a failure message.
     key: String,
     scene: SceneId,
     config: Config,
     dark: bool,
-    /// Pixels where the clamped image differs from the position-coordinate image.
     differing_pixels: u64,
-    /// The cost under stage 0b with stage 1 opted out.
+    /// The cost with the clip test.
     off: FrameCost,
     /// The cost under [`CLAMPED`].
     on: FrameCost,
 }
 
-/// Every frame of `id` at `config` in one theme, drawn by both routings.
 fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<ClampedFrame> {
     let size = Size {
         w: config.width_px,
@@ -39,7 +35,7 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<ClampedFrame> {
     };
     let mut frames = Vec::new();
     render_scene(id, config, dark, |frame, shown, scene| {
-        // `render` applies the app's atlas uploads first, so the clamped render sees the same
+        // `render` applies the app's atlas uploads first, so the second render sees the same
         // atlases.
         let coordinates = shown.render(scene).image;
         let clamped = render_clamped(scene, shown.clear, shown.surface, &shown.atlases).image;
@@ -57,14 +53,13 @@ fn measure_scene(id: SceneId, config: Config, dark: bool) -> Vec<ClampedFrame> {
     frames
 }
 
-/// Every frame of the set, drawn once for both tests. A scene that panics leaves one stored
-/// error, and both tests fail with its message without drawing again.
+/// Every frame of the set, drawn once for both tests.
 fn frames() -> &'static [ClampedFrame] {
     static ALL: OnceLock<Result<Vec<ClampedFrame>, String>> = OnceLock::new();
     drawn_once(&ALL, || every_frame(measure_scene))
 }
 
-/// The area the rasteriser covers: every class's shaded area and what it covers outside the clip.
+/// The shaded area with what the clip discards.
 fn rasterised(cost: &FrameCost) -> f64 {
     let shaded = [
         cost.opaque_flat,
@@ -82,7 +77,7 @@ fn rasterised(cost: &FrameCost) -> f64 {
 #[test]
 fn every_scene_clamps_byte_equal_to_coordinates() {
     let all = frames();
-    // Every frame is compared: a frame left out would leave nothing to fail.
+    // A frame left out would leave nothing to fail.
     let frame_count: usize = SceneId::ALL.iter().map(|id| id.frames().len()).sum();
     assert_eq!(all.len(), frame_count * Config::ALL.len() * THEMES.len());
     let differing: Vec<String> = all
@@ -98,13 +93,13 @@ fn every_scene_clamps_byte_equal_to_coordinates() {
     );
 }
 
-/// One scene's modelled costs at one configuration, summed over its frames.
+/// A scene's modelled costs at one configuration, summed over its frames.
 struct SceneSaving {
     name: &'static str,
     before_ns: f64,
     after_ns: f64,
-    /// What removing the whole outside-clip area saves at the `outside_clip` weight; the snapped
-    /// clip moves the real saving by a little either way.
+    /// What removing the whole area outside the clips would save. The snapped clip moves the real
+    /// saving a little either way.
     predicted_ns: f64,
 }
 
@@ -114,11 +109,9 @@ impl SceneSaving {
     }
 }
 
-/// A prediction at or under this many ns is none: the scene has no outside-clip area to remove
-/// (the area of a hundredth of a pixel costs less).
+/// A smaller prediction counts as none.
 const NO_PREDICTION_NS: f64 = 1e-3;
 
-/// Every scene's modelled saving at `config`, in the order of the set.
 fn scene_savings(config: Config) -> Vec<SceneSaving> {
     let sums = sum_per_scene(
         frames(),
@@ -171,9 +164,8 @@ fn clamping_lowers_cost_where_area_was_clipped_out() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// What is wrong with `s`'s saving, if anything. A scene with a prediction saves at least half of
-/// it. A scene with none stays level: its cost may move by the snapped clip's half pixel per
-/// edge, within the rise tolerance, either way.
+/// What is wrong with the saving, if anything. With a prediction, at least half of it has to be
+/// saved. Without one, the cost has to stay within the tolerance.
 fn saving_problem(s: &SceneSaving) -> Option<String> {
     let saved = s.saved_ns();
     if s.predicted_ns <= NO_PREDICTION_NS {
@@ -195,7 +187,7 @@ fn saving(before_ns: f64, after_ns: f64, predicted_ns: f64) -> SceneSaving {
 
 #[test]
 fn a_small_rise_with_no_prediction_is_level() {
-    // 0.1% more than before, under the tolerance of 0.5%.
+    // 0.1% more, under the tolerance of 0.5%.
     assert_eq!(saving_problem(&saving(100_000.0, 100_100.0, 0.0)), None);
     assert_eq!(saving_problem(&saving(0.0, 0.0, 0.0)), None);
 }
@@ -203,7 +195,7 @@ fn a_small_rise_with_no_prediction_is_level() {
 #[test]
 fn a_rise_past_tolerance_without_prediction_is_refused() {
     assert!(saving_problem(&saving(100_000.0, 100_600.0, 0.0)).is_some());
-    // A saving from nothing to save is not level either.
+    // A saving where there is nothing to save is wrong too.
     assert!(saving_problem(&saving(100_000.0, 99_000.0, 0.0)).is_some());
 }
 
@@ -219,8 +211,7 @@ fn no_scene_costs_more_when_clamped() {
     for f in frames() {
         let (off, on) = (&f.off, &f.on);
         let key = &f.key;
-        // The areas are sums of f64 products of f32 edges; a polygon cut differently could
-        // differ in the last digits, so allow a thousandth of a pixel.
+        // A polygon that is cut differently can differ in the last digits.
         assert!(
             rasterised(on) <= rasterised(off) + 1e-3,
             "{key}: area {off:?} {on:?}"
@@ -239,8 +230,8 @@ fn no_scene_costs_more_when_clamped() {
             ),
             "{key}"
         );
-        // Only a line batch that routes both ways draws more, one draw for each run beyond the
-        // first, and no more than the frame has lines.
+        // Only a line batch that needs both pipelines draws more: one draw for each run after the
+        // first.
         let extra = on.draws.checked_sub(off.draws);
         assert!(
             extra.is_some_and(|e| e <= off.line.instances),
@@ -248,6 +239,6 @@ fn no_scene_costs_more_when_clamped() {
         );
         saved += rasterised(off) - rasterised(on);
     }
-    // The model is not hollow: some frame rasterises less with the clamp.
+    // Some frame has to rasterise less, or the test shows nothing.
     assert!(saved > 0.0, "no frame of the set saves area");
 }

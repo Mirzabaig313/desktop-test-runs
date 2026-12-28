@@ -14,12 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Permission requests and activity results share [PluginBridge.MAX_PENDING_REQUESTS] request
- * codes. With every code pending, a new request is answered at once on the main thread (no
- * permission, `RESULT_CANCELED` and no data) and never reaches the platform. The main thread is
- * a direct executor here, so each request runs on the thread that makes it.
- */
+/** The main thread is a direct executor, so each request runs on the thread that makes it. */
 class PluginRequestCodeBoundTest {
     private val direct = Executor { it.run() }
     private val native = FakeNative()
@@ -27,7 +22,7 @@ class PluginRequestCodeBoundTest {
     private val plugin = TestPlugin("framebind.codes", native.log)
     private var bridge: PluginBridge? = null
 
-    /** Counts the codes `allocateCode` looks at ([PluginBridge.onCodeProbe]). */
+    /** Counts the codes that `allocateCode` looks at. */
     private val probes = AtomicInteger()
 
     @After
@@ -35,7 +30,10 @@ class PluginRequestCodeBoundTest {
         bridge?.shutdown()
     }
 
-    /** Runs [block] on a daemon thread of its own; the bounded join is a hang guard. */
+    /**
+     * Runs [block] on its own thread, so that an endless search fails the test and does not hang
+     * it.
+     */
     private fun runGuarded(block: () -> Unit) {
         val thread = Thread(block, "request-at-the-bound").apply { isDaemon = true }
         thread.start()
@@ -57,7 +55,6 @@ class PluginRequestCodeBoundTest {
         return b
     }
 
-    /** Fills every request code with a permission request that is never answered. */
     private fun fillEveryCode(host: PluginHost) {
         repeat(PluginBridge.MAX_PENDING_REQUESTS) { host.requestPermission("p") {} }
         assertEquals(PluginBridge.MAX_PENDING_REQUESTS, platform.permissionRequests.size)
@@ -105,13 +102,13 @@ class PluginRequestCodeBoundTest {
         val b = start(offset = 10)
         val host = plugin.host!!
         fillEveryCode(host)
-        // The next code to try is the start, FIRST_REQUEST_CODE + 10; the free one is below it.
+        // The search starts at FIRST_REQUEST_CODE + 10, above the free one.
         val freed = FIRST_REQUEST_CODE + 5
         assertTrue(b.onPermissionResult(freed, true))
         probes.set(0)
         runGuarded { host.startForResult(Intent()) { _, _ -> } }
         assertEquals(freed, platform.activityStarts.single().second)
-        // From the start up to the last code, then from the first code up to the free one.
+        // Up to the last code, then from the first one to the free one.
         val lap = (PluginBridge.MAX_PENDING_REQUESTS - 10) + 6
         assertEquals("the lap began at the next code, not the first", lap, probes.get())
     }

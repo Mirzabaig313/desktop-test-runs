@@ -1,16 +1,10 @@
 import SwiftUI
 
-/// What Home keeps while another page shows: the split view builds the detail column anew for
-/// each row, and the gallery's Home keeps its count and its Reduce motion choice while a page is
-/// open.
 struct HomeState {
     var count = 0
     var reduceMotion = false
 }
 
-/// The home screen (crates/framebind-gallery/src/home_glass.rs) as a grouped `Form`: the large
-/// title "Gallery" and the subtitle, then the Counter, Appearance and Pages sections. A page's
-/// row pushes that page.
 struct HomePage: View {
     @Binding var state: HomeState
     @Binding var mode: ThemeMode
@@ -18,7 +12,6 @@ struct HomePage: View {
     var body: some View {
         Form {
             #if os(iOS)
-            // The line under the large title; a Mac window shows it as the title bar's subtitle.
             Section {
                 Text(HomeStrings.subtitle).foregroundStyle(.secondary)
             }
@@ -37,7 +30,6 @@ struct HomePage: View {
     }
 }
 
-/// A section's header: the gallery's words as they are, without the system's upper-casing.
 private func header(_ index: Int) -> some View {
     Text(HomeStrings.sections[index]).textCase(nil)
 }

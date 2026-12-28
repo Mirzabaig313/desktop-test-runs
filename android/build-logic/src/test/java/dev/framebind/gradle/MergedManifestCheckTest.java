@@ -15,13 +15,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * {@code checkMergedManifest<Variant>} reads the variant's real merged manifest: a component that
- * only a library declares fails the app's build. {@code checkFinalManifest<Variant>} reads the
- * final one, after every transform, before the tasks that consume it.
- */
 public class MergedManifestCheckTest {
-    /** The fixture project; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private GradleFixture fixture;
@@ -34,7 +28,7 @@ public class MergedManifestCheckTest {
     @Test
     public void aComponentALibraryExportsFailsAPackagingBuild() throws IOException {
         fixture.addLibrary(EXPORTED_RECEIVER);
-        // processDebugManifestForPackage consumes the merged manifest to package it.
+        // This task needs the merged manifest.
         String output = fixture.runner(
                 ":app:processDebugManifestForPackage").buildAndFail().getOutput();
         File mergedFolder = new File(fixture.app, "build/intermediates/merged_manifest/debug");
@@ -50,13 +44,13 @@ public class MergedManifestCheckTest {
                                 + " report in "
                                 + logs().getPath()
                                 + " names the manifest that declared it"));
-        // The hint names a real report: AGP writes it while merging, before the check runs.
+        // The Android plugin has written the report before the check runs.
         assertTrue(new File(logs(), "manifest-merger-debug-report.txt").isFile());
     }
 
     @Test
     public void aLauncherOnlyALibraryDeclaresIsRefused() throws IOException {
-        // The app's own manifest declares no activity; the library brings the only launcher.
+        // The library brings the only launcher.
         fixture.writeAndroidManifest(
                 "app",
                 "    <application android:allowBackup=\"false\"\n"
@@ -114,7 +108,7 @@ public class MergedManifestCheckTest {
 
     @Test
     public void aBuildTypePlaceholderPutsSyncInDebugAndAsyncInRelease() throws IOException {
-        // The gallery's shape: one placeholder in the manifest, one value per build type.
+        // One placeholder, with a value for each build type.
         fixture.writeAndroidManifest("app", GradleFixture.APP_APPLICATION.replace(
                 "android:memtagMode=\"async\"", "android:memtagMode=\"${framebindMemtag}\""));
         fixture.writeAppBuildFile(
@@ -152,7 +146,7 @@ public class MergedManifestCheckTest {
                 .getOutput();
         assertTrue(output, output.contains("Manifest merger failed"));
         assertTrue(output, output.contains("framebindMemtag"));
-        // The same placeholder in defaultConfig, overridden in debug, covers every build type.
+        // A placeholder in defaultConfig covers every build type.
         fixture.writeAppBuildFile(
                 staging + "    defaultConfig {"
                         + " manifestPlaceholders[\"framebindMemtag\"] = \"async\" }\n"
@@ -166,8 +160,8 @@ public class MergedManifestCheckTest {
 
     @Test
     public void aLibraryCannotSupplyTheMemtagModeTheAppMustChoose() throws IOException {
-        // AGP's merger copies a library's memtagMode in when the app's manifest has none, so the
-        // merged manifest alone looks fine.
+        // The merger copies a library's memtagMode in when the app has none, so the merged manifest
+        // looks fine.
         fixture.writeAndroidManifest("app", GradleFixture.APP_APPLICATION.replace(
                 "android:memtagMode=\"async\"", ""));
         fixture.addLibrary("    <application android:memtagMode=\"off\" />\n");
@@ -178,7 +172,6 @@ public class MergedManifestCheckTest {
                 + ": application.android:memtagMode: ";
         assertTrue(release.getOutput(), release.getOutput().contains(line
                 + "is not set in the app module's own manifests"));
-        // The final-manifest check reads the same sources.
         String finalOutput = fixture.runner(":app:checkFinalManifestRelease").buildAndFail()
                 .getOutput();
         assertTrue(finalOutput, finalOutput.contains(line));
@@ -186,7 +179,7 @@ public class MergedManifestCheckTest {
 
     @Test
     public void aBuildTypeOverlayThatSetsTheMemtagModeMeetsTheRule() throws IOException {
-        // The app's own manifests are the main one and the variant's overlays.
+        // The variant's overlays count as the app's own manifests.
         fixture.writeAndroidManifest("app", GradleFixture.APP_APPLICATION.replace(
                 "android:memtagMode=\"async\"", ""));
         fixture.write("app/src/release/AndroidManifest.xml",
@@ -199,8 +192,8 @@ public class MergedManifestCheckTest {
 
     @Test
     public void aLibrarysProcessesAreNotMergedIntoTheApp() throws IOException {
-        // The reason the process rule reads only the app's own <processes>: AGP 9.5.1 drops a
-        // library's. If a release of AGP merges them, this fails and the rule needs a second look.
+        // The Android plugin drops a library's <processes>. If a later version merges them, this
+        // fails and the rule for processes needs another look.
         fixture.addLibrary(
                 "    <application>\n"
                         + "        <processes>\n"
@@ -219,8 +212,7 @@ public class MergedManifestCheckTest {
     @Test
     public void aProcessWithLessTaggingThanTheApplicationFailsTheReleaseBuild()
             throws IOException {
-        // The app's own manifest is where a process is declared (a library's <processes> are not
-        // merged, see aLibrarysProcessesAreNotMergedIntoTheApp); the check sees it merged.
+        // Only the app itself can declare a process.
         fixture.writeAndroidManifest("app", GradleFixture.APP_APPLICATION.replace(
                 "    </application>",
                 "        <processes>\n"
@@ -247,8 +239,7 @@ public class MergedManifestCheckTest {
     @Test
     public void aLaterTransformThatExportsAReceiverFailsBeforeThePackagingManifest()
             throws IOException {
-        // The build file's transform runs after the plugin's: only the check of the final
-        // manifest sees it.
+        // The build file's transform runs after the plugin's, so only the final check sees it.
         fixture.writeAppBuildFile("", LATER_TRANSFORM);
         BuildResult result = fixture.runner(":app:processDebugManifestForPackage").buildAndFail();
         assertTrue(
@@ -271,7 +262,7 @@ public class MergedManifestCheckTest {
     @Test
     public void anExportedComponentInTheTestApkFailsBeforeItsManifestIsProcessed()
             throws IOException {
-        // The AndroidTest APK has a manifest of its own; it can be installed on a test device.
+        // The AndroidTest APK has its own manifest.
         writeTestApkManifest(EXPORTED_RECEIVER);
         BuildResult result = fixture.runner(":app:processDebugAndroidTestManifest").buildAndFail();
         assertTrue(
@@ -294,7 +285,7 @@ public class MergedManifestCheckTest {
 
     @Test
     public void anExportedComponentOfATestLibraryFailsTheTestApkCheck() throws IOException {
-        // The check reads the test APK's merged manifest, which holds what its libraries declare.
+        // What a test library declares ends up in the test APK's manifest.
         fixture.addLibrary(EXPORTED_RECEIVER, "androidTestImplementation");
         BuildResult result = fixture.runner(":app:checkTestApkManifestDebug").buildAndFail();
         assertTrue(
@@ -320,9 +311,8 @@ public class MergedManifestCheckTest {
 
     @Test
     public void aLauncherOnlyAVariantOverlayDeclaresIsThatVariantsOwn() throws IOException {
-        // src/debug/AndroidManifest.xml is one of the app module's own manifests for the debug
-        // variant only: the debug variant's launcher is the app's own, the release variant has
-        // none.
+        // src/debug/AndroidManifest.xml belongs to the debug variant only, so the release variant
+        // has no launcher.
         fixture.writeAndroidManifest(
                 "app",
                 "    <application android:allowBackup=\"false\"\n"
@@ -376,8 +366,7 @@ public class MergedManifestCheckTest {
 
     @Test
     public void theTestApksDefaultManifestHoldsExtractNativeLibsFalse() throws IOException {
-        // AGP writes the attribute for the test APK too, at this minimum SDK; the rule refuses
-        // it absent, so this pins that the default manifest still passes it.
+        // The Android plugin sets the attribute itself here.
         fixture.runner(":app:processDebugAndroidTestManifest").build();
         File merged =
                 new File(
@@ -408,7 +397,7 @@ public class MergedManifestCheckTest {
 
     @Test
     public void legacyPackagingFailsTheCheck() throws IOException {
-        // AGP writes extractNativeLibs="true" into the merged manifest for legacy packaging.
+        // Legacy packaging sets extractNativeLibs="true".
         fixture.writeAppBuildFile("packaging { jniLibs { useLegacyPackaging = true } }\n", "");
         String output = fixture.runner(":app:checkMergedManifestDebug").buildAndFail().getOutput();
         assertTrue(output, output.contains(
@@ -444,7 +433,7 @@ public class MergedManifestCheckTest {
                     + " android:exported=\"true\" />\n"
                     + "    </application>\n";
 
-    /** A transform of the merged manifest in the app's build file, after the plugin's. */
+    /** Runs after the plugin's own transforms. */
     private static final String LATER_TRANSFORM =
             String.join(
                     "\n",

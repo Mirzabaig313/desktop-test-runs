@@ -13,12 +13,6 @@ import 'soft_tab_bar.dart';
 import 'theme.dart';
 import 'ui.dart';
 
-/// The cards of the Controls page after the tokens card, in the gallery's order. Each is the
-/// gallery's card with its header and texts (`ControlsFixtures`, read against `control_states/`).
-
-/// The top bar's card: the standard form, the standard form with a subtitle and two buttons, the
-/// large title, and the large title with a subtitle and two buttons. The four buttons count their
-/// taps in one line under the header.
 class TopBarCard extends StatefulWidget {
   const TopBarCard({super.key});
 
@@ -36,7 +30,6 @@ class _TopBarCardState extends State<TopBarCard> {
     return AppCard(
       children: [
         const CardHeader('Top bar', 'standard and large'),
-        // Caption in the default text colour, as the gallery's line (not the muted caption).
         Text(ControlsFixtures.topBarTapsText(_taps), style: Theme.of(context).textTheme.bodySmall),
         const MutedCaption('Standard'),
         const StandardBar('Details'),
@@ -61,7 +54,6 @@ class _TopBarCardState extends State<TopBarCard> {
   }
 }
 
-/// The switch card: four switches in their states, a divider and two switch rows.
 class SwitchCard extends StatefulWidget {
   const SwitchCard({super.key});
 
@@ -94,7 +86,6 @@ class _SwitchCardState extends State<SwitchCard> {
   }
 }
 
-/// One switch that starts [on], with [label] beside it; it keeps its own state.
 class _SwitchState extends StatefulWidget {
   const _SwitchState(this.label, this.on, this.enabled);
 
@@ -126,7 +117,6 @@ class _SwitchStateState extends State<_SwitchState> {
   }
 }
 
-/// The chips' card: a row that chooses one of four, and a chip in each state the design draws.
 class ChipCard extends StatefulWidget {
   const ChipCard({super.key});
 
@@ -164,7 +154,6 @@ class _ChipCardState extends State<ChipCard> {
   }
 }
 
-/// The avatar card: three rows with an avatar each, and a labelled avatar beside a caption.
 class AvatarCard extends StatefulWidget {
   const AvatarCard({super.key});
 
@@ -215,7 +204,6 @@ class _AvatarCardState extends State<AvatarCard> {
   }
 }
 
-/// The grouped list card: a section of four rows and a section with a switch row.
 class GroupedListCard extends StatefulWidget {
   const GroupedListCard({super.key});
 
@@ -281,7 +269,6 @@ class _GroupedListCardState extends State<GroupedListCard> {
   }
 }
 
-/// The search field's card: one that is empty, one that holds text and one that is disabled.
 class SearchFieldCard extends StatefulWidget {
   const SearchFieldCard({super.key});
 
@@ -327,7 +314,6 @@ class _SearchFieldCardState extends State<SearchFieldCard> {
   }
 }
 
-/// The tab bar's card: the open tab's number, the bar and a button that hides and shows it.
 class TabBarCard extends StatefulWidget {
   const TabBarCard({super.key});
 
@@ -344,7 +330,6 @@ class _TabBarCardState extends State<TabBarCard> {
     return AppCard(
       children: [
         const CardHeader('Tab bar', 'four tabs'),
-        // Caption in the default text colour, as the gallery's line (not the muted caption).
         Text(
           ControlsFixtures.openTabText(_selected),
           style: Theme.of(context).textTheme.bodySmall,

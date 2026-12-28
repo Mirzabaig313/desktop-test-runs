@@ -1,6 +1,5 @@
-//! Partial redraw on the scene set: the frames of a scene drawn in rotation on the reference's
-//! simulated swapchain. Each frame equals a full redraw; the spinner's steps redraw only the
-//! spinner, and a scroll or a slide is full damage.
+//! Partial redraw on the scene set, on the reference's simulated swapchain. Each frame has to equal
+//! a full redraw.
 
 use framebind_render::testing::reference::{SimulatedFrame, SimulatedSwapchain};
 
@@ -8,18 +7,16 @@ use super::Shown;
 use crate::scene_set::feed::SPINNER_DP;
 use crate::scene_set::{Config, Frame, SceneId, Step, Timer};
 
-/// The images of the simulated swapchain: the fewest, so the run is short; the render crate's
-/// tests sweep 2 to 5.
+/// The smallest swapchain, for a short run. The render crate's tests sweep 2 to 5 images.
 const IMAGES: usize = 2;
 
-/// Every frame of `id` after the first, in order, drawn on a swapchain of [`IMAGES`] images.
-/// The first frame is drawn once for each image first, so every image has been drawn when the
-/// frames that follow it are. Each frame is checked against a full redraw.
+/// Every frame of `id` after the first. The first is drawn once for each image, so that every image
+/// has content before.
 fn play(id: SceneId, config: Config, dark: bool) -> Vec<(&'static str, SimulatedFrame)> {
     play_frames(id, config, dark, id.frames())
 }
 
-/// [`play`] over `frames`, which a test may extend past the scene's own list.
+/// [`play`] over `frames`, which may go past the scene's own.
 fn play_frames(
     id: SceneId,
     config: Config,
@@ -31,8 +28,7 @@ fn play_frames(
     let mut played = Vec::new();
     for (i, frame) in frames.iter().enumerate() {
         let scene = shown.draw(frame);
-        // The atlas upload list is taken once: a second take is empty. The frame it belongs to
-        // is the first draw of this scene.
+        // `take_uploads` drains. The uploads belong to the first draw of this scene.
         let uploads = shown.app.text_painter_mut().take_uploads();
         let draws = if i == 0 { IMAGES } else { 1 };
         for draw in 0..draws {
@@ -60,7 +56,7 @@ fn spinner_damage_stays_inside_the_spinner() {
     for dark in [false, true] {
         let played = play(SceneId::SmallChange, config, dark);
         assert_eq!(played.len(), 10, "ten spinner steps");
-        // The spinner's side, and a pixel at each edge for the box snapped out to whole pixels.
+        // The spinner's side, with a pixel at each edge for the box snapped to whole pixels.
         let side = (SPINNER_DP * config.scale).ceil() as u32 + 2;
         for (name, frame) in played {
             let [_, _, w, h] = frame
@@ -74,8 +70,7 @@ fn spinner_damage_stays_inside_the_spinner() {
     }
 }
 
-/// The form's own frames (no focus, caret on, caret off), then six more blinks, each to the
-/// app's next deadline.
+/// The form's frames, then six more blinks.
 fn form_with_blinks() -> Vec<Frame> {
     const BLINK: Frame = Frame {
         name: "blink",
@@ -92,8 +87,8 @@ fn form_with_blinks() -> Vec<Frame> {
 fn a_caret_blink_redraws_only_a_region() {
     let played = play_frames(SceneId::Form, Config::PIXEL_6, false, &form_with_blinks());
     assert_eq!(played.len(), 8, "caret on, caret off and six blinks");
-    // The focus changes the field, so the first frames are full damage; once every image has
-    // drawn the focused field, a blink changes the caret's bytes only.
+    // The focus changes the field, which is full damage. Once every image has the focused field, a
+    // blink changes only the caret.
     for (i, (name, frame)) in played.iter().enumerate().skip(IMAGES + 1) {
         let region = frame
             .region

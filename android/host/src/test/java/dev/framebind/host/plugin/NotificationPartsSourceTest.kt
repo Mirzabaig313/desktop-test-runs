@@ -6,10 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Reads [NotificationParts], which the JVM tests cannot run: the public version of a notification
- * holds a title and the icon alone, no part sets a colour, and nothing logs.
- */
+/** Reads the source, since the JVM tests cannot build a notification. */
 class NotificationPartsSourceTest {
     private val file = File("src/main/java/dev/framebind/host/plugin/NotificationParts.kt")
     private val code = MainSources.stripComments(file.readText())

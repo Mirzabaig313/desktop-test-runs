@@ -19,10 +19,6 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import dev.framebind.nativetwin.pages.HomePage
 
-/**
- * The theme the app shows: the system's, or one chosen on the Home page (the gallery's
- * `ThemeMode`).
- */
 enum class ThemeMode {
     SYSTEM, LIGHT, DARK;
 
@@ -33,16 +29,6 @@ enum class ThemeMode {
     }
 }
 
-/**
- * The twin's one activity, as the gallery's: a stack of page views (not one activity per
- * page), the footer below it, edge to edge with the root padded by the system-bar insets.
- *
- * Push slides the new page in from the end edge on a [Spring.snappy] spring while the page below
- * shifts by −25% of the width and is dimmed by 30% black; pop runs the reverse and drops the
- * page. The motion moves `translationX` and `alpha` only (render properties: no layout). At rest
- * the covered page is invisible (the gallery parks covered screens unpainted) and no frame is
- * requested.
- */
 class MainActivity : Activity() {
     var themeMode = ThemeMode.SYSTEM
         private set
@@ -57,12 +43,10 @@ class MainActivity : Activity() {
     private lateinit var shellUi: Ui
     private val pages = ArrayList<Page>()
 
-    /** The top page's x, in dp: from the width (off screen) to 0 (in place). */
     private val spring = Spring.snappy()
     private val driver = SpringDriver(spring, { showMotion() }, { settle() })
     private var popping = false
 
-    /** The last touch Up's time, until that touch's click has run. */
     private val lastUp = LastUp()
     private val clearUp = Runnable { lastUp.clear() }
 
@@ -71,15 +55,12 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // As the gallery's release: out of screenshots and recents unless a local test build
-        // opts in.
         if (!BuildConfig.ALLOW_SCREENSHOTS) {
             window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE,
             )
         }
-        // As the gallery's host: no content capture of the page's text.
         getSystemService(ContentCaptureManager::class.java)?.setContentCaptureEnabled(false)
         systemDark = isSystemDark(resources.configuration)
         edgeToEdge()
@@ -87,9 +68,6 @@ class MainActivity : Activity() {
         shellUi = Ui(this, Tokens.colors(dark))
         root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        // As the gallery's host, which gives autofill an empty structure: no view of any page
-        // is in the app's autofill structure. The fields' own gate is FieldEditText's
-        // getAutofillType.
         root.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         stack = StackLayout(this)
         root.addView(stack, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -128,14 +106,11 @@ class MainActivity : Activity() {
         syncBarIcons()
     }
 
-    // As the gallery's host (HostActivity, Clipboard.clearExpired): a sensitive clip whose 60 s
-    // passed while the app could not read the clipboard is cleared here, on any page.
     override fun onResume() {
         super.onResume()
         SensitiveClipboard.clearIfDue(applicationContext)
     }
 
-    // The clipboard can be read only with the window focus, which may come after onResume.
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) SensitiveClipboard.clearIfDue(applicationContext)
@@ -147,7 +122,6 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    // configChanges keeps the activity: colours and text sizes are re-applied instead.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         systemDark = isSystemDark(newConfig)
@@ -167,10 +141,7 @@ class MainActivity : Activity() {
         syncBarIcons()
     }
 
-    /** Pushes the page [make] builds, with a [Ui] of its own. */
     fun push(make: (Ui) -> Page) {
-        // Taken before the page is built: a slow build must not change where the motion counts
-        // from.
         val since = lastUp.since(StackRules.Start.TAP)
         if (driver.running) finishMotion()
         val under = pages.last()
@@ -203,10 +174,6 @@ class MainActivity : Activity() {
         syncBack()
     }
 
-    /**
-     * Pops the top page; nothing at the root. Returns whether there was one to pop. [start]:
-     * a tap (the top bar's Back button) or Back (the key or gesture).
-     */
     fun pop(start: StackRules.Start = StackRules.Start.TAP): Boolean {
         if (pages.size < 2 || popping) return false
         val under = pages[pages.size - 2]
@@ -222,7 +189,6 @@ class MainActivity : Activity() {
 
     private fun widthDp(): Float = stack.width / shellUi.density
 
-    /** Applies the spring's x to the top page, the shift and the dim to the one below. */
     private fun showMotion() {
         val w = widthDp()
         if (pages.size < 2 || w <= 0f) return
@@ -246,20 +212,17 @@ class MainActivity : Activity() {
             under.view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
             stack.removeView(dim)
             if (pages.size > 1) {
-                // The dim goes back under the new top page, hidden while it is at rest.
                 stack.addView(dim, stack.childCount - 1)
                 dim.visibility = View.INVISIBLE
                 pages[pages.size - 2].view.visibility = View.INVISIBLE
             }
             syncBack()
         } else {
-            // Covered: not drawn and not reachable, as the gallery parks it.
             under.view.visibility = View.INVISIBLE
             dim.visibility = View.INVISIBLE
         }
     }
 
-    /** Ends a push or pop in motion at once (a new push arrived). */
     private fun finishMotion() {
         driver.cancel()
         spring.position = spring.target
@@ -268,8 +231,6 @@ class MainActivity : Activity() {
         settle()
     }
 
-    // Back: the OnBackInvokedCallback from API 33 (enableOnBackInvokedCallback), registered
-    // only while there is a page to pop, so the root's Back is the system's.
     private fun syncBack() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val want = StackRules.consumesBack(pages.size)
@@ -287,11 +248,9 @@ class MainActivity : Activity() {
         backRegistered = want
     }
 
-    // API 30–32 only: from 33 Back reaches the callback above.
     @Deprecated("Back before API 33")
     override fun onBackPressed() {
         if (StackRules.consumesBack(pages.size)) {
-            // Consumed even while that page already pops.
             pop(StackRules.Start.BACK)
         } else {
             @Suppress("DEPRECATION")
@@ -299,14 +258,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // A push or pop started by a tap counts from the touch's Up, as the gallery's frame clock
-    // counts from the event being dispatched, so its first frame already moves. A click runs
-    // just after its Up: View.onTouchEvent posts its PerformClick to the main looper during
-    // super.dispatchTouchEvent (or runs it there when the post fails), so the Up's time is
-    // kept until then and cleared by a message posted after super returns, which the looper
-    // runs after the click. A later keyboard or accessibility click then has no Up, and steps
-    // by 0 on its first frame as the gallery's does. Key events are not recorded: the
-    // gallery's key events carry no time.
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val up = ev.actionMasked == MotionEvent.ACTION_UP
         if (up) lastUp.record(eventNanos(ev))
@@ -318,13 +269,11 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun edgeToEdge() {
         window.setDecorFitsSystemWindows(false)
-        // Bars over the page with no colour of their own, as the gallery's.
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         window.isNavigationBarContrastEnforced = false
     }
 
-    /** The bars' icons follow the page's theme, as the gallery host's `syncBarIcons`. */
     private fun syncBarIcons() {
         val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -340,18 +289,10 @@ class MainActivity : Activity() {
     }
 }
 
-/**
- * The black dim over the page below. Its alpha moves every frame of a push or pop; a plain view
- * reports overlapping rendering, so the renderer would draw it through an offscreen layer the
- * size of the screen on each of those frames. One opaque colour fill cannot overlap itself, so
- * it says so, and the alpha is applied to the fill directly (still a render property: no
- * re-recording, no layout).
- */
 private class DimView(context: Context) : View(context) {
     override fun hasOverlappingRendering(): Boolean = false
 }
 
-/** The page stack. While a page slides, touches are swallowed (the gallery blocks them too). */
 private class StackLayout(context: Context) : FrameLayout(context) {
     var blocking = false
 

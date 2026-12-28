@@ -3,13 +3,11 @@ import XCTest
 @testable import TwinModel
 
 final class SidebarPageTests: XCTestCase {
-    /// The gallery's `Page::ALL` in order, each with its `title()` text (lib.rs).
     private func galleryTitles() throws -> [String] {
         let lib = try rustSource("crates/framebind-gallery/src/lib.rs")
         let all = try regexMatches(#"const ALL: \[Page; \d+\] = \[([^\]]*)\]"#, in: lib)
         XCTAssertEqual(all.count, 1)
         let names = try regexMatches(#"Page::(\w+)"#, in: all[0][0]).map { $0[0] }
-        // Only `title()`'s arms: `subtitle()` has an arm for each page too.
         let start = try XCTUnwrap(lib.range(of: "fn title(self)"))
         let rest = lib[start.upperBound...]
         let titleFunction = String(rest[..<(rest.range(of: "\n    fn ")?.lowerBound ?? rest.endIndex)])

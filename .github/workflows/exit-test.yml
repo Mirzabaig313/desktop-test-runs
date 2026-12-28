@@ -1,0 +1,425 @@
+# The exit test: does the framework work for someone outside, with the published parts alone?
+#
+# Two jobs package what will be published: the crates with `cargo package`, and the Kotlin library, its
+# plugins and the Gradle plugin into a plain Maven folder. The other jobs are a developer on a machine
+# of their own. They check out .github and nothing else, so a path into the framework's source fails.
+# They install the tool with the README's commands, make an app, build it, add the published plugins and
+# build it again.
+#
+# A folder stands in for crates.io (`replace-with` in cargo's settings, never a [patch]), and one for
+# Maven Central; the scripts are in .github/exit-test. When the real registries hold the parts, the same
+# steps run without the step "Put the packages in place".
+#
+# Rules of this file: no secret, a token that only reads, actions of GitHub's own named by their full
+# commit, a program from a release checked against its SHA-256, and no expression in double braces in a
+# `run:` text. Nothing is published: no publishing command of cargo, no Gradle task that publishes
+# but `publishToMavenLocal`.
+name: exit-test
+
+on:
+  push:
+    branches: [ci-trial]
+    paths:
+      - .github/workflows/exit-test.yml
+      - .github/exit-test/**
+      - .github/note-failures.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exit-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_NET_RETRY: "10"
+
+defaults:
+  run:
+    # With -e and pipefail, also on Windows. A step that fails repeats its reason as a note of the run.
+    shell: bash .github/note-failures.sh {0}
+
+jobs:
+  crates:
+    name: Package the crates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - &checkout
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - &toolchain
+        # rustup reads the channel, the components and the targets of rust-toolchain.toml.
+        name: Install the Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: The README tells the commands this test runs
+        run: .github/exit-test/package.sh readme
+
+      - name: Package every published crate, and build each from its package
+        if: ${{ !cancelled() }}
+        run: .github/exit-test/package.sh verify
+
+      - name: Make the folder that stands in for crates.io
+        if: ${{ !cancelled() }}
+        run: |
+          .github/exit-test/package.sh crates "$RUNNER_TEMP/out"
+          tar -czf "$RUNNER_TEMP/crates.tar.gz" -C "$RUNNER_TEMP/out" crates checkout.txt
+          ls -l "$RUNNER_TEMP/crates.tar.gz"
+
+      - name: Hand it to the other jobs
+        if: ${{ !cancelled() }}
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exit-test-crates
+          path: ${{ runner.temp }}/crates.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  maven:
+    name: Package the Android libraries and the Gradle plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *toolchain
+
+      - &java
+        name: Use JDK 17
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >>"$GITHUB_ENV"
+          "$JAVA_HOME_17_X64/bin/java" -version
+
+      - name: Write them into a Maven folder
+        # Gradle's own cargo calls are offline.
+        run: |
+          cargo fetch --locked
+          .github/exit-test/package.sh maven "$RUNNER_TEMP/out"
+          tar -czf "$RUNNER_TEMP/maven.tar.gz" -C "$RUNNER_TEMP/out" maven
+
+      - name: Hand it to the Android job
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exit-test-maven
+          path: ${{ runner.temp }}/maven.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  android:
+    name: An app for Android
+    needs: [crates, maven]
+    # Also after a fault in a package: the other steps still have something to say.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - &scripts-only
+        # The scripts and nothing else: this machine never holds the framework's source.
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: /.github/
+          sparse-checkout-cone-mode: false
+
+      - &get-crates
+        # actions/download-artifact v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: exit-test-crates
+          path: ${{ runner.temp }}/down
+
+      - name: Get the Maven folder
+        # actions/download-artifact v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: exit-test-maven
+          path: ${{ runner.temp }}/down
+
+      - *java
+
+      - &linux-packages
+        name: Install what the guide names for Linux, a display and a software GPU driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc libwayland-client0 libxkbcommon0 libfontconfig1 libvulkan1 libcurl4t64 \
+            weston mesa-vulkan-drivers fonts-noto-core
+
+      - &weston
+        name: Start weston
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
+          mkdir -m 0700 "$XDG_RUNTIME_DIR"
+          nohup weston --backend=headless --socket=wayland-1 >"$RUNNER_TEMP/weston.log" 2>&1 &
+          for _ in $(seq 40); do
+            if [ -S "$XDG_RUNTIME_DIR/wayland-1" ]; then break; fi
+            sleep 0.5
+          done
+          if [ ! -S "$XDG_RUNTIME_DIR/wayland-1" ]; then
+            echo "error: weston did not start in 20 s" >&2
+            cat "$RUNNER_TEMP/weston.log" >&2
+            exit 1
+          fi
+          {
+            echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+            echo "WAYLAND_DISPLAY=wayland-1"
+          } >>"$GITHUB_ENV"
+
+      - &place
+        name: Put the packages in place
+        run: .github/exit-test/app.sh place "$RUNNER_TEMP/down"
+
+      - &tool
+        name: Install the tool with the README's commands
+        run: .github/exit-test/app.sh tool
+
+      - name: Make an app, for all five platforms
+        id: app
+        run: .github/exit-test/app.sh create
+
+      - &doctor
+        name: Check the machine, and install what is missing
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh doctor
+
+      - &test
+        name: The app's tests
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh test
+
+      - name: The APK, debug and release
+        # Its Gradle plugin comes through the marker in the Maven folder: the init script takes the
+        # Gradle Plugin Portal away.
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh android com.example.notes.MainActivity
+
+      - name: Add the published plugins, as their READMEs say
+        id: plugins
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh plugins android
+
+      - name: The APK with the plugins, debug and release
+        if: ${{ !cancelled() && steps.plugins.outcome == 'success' }}
+        run: >-
+          .github/exit-test/app.sh android com.example.notes.MainActivity
+          dev.framebind.plugin.connectivity.ConnectivityPlugin
+          dev.framebind.plugin.filepicker.FilePickerPlugin
+          dev.framebind.plugin.https.HttpsPlugin
+          dev.framebind.plugin.notifications.NotificationsPlugin
+          dev.framebind.plugin.securestore.SecureStorePlugin
+
+      - name: Keep the release APK, for a try on a phone
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exit-test-apk
+          path: ${{ runner.temp }}/notes.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: The generated test of the plugins' two halves
+        if: ${{ !cancelled() && steps.plugins.outcome == 'success' }}
+        run: .github/exit-test/app.sh metadata
+
+      - &finish
+        name: No file names the framework's folder, and no build warned about the new app
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh finish
+
+  linux:
+    name: An app for Linux
+    needs: crates
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *scripts-only
+      - *get-crates
+      - *linux-packages
+      - *weston
+      - *place
+      - *tool
+
+      - &create-desktop
+        name: Make an app for Linux and Windows
+        id: app
+        run: .github/exit-test/app.sh create --platforms linux,windows
+
+      - *doctor
+      - *test
+
+      - name: Build it, debug and release, and start both
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh linux
+
+      - &desktop-plugins
+        name: Add the published plugins, with the lines of the tool and the READMEs
+        id: plugins
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh plugins desktop
+
+      - name: Build and start it with the plugins
+        if: ${{ !cancelled() && steps.plugins.outcome == 'success' }}
+        run: .github/exit-test/app.sh linux
+
+      - name: The licences, sources and advisories of the app's crates
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        env:
+          CARGO_DENY_VERSION: 0.20.2
+          CARGO_DENY_SHA256: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
+        run: |
+          mkdir "$RUNNER_TEMP/tools"
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -sSfL -o "$RUNNER_TEMP/tools/cargo-deny.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/tools/cargo-deny.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/tools/cargo-deny.tar.gz" -C "$RUNNER_TEMP/tools" --strip-components 1
+          rules="$PWD/.github/exit-test/deny.toml"
+          cd "$HOME/outside/notes"
+          "$RUNNER_TEMP/tools/cargo-deny" --locked --config "$rules" check
+
+      - *finish
+
+  windows:
+    name: An app for Windows
+    needs: crates
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Check files out as they are
+        # bash runs the scripts, and their packages are compared byte for byte.
+        shell: bash
+        run: git config --global core.autocrlf false
+      - *scripts-only
+      - *get-crates
+      - *place
+      - *tool
+      - *create-desktop
+      - *doctor
+      - *test
+
+      - name: Give the Vulkan loader a software driver
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        # The machine has no Vulkan driver. Chrome and Edge bring SwiftShader, Vulkan on the CPU, and
+        # a newer loader than the one in System32, which answers Vulkan 1.0 where the renderer needs
+        # 1.1. The tests load the loader from System32 alone, and the loader ignores VK_DRIVER_FILES in
+        # an elevated process, so the driver goes in the registry. The machine is thrown away after.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $places = "C:\Program Files\Google\Chrome\Application", "C:\Program Files (x86)\Microsoft\Edge\Application"
+          $driver = Get-ChildItem -Path $places -Filter vk_swiftshader_icd.json -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $driver) { throw "no SwiftShader driver in Chrome or Edge" }
+          $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+          New-ItemProperty -Path $key -Name $driver.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+          $system = Join-Path $env:SystemRoot "System32\vulkan-1.dll"
+          $beside = Join-Path $driver.DirectoryName "vulkan-1.dll"
+          $has = if (Test-Path $system) { [version](Get-Item $system).VersionInfo.FileVersionRaw } else { [version]"0.0" }
+          if ((Test-Path $beside) -and ([version](Get-Item $beside).VersionInfo.FileVersionRaw -gt $has)) {
+            if (Test-Path $system) {
+              takeown /f $system | Out-Null
+              icacls $system /grant "*S-1-5-32-544:F" | Out-Null
+            }
+            Copy-Item $beside $system -Force
+          }
+          Write-Output "$($driver.FullName), loader $([version](Get-Item $system).VersionInfo.FileVersionRaw)"
+
+      - name: Build it, debug and release, and start both
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh windows
+
+      - *desktop-plugins
+
+      - name: Build and start it with the plugins
+        if: ${{ !cancelled() && steps.plugins.outcome == 'success' }}
+        run: .github/exit-test/app.sh windows
+
+      - *finish
+
+      - &source
+        # The app is built by now. This is for the last step alone.
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: ${{ !cancelled() }}
+        with:
+          persist-credentials: false
+          path: source
+
+      - name: Build the desktop crates from their packages on Windows
+        if: ${{ !cancelled() }}
+        env: &small-builds
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          # A home without the settings that put the stand-in in place of crates.io.
+          export CARGO_HOME="$RUNNER_TEMP/cargo-home"
+          cd source
+          rustup toolchain install
+          ../.github/exit-test/package.sh verify -windows -desktop
+
+  mac:
+    name: An app for the Mac and the iPhone
+    needs: crates
+    if: ${{ !cancelled() }}
+    # macOS 27 on Apple silicon with Xcode 27.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - *scripts-only
+      - *get-crates
+      - *place
+      - *tool
+
+      - name: Make an app for the iPhone and the Mac
+        id: app
+        run: .github/exit-test/app.sh create --platforms ios,mac
+
+      - *doctor
+      - *test
+
+      - name: Build it for the Mac, the iOS Simulator and the iPhone
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh mac
+
+      - name: Add the published plugins, with the lines of the tool and the READMEs
+        id: plugins
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh plugins apple
+
+      - name: Build it with the plugins
+        if: ${{ !cancelled() && steps.plugins.outcome == 'success' }}
+        run: .github/exit-test/app.sh mac
+
+      - name: An iPhone app that reads a file of its own
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: .github/exit-test/app.sh reads-files
+
+      - *finish
+      - *source
+
+      - name: Build the Apple crates from their packages on a Mac
+        if: ${{ !cancelled() }}
+        env: *small-builds
+        run: |
+          # A home without the settings that put the stand-in in place of crates.io. The checkout is
+          # inside the user's folder here, where cargo would find them all the same: out of the way.
+          export CARGO_HOME="$RUNNER_TEMP/cargo-home"
+          mv "$HOME/.cargo/config.toml" "$RUNNER_TEMP/stand-in-config.toml"
+          cd source
+          rustup toolchain install
+          ../.github/exit-test/package.sh verify -apple

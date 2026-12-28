@@ -1,7 +1,6 @@
-//! The allocator of this program: the system's, as a program with no framework has it, or an app's,
-//! `ZeroOnFree` over the system's, when [`AS_IN_AN_APP`] is set. Both sides of a run have the same
-//! one. glibc's mmap threshold moves by itself; `MALLOC_MMAP_THRESHOLD_=1048576` fixes it for a run.
-//! The processes a run starts have the same environment.
+//! The allocator of this program: the system's, or an app's (`ZeroOnFree` over the system's) when
+//! [`AS_IN_AN_APP`] is set. Both sides of a run have the same one. glibc's mmap threshold moves by
+//! itself. `MALLOC_MMAP_THRESHOLD_=1048576` fixes it for a run.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,13 +17,13 @@ struct Chosen;
 #[global_allocator]
 static ALLOCATOR: Chosen = Chosen;
 
-/// Takes the allocator the environment names, before a run's first request.
+/// Must run before a run's first request.
 pub fn choose() {
     let is_an_apps = std::env::var_os(AS_IN_AN_APP).is_some();
     IS_AN_APPS.store(is_an_apps, Ordering::Relaxed);
 }
 
-/// What the runs of this program have, for the head of their output.
+/// Printed at the head of a run's output.
 pub fn choice() -> &'static str {
     if IS_AN_APPS.load(Ordering::Relaxed) {
         "an app's allocator"
@@ -38,9 +37,10 @@ pub fn choice() -> &'static str {
 // load, which allocates nothing and does not unwind.
 unsafe impl GlobalAlloc for Chosen {
     /// # Safety
+    ///
     /// The caller keeps `GlobalAlloc::alloc`'s contract.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the caller's duty, passed on.
+        // SAFETY: the caller's contract, passed on.
         unsafe {
             match IS_AN_APPS.load(Ordering::Relaxed) {
                 true => APPS.alloc(layout),
@@ -50,9 +50,10 @@ unsafe impl GlobalAlloc for Chosen {
     }
 
     /// # Safety
+    ///
     /// The caller keeps `GlobalAlloc::alloc_zeroed`'s contract.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: the caller's duty, passed on.
+        // SAFETY: the caller's contract, passed on.
         unsafe {
             match IS_AN_APPS.load(Ordering::Relaxed) {
                 true => APPS.alloc_zeroed(layout),
@@ -62,9 +63,10 @@ unsafe impl GlobalAlloc for Chosen {
     }
 
     /// # Safety
+    ///
     /// The caller keeps `GlobalAlloc::dealloc`'s contract.
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        // SAFETY: the caller's duty, passed on.
+        // SAFETY: the caller's contract, passed on.
         unsafe {
             match IS_AN_APPS.load(Ordering::Relaxed) {
                 true => APPS.dealloc(block, layout),
@@ -74,9 +76,10 @@ unsafe impl GlobalAlloc for Chosen {
     }
 
     /// # Safety
+    ///
     /// The caller keeps `GlobalAlloc::realloc`'s contract.
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // SAFETY: the caller's duty, passed on.
+        // SAFETY: the caller's contract, passed on.
         unsafe {
             match IS_AN_APPS.load(Ordering::Relaxed) {
                 true => APPS.realloc(block, layout, size),

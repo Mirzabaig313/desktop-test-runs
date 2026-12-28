@@ -5,11 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * What a push draws besides the slide, as the gallery's navigator does (`navigator/mod.rs`): the
- * pushed page on the theme background, and black over the page below at 0.3 times how much of
- * it the pushed page covers.
- */
 class PushLookTest {
     @Test
     fun theDimAtFullCoverIsPointThree() {
@@ -49,15 +44,12 @@ class PushLookTest {
     @Test
     fun theDimFollowsTheCoverAndIsZeroUncovered() {
         assertEquals(0f, PushLook.dimAlpha(0f), 0f)
-        // 0.3 * 255 = 76.5, which the gallery's 8-bit alpha rounds to 77.
         assertEquals(77f / 255f, PushLook.dimAlpha(1f), 1e-6f)
-        // 0.3 * 0.5 = 0.15, which the gallery's 8-bit alpha rounds to 38 of 255.
         assertEquals(38f / 255f, PushLook.dimAlpha(0.5f), 1e-6f)
     }
 
     @Test
     fun theDimIsInTheGalleryEightBitSteps() {
-        // The gallery's slide frame 3 has a dim alpha of 0.067, which is 17 of 255.
         assertEquals(17f / 255f, PushLook.dimAlpha(0.2233f), 1e-6f)
         for (i in 0..100) {
             val steps = PushLook.dimAlpha(i / 100f) * 255f

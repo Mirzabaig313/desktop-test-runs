@@ -1,5 +1,5 @@
-//! Two more ways a picture reaches the Images page: drawn on a canvas through
-//! `Painter::image`, and fetched over the network through the HTTPS plugin's image loader.
+//! Pictures drawn on a canvas with `Painter::image`, and a picture fetched through the HTTPS
+//! plugin.
 
 use std::borrow::Cow;
 
@@ -17,29 +17,22 @@ use super::photos;
 use crate::card_header;
 use crate::plugins::https::client;
 
-/// The canvas's height, in dp.
 const CANVAS_DP: f32 = 120.0;
 
-/// The photos the canvas draws, side by side.
 pub(crate) const CANVAS_PHOTOS: [&str; 3] = ["Canyon", "Ocean waves", "Forest"];
 
-/// The canvas's label for screen readers.
 const CANVAS_LABEL: &str = "Canyon, ocean waves and forest, drawn on a canvas";
 
-/// The picture the network card asks the host for: a path on the measure server. The Compose twin's
-/// tests read this line.
+/// The path the network card asks its host for.
 pub(crate) const NETWORK_PATH: &str = "/images/mountain-lake.heic";
 
-/// [`NETWORK_PATH`] for a system that reads HEIF or not.
 pub(crate) fn network_path(reads_heif: bool) -> Cow<'static, str> {
     photos::file_on(NETWORK_PATH, reads_heif)
 }
 
-/// The network card's line when the page has no picture host.
 pub(crate) const NO_HOST: &str = "No picture host: nothing is sent";
 
-/// The canvas card: three photos painted by one canvas, each a third of its width with rounded
-/// corners, over the fill colour.
+/// Three photos painted by one canvas, each a third of its width.
 pub(crate) fn canvas_card(shown: &[Option<Image>]) -> impl View + use<> {
     let pictures: Vec<Image> = CANVAS_PHOTOS
         .iter()
@@ -73,12 +66,11 @@ pub(crate) fn canvas_card(shown: &[Option<Image>]) -> impl View + use<> {
     card((card_header("Canvas", "Painter::image"), canvas))
 }
 
-/// The network picture's label: its own, so the hero's label stays the one `compare.sh` finds.
+/// Not the hero's label, which `scripts/compare.sh` looks for.
 pub(crate) const NETWORK_LABEL: &str = "Mountain by a lake, over the network";
 
-/// The network card's picture and its state, made once for the page, in its scope (the state is
-/// a signal), so a rebuild of the card's list row shows the same picture and sends no request
-/// again. With no host there is no client and no picture.
+/// The network card's picture and state. Made once for the page, so a list row built again sends no
+/// second request. Without a host there is no picture.
 #[derive(Clone)]
 pub(crate) struct NetworkPicture {
     host: Option<&'static str>,
@@ -87,14 +79,12 @@ pub(crate) struct NetworkPicture {
 }
 
 impl NetworkPicture {
-    /// The picture at [`network_path`] on `host`, through the HTTPS plugin, or nothing with no host.
     pub(crate) fn new(host: Option<&'static str>) -> NetworkPicture {
         let picture = host.map(|host| {
             client(host)
                 .ok_or(ImageError::Unavailable)
                 .and_then(|https| {
-                    // No user agent of its own: the platform's default, as the Compose twin's
-                    // `HttpsURLConnection` sends.
+                    // No user agent of its own, so the platform's default is sent.
                     let path = network_path(photos::READS_HEIF);
                     let url = Zeroizing::new(format!("https://{host}{path}"));
                     image_loader(&https, url, None)
@@ -112,8 +102,7 @@ impl NetworkPicture {
     }
 }
 
-/// The network card: `network`'s picture and its state, or with no host a line that says nothing
-/// is sent.
+/// The picture and its state, or a line that says nothing is sent.
 pub(crate) fn network_card(network: &NetworkPicture) -> impl View + use<> {
     let NetworkPicture {
         host,

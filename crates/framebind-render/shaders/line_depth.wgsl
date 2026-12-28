@@ -1,7 +1,5 @@
-// Pass B's clip-tested line (stage 2): `line.wgsl` with the depth of the instance's paint-order
-// number, composed by build.rs as `quad_depth.wgsl` describes. A line that crosses its clip keeps
-// the base's fragment stage, which tests the clip and `discard`s; a discarded fragment writes no
-// depth, and pass B writes none anyway.
+// `line.wgsl` with the depth of the instance's paint-order number, composed as `quad_depth.wgsl`
+// describes. It keeps the base's clip test and `discard`, for a line that crosses its clip.
 
 @vertex
 fn vs_main(

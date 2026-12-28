@@ -2,8 +2,6 @@ import XCTest
 
 @testable import TwinModel
 
-/// The iPhone's tabs against the gallery's `tab_form.rs`, and where each `--open` starts in the
-/// tab form and in the split view.
 final class TwinNavigationTests: XCTestCase {
     func testTabsAreTheGallerysInOrder() throws {
         let source = try rustSource("crates/framebind-gallery/src/tab_form.rs")
@@ -19,8 +17,6 @@ final class TwinNavigationTests: XCTestCase {
         XCTAssertEqual(TwinTab.allCases.map(\.title), titles)
     }
 
-    /// Each tab's icon is the SF Symbol the twin pairs with the gallery's Lucide icon for it, so a
-    /// new icon in `Tab::icon` fails here until the twin picks a symbol for it.
     func testTabSymbolsFollowTheGallerysIcons() throws {
         let source = try rustSource("crates/framebind-gallery/src/tab_form.rs")
         let start = try XCTUnwrap(source.range(of: "fn icon(self)"))
@@ -38,8 +34,6 @@ final class TwinNavigationTests: XCTestCase {
         }
     }
 
-    /// Each tab opens on the gallery's page for it (`root_page`): Home, the Pages page (which has
-    /// no sidebar row, so `root` is nil), Fields and Lab.
     func testTabRootsAreTheGallerysPages() throws {
         let source = try rustSource("crates/framebind-gallery/src/tab_form.rs")
         let body = try rustFunction("root_page", in: source)
@@ -51,9 +45,6 @@ final class TwinNavigationTests: XCTestCase {
         }
     }
 
-    /// Every page sits where the gallery's tab form shows it: a page that is the root of a tab
-    /// (`root_page`) is at that tab's root, and any other is pushed over the Pages page, which lists
-    /// them.
     func testPagesSitWhereTheGallerysTabFormPutsThem() throws {
         let source = try rustSource("crates/framebind-gallery/src/tab_form.rs")
         let body = try rustFunction("root_page", in: source)

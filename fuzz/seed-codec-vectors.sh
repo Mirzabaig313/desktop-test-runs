@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Writes the seed corpus of the `codec_reader` target from plugins/codec-vectors.txt: one file
-# per vector, in the input layout the target reads (`[count][op; count][message]`, see
-# fuzz_targets/codec_reader.rs). Runs from any folder and writes into fuzz/corpus/, which is
-# git-ignored.
+# Writes the seeds of `codec_reader` into fuzz/corpus/: one file per line of
+# plugins/codec-vectors.txt, in the layout that fuzz_targets/codec_reader.rs reads.
 set -euo pipefail
 
 command -v xxd >/dev/null || { echo "xxd is missing" >&2; exit 2; }

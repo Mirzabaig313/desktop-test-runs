@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app that `scripts/lab-notifications.sh` and Firebase Test Lab run: the plugin's own code
-     behind a launcher activity, as an app has it. The instrumentation runs in a process of its own
-     (`:lab`), so that the app's process, where the plugin is, can end and start while a row goes
-     on. It is a test APK and never shipped. -->
+<!-- The test APK of `scripts/lab-notifications.sh`, never shipped. The instrumentation runs in its
+     own process, so the app's can end and restart during a test. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <instrumentation

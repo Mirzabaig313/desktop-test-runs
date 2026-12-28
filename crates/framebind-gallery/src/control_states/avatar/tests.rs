@@ -1,5 +1,3 @@
-//! The avatar card builds with each state and names what it labels.
-
 use accesskit::Role;
 use framebind_test::{Finder, TestApp};
 

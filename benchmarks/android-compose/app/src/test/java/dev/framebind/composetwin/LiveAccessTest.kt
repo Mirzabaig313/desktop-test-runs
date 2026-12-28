@@ -5,12 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The reads behind the access line and the answer to Start's permission request, against the Live
- * Updates plugin's `access` and `requestNotifications`: `areNotificationsEnabled` first, only
- * when the permission is granted, then `canPostPromotedNotifications` from API 36 on, whatever
- * the first answer was.
- */
 class LiveAccessTest {
     private class Reads(val enabled: Boolean = true, val promoted: Boolean = true) :
         LiveNotifications {

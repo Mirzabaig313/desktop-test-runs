@@ -1,10 +1,5 @@
 package dev.framebind.composetwin
 
-/**
- * The sheets page's fixture, copied from crates/framebind-gallery/src/scene_set/sheets.rs (scene
- * S3) and the gallery's `dialog` widget: the sheet's share of the height, its text, the dialog's
- * text and its widest card. Plain Kotlin, so the JVM tests can read it.
- */
 object SheetsModel {
     const val SHEET_FRACTION = 0.6f
     const val SHEET_TITLE = "Sheet"

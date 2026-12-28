@@ -1,4 +1,4 @@
-//! The build of this Windows, from its registry. `GetVersionExW` would answer a program without a
+//! The build of this Windows, from its registry: `GetVersionExW` answers a program without a
 //! manifest for it with an older one.
 
 use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -8,7 +8,7 @@ use windows::core::w;
 /// Room for the build's text with its NUL; a longer one is no build.
 const MAX_BUILD_UNITS: usize = 16;
 
-/// The text of `CurrentBuildNumber` without its NUL; `None` when it cannot be read.
+/// `None` when it cannot be read.
 pub(super) fn current_build() -> Option<Vec<u16>> {
     let mut units = [0_u16; MAX_BUILD_UNITS];
     let mut size = u32::try_from(size_of_val(&units)).ok()?;

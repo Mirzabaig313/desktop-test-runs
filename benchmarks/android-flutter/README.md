@@ -1,29 +1,36 @@
 # The Flutter twin
 
-The gallery's redesigned pages (the tab shell, the Soft Home, the Pages tab, the List page and the Controls page) and its Feed, Sheets and Transition pages, written in Flutter with Material 3, the way Flutter's documentation teaches: the Flutter half of roadmap item [R-DX-9](../../docs/roadmap.md#r-dx-9-a-flutter-and-a-react-native-comparison-before-the-first-public-release). It is for one measurement against the gallery with `scripts/compare.sh`, recorded for comparison; as of 2026-11-20 it is not measured on the phone, and the redesigned pages (2026-12-10) are not either. It is not a standing comparison: native (the Compose twin, [`../android-compose`](../android-compose/README.md)) stays the bar for every feature (AGENTS.md rule 17). It mirrors the Compose twin's scope, rows, sizes, colours and type. Flutter is a dependency of this app only.
+Pages of the gallery written in Flutter with Material 3, as Flutter's documentation teaches: the tab
+shell, Home, Pages, List, Controls, Feed, Sheets and Transition. `scripts/compare.sh` can measure it
+against the gallery for comparison. The bar for features is the native app,
+[`../android-compose`](../android-compose/README.md), whose scope, sizes, colors and type this one
+follows. Flutter is a dependency of this app only.
 
-- Application id and package `dev.framebind.fluttertwin`, label "Framebind Flutter Twin", one activity `.MainActivity` (Flutter's `FlutterActivity`). Never published. Android only: no iOS, web or desktop folders.
-- Release: one `arm64-v8a` APK, R8 with `proguard-android-optimize.txt` (Flutter's default for release), signed with the debug key (no key created), `FLAG_SECURE` unless built with `--android-project-arg framebind.allowScreenshots=true` (a hidden option of `flutter build`).
-- No permission in the release manifest (`aapt2 dump permissions` shows the package line only; the debug and profile manifests add `INTERNET` for the Flutter tool), `allowBackup="false"`, the Compose twin's data-extraction rules, content capture off, the window's views out of the autofill structure. Dart and Kotlin never log; the Flutter engine prints its own start-up lines to logcat (for example the renderer line).
-- Renderer: Flutter's default, Impeller on Vulkan (Impeller falls back to OpenGL ES on a phone without suitable Vulkan). Which one runs is read on the phone from the engine's logcat line `Using the Impeller rendering backend (...)`.
+- Application id `dev.framebind.fluttertwin`, one `FlutterActivity`, never published. Android only.
+- Release: one `arm64-v8a` APK with R8, signed with the debug key, `FLAG_SECURE` unless built with
+  `--android-project-arg framebind.allowScreenshots=true`.
+- No permission in the release manifest, `allowBackup="false"`, content capture off and the window
+  out of autofill. Neither Dart nor Kotlin logs.
+- Renderer: Flutter's default, Impeller on Vulkan, or OpenGL ES without suitable Vulkan. The engine's
+  logcat line `Using the Impeller rendering backend` says which.
 
 ## Pages
 
-- **Controls (`--es open controls`, the twin of the gallery's Controls section in `control_states/`):** the cards of the gallery's section in its order (New tokens, Top bar, Switch, Chips, Avatar, Grouped list, Search field, Tab bar), each with the gallery's header, its status and its texts, in a `SingleChildScrollView` with 16 dp padding and 12 dp between cards. The segmented control is Home's Theme card, not repeated, as in the Compose twin. `lib/controls_page.dart` and `lib/controls_cards.dart`; `test/controls_fixtures_test.dart` reads `control_states/` and fails when a header, a text, a filter, a tab or the card order differs, and `test/controls_page_test.dart` checks that the page draws what the fixtures list.
-- **Home (the Soft tree, `home.rs`):** a large title "Gallery" over a scrolling column (16 dp at the sides, 12 dp between parts): the subtitle "10 pages and 2 plugins" in Caption, the Counter card (the count in Number type, a Filled "Add one", a Tonal "Reset"), the Theme card (the "Theme" label, the System, Light and Dark control, a line across the card, the "Reduce motion" switch row with its subtitle) and the Pages section, one grouped list of the ten pages in the gallery's order with its titles, subtitles, icons and figures (`lib/page_table.dart`, read against `lib.rs` by `test/home_pages_test.dart`). Only "List" opens a page; the other nine rows do nothing. The Buttons and Type cards the older Home had are not in the gallery's Home either.
-- **Tab shell (`tab_form.rs`):** a `NavigationBar` of Home, Pages, Fields and Lab under one `Navigator` for each tab, whose root is the tab's page. A page opened from a row is pushed on the shown tab's navigator and the bar stays; a tab switch makes a new navigator, which drops the pushed pages; tapping the chosen tab pops to its root; system Back pops a page, then shows Home from another tab's root, then leaves the app (`ShellModel` in `lib/shell_model.dart` holds the rules, a `PopScope` over the shell applies them, and `test/shell_model_test.dart` and `test/tab_shell_test.dart` check both); the bar goes while the keyboard is up (`MediaQuery.viewInsets`). The Counter, the theme and the Reduce motion choice live in `AppState` (`lib/app_state.dart`), so they stay across a tab switch as the gallery's `Gallery` state does.
-- **Pages tab:** a large title "Pages" over the same ten rows. The twin has no Fields page and no Lab page: those two tabs show a large title and one line saying so (`lib/placeholder_page.dart`).
-- **List (the Soft tree, `list.rs` and `list_data.rs`):** a top bar (a back arrow and "List"), the search field "Search 10,000 rows", four filter chips (All, Today, Starred, Archived), and the rows in `ListView.builder` with `itemExtent: 68`: an initials avatar, "Row N", "Item N of 10,000" and the time at the end. The rows are ported from `list_data.rs` to `lib/list_model.dart` (a row is its number; the visible rows come from the filter, the search and a sorted set of deleted numbers, so an undo puts a row back at its place), and `test/list_model_test.dart` reads the gallery's vector table (`VECTORS` in `tests/list_data.rs`) and fails when a title, subtitle, initials, time, flag or section differs. A swipe to the right past 40% of the width deletes a row with `Dismissible` over a Danger backing and shows a snackbar "Row N deleted" with Undo for 10 s; a long press selects a row, and while any row is selected a tap toggles a row; system Back and the bar's arrow clear the selection first; a selected row has one check, the avatar's.
-- **Feed:** the twin of the gallery's scene S2 (`scene_set/feed.rs`): 12 cards in a vertical scroll, 16 dp padding, 12 dp between cards. Each card is the same card as Home's Counter card (Surface colour, 16 dp corners, a 1 dp Separator line and no shadow, 16 dp padding, 8 dp between its children) with "Card n" in Headline (`titleMedium`, 16), "A first line of fixed fixture text, long enough to wrap once." in Body (`bodyLarge`, 16), "A second line, shorter." in Body with the muted colour, and a row with one Tonal button "Open" that does nothing. No spinner. It is a `ListView.separated`, what Flutter's documentation teaches for a list of cards: it builds the cards near the screen only (about 250 dp past it), where the gallery builds all 12. A `SingleChildScrollView` with a `Column` (Home's choice, built eagerly) would be the other reading; the `ListView` was chosen because it is the common one and 12 cards is where either is plausible. `AppCard(separateNodes: true)` turns off `Card`'s semantic container, which would merge the three texts into one accessibility node; each title is then its own node with the label "Card n" (tested). Cards beyond the cache extent have no node until scrolled to.
-- **Sheets (scene S3, `scene_set/sheets.rs`):** the Feed page at its top in a `Stack`, an opaque Surface sheet over the lower 60% of the whole window, the system bars and the footer included (`FractionallySizedBox` in a `Stack` that fills the window, a `Material` with square corners, no handle, no shadow, as the gallery's) holding a column with 16 dp padding and 8 dp gap: "Sheet" (Headline), "An opaque sheet over the lower part of the page." (Body) and a Filled button "Done" that fills the width, as a button in the gallery's column does. "Done" calls `showDialog` with a `Dialog` styled as the gallery's `dialog` (`dialog/mod.rs`): Surface card, 16 dp corners, 2 dp shadow, 24 dp padding, 16 dp between parts, at most 560 dp wide, 16 dp from the window's edge, scrim black at alpha 82 (light) or 153 (dark) over the whole window, the title "Fixture dialog" in Headline, "A dialog over the sheet and the cards." in Body and a Plain button "Close" at the end. "Close", Back and a tap on the scrim close it; the sheet stays. The page starts with the sheet shown and the dialog closed. `Dialog` merges its texts into one accessibility node; each text sits in `Semantics(container: true)`, so each has its own node with its exact text.
-- **Transition (scene S7, `scene_set/transition.rs`):** the Feed page as the app's first route, each card's "Open" pushing the text page (`scene_set/text_page.rs`: the gallery's three paragraphs repeated six times, Body, 12 dp apart, 16 dp padding, at its top, no top bar) with `MaterialPageRoute`'s default transition plus the gallery's dim over the page below (`push_dim.dart`, see the parity table). The text page is a `SingleChildScrollView` with a `Column`, as an article page is written, and builds all 18 paragraphs as the gallery does. The system's Back pops it; Back on the feed leaves the app.
-- **How the four open:** `adb shell am start -n dev.framebind.fluttertwin/.MainActivity --es open feed` (or `sheets`, `transition` or `controls`; `Context.startActivity` with that string extra works too). `MainActivity.getInitialRoute()` returns `/feed`, `/sheets`, `/transition` or `/controls` for those values and Flutter's own choice for no extra or any other value (the tab shell on Home). In Dart `onGenerateInitialRoutes` builds exactly one route, so the page is the first and only screen (no tab shell under it) and Back leaves the app. The extra is read at the activity's start: with the app already running, the `singleTop` activity gets `onNewIntent` and keeps its screen, so stop the app first (`am force-stop`) before a run.
-- **Navigation:** `Navigator.push` with a `MaterialPageRoute` on the shown tab's navigator; Back (the bar's arrow or the system's) pops it. The pages of Feed, Sheets, Transition and Controls are the only screen of the root navigator and have no tab shell. List is a new route each time, so it opens at the top.
-- **Footer:** the gallery's footer line, below every page (on Sheets the page places it, under the sheet), fed by `SchedulerBinding.addTimingsCallback` (build time as "ui", raster time as "gpu"), at most once a second.
+An intent string extra `open` (`feed`, `sheets`, `transition` or `controls`) makes that page the
+first and only screen:
+
+```sh
+adb shell am start -n dev.framebind.fluttertwin/.MainActivity --es open feed
+```
+
+Without it the app starts on Home in the tab shell. Stop the app before the next run
+(`am force-stop`), as a running activity keeps its screen.
+
+The Fields and Lab tabs show a title and one line only, and on Home only the List row opens a page.
 
 ## Build and test
 
-From this folder (the first `flutter pub get` and the first Gradle build need the network):
+From this folder (the first `flutter pub get` and Gradle build need the network):
 
 ```sh
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -31,7 +38,10 @@ flutter analyze && flutter test
 flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
-APK: `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`. Set `FLUTTER_SUPPRESS_ANALYTICS=true` to keep the Flutter tool's reporting off for a command without changing its global setting.
+APK: `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`. Set
+`FLUTTER_SUPPRESS_ANALYTICS=true` to turn off the tool's reporting for one command.
+
+The tests read the gallery's Rust sources and fail when a fixture, a text or a token differs.
 
 ## Dependencies and tools
 
@@ -44,60 +54,38 @@ APK: `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`. Set `FLUTTER_SUP
 | `flutter_test` (tests only, SDK) | with Flutter 3.50.1 |
 | Android Gradle plugin / Gradle / Kotlin Gradle plugin (as Flutter's template sets them, this app only) | 9.3.1 / 9.5.0 / 2.4.20 |
 | `compileSdk` / `targetSdk` / `minSdk` (Flutter's defaults) | 36 / 36 / 24 |
-| NDK | 30.0.16248370, the framework's (Flutter asks for 28.2.13676358, which is not installed; AGP only strips the prebuilt libraries with it). `android.builder.sdkDownload=false`: a missing SDK part fails the build instead of being downloaded |
+| NDK | 30.0.16248370, the framework's (AGP only strips the prebuilt libraries with it). `android.builder.sdkDownload=false`: a missing SDK part fails the build instead of being downloaded |
 | JDK | 17 |
 
 `pubspec.lock` holds every package's version and hash. No `cupertino_icons`, no `flutter_lints`, no other package.
 
-## Parity with the Compose twin
+## Differences from the gallery
 
-Choices that favour neither side, and the differences that remain. The Compose twin's table ([`../android-compose/README.md`](../android-compose/README.md)) applies to everything not listed here.
+The Compose twin's table ([`../android-compose/README.md`](../android-compose/README.md)) applies to
+everything not listed here.
 
-| Where | Favours | What is done |
-| --- | --- | --- |
-| Renderer | either | Flutter draws with its own engine (Impeller, Vulkan) into a `SurfaceView`, not through HWUI (the engine's opt-in SurfaceControl swapchain is off by default and not turned on). `compare.sh` reads its frames from the SurfaceView's layer (`SurfaceView[<package>/<activity>]@0(BLAST)#n`), not the window's. HWUI draws none of its frames, so its sets have no `gfx_*` rows; SurfaceFlinger's rows (frames, present times, timestats) are the comparison |
-| Start-up | none for the measured number | `FlutterActivity` holds the window's first draw until Flutter's first frame (surface render mode), so `am start -W` TotalTime includes Flutter's first frame, as it includes Compose's. Flutter starts its engine and Dart VM in the process first: that is part of the number |
-| Fling physics | either | Flutter's own `ClampingScrollPhysics` (Android's look) with its own fling simulation, not the phone's `OverScroller` nor Compose's decay; the same swipe may travel a different distance. The List window's CPU rows carry "design differs: frames drawn" |
-| Swipe to delete | either | `Dismissible`, right only, committing past 40% of the width (its default, as `swipe/mod.rs`). Its fling rule is Flutter's (700 dp/s), not Compose's 125 dp/s nor the gallery's 1,000 dp/s; the script's swipe passes 40% in all apps. No resize step after the slide (`resizeDuration: null`), as the Compose twin removes the row at once |
-| Feed build | Flutter | `ListView` builds only the cards near the screen; the gallery and a `Column` build all 12. Fling physics are Flutter's own, as in the List row |
-| Sheets and dialog | none | Both frames are the gallery's: the sheet is 60% of the whole window and covers the bars and the footer. For that the page lays out the safe area and the footer itself (`pageOwnsFrame`: the app's frame gives the navigator the whole window for `/sheets` only), with the sheet above them, and the dialog's route is above the sheet. The dialog's scrim covers the window (Flutter's route barrier). The dialog's open and close motion is Flutter's default (a fade), not matched to the gallery's |
-| Semantics | Flutter, between dumps | Flutter builds its semantics tree only while an accessibility service is on (the embedding's `AccessibilityBridge` turns it on and off as Android's accessibility state changes). `uiautomator dump` connects as one, which turns it on; it goes off again after the dump disconnects (unless the phone has another service on, which the run's `accessibility` condition records). No dump runs inside a measured window, so in the windows Flutter builds no semantics, while Compose and the gallery keep theirs. Rows are one node each, a button labelled by the title with a Delete action (`Semantics` with `excludeSemantics`); Android reports the label as `content-desc` ("Row 3"). The first dump after a launch may come before the tree is built: the smoke run checks it |
-| Pressed state | gallery | Material's ink ripple (`InkWell`, the button styles), as Compose's ripple |
-| Buttons | none for the measured windows | Material's 64 dp minimum width kept (Compose: 58 dp) |
-| Push and pop | none | Flutter's default Android page transition of `MaterialPageRoute` (`FadeForwardsPageTransitionsBuilder`: the pushed page fades in and slides, the page below fades out and slides), not the SNAPPY slide. The pushed page is on the theme background, as the gallery's: its `Scaffold` takes `scaffoldBackgroundColor`. Since 2026-12-04 the page below also carries the gallery's dim, black at 0.3 times the cover in 8-bit alpha steps (`DimmedPageTransitionsBuilder` in `lib/push_dim.dart`, set in `appTheme`), the cover being the route above's own animation. Since 2026-12-05 the gallery's page below darkens its own colours by that alpha (`Visual::darken`) where this twin draws a black layer; on the reference renderer the darkened page differs from a black layer by one level or less in S7's dimmed frames. Before 2026-12-04 the Flutter default drew no black dim (it only put the theme's surface colour behind the page below while it animated), so transition results of this twin before that date describe the old twin. The slide itself is not matched. The transition windows of `compare.sh` hold pushes and pops; no `page:list` window does |
-| Footer | Compose twin | The engine reports frame timings in batches up to a second after the frame; writing the line asks for a frame, so after the last frame of a motion it can add one frame. The footer skips a batch that holds only its own frame (`footerSource`, tested), so it does not draw at rest |
-| `minSdk` | none | Flutter's default 24 (Compose twin 30); the test phone runs Android 16 |
-| Launcher icon | none | None of its own, as the Compose twin |
-| Edge to edge | none | Flutter's default edge to edge (Android 15 and later), transparent bars with icons following the theme, pages and footer in a `SafeArea` |
-| Type | none | Soft's `Touch` scale from `soft.rs` (`test/theme_test.dart` reads it): Title 20/26 at 600, Headline 16/22 at 600, Body 16/24, Label 15/20 at 500, Caption 13/18, Display 28/34 and Number 32/36 at 600; the line heights as factors of the size, no letter spacing, the platform's default family. Display is Material's `headlineMedium` slot (the one the large app bar sets its expanded title in), Number is a style on its own |
-| Colours | none | Soft's light and dark roles from `soft.rs` (the 32 the twin draws, read by `test/theme_test.dart`), Material's tonal tint off on cards, a card with a 1 dp `Separator` line and no shadow, buttons with 12 dp corners (the tonal one white in light, the quiet fill in dark, with a 1 dp `Outline` line). Before 2026-12-10 the twin was still on the old default look of `theme.rs` (Soft became the gallery's default look on 2026-12-09 and the Compose twin followed in the same commit; this twin was left out), so Feed, Sheets and Transition changed colours, type and card shape with the tokens; their layouts did not change. The Sheets dialog keeps the Surface fill, 16 dp corners and 2 dp shadow it had (the Compose twin's dialog takes Soft's overlay level) |
-| Controls, segmented control | either | Material's `SegmentedButton` (not on the Controls page: it is Home's Theme card, as in the Compose twin), `expandedInsets` zero so it fills the card, no selected icon, Soft's track, thumb and label colours and a `Separator` line. It is an outlined row whose chosen segment is filled, with no sliding thumb; Material's lays out 48 dp tall (`test/control_geometry_test.dart`) |
-| Controls, large top bar | either | `SliverAppBar.large`, expanded and never collapsing: a sliver needs a `CustomScrollView`, so a 152 dp box holds one that does not scroll (`LargeBar`), also on Home and on the Pages tab, where the gallery's bar is a fixed row above the scroll view too (a Flutter app would usually let it collapse). The title is Display (28 sp, 600, `headlineMedium`), the subtitle Caption and the two icon buttons `Primary` Lucide icons. It is 152 dp tall with the buttons in a row above the title where Soft's is one row of 64 dp with the buttons beside the title; Material insets the title 16 dp, Soft 20; Material builds the title twice (expanded and collapsed), so a text finder finds it twice. The standard bar of the card is the Headline title in a padded row |
-| Controls, switch | either | Drawn, not Material's `Switch` (52 x 32, no size parameter): a 44 x 26 track in `SwitchOn` or `SwitchOff`, a 22 dp knob in `SwitchKnob` that widens 4 dp while pressed (`knobGeometry`, read from `switch.rs`), a `SpringSimulation` of stiffness 900 and damping ratio 0.85 on an unbounded `AnimationController`, a 48 dp touch target, 0.45 opacity when disabled, a switch role with its on state. The knob's shadow is a `BoxShadow` of 1 dp down and blur 2 (sigma 1), not Soft's Gaussian. The track's colour changes at once, as the gallery's |
-| Controls, switch row | none | A `Row` in an `InkWell` (Soft's 16 dp sides, 12 dp between parts, 56 or 68 dp minimum), not a `ListTile`; the whole row takes the touch and is one node (title, subtitle as hint, on state). Press: Material's ripple where Soft fills the row with `FillPressed` |
-| Controls, grouped list | either | `ListTile` per row in a `Material` (clip, `Surface`, a 1 dp `Separator` line, 16 dp corners) with a `Divider` between rows that starts at Soft's text start (60 dp after a tile, 68 after an avatar, 16 with none). `minTileHeight` 56 and 68 and `horizontalTitleGap` 12 set Soft's heights and gaps, so the text starts where Soft's does (`test/control_geometry_test.dart` measures it in a wide window). The selected row's fill is `AccentTint` through `tileColor`; the pressed fill is Material's ripple, where Soft has `FillPressed` and `AccentTintStrong`. The tile and the check are composed as in the Compose twin; a row with no tap takes none and a disabled one is faint with its leading part at 0.5 |
-| Controls, avatar | none | No Material avatar worth the name (`CircleAvatar` has no line and no check): a 40 dp `Container` disc on `Fill` with a 1 dp `Separator` line and two initials at 14 sp and 600; selected, a `PrimaryFill` disc with a white check. An image to accessibility services only with a label |
-| Controls, chips | either | Material's `FilterChip` with a stadium shape, Soft's colours, a 1 dp `Outline` line drawn outside the body (so the body is Soft's 32 dp with 12 dp sides; `test/control_geometry_test.dart`), the label at 14 sp and a 16 dp icon after 12 dp; the touch height is Material's 48 dp. Material's ripple stays in place of `FillPressed`, and for a chosen disabled chip the chip-on colours go to 0.38 as Soft's whole-chip fade. The row scrolls sideways with 8 dp between chips and 4 dp at the sides |
-| Controls, search field | either | Material's `TextField` made 44 dp tall through `InputDecoration.constraints` (the Compose twin has to draw its own, since its `OutlinedTextField` is 56 dp): 12 dp corners, `Surface`, a 1 dp `FieldBorder` line (2 dp `Primary` focused), an 18 dp magnifier after 12 dp, a 44 dp clear button built only while there is text (a tooltip names it), 0.38 opacity disabled. No Escape-to-clear |
-| Controls, tab bar | either | Material 3's `NavigationBar` (80 dp, `Surface`, no tint) with four destinations; the 64 x 32 indicator has no size parameter, so it is transparent and the 56 x 30 `AccentTint` pill is drawn around the icon; a 1 dp `Separator` line over the first dp; 22 dp icons, 12 sp labels at 500, the chosen icon `Primary` and its label `OnSurface`. The bar takes no safe area (the page's frame pads the system bars), so it rests above the gesture inset where the gallery's draws under it. Material's tab semantics (a selected button with a position); the gallery's are tabs with a position in a tab list named "Tabs" (the twin names the box "Tabs") |
-| Controls, icons | none | The gallery's Lucide paths (`lib/lucide.dart`, checked against `icons/mod.rs`) stroked 2 units wide with round caps and joins on a 24 unit box by a `CustomPainter`. Flutter's SDK has no SVG path reader, so `lib/svg_path.dart` reads the commands the bundled icons use (M, L, H, V, C, A and Z in both cases) into a `Path` and refuses any other; `test/lucide_test.dart` reads every icon through it. The gallery rasterises the icons itself; the twin lets Flutter draw each path every frame it is on screen |
-| Tab shell | either | One `Navigator` for each tab in a column over `NavigationBar`, built again on a tab switch (the pushed pages go); one `PopScope` over the shell takes system Back (`canPop` is true only at Home's root, where the app leaves); an observer reports pushes and pops to `ShellModel`. The bar hides from `MediaQuery.viewInsets` (a real keyboard), where the gallery's proxy is the focus in a text field. Fields and Lab are a placeholder page (the twin has neither page). Predictive back runs Flutter's own motion on a pop; at another tab's root Back shows Home with no motion |
-| Home and Pages rows | none | Each row is one node named by its title alone (`Semantics` with `excludeSemantics`), as the List page's rows were, so `compare.sh` finds "List" by `content-desc` exactly; Material's `ListTile` otherwise merges its title, subtitle and value into one label, which an exact match on "List" does not find. The other nine rows have a tap that does nothing |
-| List page | either | `itemExtent: 68` (the gallery's row height follows the font scale; this one does not), `ListView.builder` with `findChildIndexCallback` keyed by row number, `Dismissible` right only (Flutter's 700 dp/s fling rule), the Undo snackbar is Material's `SnackBar` for 10 s in the page's own `ScaffoldMessenger`, the top bar is a transparent `AppBar` with a Lucide arrow, and a row is `ListTile` (avatar, title, subtitle, time as the trailing text) with a 1 dp line along its bottom from the page margin. A tap on a row with nothing selected does nothing (a ripple still shows); the gallery's "Enter and Space toggle" and accessibility click have no equivalent here: the row's accessibility tap is the same handler as a touch tap. The row's accessibility node is the title alone, with a Delete action |
-| Reduce motion row | none | Writes `AppState.reduceMotion`, which the app passes to Flutter as `MediaQuery.disableAnimations`. Flutter's page transition and the twin's own switch spring do not read that flag, where the gallery's push and slide are reduced |
-
-## Not built (a measured run does not need it)
-
-- The Lists, Gestures, Motion, Text, Plugins, Drawing and Widgets pages (their rows on Home and on the Pages tab do nothing) and the Fields and Lab tabs (a placeholder page).
-- A `compare.sh build` path: build with the line above.
+| Where | Difference |
+| --- | --- |
+| Renderer | Draws into a `SurfaceView`, not through HWUI. `compare.sh` reads that layer's frames, and there are no `gfx_*` rows |
+| Start-up | The start time includes starting the engine and the Dart VM, up to Flutter's first frame |
+| Scrolling | Flutter's own fling, so the same swipe may travel a different distance |
+| Feed | `ListView` builds only the cards near the screen |
+| Swipe to delete | `Dismissible` with its own fling threshold |
+| Semantics | Built only while an accessibility service is on, so not in a measured window |
+| Push and pop | Flutter's default Android transition, plus the gallery's dim as a black layer |
+| Dialog | Flutter's default fade |
+| Controls | Material widgets with their own sizes and ripples; the switch is drawn by hand. No checkbox, radio or slider card |
+| Large title | A 152 dp `SliverAppBar.large` that never collapses |
+| Footer | Timings arrive in batches, and writing the line can add one frame after a motion |
+| `minSdk` | Flutter's default 24 |
+| Reduce motion | Sets `disableAnimations`, which the page transition and the switch spring ignore |
 
 ## Measure
 
-Use a phone that is free for the run (AGENTS.md rule 16). `compare.sh` runs the Flutter app against the gallery only, in the scenarios of the release baselines:
-
 ```sh
-scripts/compare.sh layers --apps flutter                   # with the app in front: the layer it reads
-scripts/compare.sh run settled --apps gallery,flutter      # also launch, rest, background, page:list, size
+scripts/compare.sh layers --apps flutter                # the layer it reads, app in front
+scripts/compare.sh run settled --apps gallery,flutter   # launch, rest, background, page:list, size
 ```
 
-Rows go to `benchmarks/results/android/raw/<date>-flutter-<scenario>.tsv` (or `--raw`). `--layer flutter=<name>` or `FLUTTER_LAYER` overrides the layer.
+`compare.sh build` does not build this app: build it as above. Raw rows go to
+`benchmarks/results/android/raw/`. `--layer flutter=<name>` or `FLUTTER_LAYER` overrides the layer.

@@ -1,5 +1,3 @@
-//! The strict checks of a request, each with its refusal, and what a request shows in `Debug`.
-
 use std::time::Duration;
 
 use zeroize::Zeroizing;
@@ -12,18 +10,15 @@ use crate::{
     Method, Request, RequestError, wire,
 };
 
-/// Asserts that `request` is refused with `fault` and nothing is encoded.
 fn assert_refused(request: &Request, config: &CheckedConfig, fault: RequestError, case: &str) {
     assert_eq!(encoded(request, config), Err(fault), "{case} is refused");
 }
 
-/// Asserts that `request` passes the checks and encodes.
 fn assert_passes(request: &Request, config: &CheckedConfig, case: &str) {
     let result = encoded(request, config);
     assert!(result.is_ok(), "{case} passes: {result:?}");
 }
 
-/// Asserts that a GET of each URL is refused with `fault` under the vectors' configuration.
 fn assert_urls_refused(urls: &[&str], fault: RequestError) {
     let config = vector_config();
     for url in urls {
@@ -31,7 +26,6 @@ fn assert_urls_refused(urls: &[&str], fault: RequestError) {
     }
 }
 
-/// A GET of `https://api.example.com/` with each header added.
 fn with_headers(headers: &[(&str, &str)]) -> Request {
     headers.iter().fold(
         request_to(Method::Get, "https://api.example.com/"),
@@ -39,7 +33,6 @@ fn with_headers(headers: &[(&str, &str)]) -> Request {
     )
 }
 
-/// A GET of `https://api.example.com/` that keeps each name.
 fn keeping(names: &[&str]) -> Request {
     names.iter().fold(
         request_to(Method::Get, "https://api.example.com/"),
@@ -47,7 +40,6 @@ fn keeping(names: &[&str]) -> Request {
     )
 }
 
-/// A POST of `https://api.example.com/` with a JSON `Content-Type` and `body`.
 fn posting(body: &[u8]) -> Request {
     request_to(Method::Post, "https://api.example.com/")
         .header(
@@ -57,7 +49,6 @@ fn posting(body: &[u8]) -> Request {
         .body(Zeroizing::new(body.to_vec()))
 }
 
-/// A URL of exactly `bytes` bytes: the host, then a path of `a`s.
 fn url_of(bytes: usize) -> String {
     let mut url = "https://api.example.com/".to_owned();
     url.push_str(&"a".repeat(bytes - url.len()));

@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Writes the seed corpora of the `https_reply` and `https_request` targets from
-# plugins/https/wire-vectors.txt, one file per line. `https_reply` takes the `reply-` lines, in the
-# input layout it reads (`[kept count][body cap, u32 LE][reply]`, see fuzz_targets/https_reply.rs).
-# The kept count is the reply's own entry count; the body cap is the `limits` configuration's 1024
-# bytes when the line's comment names it, else the default 33554432. A `-filled` line gets its body
-# appended, that many bytes 0x61. `https_request` takes the `request-` and `unsent-` lines as they
-# are: its input is a request's payload. Runs from any folder and writes into fuzz/corpus/, which is
-# git-ignored.
+# Writes the seeds of `https_reply` and `https_request` into fuzz/corpus/, one file per line of
+# plugins/https/wire-vectors.txt.
+#
+# A `reply-` line gets two values in front, as the target expects: the number of kept headers, which
+# is the reply's own, and the body cap. The cap is 1024 when the line's comment names `limits`, and
+# 33554432 otherwise. A `-filled` line also gets its body, that many bytes 0x61.
 set -euo pipefail
 
 command -v xxd >/dev/null || { echo "xxd is missing" >&2; exit 2; }
@@ -41,8 +39,8 @@ awk -v out="$out" '
     }
     file = sprintf("%s/%s", out, name)
     cmd = "xxd -r -p > " file
-    # The entry count is the u32 after the version byte and the status: bytes 5 to 8, of which
-    # byte 5 is the low byte and the whole count (at most 8).
+    # The entry count follows the version byte and the status. It is at most 8, so its low byte is
+    # all of it.
     print substr(hex, 11, 2) le32(cap) hex body | cmd
     close(cmd)
     limits = 0

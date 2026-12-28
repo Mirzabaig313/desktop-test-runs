@@ -3,15 +3,13 @@ package dev.framebind.host.plugin
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * The answer of a call sent some time after its work: a plugin whose Rust half sends the next call
- * when the last is answered keeps under a rate limit of the system this way, with no timer in Rust.
+ * Answers a call some time after its work. A plugin whose Rust half sends its next call after the
+ * answer stays under a rate limit of Android this way.
  */
 object DelayedReply {
     /**
-     * Any thread. Sends [reply] after [intervalMs], from `plugin-control`, in a block that only
-     * replies. It replies at once and throws nothing when [PluginHost.schedule] refuses the block,
-     * which it does only with 1,024 blocks of this plugin waiting; after the activity is destroyed
-     * `schedule` returns a cancelled future and the answer is moot.
+     * Any thread. Sends [reply] after [intervalMs], or at once when 1,024 blocks of the plugin
+     * already wait ([PluginHost.schedule]).
      */
     fun replyAfterInterval(
         call: PluginCall,

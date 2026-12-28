@@ -4,8 +4,7 @@ import 'large_bar.dart';
 import 'pages_section.dart';
 import 'theme.dart';
 
-/// The Pages page, the Pages tab's root (the gallery's pages.rs): a large title over the twelve
-/// pages as one grouped list, each row as on Home.
+/// The gallery's Pages page.
 class PagesPage extends StatelessWidget {
   const PagesPage({super.key});
 

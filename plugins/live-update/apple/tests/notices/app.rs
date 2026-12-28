@@ -35,7 +35,7 @@ define_class!(
     }
 );
 
-/// Sets the app's own delegate, as an app does when it launches. Main thread.
+/// As an app does when it launches. Main thread.
 pub fn set_own_delegate() {
     // SAFETY: `UNUserNotificationCenter.h:42,48`, on the main thread, in a program with a bundle
     // identifier; the property is weak, so the object is kept for the life of the process.
@@ -88,7 +88,6 @@ pub fn come_to_front() {
     thread::sleep(Duration::from_secs(1));
 }
 
-/// Whether the app is the one in front.
 pub fn is_in_front() -> bool {
     let (told_to, told) = channel();
     let block = RcBlock::new(move || {
@@ -102,7 +101,7 @@ pub fn is_in_front() -> bool {
     told.recv().unwrap_or(false)
 }
 
-/// Quits as an app does: `before` and then the end of the process, both on the main thread.
+/// `before` and then the end of the process run on the main thread.
 pub fn quit(before: impl Fn() + Send + 'static) {
     let block = RcBlock::new(move || {
         before();

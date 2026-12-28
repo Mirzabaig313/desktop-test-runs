@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The small icon of the Live update page's notification: a filled circle, as the Live Updates
-     plugin's own. Android draws a small icon from its alpha channel only. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

@@ -1,5 +1,3 @@
-//! A post that its show gave up on: it is waited for, holds its id, and goes when a clear came.
-
 use std::sync::mpsc;
 use std::time::Instant;
 

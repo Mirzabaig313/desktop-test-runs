@@ -10,11 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The byte budget on a background plugin's queue ([MAX_QUEUED_BYTES]): a call whose payload
- * does not fit is refused as a call past the count is, a lone call always gets in, and the
- * bytes counted go back to 0 once the queue empties, whichever way each call leaves it.
- */
 class PluginQueueBytesTest {
     private val h = QueueHarness()
     private val native get() = h.native
@@ -24,7 +19,7 @@ class PluginQueueBytesTest {
 
     private val mib = 1 shl 20
 
-    /** The calls that fill the budget at 1 MiB each, after the running call 1. */
+    /** The number of 1 MiB calls that fill the budget. */
     private val fill = MAX_QUEUED_BYTES / (1 shl 20)
 
     @Test(timeout = 30_000)
@@ -42,7 +37,7 @@ class PluginQueueBytesTest {
         assertEquals(MAX_QUEUED_BYTES, b.executors.queuedBytes(p))
         h.assertRefused(lastQueued + 1, MARKER_ID + 1, payload = ByteArray(mib))
         assertEquals("a refusal holds no bytes", MAX_QUEUED_BYTES, b.executors.queuedBytes(p))
-        // A zero-length payload counts no bytes: only the count bounds it.
+        // An empty payload counts no bytes.
         val empty = lastQueued + 2
         native.messages += call(empty, CHANNEL, 0, ByteArray(0))
         h.sendThenMark(LongRange.EMPTY, MARKER_ID + 2)
@@ -62,11 +57,10 @@ class PluginQueueBytesTest {
         val b = h.start(p, h.marker())
         native.messages += call(1, CHANNEL, 0, ByteArray(0))
         assertTrue(entered.await(5, TimeUnit.SECONDS))
-        // Nothing queued: admitted whatever its size.
         native.messages += call(2, CHANNEL, 0, ByteArray(big))
         h.sendThenMark(LongRange.EMPTY, MARKER_ID)
         assertEquals(big.toLong(), b.executors.queuedBytes(p))
-        // Over the budget now: even one byte is refused.
+        // Over the budget now, so even one byte is refused.
         h.assertRefused(3, MARKER_ID + 1, payload = byteArrayOf(1))
         release.countDown()
         assertEquals(listOf(1L, 2L), List(2) { h.nextReply().id })
@@ -87,7 +81,6 @@ class PluginQueueBytesTest {
         native.messages += call(2, CHANNEL, 0, ByteArray(big))
         h.sendThenMark(LongRange.EMPTY, MARKER_ID)
         assertEquals(big.toLong(), b.executors.queuedBytes(p))
-        // Over the budget, yet a zero-length payload is bounded by the count alone.
         native.messages += call(3, CHANNEL, 0, ByteArray(0))
         h.sendThenMark(LongRange.EMPTY, MARKER_ID + 1)
         release.countDown()
@@ -109,11 +102,11 @@ class PluginQueueBytesTest {
         native.messages += cancel(2, CHANNEL)
         assertEquals("attach", p.seen.poll(5, TimeUnit.SECONDS))
         assertEquals("cancel=2", p.seen.poll(5, TimeUnit.SECONDS))
-        // The task still holds the array until it leaves the queue: counted till then.
+        // The task holds the array until it leaves the queue.
         assertEquals("a cancel gave the bytes back early", 1_000L, b.executors.queuedBytes(p))
         release.countDown()
         assertEquals(1L, h.nextReply().id)
-        // Call 3 runs after the cancelled task left the queue (one thread, arrival order).
+        // Call 3 runs once the cancelled task has left the queue.
         native.messages += call(3, CHANNEL, 0, ByteArray(0))
         assertEquals(3L, h.nextReply().id)
         assertEquals(0L, b.executors.queuedBytes(p))

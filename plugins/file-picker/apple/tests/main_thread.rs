@@ -1,8 +1,7 @@
-//! The half over this Mac's real main queue, with no app and no window: a cancel and a close end a
-//! pick while the main thread is busy, and a pick that ended before its turn shows nothing.
+//! The half over this Mac's real main queue: a cancel and a close end a pick while the main thread
+//! is busy, and a pick that ended before its turn shows nothing.
 //!
-//! A harness runs its tests on other threads and never runs the main queue, so this binary has its
-//! own `main` (`harness = false`). It opens no panel.
+//! A harness never runs the main queue, so this binary has its own `main`. It opens no panel.
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -41,8 +40,6 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod main_queue {
-    //! The main queue, run by hand.
-
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
@@ -54,12 +51,12 @@ mod main_queue {
     use objc2::{class, msg_send};
     use objc2_foundation::NSOperationQueue;
 
-    /// A hang guard only.
+    /// Only stops a hung test.
     const LONG: Duration = Duration::from_secs(10);
 
     #[link(name = "AppKit", kind = "framework")]
     unsafe extern "C" {
-        /// `AppKit/NSApplication.h:196`: null until the first `sharedApplication`.
+        /// `AppKit/NSApplication.h`: null until the first `sharedApplication`.
         static NSApp: Option<&'static AnyObject>;
     }
 
@@ -76,19 +73,18 @@ mod main_queue {
         }
     }
 
-    /// Runs the main thread's loop until the work queued so far is done.
     pub fn run_what_is_queued() {
         let is_done = Arc::new(AtomicBool::new(false));
         let done = Arc::clone(&is_done);
         let last = RcBlock::new(move || done.store(true, Ordering::SeqCst));
-        // SAFETY: the block owns an `Arc` of an atomic only, so any thread may run and drop it.
+        // SAFETY: the block owns only an `Arc` of an atomic, so any thread may run and drop it.
         unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&last) };
         let started = Instant::now();
         while !is_done.load(Ordering::SeqCst) {
             assert!(started.elapsed() < LONG, "the main queue runs");
             autoreleasepool(|_| {
-                // SAFETY: `NSRunLoop.h`'s `currentRunLoop` and `runUntilDate:`, and `NSDate.h`'s
-                // `dateWithTimeIntervalSinceNow:`, on this thread's own loop.
+                // SAFETY: `currentRunLoop`, `runUntilDate:` and `dateWithTimeIntervalSinceNow:`
+                // with the arguments their headers declare, on this thread's own loop.
                 unsafe {
                     let run_loop: Retained<AnyObject> =
                         msg_send![class!(NSRunLoop), currentRunLoop];

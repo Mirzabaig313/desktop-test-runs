@@ -6,8 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'support/app_harness.dart';
 
-/// The List page: search, four chips, rows with an avatar, swipe to delete with Undo, a long
-/// press that selects, and Back that clears the selection first (the gallery's `list.rs`).
 void main() {
   Future<void> openList(WidgetTester t) async {
     await startWithRoute(t, '/');
@@ -138,7 +136,6 @@ void main() {
     await t.tap(find.text('Row 3'));
     await t.pump();
     expect(checks(), findsNothing);
-    // Nothing is selected again: a tap does nothing.
     await t.tap(find.text('Row 4'));
     await t.pump();
     expect(checks(), findsNothing);

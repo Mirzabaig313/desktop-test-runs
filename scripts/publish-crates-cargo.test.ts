@@ -1,8 +1,7 @@
-// scripts/publish-crates.ts with the real cargo: a small workspace of four crates goes to a stand-in
-// registry on this machine. It shows what the stub of publish-crates.test.ts takes for granted: cargo's
-// words around a 429, that a package made alone is the one made with the others, and that packaging
-// still works once some of the crates are in the index. It builds the four crates, so it runs only when
-// asked for:
+// Runs publish-crates.ts with the real cargo and a stand-in registry on this machine, to check what
+// the stub in publish-crates.test.ts assumes: cargo's words around a 429, that a package made alone
+// equals the one made with the others, and that packaging works once some crates are in the index.
+// It builds four small crates, so it runs only when asked for:
 //   PUBLISH_CRATES_REAL_CARGO=1 bun test scripts/publish-crates-cargo.test.ts
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -27,7 +26,10 @@ interface SentDependency {
   [key: string]: unknown;
 }
 
-/** Cargo's upload: a length and JSON, a length and the package. The index line is made as crates.io makes it. */
+/**
+ * Cargo's upload is a length and JSON, then a length and the package. The index line is made as
+ * crates.io makes it.
+ */
 function take(body: Buffer): Response {
   const size = body.readUInt32LE(0);
   const sent = JSON.parse(body.toString("utf8", 4, 4 + size)) as { name: string; vers: string; deps: SentDependency[]; features: unknown };
@@ -81,8 +83,8 @@ function writeCrate(name: string, dependencies: string, publish = '["standin"]')
 const on = (name: string) => `${name} = { path = "../${name}", version = "=0.1.0", registry = "standin" }\n`;
 
 /**
- * A cargo that knows the stand-in as `standin` and cannot reach crates.io with a token: its home is
- * empty, and the tool's `crates-io` becomes `standin` on the way in and `publish` is cleared on the way out.
+ * A cargo with an empty home that knows the stand-in as `standin`. The tool's `crates-io` becomes
+ * `standin` on the way in, and `publish` is cleared on the way out.
  */
 function writeCargo(): string {
   const file = join(scratch, "cargo");

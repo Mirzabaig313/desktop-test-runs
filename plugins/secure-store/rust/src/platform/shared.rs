@@ -1,8 +1,7 @@
 //! What the engine and its threads share, and how a thread runs the keeper.
 //!
-//! A thread owns its turn as a value, [`WorkTurn`] or [`UnlockTurn`], whose drop gives the turn
-//! back with the answer. So the call is answered, and the next one goes on, also when the keeper
-//! panics and when the system starts no thread: the turn then drops with the thread's code.
+//! A thread owns its turn as a [`WorkTurn`] or an [`UnlockTurn`], whose drop answers the call and
+//! frees the turn. So both happen also when the keeper panics and when the system starts no thread.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -15,7 +14,6 @@ use super::reply::{self, Reply};
 use super::turns::{Place, Turns};
 use super::{ErrorCode, SecretKeeper, UnlockCancel};
 
-/// What a call is answered with.
 type Answer = Result<Reply, PluginError>;
 
 const WORK_THREAD: &str = "framebind-store-work";
@@ -40,7 +38,7 @@ impl<K: SecretKeeper> Shared<K> {
 
     /// Runs `work` on a thread of its own, which answers the call, and waits until it ended or
     /// nobody wants it any more. `work` gets a question to ask before it changes anything: whether
-    /// the call is still wanted. What it owns drops on that thread.
+    /// the call is still wanted.
     pub(super) fn work(
         self: &Arc<Self>,
         call: HalfCall,
@@ -61,13 +59,13 @@ impl<K: SecretKeeper> Shared<K> {
             let answer = caught(|| work(&shared.keeper, &|| turn.is_wanted()));
             turn.answer = answer;
             drop(turn);
-            // The last share of the keeper can be this one.
+            // This can be the last reference to the keeper.
             drop(shared);
         });
         self.turns.wait_for_work(job);
     }
 
-    /// Runs `unlock` on a thread of its own, which answers `reply`; waits for nothing.
+    /// Runs `unlock` on a thread of its own, which answers `reply`. Does not wait.
     pub(super) fn unlock(
         self: &Arc<Self>,
         reply: HalfReply,
@@ -83,7 +81,7 @@ impl<K: SecretKeeper> Shared<K> {
             let shared = Arc::clone(&turn.shared);
             let answer = caught(|| unlock(&shared.keeper, &cancel));
             turn.answer = answer.map(|()| reply::empty());
-            // The keeper's hook drops here, and its drop is the keeper's code.
+            // The hook drops here, and its drop is the keeper's code.
             let _ = caught(|| {
                 cancel.end();
                 Ok(())
@@ -93,7 +91,7 @@ impl<K: SecretKeeper> Shared<K> {
         });
     }
 
-    /// Starts a thread that ends with `body`. Where the system refuses one, `body` drops here.
+    /// Where the system refuses a thread, `body` drops here.
     fn start_thread(&self, name: &str, body: impl FnOnce() + Send + 'static) {
         let body = move || {
             if let Err(panic) = catch_unwind(AssertUnwindSafe(body)) {
@@ -105,13 +103,13 @@ impl<K: SecretKeeper> Shared<K> {
             return;
         };
         let thread = thread::Builder::new().name(name.to_owned());
-        // Not joined: a keeper that hangs keeps its own thread and nothing else.
+        // Not joined: a keeper that hangs keeps only its own thread.
         drop(thread.spawn(body));
     }
 }
 
-/// The turn of one call of the keeper. It keeps the call's reply, whose flag says that the call was
-/// cancelled also when the host's `cancel` comes late or not at all.
+/// The reply's flag says that the call was cancelled even when the host's `cancel` comes late or
+/// not at all.
 struct WorkTurn<K: SecretKeeper> {
     shared: Arc<Shared<K>>,
     job: u64,
@@ -127,7 +125,7 @@ impl<K: SecretKeeper> WorkTurn<K> {
 }
 
 impl<K: SecretKeeper> Drop for WorkTurn<K> {
-    /// The answer goes out first, and the turn is free after it, also when the host's code panics.
+    /// The answer goes out first and the turn is free after it, also when the host's code panics.
     fn drop(&mut self) {
         let _free = FreeAfter(&self.shared.turns);
         let mut answer = std::mem::replace(&mut self.answer, unavailable());
@@ -146,7 +144,6 @@ impl<K: SecretKeeper> Drop for WorkTurn<K> {
     }
 }
 
-/// Ends the work when it drops.
 struct FreeAfter<'a>(&'a Turns);
 
 impl Drop for FreeAfter<'_> {
@@ -155,8 +152,7 @@ impl Drop for FreeAfter<'_> {
     }
 }
 
-/// The turn of the `unlock`. It is free again before the answer goes out, so an app that unlocks
-/// again at once finds it free.
+/// Free again before the answer goes out, so an app that unlocks again at once is not `Busy`.
 struct UnlockTurn<K: SecretKeeper> {
     shared: Arc<Shared<K>>,
     reply: Option<HalfReply>,
@@ -173,7 +169,7 @@ impl<K: SecretKeeper> Drop for UnlockTurn<K> {
     }
 }
 
-/// Runs code of the keeper's. Its panic is `Unavailable`.
+/// The keeper's panic is `Unavailable`.
 fn caught<T>(run: impl FnOnce() -> Result<T, ErrorCode>) -> Result<T, PluginError> {
     match catch_unwind(AssertUnwindSafe(run)) {
         Ok(result) => result.map_err(PluginError::from),
@@ -184,7 +180,6 @@ fn caught<T>(run: impl FnOnce() -> Result<T, ErrorCode>) -> Result<T, PluginErro
     }
 }
 
-/// The answer of a turn that ends with none.
 fn unavailable() -> Answer {
     Err(ErrorCode::Unavailable.into())
 }

@@ -1,12 +1,4 @@
-//! The Desktop page ("Menus, tooltips, shortcuts"): one card for each group of desktop widgets,
-//! in the order of [`CARDS`]. Its first card holds widgets the gallery already has (a list with
-//! rows, chips, a slider and a field), for trying them with a mouse, a trackpad and the keys
-//! (`existing`); its second two expanders under a line that says which are open (`expanders`).
-//!
-//! Each card is a section: its title in caption type above the card, and to accessibility
-//! services a group named by the title. The page has one tree for both looks and both layouts:
-//! its widgets take the look themselves, so a look or a layout switch repaints it and builds
-//! nothing.
+//! The Desktop page: a card for each group of widgets to use with a mouse and a keyboard.
 
 use framebind_core::View;
 use framebind_widgets::scaffold;
@@ -18,28 +10,17 @@ pub(crate) mod existing;
 mod expanders;
 mod scroll_bars;
 
-/// One card of the page.
 #[derive(Clone, Copy)]
 pub(crate) struct Card {
-    /// The title above the card, which names its group to accessibility services.
     pub(crate) title: &'static str,
-    /// The short line at the end of the title's line: what to try on the card.
+    /// What to try on the card.
     pub(crate) hint: &'static str,
-    /// Builds the card's body, in the page's scope.
     pub(crate) body: fn() -> Box<dyn View>,
 }
 
-/// The page's cards, top to bottom. A card is one entry here and a module of its own.
-pub(crate) const CARDS: &[Card] = &[
-    // The widgets the gallery already has.
-    existing::CARD,
-    // Two expanders under the line that reads them.
-    expanders::CARD,
-    // Three scrolling columns: the look's bar, a bar that stays, and none.
-    scroll_bars::CARD,
-];
+/// The page's cards, top to bottom.
+pub(crate) const CARDS: &[Card] = &[existing::CARD, expanders::CARD, scroll_bars::CARD];
 
-/// Runs in the screen's own scope.
 pub(crate) fn screen(g: Gallery) -> impl View {
     #[cfg(test)]
     crate::build_counts::bump(crate::build_counts::Tree::Desktop);

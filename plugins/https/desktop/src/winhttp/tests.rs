@@ -1,9 +1,7 @@
-//! WinHTTP on this machine: every option alone, the context's life, a proxy's answers, and how fast
-//! a request that is given up lets go. No test here leaves the machine: a server that never answers
-//! and a proxy that refuses listen on the loopback, and the proxy is set on the test's own request.
-//! Ignored by default, since they call the system's WinHTTP and most depend on its proxy settings;
-//! run on Windows with
-//! `cargo test -p framebind-plugin-https-desktop --lib winhttp::tests -- --ignored`.
+//! WinHTTP on this machine. Nothing leaves it: a server that never answers and a proxy that refuses
+//! listen on the loopback, and the proxy is set on the test's own sessions. Ignored by default, as
+//! most of these depend on the system's proxy settings. Run them on Windows with `cargo test -p
+//! framebind-plugin-https-desktop --lib winhttp::tests -- --ignored`.
 
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -29,10 +27,10 @@ use crate::winhttp_rules::steps::{RequestCalls, run};
 use crate::winhttp_rules::text::{target, verb};
 use crate::winhttp_rules::write_sessions::WriteSessions;
 
-/// A hang guard only.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(20);
 
-/// A listener that takes each connection, hands it to the test and answers nothing.
+/// Takes each connection, hands it to the test and answers nothing.
 fn silent_server() -> (u32, Receiver<TcpStream>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().expect("bound").port();
@@ -67,9 +65,9 @@ fn wait_for_the_end_of(context: &Weak<Context>) {
     }
 }
 
-/// The options of `table` that `set` finds refused, each with its number, its role and its error. A
-/// refusal is a fault of one that protects, and of any other but for
-/// `ERROR_WINHTTP_INVALID_OPTION`: this Windows does not know it.
+/// The options of `table` that `set` finds refused. The refusal of one that protects is a fault.
+/// That of any other is one unless it is `ERROR_WINHTTP_INVALID_OPTION`, which means that this
+/// Windows does not know it.
 fn refused(table: &[Setting], set: impl Fn(&Setting) -> Result<(), u32>) -> Vec<String> {
     let mut refused = Vec::new();
     for setting in table {
@@ -129,7 +127,7 @@ fn each_option_alone_is_taken_or_unknown() {
 #[test]
 #[ignore = "calls this machine's WinHTTP"]
 fn secure_defaults_refuse_an_older_tls() {
-    // `ERROR_ACCESS_DENIED`, as the `WinHttpOpen` page says.
+    // As documented for `WinHttpOpen`.
     const ACCESS_DENIED: u32 = 5;
     let old = [WinHttp::WINHTTP_FLAG_SECURE_PROTOCOL_TLS1];
     for (is_bounded, session) in each_session() {
@@ -143,8 +141,8 @@ fn secure_defaults_refuse_an_older_tls() {
     }
 }
 
-/// A proxy that reads the head of each request it gets, hands it to the test, answers `status`
-/// with a body and closes. After a 200 it sends bytes that are no TLS.
+/// A proxy that reads the head of each request, hands it to the test, answers `status` with a body
+/// and closes. After a 200 it sends bytes that are no TLS.
 fn refusing_proxy(status: u32) -> (String, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let address = listener.local_addr().expect("bound").to_string();
@@ -170,13 +168,13 @@ fn refusing_proxy(status: u32) -> (String, Receiver<String>) {
     (address, heads)
 }
 
-/// Sessions whose every request goes through the proxy at `address`, `host:port`; no setting of the
-/// system or the user changes. A session that looks for its proxy, as the half's do, lets no request
-/// name one: Windows Server 2022 and 2025 answer 12011, "cannot be set".
+/// Sessions whose every request goes through the proxy at `address`. The proxy is set on the
+/// session: in a session that looks for its proxy, as the half's do, Windows Server 2022 and 2025
+/// let no request name one (error 12011).
 fn sessions_through(address: &str) -> Sessions {
     let address: Vec<u16> = address.encode_utf16().chain([0]).collect();
     let open_with = |flags| {
-        // SAFETY: the address ends in a NUL and is live for the call; the other texts are null.
+        // SAFETY: the address ends in a NUL and is live for the call, and the other texts are null.
         let session = unsafe {
             WinHttp::WinHttpOpen(
                 PCWSTR::null(),
@@ -212,8 +210,8 @@ fn sessions_through(address: &str) -> Sessions {
     }
 }
 
-/// The request of `accepted`, whose server's name is never looked up: the proxy gets it. Its
-/// session is the reads', which has the same proxy as the writes' and lives as long as `sessions`.
+/// The server's name is never looked up: the proxy gets it. The session is the reads', which has
+/// the same proxy as the writes' and lives as long as `sessions`.
 fn request_of(sessions: &Sessions, accepted: &Accepted) -> Request {
     let request = sessions.request(&sessions.reads, &accepted.task, false);
     request.unwrap_or_else(|code| panic!("{code:?}"))
@@ -378,18 +376,17 @@ fn a_write_given_up_while_it_connects_takes_its_session_along() {
 fn this_windows_keeps_writes_apart_as_its_build_says() {
     let ways = Sessions::open().expect("a session").ways;
     let want = match ways.build {
-        // Windows 10 to 1909, Windows Server 2019 among it.
+        // Windows 10 to 1909, and Windows Server 2019.
         17_763..=18_363 => Apart::Nothing,
         // Windows 10 from 2004 on, and Windows Server 2022.
         19_041..=20_348 => Apart::BySession,
-        // Windows 11, Windows Server 2025 among it.
+        // Windows 11, and Windows Server 2025.
         22_000.. => Apart::ByOption,
         other => panic!("no known Windows: build {other}"),
     };
     assert_eq!(kept_apart(ways), want, "{ways:?}");
 }
 
-/// The look asks for both reports before the sending.
 #[test]
 #[ignore = "calls this machine's WinHTTP"]
 fn a_new_connection_is_reported_before_the_sending() {
@@ -408,8 +405,7 @@ fn a_new_connection_is_reported_before_the_sending() {
     }
 }
 
-/// The ways of Windows 10 2004 and Windows Server 2022: neither option, so a write's reports are
-/// looked at.
+/// Windows 10 2004 and Windows Server 2022: neither option, so a write's reports are looked at.
 const NO_OPTION: Connections = Connections {
     has_own_pools: false,
     has_marks: false,
@@ -417,10 +413,9 @@ const NO_OPTION: Connections = Connections {
 };
 
 /// The close inside a report, with the write's new connection hidden from the look. The proxy
-/// stands for the server and refuses the tunnel, so what can leave is its `CONNECT`, which names the
-/// server's host and port and is out before the report. That a close stops a write itself on a kept
-/// connection is `every_write_arrives_on_a_connection_of_its_own`'s, with reads and writes in one
-/// session.
+/// stands for the server and refuses the tunnel, so only its `CONNECT` can leave.
+/// `every_write_arrives_on_a_connection_of_its_own` shows that a close stops a write on a kept
+/// connection.
 #[test]
 #[ignore = "calls this machine's WinHTTP"]
 fn a_write_with_no_new_connection_is_closed_in_the_report() {

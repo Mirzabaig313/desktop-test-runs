@@ -4,23 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The Fields page's view hooks call their rules. The rules themselves are tested in
- * [SecretRulesTest] and [FieldsRulesTest]; the hooks are platform overrides and listeners a
- * JVM test cannot drive, so this test reads the twin's own Kotlin (squeezed as
- * [RepoSource.squeeze]: no comments, no white space) and checks each hook's body holds its
- * rule's call, one call a test. It checks the source only: that the platform calls each hook,
- * and what the phone then does, is checked on the phone.
- */
 class FieldsWiringTest {
     private val box by lazy { RepoSource.code("$MAIN/FieldBox.kt") }
     private val page by lazy { RepoSource.code("$MAIN/pages/FieldsPage.kt") }
     private val activity by lazy { RepoSource.code("$MAIN/MainActivity.kt") }
 
-    /**
-     * The hook in [code] that starts at [start]: from there to the end of the first braced
-     * block after it, string literals skipped. Fails when [start] is not in [code].
-     */
     private fun hook(code: String, start: String): String {
         val from = code.indexOf(RepoSource.squeeze(start))
         assertTrue("hook not found: $start", from >= 0)
@@ -38,14 +26,12 @@ class FieldsWiringTest {
         error("unclosed body after: $start")
     }
 
-    /** The hook of [code] starting at [start] calls [call] (squeezed the same way). */
     private fun calls(code: String, start: String, call: String) {
         val body = hook(code, start)
         val c = RepoSource.squeeze(call)
         assertTrue("$start does not call $c: $body", body.contains(c))
     }
 
-    /** The settings `FieldBoxes.edit` gives a secret field only. */
     private fun secretSettings(call: String) {
         val edit = hook(box, "fun edit(field: Field): FieldEditText")
         calls(edit, "if (field.kind == FieldKind.SECRET)", call)
@@ -176,10 +162,6 @@ class FieldsWiringTest {
         secretSettings("et.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO")
     }
 
-    // Autofill, off in the whole app as in the gallery (its host gives autofill an empty
-    // structure). From API 34 a field that is not important for autofill can still start a
-    // fill request (`View.isAutofillable`), so the type is the gate that holds; the root line
-    // keeps the app's structure empty as well.
     @Test
     fun fields_have_no_autofill_type() {
         calls(

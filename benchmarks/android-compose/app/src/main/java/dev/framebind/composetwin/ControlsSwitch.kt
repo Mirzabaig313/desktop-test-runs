@@ -36,13 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
-/**
- * Soft's switch: a 44 x 26 track with a 22 dp knob that widens 4 dp while pressed and slides on a
- * spring of stiffness 900 and damping ratio 0.85. Material 3's `Switch` is 52 x 32 with a 24 dp
- * knob and takes no size, so this one is drawn: a track, a knob, `toggleable` with the switch
- * role and a 48 dp touch target. With [onCheckedChange] null it only draws (the row around it
- * takes the touch). [label] names it for accessibility services.
- */
 @Composable
 fun SoftSwitch(
     checked: Boolean,
@@ -54,7 +47,6 @@ fun SoftSwitch(
     val c = AppTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // The knob's place is read in the layout phase, so a frame of the slide recomposes nothing.
     val at = animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = spring(SwitchTokens.SLIDE_DAMPING_RATIO, SwitchTokens.SLIDE_STIFFNESS),
@@ -101,14 +93,8 @@ fun SoftSwitch(
     }
 }
 
-/** The knob's shadow colour: zinc 950 at alpha 51 (the platform's shadow is not Soft's Gaussian). */
 private val KnobShadow = Color(9, 9, 11, SwitchTokens.KNOB_SHADOW_ALPHA)
 
-/**
- * Soft's switch row: the title in Body at weight 500, an optional Caption subtitle in the muted
- * colour, the switch at the end, 16 dp at the sides and 12 dp between the parts, at least 56 dp
- * tall (68 with a subtitle). The whole row takes the touch.
- */
 @Composable
 fun SoftSwitchRow(
     title: String,
@@ -140,7 +126,6 @@ fun SoftSwitchRow(
     }
 }
 
-/** The switch card: four switches in their states, a divider and two switch rows. */
 @Composable
 fun SwitchCard() {
     var reduce by remember { mutableStateOf(false) }
@@ -168,7 +153,6 @@ fun SwitchCard() {
     )
 }
 
-/** One switch that starts [on], with [label] beside it; it keeps its own state. */
 @Composable
 private fun SwitchState(label: String, on: Boolean, enabled: Boolean) {
     var state by remember { mutableStateOf(on) }

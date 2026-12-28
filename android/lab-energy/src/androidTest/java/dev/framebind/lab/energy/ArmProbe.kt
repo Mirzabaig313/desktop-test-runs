@@ -8,29 +8,12 @@ import android.os.SystemClock
 import java.util.TimeZone
 
 /**
- * The energy A/B of probes 3 to 6 on a Test Lab Pixel. Each arm force-stops the apps, sets the
- * lab property, starts the app, brings its page up, and runs a measured window of
- * [ArmPlan.armMs] while a background Perfetto trace records the power rails (the first step
- * compiles every app of the run, see [compileApps]; probe 4 also records
- * the scheduling: see the `probe4-*.sh` scripts). A plan with a [ArmPlan.warmUp] starts with an
- * unmeasured arm that runs one arm's workload without a trace or arm files, because the first
- * arm of a run reads high for every app. The window's start and end
- * (`SystemClock.elapsedRealtime`, the trace's own clock) go in the arm's meta file, and
- * `scripts/lab-energy-report.ts` (probes 4 to 6: `scripts/lab-energy-cpu-report.ts`) turns the
- * files into numbers.
+ * The energy A/B on a lab phone. Each arm stops the apps, sets the lab property, starts one app and
+ * measures a window of [ArmPlan.armMs] while Perfetto records the power rails. The reports in
+ * `scripts/` turn the files into numbers.
  *
- * Every gallery arm's property starts with `report=0`: the gallery turns its frame report on
- * itself, and the twins pay nothing for one (`compare.sh` sets it the same way). G is the gallery
- * with only that key, G0 with `opaque=0` (stage 2 off), GF the gallery's card feed (`open=s2`)
- * and GF0 the feed with `opaque=0`, C the Compose twin and F the
- * Flutter twin (all release builds); `floor` is the probe's empty activity and `rest` the gallery's
- * List page with no input. Probe 5 runs the gallery (G), the Compose twin (C) and the Flutter twin
- * (F) on the feed, the sheets and the transition screens (labels like `Gsheets`); probe 6 runs
- * S6 (the feed with a spinner) with stage 2 in runs, no depth, and stage 3's partial redraw.
- * Probe 9 runs the transition screen in the gallery (`Gtransition`), with the old blended dim,
- * `dim=blend` (`GtransitionBlend`), and with `opaque=0` (`GtransitionNoOpaque`), and in the
- * Compose twin (`Ctransition`); `GtransitionNoDepth` (`depth=0`) is in the table but not in the
- * plan. The [ArmPlan] gives the arms and the scripts.
+ * Labels: G is the gallery, C the Compose twin, F the Flutter twin, all release builds. Every
+ * gallery arm sets `report=0`, so that the gallery does not report frames on its own.
  */
 internal class ArmProbe(
     private val instrumentation: Instrumentation,
@@ -41,8 +24,7 @@ internal class ArmProbe(
     private val keepAnimationScales: Boolean = false,
 ) {
     /**
-     * The measured window: its start and end on the boot clock (the rails' clock), the wall clock
-     * (logcat's `-v epoch`) and the monotonic clock (SurfaceFlinger's timestamps).
+     * Start and end on three clocks: boot (rails), wall (logcat) and monotonic (SurfaceFlinger).
      */
     private class Window(
         val startMs: Long,
@@ -55,10 +37,8 @@ internal class ArmProbe(
         val endMonoNs: Long,
     )
 
-    /** What the shell scripts around a window printed, and the window itself. */
     private class Measured(val window: Window, val before: String, val after: String)
 
-    /** What is known before the window: the first row or card, and the positions it taps. */
     private class Prepared(val rowBefore: Pair<String, Int>?, val points: List<PointF>)
 
     private val appContext = instrumentation.targetContext
@@ -72,7 +52,6 @@ internal class ArmProbe(
     private val startedAtMs = SystemClock.elapsedRealtime()
     private val outputDir = plan.outputDir
 
-    /** The pin step, the warm-up when the plan has one, and one case per arm. */
     fun cases(): List<ProbeCase> {
         val arms = plan.passes.flatMapIndexed { index, labels -> labels.map { index + 1 to it } }
         val armCases = arms.mapIndexed { index, (round, label) ->
@@ -86,7 +65,7 @@ internal class ArmProbe(
             warmUpCases + armCases
     }
 
-    /** Runs after the steps, also after one threw: stops the apps, restores property and screen. */
+    /** Also runs after a step threw. */
     fun cleanup(): String {
         stopAllApps()
         val restored = savedBrightness?.let { brightness.restore(it) } ?: false
@@ -95,10 +74,6 @@ internal class ArmProbe(
             "\n${restoreAnimationScales()}"
     }
 
-    /**
-     * Writes the scales the run found to `00-animation-scales.txt` (the reader prints them), sets
-     * all three to 1 unless the run keeps the phone's own, and logs numbers only (hundredths).
-     */
     private fun recordAnimationScales(): String {
         val old = animationScales.read()
         savedScales = old
@@ -115,7 +90,7 @@ internal class ArmProbe(
             "animation_set_ok=${flag(applied)}"
     }
 
-    /** Puts back the scales [recordAnimationScales] found, and logs the read-back. */
+    /** Restores the scales the run found. */
     private fun restoreAnimationScales(): String {
         val old = savedScales ?: return "animation_restored=0 animation_recorded=0"
         val restored = keepAnimationScales || animationScales.set(old)
@@ -124,7 +99,6 @@ internal class ArmProbe(
             "animation_now_transition_x100=$transition animation_now_animator_x100=$animator"
     }
 
-    /** `debug.framebind.frame_stats`: the gallery logs a `frames=` line a second when it is 1. */
     private fun setFrameStats(value: String): String {
         val vars = mapOf("FS_VALUE" to value, "FS_FILE" to "00-frame-stats-set.txt")
         return shell.run(assets.script(outputDir, "probe7-frame-stats.sh", vars = vars))
@@ -139,7 +113,7 @@ internal class ArmProbe(
         return shell.run(assets.script(outputDir, *names, vars = vars))
     }
 
-    /** An arm that is skipped after its start scripts ran: ends the trace they started. */
+    /** Ends the trace of an arm that is skipped. */
     private fun abandonArmScripts(prefix: String) {
         if (plan.armStartScripts.isEmpty()) return
         val vars = plan.extraVars + ("PREFIX" to prefix)
@@ -152,14 +126,9 @@ internal class ArmProbe(
     }
 
     /**
-     * Compiles every app of the plan with `cmd package compile -m speed -f`, as `compare.sh run`
-     * does before its window: Test Lab installs the APKs and never compiles them, so a JVM app
-     * (the Compose twin above all) ran interpreted or JIT-compiled in its first arm. The apps are
-     * those of every pass and of the warm-up, without the probe's own empty activity. The plain
-     * shell form is used because it reaches `cmd` where a script in `sh` does not; it gives no
-     * exit code, so a compile's status is 0 when its output starts with `Success` and 1 when not.
-     * One line per app goes to `00-compile.txt` (`<package>=<status>`, which the reports print).
-     * A failed compile is recorded and the run goes on. Returns numbers only for the log.
+     * Compiles every app of the plan, as Test Lab only installs them and the first arm would run
+     * interpreted. The plain shell form reaches `cmd` but gives no exit code, so success is read
+     * from the output. A failure is recorded and the run goes on.
      */
     private fun compileApps(): String {
         val labels = plan.passes.flatten() + listOfNotNull(plan.warmUp?.label)
@@ -191,12 +160,7 @@ internal class ArmProbe(
             "brightness_pinned=${flag(pinned)}$stats\n${recordAnimationScales()}\n${compileApps()}"
     }
 
-    /**
-     * The unmeasured arm before the first one: the workload of [warmUp]'s arm for its length, with
-     * accessibility off as in a window, and no trace, no scripts and no arm files. It writes
-     * `00-warmup.txt` (the label, the length asked for, the window that ran, and whether it ran),
-     * which the reports print.
-     */
+    /** The warm-up's workload, without trace, scripts or arm files. */
     private fun runWarmUp(warmUp: WarmUp): String {
         val app = APPS.getValue(warmUp.label)
         val log = StringBuilder()
@@ -236,7 +200,7 @@ internal class ArmProbe(
         val prefix = "arm-" + number.toString().padStart(2, '0')
         val log = StringBuilder()
         automation.withAccessibility()
-        // Before the apps are stopped, so a trace started here sees the gallery's process start.
+        // Before the apps are stopped, so that the trace sees the gallery's start.
         if (plan.armStartScripts.isNotEmpty()) log.appendLine(startArmScripts(prefix))
         stopAllApps()
         log.appendLine(setProperty(prefix, app.property))
@@ -250,7 +214,7 @@ internal class ArmProbe(
         Thread.sleep(START_SETTLE_MS)
         val prepared = prepare(app.kind, log)
         if (prepared == null) {
-            // The taps of the window would miss: no window for this arm.
+            // The taps would miss: no window.
             abandonArmScripts(prefix)
             return log.appendLine("arm_skipped=1 lookup_failed=1").toString()
         }
@@ -261,7 +225,7 @@ internal class ArmProbe(
         return log.toString()
     }
 
-    /** Opens the page the arm measures and finds what the window needs; null when that failed. */
+    /** Null when it failed. */
     private fun prepare(kind: ArmKind, log: StringBuilder): Prepared? = when (kind) {
         ArmKind.LIST_FLINGS, ArmKind.LIST_REST -> Prepared(openListAndReadRow(log), emptyList())
         ArmKind.FEED_FLINGS, ArmKind.SPINNER_REST ->
@@ -273,10 +237,6 @@ internal class ArmProbe(
 
     private fun cardRow() = reader.firstVisible("Card")
 
-    /**
-     * After the window, with accessibility on again: the first row or card, and the end state of
-     * the screen (logged, and written to the meta file).
-     */
     private fun finishArm(
         kind: ArmKind,
         log: StringBuilder,
@@ -286,7 +246,7 @@ internal class ArmProbe(
         automation.withAccessibility()
         Thread.sleep(A11Y_SETTLE_MS)
         val after = reader.firstVisible(rowPrefix(kind))
-        // Rows are numbered from 1, so 0 stands for "no row read".
+        // Rows are numbered from 1; 0 means none read.
         val first = before?.second ?: 0
         val last = after?.second ?: 0
         log.appendLine("first_row_before=$first first_row_after=$last")
@@ -301,7 +261,6 @@ internal class ArmProbe(
         else -> "Card"
     }
 
-    /** Opens the List page by tapping the node labelled "List"; returns the first row seen. */
     private fun openListAndReadRow(log: StringBuilder): Pair<String, Int>? {
         val found = steps.waitFor("List", log, "list")
         if (found != null) {
@@ -312,13 +271,13 @@ internal class ArmProbe(
         return reader.firstVisible("Row")
     }
 
-    /** The feed is the start screen with `open=s2` or `open=s6`: its first card should show. */
+    /** With `open=s2` or `s6` the feed is the start screen. */
     private fun checkFeedAndReadCard(log: StringBuilder): Pair<String, Int>? {
         steps.waitFor("Card 1", log, "feed")
         return reader.firstVisible("Card")
     }
 
-    /** The shell steps around the measured window, which runs with accessibility off. */
+    /** Accessibility is off during the window. */
     private fun measureWindow(
         prefix: String,
         app: ArmApp,
@@ -337,7 +296,6 @@ internal class ArmProbe(
             "MAX_WAIT_S" to TRACE_MAX_WAIT_S.toString(),
         )
         val before = windowScript(plan.beforeScripts, vars)
-        // A trace that did not start is not waited for.
         val traceStarted = valueOf(before, "perfetto_start_exit") == 0
         val window = runWindow(app.kind, points, plan.armMs)
         val after = windowScript(
@@ -353,7 +311,7 @@ internal class ArmProbe(
         return Measured(window, before, after)
     }
 
-    /** The app's uid, which `dumpsys batterystats` files its numbers under; null when unknown. */
+    /** Null when unknown. */
     private fun uidOf(packageName: String): Int? {
         val packages = appContext.packageManager
         try {
@@ -371,9 +329,6 @@ internal class ArmProbe(
     private fun windowScript(names: List<String>, vars: Map<String, String>) =
         shell.run(assets.script(outputDir, *names.toTypedArray(), vars = vars))
 
-    /**
-     * Runs the kind's workload for [lengthMs]. [points] are the positions found before it.
-     */
     private fun runWindow(kind: ArmKind, points: List<PointF>, lengthMs: Long): Window {
         val input = newInput()
         return when (kind) {
@@ -381,7 +336,7 @@ internal class ArmProbe(
                 input.fling(LIST_FROM, LIST_TO, LIST_FLING_MS)
             }
             ArmKind.FEED_FLINGS -> timedWindow(lengthMs, FLING_INTERVAL_MS, 0L) { index ->
-                // Up, then down, so the feed's few cards never run out of room.
+                // Up, then down, as the feed is short.
                 if (index % 2 == 0) {
                     input.fling(FEED_FROM, FEED_TO, FEED_FLING_MS)
                 } else {
@@ -389,11 +344,9 @@ internal class ArmProbe(
                 }
             }
             ArmKind.SHEETS -> timedWindow(lengthMs, CYCLE_MS, CYCLE_MS) {
-                // "Done" opens the dialog, "Close" puts the page back: 2 s after each tap.
                 halfCycle { input.tap(points[0]) } + halfCycle { input.tap(points[1]) }
             }
             ArmKind.TRANSITION -> timedWindow(lengthMs, CYCLE_MS, CYCLE_MS) {
-                // The first "Open" pushes the text page, Back pops it: 2 s after each.
                 halfCycle { input.tap(points[0]) } + halfCycle { input.back() }
             }
             ArmKind.LIST_REST, ArmKind.SPINNER_REST, ArmKind.FLOOR ->
@@ -401,7 +354,6 @@ internal class ArmProbe(
         }
     }
 
-    /** One half of a cycle: the input, then a wait so the half lasts [HALF_CYCLE_MS]. */
     private fun halfCycle(send: () -> ProbeInput.Counts): ProbeInput.Counts {
         val half = SystemClock.elapsedRealtime()
         val counts = send()
@@ -413,9 +365,8 @@ internal class ArmProbe(
         ProbeInput.Counts(accepted + other.accepted, total + other.total)
 
     /**
-     * One [action] every [intervalMs] for [lengthMs] (none when [action] is null: the window is
-     * only waited out). An action takes [durationMs] and must end inside the window. The List has
-     * 10,000 rows, so flinging one way all window stays in range.
+     * One [action] every [intervalMs], or only a wait when it is null. The List is long enough to
+     * fling one way all window.
      */
     private fun timedWindow(
         lengthMs: Long,
@@ -522,17 +473,13 @@ internal class ArmProbe(
         private fun app(pkg: String, property: String, kind: ArmKind, extra: String? = null) =
             ArmApp(pkg, "$pkg.MainActivity", property, kind, extra)
 
-        /** The three heavy screens: the gallery's lab key and the twins' `open` extra. */
         private fun heavy(kind: ArmKind, key: String, extra: String) = mapOf(
             "G${kind.metaName}" to app(GALLERY, "report=0,open=$key", kind),
             "C${kind.metaName}" to app(COMPOSE, "", kind, extra),
             "F${kind.metaName}" to app(FLUTTER, "", kind, extra),
         )
 
-        /**
-         * The sheets screen with the island dialog: the gallery's lab key `open=s9` and the Compose
-         * twin's extra `open=sheets-island`. The same workload as the sheets arms.
-         */
+        /** The sheets workload with the island dialog. */
         private fun islandSheets() = mapOf(
             "Gisland" to app(GALLERY, "report=0,open=s9", ArmKind.SHEETS),
             "Cisland" to app(COMPOSE, "", ArmKind.SHEETS, "sheets-island"),
@@ -560,17 +507,16 @@ internal class ArmProbe(
 
         const val PINNED_BRIGHTNESS = 128
 
-        /** Longer than the whole test, so the screen stays on in an arm that sends no input. */
+        /** Longer than the test, so the screen stays on without input. */
         const val SCREEN_TIMEOUT_MS = 30 * 60_000
 
         const val FLING_INTERVAL_MS = 3_000L
 
-        /** A cycle of sheets and transition: two inputs, 2 s after each, as `compare.sh` does. */
+        /** As `compare.sh`. */
         const val HALF_CYCLE_MS = 2_000L
         const val CYCLE_MS = 2 * HALF_CYCLE_MS
 
-        // The List fling is compare.sh's: half the height in 100 ms. The feed's is the one of
-        // battery-ab.sh's feed workload: 60% to 40% of the height in 300 ms.
+        // The List fling is compare.sh's, the feed fling battery-ab.sh's.
         const val LIST_FROM = 0.75f
         const val LIST_TO = 0.25f
         const val LIST_FLING_MS = 100L
@@ -578,18 +524,14 @@ internal class ArmProbe(
         const val FEED_TO = 0.40f
         const val FEED_FLING_MS = 300L
 
-        /** The rails trace starts before the window and runs [TRACE_TAIL_MS] past it. */
+        /** The rails trace starts before the window and ends after it. */
         const val TRACE_SETTLE_S = 2
         const val TRACE_TAIL_MS = 5_000L
         const val TRACE_MAX_WAIT_S = 20
 
-        /** Probe 4's scheduling trace starts just before the window and ends 3 s after it. */
         const val SCHED_MARGIN_MS = 3_000L
 
-        /**
-         * Probe 7's thread-history trace starts at the arm's start, before the lookups: it must
-         * last through them and the window. It is stopped after the window, so this is a bound.
-         */
+        /** An upper bound: the trace is stopped after the window. */
         const val TASK_TRACE_MARGIN_MS = 45_000L
 
         const val STOP_SETTLE_MS = 500L

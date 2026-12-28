@@ -1,5 +1,3 @@
-//! The store, as an app uses it.
-
 use std::fmt;
 use std::time::Duration;
 
@@ -17,11 +15,10 @@ use crate::wire::{self, Malformed, Switches, reply, request};
 
 /// The app's secrets, at the strength the app names.
 ///
-/// `Clone`, `Send` and `Sync`: an app makes its stores once, where it builds its root, and hands
-/// clones to its worker threads, where every call runs. Making one sends nothing. Two stores of one
-/// app hold the same names; they differ in what they accept.
+/// Make the stores once, where the app builds its root, and hand clones to worker threads. Two
+/// stores of one app hold the same names; they differ in what they accept.
 ///
-/// There is no `new`, since a store with no named strength would be a weak one that nobody chose:
+/// There is no `new`: an app has to name the strength it accepts.
 ///
 /// ```compile_fail,E0599
 /// use framebind_plugin_secure_store::SecureStore;
@@ -29,12 +26,10 @@ use crate::wire::{self, Malformed, Switches, reply, request};
 /// let store = SecureStore::new();
 /// ```
 ///
-/// # Every call
-///
-/// It parks its thread until the answer, [`CALL_DEADLINE_MS`], the cancel of its token or the end
-/// of the app, and asks the user nothing; [`unlock`](SecureStore::unlock) alone does, and has no
-/// deadline. A call that ran out of time or was cancelled may still have done its work, and until
-/// the system has ended it the next call is [`Busy`](SecureStoreError::Busy).
+/// Every call but [`unlock`](SecureStore::unlock) asks the user nothing. It blocks its thread until
+/// the answer, [`CALL_DEADLINE_MS`], the cancel of its token or the end of the app. A call that ran
+/// out of time or was cancelled may still have done its work, and until the system has ended it the
+/// next call is [`Busy`](SecureStoreError::Busy).
 ///
 /// Make no call while the app builds its first screen: nothing can answer it then, and it is
 /// [`Unavailable`](SecureStoreError::Unavailable). A thread that the build starts waits for a first
@@ -42,7 +37,7 @@ use crate::wire::{self, Malformed, Switches, reply, request};
 ///
 /// # Panics
 ///
-/// In debug builds every call panics on the UI thread, which never waits for another thread.
+/// In debug builds every call panics on the UI thread, which must not wait for another thread.
 #[derive(Clone)]
 pub struct SecureStore {
     channel: BlockingChannel,
@@ -50,7 +45,8 @@ pub struct SecureStore {
 }
 
 impl SecureStore {
-    /// UI thread, inside the runtime: a store that no other program of the user can read.
+    /// A store that no other program of the user can read. Call it on the UI thread, inside the
+    /// runtime.
     ///
     /// **It stores nothing on Windows and Linux,** where every put and get is
     /// [`TooWeak`](SecureStoreError::TooWeak).
@@ -62,8 +58,10 @@ impl SecureStore {
         SecureStore::of(Strength::app_only())
     }
 
-    /// UI thread, inside the runtime: a store with whatever protection the platform has. On Windows
-    /// and Linux any program that the user runs can read and replace its secrets.
+    /// A store with whatever protection the platform has. Call it on the UI thread, inside the
+    /// runtime.
+    ///
+    /// On Windows and Linux any program that the user runs can read and replace its secrets.
     ///
     /// # Panics
     ///
@@ -72,7 +70,7 @@ impl SecureStore {
         SecureStore::of(Strength::any_strength())
     }
 
-    /// The same store, and its key is held by hardware, so a copy of the data is worth nothing on
+    /// The same store, with its key held by hardware, so a copy of the data is worth nothing on
     /// another device. Where no hardware can hold it, a put and a get are
     /// [`NoHardware`](SecureStoreError::NoHardware).
     ///
@@ -92,15 +90,15 @@ impl SecureStore {
         }
     }
 
-    /// Worker thread: keeps `secret` under `name`, in place of what is there, protected the way
-    /// this store asks for.
+    /// Keeps `secret` under `name`, replacing what is there. Call it on a worker thread.
     ///
     /// # Errors
     ///
     /// [`BadName`](SecureStoreError::BadName), [`Empty`](SecureStoreError::Empty) and
-    /// [`TooLarge`](SecureStoreError::TooLarge) before anything is sent. A store that is too
-    /// weak is refused before anything is stored. Every other [`SecureStoreError`] as its doc says.
-    /// The old secret stays after each but [`Io`](SecureStoreError::Io),
+    /// [`TooLarge`](SecureStoreError::TooLarge) before anything is sent. A store that is too weak
+    /// is refused before anything is stored.
+    ///
+    /// The old secret stays after every error but [`Io`](SecureStoreError::Io),
     /// [`TimedOut`](SecureStoreError::TimedOut), [`Cancelled`](SecureStoreError::Cancelled),
     /// [`Closed`](SecureStoreError::Closed) and [`Unavailable`](SecureStoreError::Unavailable),
     /// after which either can be there.
@@ -117,15 +115,14 @@ impl SecureStore {
         reply::read_empty(&reply).map_err(not_understood)
     }
 
-    /// Worker thread: the secret under `name`, or `None` when there is none.
+    /// The secret under `name`, or `None` when there is none. Call it on a worker thread.
     ///
-    /// An app that has data which needs the secret reads `None` as a lost key and not as a first
-    /// start. On Windows and Linux what this returns is input from outside (the crate's docs).
+    /// If the app has data that needs the secret, `None` means a lost key, not a first start. On
+    /// Windows and Linux the result is untrusted input: see the [crate docs](crate).
     ///
     /// # Errors
     ///
-    /// Every [`SecureStoreError`] as its doc says; [`TooWeak`](SecureStoreError::TooWeak) also for
-    /// a secret that is kept in a weaker way than this store asks for. Nothing is deleted.
+    /// See [`SecureStoreError`]. Nothing is deleted.
     pub fn get(
         &self,
         name: &str,
@@ -137,62 +134,59 @@ impl SecureStore {
         reply::read_found(reply).map_err(not_understood)
     }
 
-    /// Worker thread: deletes the secret under `name`, and returns whether it was there. It works
-    /// in every store, however weak.
+    /// Deletes the secret under `name`, and returns whether it was there. It works in every store,
+    /// however weak. Call it on a worker thread.
     ///
     /// # Errors
     ///
-    /// Every [`SecureStoreError`] as its doc says, but never one about the strength.
+    /// See [`SecureStoreError`]; never one about the strength.
     pub fn delete(&self, name: &str, cancel: &CancelToken) -> Result<bool, SecureStoreError> {
         check_name(name)?;
         let reply = self.call(wire::DELETE, request::delete(name), cancel)?;
         reply::read_deleted(&reply).map_err(not_understood)
     }
 
-    /// Worker thread: deletes every secret of the app, whatever store put it there. It works in
-    /// every store, however weak. After an error some secrets can be left; call it again.
+    /// Deletes every secret of the app, whichever store put it there. It works in every store,
+    /// however weak. Call it on a worker thread.
     ///
     /// # Errors
     ///
-    /// Every [`SecureStoreError`] as its doc says, but never one about the strength.
+    /// See [`SecureStoreError`]; never one about the strength. Some secrets can be left: call it
+    /// again.
     pub fn clear(&self, cancel: &CancelToken) -> Result<(), SecureStoreError> {
         let reply = self.call(wire::CLEAR, request::clear(), cancel)?;
         reply::read_empty(&reply).map_err(not_understood)
     }
 
-    /// Worker thread: who can read the secrets, and what holds their key.
+    /// Who can read the secrets, and what holds their key. Call it on a worker thread.
     ///
-    /// It reports and does not promise: whether a put passes, the put says.
+    /// It is a report, not a promise: only a put tells whether a put passes.
     ///
     /// # Errors
     ///
-    /// Every [`SecureStoreError`] as its doc says, but never one about the strength.
+    /// See [`SecureStoreError`]; never one about the strength.
     pub fn security(&self, cancel: &CancelToken) -> Result<StoreSecurity, SecureStoreError> {
         let request = request::security(self.switches());
         let reply = self.call(wire::SECURITY, request, cancel)?;
         reply::read_security(&reply).map_err(not_understood)
     }
 
-    /// Worker thread: makes the store ready, and is the one call that may show the system's window.
-    /// It waits for the user with no deadline, until `cancel` or the end of the app, so give it a
-    /// token that the app cancels. Other calls run meanwhile.
+    /// Makes the store ready. It is the one call that may show the system's window. Call it on a
+    /// worker thread.
     ///
-    /// On Linux it opens the user's keyring. Elsewhere it shows nothing and says whether the store
-    /// answers the app. On Windows and Linux it is [`NoHardware`](SecureStoreError::NoHardware) for
-    /// a store with `in_hardware()`, as a put is.
+    /// It waits for the user with no deadline, until `cancel` or the end of the app. Other calls
+    /// run meanwhile. On Linux it opens the user's keyring. Elsewhere it shows nothing and says
+    /// whether the store answers the app.
     ///
-    /// **`Ok` is no promise that the next `get` works.** On a locked iPhone it does not say whether
-    /// the store can be used: it can be `Ok` while a `get` is
-    /// [`Locked`](SecureStoreError::Locked). So an app does not try the two in turn: after a
-    /// `Locked` elsewhere than on Linux it waits until the user is back in the app.
-    ///
-    /// A store that is too weak is refused before a window shows.
+    /// **`Ok` does not promise that the next `get` works.** On a locked iPhone it can be `Ok` while
+    /// a `get` is [`Locked`](SecureStoreError::Locked), so do not call the two in a loop: after a
+    /// `Locked` elsewhere than on Linux, wait until the user is back in the app.
     ///
     /// # Errors
     ///
-    /// [`Refused`](SecureStoreError::Refused) when the user closed the window,
-    /// [`Busy`](SecureStoreError::Busy) while another `unlock` waits, and every other
-    /// [`SecureStoreError`] as its doc says.
+    /// [`Refused`](SecureStoreError::Refused) when the user closed the window, and
+    /// [`Busy`](SecureStoreError::Busy) while another `unlock` waits. A store that is too weak is
+    /// refused before a window shows. For the rest see [`SecureStoreError`].
     pub fn unlock(&self, cancel: &CancelToken) -> Result<(), SecureStoreError> {
         let request = request::unlock(self.switches());
         let reply = self.call(wire::UNLOCK, request, cancel)?;
@@ -203,7 +197,6 @@ impl SecureStore {
         Switches::of(self.strength)
     }
 
-    /// Sends one request and waits for its reply.
     fn call(
         &self,
         method: u32,
@@ -217,7 +210,6 @@ impl SecureStore {
     }
 }
 
-/// The channel's name and what the store asks for.
 impl fmt::Debug for SecureStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SecureStore")
@@ -227,8 +219,7 @@ impl fmt::Debug for SecureStore {
     }
 }
 
-/// How long a call of `method` waits. For `UNLOCK` that is longer than any `Instant` can add, which
-/// the channel reads as no deadline.
+/// `UNLOCK` waits longer than any `Instant` can add, which the channel reads as no deadline.
 pub(crate) fn wait_of(method: u32) -> Duration {
     if method == wire::UNLOCK {
         Duration::MAX
@@ -237,7 +228,6 @@ pub(crate) fn wait_of(method: u32) -> Duration {
     }
 }
 
-/// The two halves do not understand each other.
 fn not_understood(_: Malformed) -> SecureStoreError {
     SecureStoreError::Unavailable
 }

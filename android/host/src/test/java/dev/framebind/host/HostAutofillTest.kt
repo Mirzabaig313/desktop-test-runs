@@ -6,13 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * What Android's autofill is told, over a fake Android and a fake Rust, and, read in the sources,
- * the calls that must never be there: a value for a field, a save, a log line. The calls on the
- * Android classes themselves run on a phone only.
- */
+/** The source checks at the end are for calls that need a phone. */
 class HostAutofillTest {
-    /** Records each call as a word. */
     private class FakePlatform : AutofillPlatform {
         val calls = mutableListOf<String>()
 
@@ -58,7 +53,6 @@ class HostAutofillTest {
     private val rust = FakeFields(listOf(user, password))
     private val autofill = HostAutofill(platform, rust)
 
-    /** Before the first hinted field Android gets an empty structure, and Rust is not asked. */
     @Test
     fun nothingIsGivenBeforeAFieldIsEntered() {
         assertEquals(emptyList<AutofillField>(), autofill.fields())
@@ -88,7 +82,6 @@ class HostAutofillTest {
         assertEquals(want, autofill.fields())
     }
 
-    /** The form gone: a cancel, the view no longer counts, and the structure is empty again. */
     @Test
     fun theEndCancelsOnce() {
         autofill.enter(USER)
@@ -108,7 +101,6 @@ class HostAutofillTest {
         assertFalse(autofill.shows(PASSWORD))
     }
 
-    /** A field gone between Rust's request and this call is not entered. */
     @Test
     fun aFieldThatHasGoneIsNotEntered() {
         autofill.enter(99)
@@ -134,7 +126,7 @@ class HostAutofillTest {
         assertFalse(autofill.fill(1) { hunter })
     }
 
-    /** Android throws when a value that is no text is asked for its text, so it never is. */
+    /** Android throws when a value that is no text is asked for its text. */
     @Test
     fun aValueThatIsNoTextIsPassedOver() {
         autofill.enter(USER)
@@ -145,7 +137,6 @@ class HostAutofillTest {
         assertFalse(autofill.fill(2) { listOf(switch, null)[it] })
     }
 
-    /** The adapter looks for a missing value before it reads one. */
     @Test
     fun aMissingValueIsNotRead() {
         val body = source("HostAutofill.kt").substringAfter("fun valueAt(values:", "")
@@ -158,9 +149,8 @@ class HostAutofillTest {
     )
 
     /**
-     * No child of the structure has a value, a text or a placeholder. Every use of the child
-     * counts, a property set with `=` and a use that is no call among them, and so does every use
-     * of the structure and every child made anywhere else.
+     * No child has a value, a text or a placeholder. Every use of the child and of the structure is
+     * listed, so a new one fails here.
      */
     @Test
     fun theStructureHoldsNoText() {
@@ -174,14 +164,12 @@ class HostAutofillTest {
             "setDimens(", "setEnabled(", "setFocusable(", "setFocused(", "setDataIsSensitive(",
         )
         assertEquals(allowed, uses("child"))
-        // The parameter, then its three uses.
         assertEquals(listOf("", "autofillId", "addChildCount(", "newChild("), uses("structure"))
         val made = listOf("HostAutofill.kt", "HostView.kt", "HostActivity.kt")
             .sumOf { Regex("""\b(newChild|asyncNewChild)\b""").findAll(source(it)).count() }
         assertEquals("children made", 1, made)
     }
 
-    /** Nothing reports a value, saves a session, or hands autofill the accessibility nodes. */
     @Test
     fun noSourceSavesOrReportsAValue() {
         val forbidden = listOf(
@@ -197,7 +185,6 @@ class HostAutofillTest {
         }
     }
 
-    /** By the known key alone, by the class alone, and nothing else of the state. */
     @Test
     fun filledTextsAreKnownByKeyAndByClass() {
         val map = "android.view.autofill.ParcelableMap"
@@ -209,7 +196,6 @@ class HostAutofillTest {
         assertFalse(SavedAutofill.holdsTexts("android:viewHierarchyState", "android.os.Bundle"))
     }
 
-    /** The texts Android filled leave the saved state after `super` has put them there. */
     @Test
     fun theSavedStateLosesTheFilledTexts() {
         val body = source("HostActivity.kt")
@@ -219,7 +205,7 @@ class HostAutofillTest {
         assertTrue("removed after super", saved in 0 until removed)
     }
 
-    /** The session ends before `super`, which would save it when the activity finishes. */
+    /** `super` would save an open session when the activity finishes. */
     @Test
     fun theSessionEndsBeforeTheActivity() {
         val body = source("HostActivity.kt")

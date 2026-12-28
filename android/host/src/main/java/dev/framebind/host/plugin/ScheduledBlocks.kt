@@ -6,31 +6,22 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * The most [PluginHost.schedule] blocks one plugin has waiting: scheduled, and not yet started
- * or cancelled. Past it `schedule` throws `RejectedExecutionException` to the plugin, so a
- * plugin that schedules in a loop sees it at once and nothing it scheduled earlier is dropped.
- * A block leaves the count as it starts to run, when its future is cancelled, and at close.
- */
+/** The most [PluginHost.schedule] blocks that one plugin has waiting. Past it `schedule` throws. */
 internal const val MAX_SCHEDULED_BLOCKS = 1_024
 
-/** `RejectedExecutionException`'s message past [MAX_SCHEDULED_BLOCKS]: a fixed sentence. */
 internal const val TOO_MANY_BLOCKS = "this plugin has 1,024 scheduled blocks waiting"
 
-/**
- * One plugin's waiting [PluginHost.schedule] blocks, counted against [MAX_SCHEDULED_BLOCKS].
- * Any thread: the plugin's (take, cancel), `plugin-control` (a block starts), main (close).
- */
+/** Counts one plugin's waiting [PluginHost.schedule] blocks. Any thread. */
 internal class ScheduledBlocks {
     private val count = AtomicInteger()
 
-    /** The slots taken and not given back, so close can give back what never ran. */
+    /** The slots not given back yet. */
     private val live: MutableSet<Slot> = ConcurrentHashMap.newKeySet()
 
-    /** Waiting blocks now. Read by tests. */
+    /** For tests. */
     val waiting: Int get() = count.get()
 
-    /** Any thread: a slot for one block, or null at [MAX_SCHEDULED_BLOCKS]. */
+    /** A slot for one block, or null when there are too many. */
     fun take(): Slot? {
         while (true) {
             val now = count.get()
@@ -40,18 +31,18 @@ internal class ScheduledBlocks {
     }
 
     /**
-     * Main thread, at close, after the control executor is shut down (blocks not due are
-     * dropped there without running): gives back every slot still taken.
+     * Gives back the slots of the blocks that the shutdown dropped. Call it once the control
+     * executor is shut down.
      */
     fun releaseAll() {
         for (slot in live) slot.release()
     }
 
-    /** One block's place in the count; given back once, whichever path comes first. */
+    /** One block's place in the count. */
     inner class Slot {
         private val given = AtomicBoolean(false)
 
-        /** Any thread. */
+        /** Only the first call has an effect. */
         fun release() {
             if (!given.compareAndSet(false, true)) return
             live -= this
@@ -61,15 +52,13 @@ internal class ScheduledBlocks {
 }
 
 /**
- * The future [PluginHost.schedule] returns: [inner]'s, with a [cancel] that gives the block's
- * slot back. A cancelled block leaves the executor's queue without running
- * (`removeOnCancelPolicy`), so its own start never gives the slot back.
+ * The future that [PluginHost.schedule] returns. A cancelled block never runs, so [cancel] gives
+ * its slot back.
  */
 internal class SlotFuture(
     private val inner: Future<*>,
     private val slot: ScheduledBlocks.Slot,
 ) : Future<Any?> {
-    /** Any thread. */
     override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
         val cancelled = inner.cancel(mayInterruptIfRunning)
         if (cancelled) slot.release()

@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The surface gives up on a post of `id`, which is still on its way.
 fn with_a_late_show(desk: &Desk, id: u32) {
     desk.system.lock().keeps_late = true;
     assert_eq!(desk.show(id, "late").answer(), failed());

@@ -5,10 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
-/**
- * [WireVectors]' readers of the plugins' vector files, through their public names only, as a
- * plugin module outside `:host` sees them: the three-part sections, plain hex and hex fields.
- */
 class WireVectorsTest {
     @Test
     fun sectionsSplitAtTheInvalidLine() {

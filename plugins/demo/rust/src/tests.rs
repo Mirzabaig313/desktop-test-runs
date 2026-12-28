@@ -13,7 +13,6 @@ use super::*;
 const FONT: &[u8] =
     include_bytes!("../../../../crates/framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
 
-/// A real app with a bare root.
 fn app() -> App {
     let font = Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses");
     App::new(TextPainter::new(font), || |cx: &mut BuildCx| cx.element())
@@ -27,7 +26,6 @@ fn strings(fields: &[&str]) -> Vec<u8> {
     w.finish()
 }
 
-/// What a callback saw, shared with the test.
 fn log<T: 'static>() -> Rc<RefCell<Vec<T>>> {
     Rc::default()
 }
@@ -73,7 +71,6 @@ fn a_truncated_or_oversized_device_info_is_a_bad_message() {
         cut,
         trailing,
         strings(&["Pixel", &long, "1.0"]),
-        // Not UTF-8.
         {
             let mut w = Writer::new();
             w.bytes(&[0xff]).str("16").str("1.0");
@@ -91,7 +88,6 @@ fn a_truncated_or_oversized_device_info_is_a_bad_message() {
         assert_eq!(*seen.borrow(), [Err(PluginError::BadMessage)]);
     }
 
-    // 256 bytes is still fine.
     let mut app = app();
     let native = TestNative::install(&mut app);
     let edge = "y".repeat(256);
@@ -131,7 +127,7 @@ fn fail_surfaces_the_plugin_error() {
         "Plugin { code: 7, message_len: 12 }"
     );
 
-    // An unexpected payload on a reply that carries none is a bad message.
+    // This reply must be empty.
     native.answer(CHANNEL.name(), |_, _| Ok(vec![1]));
     let again = log();
     let s = record(&again);
@@ -175,12 +171,11 @@ fn slow_sends_its_duration_and_cancel_reaches_the_native_side() {
             channel: "framebind.demo"
         }]
     );
-    // A late reply is dropped: the callback never runs.
+    // A late reply is dropped.
     app.plugin_bridge().reply(id, Ok(Vec::new()));
     app.deliver_plugin();
     assert!(seen.borrow().is_empty());
 
-    // Uncancelled, an empty reply is Ok.
     let done = log();
     let s = record(&done);
     app.update(|| slow(0, s));
@@ -220,7 +215,6 @@ fn ticks_arrive_only_while_listening() {
 
     assert!(bridge.event("framebind.demo", 1, tick(1)));
     assert!(bridge.event("framebind.demo", 1, tick(2)));
-    // Another event, and a tick that does not decode, are skipped.
     assert!(bridge.event("framebind.demo", 2, tick(9)));
     assert!(bridge.event("framebind.demo", 1, vec![1, 2]));
     app.deliver_plugin();
@@ -249,8 +243,7 @@ fn the_channel_is_declared_as_the_manifest_says() {
     assert_eq!(CHANNEL.message_limit(), DEFAULT_MESSAGE_LIMIT);
 }
 
-/// The limit `Channel::plain` starts with, which `CHANNEL` keeps (`Channel::message_limit` reads
-/// it): written as a number, so a changed default fails the tests that use it.
+/// Written as a number, so that a changed default fails the tests that use it.
 const DEFAULT_MESSAGE_LIMIT: usize = 1 << 20;
 
 #[test]
@@ -262,13 +255,9 @@ fn the_channel_is_not_sensitive_and_takes_one_mebibyte() {
 
 #[test]
 fn no_source_file_prints_or_logs() {
-    // A device's model and versions and the permission states never reach a console or a log
-    // (rule 7).
     assert_no_logging(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &[]);
 }
 
-/// Each state's reply byte, as the Kotlin half writes it, read back to the state; `access` asks
-/// with `false` and `request_access` with `true`, on method 4.
 #[test]
 fn notification_access_decodes_each_state() {
     let states = [

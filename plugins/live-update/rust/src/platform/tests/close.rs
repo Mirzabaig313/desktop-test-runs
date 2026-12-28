@@ -1,5 +1,3 @@
-//! The close, the drop and the cancel.
-
 use super::*;
 use crate::platform::{ACCESS, END, END_ALL, MAX_CLOSE_REMOVAL_MS};
 
@@ -60,7 +58,6 @@ fn a_close_waits_for_its_bound_at_most() {
     desk.engine.advance(1);
     closed.recv_timeout(HANG_GUARD).expect("the close returns");
     closer.join().expect("the close");
-    // The removal goes on.
     assert_eq!(desk.screen.titles().len(), 1);
     go.send(()).expect("the removal waits");
     desk.engine.wait_for_pace_end();
@@ -124,9 +121,8 @@ fn a_closed_engine_uses_no_surface() {
     assert!(desk.screen.is_untouched());
 }
 
-/// A thread can have taken the call before the close and have it looked at after. Its answer reaches
-/// nobody, and the app has ended everything: what an earlier run left would stay if the engine used
-/// no surface here, as a test here once asserted.
+/// A thread can have taken the call before the close and have it looked at after. Its answer
+/// reaches nobody, but what an earlier run left still has to go.
 #[test]
 fn an_end_after_the_close_removes_an_earlier_runs() {
     for (method, payload) in [(END_ALL, Vec::new()), (END, wire::end(1))] {
@@ -177,7 +173,7 @@ fn a_drop_with_no_close_removes_too() {
     engine.call(call);
     screen.take_ends();
     let (came, go) = screen.hold_next_end();
-    // It waits for nothing: the removal is held.
+    // The drop does not wait: the removal is held.
     drop(engine);
     came.recv_timeout(HANG_GUARD).expect("the removal runs");
     go.send(()).expect("the removal waits");

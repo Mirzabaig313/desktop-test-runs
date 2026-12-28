@@ -1,6 +1,4 @@
-// What scripts/publish-crates.ts and scripts/publish-central.ts share: the two kinds of expected
-// failure, text from outside made safe to print, questions on the terminal, and running a program.
-// Tests: bun test scripts/publish-crates.test.ts scripts/publish-central.test.ts
+// What publish-crates.ts and publish-central.ts share.
 import { closeSync, openSync, readSync, writeSync } from "node:fs";
 
 /** An expected failure: its message is a sentence for the person at the terminal. Exit code 1. */
@@ -9,7 +7,7 @@ export class Stop extends Error {}
 /** A command line the tool does not take. Its message never repeats an argument. Exit code 64. */
 export class UsageError extends Error {}
 
-/** The clock a tool reads and waits on; a test passes one of its own. */
+/** The clock a tool reads and waits on. A test passes its own. */
 export interface Clock {
   now(): number;
   sleep(ms: number): Promise<void>;
@@ -49,7 +47,6 @@ export function askTerminal(question: string): string {
   }
 }
 
-/** How a program ended and what it printed. */
 export interface Ran {
   code: number;
   stdout: string;
@@ -58,8 +55,8 @@ export interface Ran {
 }
 
 /**
- * Runs a program and keeps what it prints; `showLine` also gets each line as it comes. `without` names
- * environment variables the program does not get.
+ * Runs a program and keeps what it prints. `showLine` also gets each line as it comes. `without`
+ * names environment variables the program does not get.
  */
 export async function run(command: string[], options: { cwd: string; showLine?: (line: string) => void; without?: string[] }): Promise<Ran> {
   const env = { ...process.env };

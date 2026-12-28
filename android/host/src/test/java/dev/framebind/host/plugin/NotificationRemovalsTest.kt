@@ -9,7 +9,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A removal is owed until the system's list is without the notification. */
 class NotificationRemovalsTest {
     private class Phone : OwnNotifications {
         val held = sortedSetOf(1, 2, 3)
@@ -37,7 +36,7 @@ class NotificationRemovalsTest {
     private val gate = TestGate(FakeNotifyingApp(), isInline = true).gate
     private val removals = NotificationRemovals(phone, turnWaitMs = 0, gate = gate)
 
-    /** Puts another one in the place of what [id] has. */
+    /** Puts another notification in the place of [id]'s. */
     private fun replace(id: Int, during: () -> Unit = {}) =
         removals.post(id, post = { during(); true }) { failure -> failure?.let { throw it } }
 
@@ -70,7 +69,6 @@ class NotificationRemovalsTest {
         assertEquals(0, phone.cancellers)
     }
 
-    /** The client's throttle and the service's lag together: no look at the list can tell. */
     @Test
     fun everyCancelReachesTheService() {
         for (lagMs in listOf(0L, 20, 100)) {

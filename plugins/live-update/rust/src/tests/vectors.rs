@@ -1,6 +1,5 @@
-//! Checks `plugins/live-update/wire-vectors.txt` against the limits and rules of this crate. The
-//! requests are written by `wire` and read by `platform`, and the replies are written by `platform`
-//! and read by `wire`.
+//! Checks `plugins/live-update/wire-vectors.txt` against this crate. The requests are written by
+//! `wire` and read by `platform`, and the replies are written by `platform` and read by `wire`.
 
 use std::sync::Arc;
 
@@ -23,7 +22,6 @@ use super::{WHITE, titled_as};
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// What a method's request carries, as the vectors describe it.
 #[derive(Debug, PartialEq)]
 pub(super) enum Request {
     Empty,
@@ -32,7 +30,6 @@ pub(super) enum Request {
     Show(u32, LiveContent),
 }
 
-/// The valid and invalid lines of the requests, in file order.
 fn vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     let (valid, invalid) = every_vector();
     let is_request = |v: &Vector| !v.name.ends_with("-reply");
@@ -42,7 +39,6 @@ fn vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     )
 }
 
-/// The valid and invalid lines of the replies, in file order.
 fn reply_vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     let (valid, invalid) = every_vector();
     let is_reply = |v: &Vector| v.name.ends_with("-reply");
@@ -52,17 +48,14 @@ fn reply_vectors() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     )
 }
 
-/// The valid lines and the invalid lines of the file, in file order.
 fn every_vector() -> (Vec<Vector<'static>>, Vec<Vector<'static>>) {
     sections(VECTORS).expect("every vector line has three parts")
 }
 
-/// The bytes a hex field gives; `-` is none.
+/// `-` is no byte.
 fn from_hex(hex: &str) -> Vec<u8> {
     hex_field(hex).unwrap_or_else(|e| panic!("{e}: {hex}"))
 }
-
-// ---- the description in the valid section ----
 
 fn rgba(hex: &str) -> Rgba {
     let v = u32::from_str_radix(hex, 16).expect("8 hex digits");
@@ -126,7 +119,7 @@ fn parse_lock(text: &str) -> LockScreen {
     }
 }
 
-/// A public title is a `&'static str`; the vectors' texts are leaked on purpose, in tests only.
+/// A public title is a `&'static str`, so the vectors' texts are leaked.
 fn leak(text: &str) -> &'static str {
     text.to_owned().leak()
 }
@@ -176,8 +169,6 @@ fn parse_request(method: &str, fields: &str) -> Request {
     }
 }
 
-// ---- the requests, written by the crate ----
-
 fn encode(request: &Request) -> Vec<u8> {
     match request {
         Request::Empty => Vec::new(),
@@ -187,10 +178,7 @@ fn encode(request: &Request) -> Vec<u8> {
     }
 }
 
-// ---- the requests, read by the platform module ----
-
-/// The content with texts of its own. A public title is a `&'static str`, so it is leaked, in
-/// tests only.
+/// A public title is a `&'static str`, so it is leaked.
 pub(crate) fn owned(content: &PostedContent<'_>) -> LiveContent {
     LiveContent {
         title: content.title.to_owned(),
@@ -229,7 +217,6 @@ pub(super) fn decode(method: &str, payload: &[u8]) -> Result<Request, DecodeErro
     })
 }
 
-/// The rules the plugin applies to a request it decoded.
 fn check(request: &Request) -> Result<(), ContentError> {
     match request {
         Request::ChannelName(name) => validate_channel_name(name),
@@ -245,8 +232,6 @@ fn refusal(method: &str, payload: &[u8]) -> Option<String> {
         Ok(request) => check(&request).err().map(|e| format!("{e:?}")),
     }
 }
-
-// ---- the tests ----
 
 #[test]
 fn every_valid_vector_encodes_to_its_hex() {
@@ -436,9 +421,6 @@ fn the_vectors_hold_an_empty_public_title() {
     assert!(found);
 }
 
-// ---- the replies, read by the crate ----
-
-/// What a reply carries, as the vectors describe it.
 #[derive(Debug, PartialEq)]
 enum Reply {
     Empty,
@@ -484,7 +466,6 @@ fn parse_outcome(text: &str) -> Outcome {
     }
 }
 
-/// The `key=value` pairs of a valid line's fields.
 fn pairs(fields: &str) -> Vec<(&str, &str)> {
     wire_vectors::pairs(fields).unwrap_or_else(|e| panic!("{e}: {fields}"))
 }

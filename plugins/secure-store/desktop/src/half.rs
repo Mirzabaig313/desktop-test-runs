@@ -1,6 +1,3 @@
-//! The secure store plugin's platform half: a [`PlatformHalf`] on the plugin's own channel, over
-//! the shared engine and this system's store.
-
 use std::fmt;
 
 use framebind_core::plugin::{Channel, HalfCall, PlatformHalf, PluginError};
@@ -16,32 +13,27 @@ use crate::service::ServiceKeeper as Keeper;
 use no_store::NoStore as Keeper;
 
 /// The secure store plugin's platform half on desktop systems: over the user's keyring on Linux,
-/// and over files that Windows encrypts for the signed-in user on Windows. An app registers it in
-/// its `app!` line with `AppConfig::platform_half`, beside the Rust half
-/// `framebind_plugin_secure_store`. The crate docs say what it keeps, and who can read it.
+/// and over files that Windows encrypts for the signed-in user on Windows. Register it with
+/// `AppConfig::platform_half`. The [crate docs](crate) say what it keeps, and who can read it.
 ///
-/// Its channel is `framebind_plugin_secure_store::CHANNEL` itself, so its name, its flag and its
-/// limit cannot drift from the Rust half's. `Debug` shows whether it works, never a name, a secret
-/// or the app's id.
-///
-/// **On every other system there is no store,** and every call is answered as with no half
-/// (`PluginError::Missing`), which an app reads as `SecureStoreError::Unavailable`.
+/// On every other system there is no store, and every call is answered with `PluginError::Missing`,
+/// as if no half were registered.
 pub struct SecureStoreHalf {
     /// `None` where this crate has no store.
     engine: Option<SecureStoreEngine<Keeper>>,
     on_close: OnClose,
 }
 
-/// Tells a keeper that its half closes. It runs in the half's `close` and again in its drop, on the
-/// thread that every half shares, so it waits for nothing.
+/// Runs in the half's `close` and again in its drop, on the thread that every half shares, so it
+/// must not wait.
 pub(crate) type OnClose = Box<dyn Fn() + Send + Sync>;
 
 impl SecureStoreHalf {
-    /// A half for the app with the id `app_id`, the one that its window has. It asks the system
+    /// A half for the app with the id `app_id`, the one that its window has. The system is asked
     /// nothing until the first call.
     ///
     /// The id keeps the app's secrets apart from those of other apps. It is used in lower case, so
-    /// two ids that differ in case only are one app. Under a changed id none of the old secrets is
+    /// two ids that differ only in case are one app. Under a changed id none of the old secrets is
     /// found.
     ///
     /// # Errors
@@ -52,8 +44,6 @@ impl SecureStoreHalf {
         Ok(SecureStoreHalf::with_engine(system_engine(app)))
     }
 
-    /// A half over `engine`, which has `on_close` told of its close; with `None` it answers every
-    /// call `Missing`.
     pub(crate) fn with_engine(
         engine: Option<(SecureStoreEngine<Keeper>, OnClose)>,
     ) -> SecureStoreHalf {
@@ -65,7 +55,6 @@ impl SecureStoreHalf {
     }
 }
 
-/// The user's keyring.
 #[cfg(target_os = "linux")]
 fn system_engine(app: AppId) -> Option<(SecureStoreEngine<Keeper>, OnClose)> {
     let keeper = Keeper::of_the_system(app);
@@ -73,16 +62,14 @@ fn system_engine(app: AppId) -> Option<(SecureStoreEngine<Keeper>, OnClose)> {
     Some((SecureStoreEngine::new(keeper), on_close))
 }
 
-/// The app's files, encrypted by Windows.
 #[cfg(target_os = "windows")]
 fn system_engine(app: AppId) -> Option<(SecureStoreEngine<Keeper>, OnClose)> {
     let find_base = Box::new(crate::win32::dpapi::local_app_data);
     let keeper = Keeper::new(app, find_base, Box::new(crate::win32::dpapi::Dpapi));
-    // It holds nothing between two calls.
+    // The keeper holds nothing between two calls.
     Some((SecureStoreEngine::new(keeper), Box::new(|| {})))
 }
 
-/// None: this crate has a store on Linux and on Windows only.
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn system_engine(_: AppId) -> Option<(SecureStoreEngine<Keeper>, OnClose)> {
     None
@@ -96,7 +83,7 @@ mod no_store {
         UnlockCancel,
     };
 
-    /// The store of a system this crate has none for: no value of it exists.
+    /// No value of it exists.
     pub(crate) enum NoStore {}
 
     impl SecretKeeper for NoStore {
@@ -147,7 +134,6 @@ impl PlatformHalf for SecureStoreHalf {
         CHANNEL
     }
 
-    /// The engine's: one call at a time.
     fn concurrency(&self) -> usize {
         self.engine
             .as_ref()

@@ -1,6 +1,6 @@
-//! This Windows' own hint. Ignored by default: they read the machine's network and need Windows
-//! 10 version 2004. Run them on a Windows machine with
-//! `cargo test -p framebind-plugin-connectivity-desktop -- --include-ignored`.
+//! These read this machine's own hint and need Windows 10 version 2004, so they are ignored by
+//! default. Run them with `cargo test -p framebind-plugin-connectivity-desktop --
+//! --include-ignored`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::*;
 use crate::hint_rules::LEVEL_INTERNET_ACCESS;
 
-/// A hang guard only.
+/// Only stops a hung test.
 const LONG: Duration = Duration::from_secs(10);
 
 /// How long a held callback is given to show that something waits for it.
@@ -41,7 +41,7 @@ fn a_stop_waits_for_the_running_callback() {
     let is_done = Arc::new(AtomicBool::new(false));
     let done = Arc::clone(&is_done);
     let read = Arc::clone(&hints);
-    // Registered on a thread of its own: Windows may make the first call inside the registration.
+    // On a thread of its own: Windows may make the first call inside the registration.
     let (registration_to, registration) = mpsc::channel();
     let registering = Arc::clone(&hints);
     std::thread::spawn(move || {
@@ -64,7 +64,6 @@ fn a_stop_waits_for_the_running_callback() {
         drop(registration);
         let _ = dropped_to.send(is_done.load(Ordering::SeqCst));
     });
-    // The callback is held, so a cancel that waits for it has not returned.
     assert!(dropped.recv_timeout(HELD).is_err(), "the stop waits");
     release.send(()).expect("the callback is held");
     let was_done = dropped.recv_timeout(LONG).expect("the stop returns");

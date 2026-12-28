@@ -17,13 +17,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/** What a `LazyColumn` may reuse an entry's composition for: another entry of the same type. */
 private enum class EntryType { HEADER, ROW }
 
-/**
- * The Sections screen (crates/framebind-gallery/src/lists/sections.rs): the List page's 10,000 rows
- * under the hour their time falls in, each hour a `stickyHeader` and its rows in a `LazyColumn`.
- */
 @Composable
 fun SectionsScreen() {
     Column(Modifier.fillMaxSize()) {
@@ -41,10 +36,6 @@ fun SectionsScreen() {
     }
 }
 
-/**
- * An hour's header: its text (Caption, muted), 32 dp or taller, on the page's background, which
- * covers the rows that scroll under it. A heading to accessibility services.
- */
 @Composable
 private fun HourHeader(words: String) {
     val c = AppTheme.colors

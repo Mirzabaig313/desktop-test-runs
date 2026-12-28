@@ -1,25 +1,20 @@
-// The GPU energy per push-and-pop cycle section of scripts/lab-energy-cpu-report.ts (probe 11). A
-// transition arm taps the first "Open" (a page is pushed) and sends Back (it is popped) in a fixed
-// schedule, so both apps do the same user work per cycle, whatever number of frames each presents:
-// the gallery's motion stops at half a pixel from rest and presents fewer frames than the Compose
-// twin's for the same motion. The reading is per cycle, (GPU mW - floor) x window s / cycles, in mJ.
-//
-// The cycles of an arm are the `flings=` line of its meta file: `ArmProbe.timedWindow` counts one
-// action per cycle there, and a transition action is one push and one pop. An arm without that line,
-// or with 0, has no cycle count and is left out.
+// The GPU energy per push and pop, a section of lab-energy-cpu-report.ts. A transition arm opens a
+// page and goes back on a fixed schedule, so both apps do the same work per cycle, however many
+// frames each presents. The reading is (GPU mW - floor) x window s / cycles, in mJ. The cycles are
+// the `flings=` line of an arm's meta file. An arm without it is left out.
 import { median, type Arm } from "./lab-energy-report.ts";
 import { gpuFloor } from "./lab-energy-compositor-report.ts";
 
 const fixed = (value: number | null, digits = 3) => (value === null ? "-" : value.toFixed(digits));
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
 
-/** The pairs read per cycle: the gallery's transition against the Compose twin's. */
+/** The gallery against the Compose twin. */
 const CYCLE_PAIRS: Array<[string, string]> = [["Gtransition", "Ctransition"]];
 
-/** The z value of a two-sided 95% interval of the normal distribution. */
+/** z of a two-sided 95% interval of the normal distribution. */
 const Z_95 = 1.96;
 
-/** `(GPU mW - floor) x window seconds / cycles`, in mJ; null when the arm lacks the GPU rail, the window or the cycles. */
+/** Null when the arm lacks the GPU rail, the window or the cycles. */
 function mjPerCycle(arm: Arm, floorMw: number): number | null {
   const gpu = arm.power["GPU"];
   const cycles = Number(arm.meta["flings"]);
@@ -30,7 +25,10 @@ function mjPerCycle(arm: Arm, floorMw: number): number | null {
 
 type CycleStats = { n: number; median: number; mean: number; min: number; max: number; standardError: number | null };
 
-/** The standard error of the mean is the sample standard deviation (n - 1) over the square root of n; none for one arm. */
+/**
+ * The standard error is the sample standard deviation (n - 1) over the square root of n, null for
+ * one arm.
+ */
 function statsOf(values: number[]): CycleStats | null {
   if (values.length === 0) return null;
   const average = mean(values);
@@ -48,9 +46,9 @@ function statsOf(values: number[]): CycleStats | null {
 type Ratio = { ratio: number; low: number; high: number };
 
 /**
- * The ratio of the first mean to the second with an approximate 95% interval by the delta method:
- * for R = a / b with independent means, the variance of R is about R^2 x ((se_a / a)^2 + (se_b / b)^2),
- * and the interval is R +- 1.96 x its square root. Null with a reason when it is not defined.
+ * The ratio of two independent means with an approximate 95% interval by the delta method: the
+ * variance of R = a / b is about R^2 x ((se_a / a)^2 + (se_b / b)^2). A reason in words when it
+ * is not defined.
  */
 function ratioOf(first: CycleStats, second: CycleStats): Ratio | string {
   if (first.standardError === null || second.standardError === null) return "no interval: a label has fewer than 2 arms";
@@ -60,7 +58,7 @@ function ratioOf(first: CycleStats, second: CycleStats): Ratio | string {
   return { ratio, low: ratio - Z_95 * error, high: ratio + Z_95 * error };
 }
 
-/** Level when the interval includes 1, behind when it lies above 1, ahead when below (AGENTS.md rule 17). */
+/** Level when the interval includes 1, behind above it, ahead below it. */
 function verdictOf({ low, high }: Ratio): string {
   if (low > 1) return "behind (the interval lies above 1)";
   if (high < 1) return "ahead (the interval lies below 1)";
@@ -87,9 +85,8 @@ function pairLines(first: string, second: string, byLabel: Map<string, CycleStat
 }
 
 /**
- * Per transition label the energy per cycle (n arms, median, mean, standard error of the mean, range)
- * and for each pair the ratio of the means and its verdict. Empty when the run has no transition arm.
- * [gpuFloorMw] is the floor given with `--gpu-floor`, else the floor arms', else none.
+ * The section, empty when the run has no transition arm. [gpuFloorMw] is the value of
+ * `--gpu-floor`.
  */
 export function cycleLines(arms: Arm[], gpuFloorMw: number | null = null): string[] {
   const transition = arms.filter((arm) => arm.kind === "transition");

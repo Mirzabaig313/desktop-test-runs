@@ -1,6 +1,3 @@
-//! No source file of the crate prints or logs: a picked file's bytes, name and type never reach a
-//! console or a log (rule 7).
-
 use std::path::Path;
 
 use framebind_test::plugin::assert_no_logging;

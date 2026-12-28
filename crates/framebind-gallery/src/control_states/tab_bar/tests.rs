@@ -1,11 +1,8 @@
-//! The tab bar's card chooses a tab and hides the bar.
-
 use accesskit::Role;
 use framebind_test::{Finder, TestApp};
 
 use crate::control_states::tests::card_app;
 
-/// The card alone, in a column as the Widgets page holds it.
 fn app() -> TestApp {
     card_app(super::tab_bar_card, 3200)
 }

@@ -2,12 +2,12 @@ use std::cell::Cell;
 
 use super::*;
 
-/// A registry of `(key, its Content Type)`, with a MIME database of `(type, its Extension)`.
+/// Keys as `(key, its Content Type)`, and a MIME database as `(type, its Extension)`.
 #[derive(Default)]
 struct Registry {
     keys: Vec<(Vec<u16>, Option<String>)>,
     database: Vec<(&'static str, Vec<u16>)>,
-    /// The place of a key that cannot be read.
+    /// The index of a key that cannot be read.
     unreadable_at: Option<u32>,
     reads: Cell<u32>,
 }
@@ -58,7 +58,6 @@ impl Classes for Registry {
     }
 }
 
-/// The name and the patterns, each checked to end in its one NUL.
 fn texts(filter: &Filter) -> (String, String) {
     let text = |units: &[u16]| {
         let (nul, rest) = units.split_last().expect("a NUL");
@@ -181,7 +180,7 @@ fn keys_that_cannot_all_be_read_offer_every_file() {
     assert!(Filter::of(&["image/png"], &registry).is_none());
 }
 
-/// A registry with no end of keys, each a `.png`.
+/// Never ends its keys, each a `.png`.
 struct Endless(Cell<u32>);
 
 impl Classes for Endless {

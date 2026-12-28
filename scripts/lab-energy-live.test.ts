@@ -1,6 +1,3 @@
-// Tests of scripts/lab-energy-live.ts and scripts/lab-energy-live-report.ts (the reader of probe 12,
-// the Live Updates measure) on traces built here with known events. Run:
-//   bun test scripts/lab-energy-live.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,14 +14,14 @@ const ACCESS = "AIDL::java::IAccessibilityManager::sendAccessibilityEvent::serve
 const S = 1e9;
 const ms = (value: number) => value * 1e6;
 
-// The app is process 500 (threads 501 and 502), system_server is 1000 (binder thread 1001), 2000 is
-// another app (thread 2001), and 3000 is the test's own process (thread 3001), which writes markers.
+// The app is process 500, system_server 1000, another app 2000, and 3000 is the test's own process,
+// which writes the markers.
 const processes: Array<[number, string]> = [[500, APP], [1000, "system_server"], [2000, "other.app"], [3000, LAB]];
 const threads: Array<[number, number, string]> = [
   [501, 500, "main"], [502, 500, "RenderThread"], [1001, 1000, "binder:1000_1"], [2001, 2000, "work"], [3001, 3000, "instr"],
 ];
 
-/** A slice on a system_server binder thread, closed, and its reply to `to`. */
+/** A closed slice on a system_server binder thread, and its reply to `to`. */
 function call(at: number, name: string, to = 500): SourceSpec[] {
   return [
     { kind: "print", ts: at, tid: 1001, buf: `B|1000|${name}\n` },
@@ -54,7 +51,7 @@ const round: SourceSpec[] = [
   ...call(1.3 * S, ACCESS), // the accessibility connection's traffic
   ...marker(ADVANCE_AT, MARKER_ADVANCE),
   ...call(3.57 * S, POST),
-  // Scheduling: every CPU is idle at 0.5 s, so each one has a known state from then on.
+  // Every CPU is idle at 0.5 s, so each one has a known state from then on.
   ...[0, 1, 2].map((cpu): SourceSpec => ({ kind: "switch", ts: 0.5 * S, cpu, nextTid: 0, nextComm: "swapper" })),
   ...run(0, 501, "main", 1.0 * S, 1.3 * S), // 300 ms in the start window
   ...run(1, 502, "RenderThread", 1.5 * S, 1.6 * S), // 100 ms
@@ -202,8 +199,8 @@ describe("what is not in the trace is missing, never 0", () => {
 });
 
 describe("CPU time is missing, not 0, when the app's threads or the scheduling state are unknown", () => {
-  // The app's process (500) is not in the process list; its threads are, except the main thread,
-  // whose tid is the pid (the scan lists a process's main thread among the processes only).
+  // The app's process is not in the process list. Its threads are, except the main thread, whose
+  // tid is the pid.
   const noApp: Array<[number, string]> = [[1000, "system_server"], [3000, LAB]];
   const withRender: Array<[number, number, string]> = [[502, 500, "RenderThread"], [1001, 1000, "binder:1000_1"], [3001, 3000, "instr"]];
   const base: SourceSpec[] = [

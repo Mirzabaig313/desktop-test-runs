@@ -11,18 +11,8 @@ import 'search_field.dart';
 import 'soft_chip.dart';
 import 'theme.dart';
 
-/// How long the Undo snackbar stays (snackbar.rs `SHOW_ACTION_MS`).
 const Duration undoSnackbarDuration = Duration(seconds: 10);
 
-/// The List page, the Soft tree (crates/framebind-gallery/src/list.rs): a top bar, a search
-/// field, four filter chips and 10,000 rows of 68 dp in a `ListView.builder` with a fixed
-/// `itemExtent`. A row is an avatar, a title, a subtitle and a time; a swipe to the right
-/// deletes it and the snackbar's Undo puts it back. A long press selects a row, and while any
-/// row is selected a tap toggles a row and Back clears the selection before it goes back.
-///
-/// The model lives in this page's state, so it is made when the page opens and dropped when Back
-/// pops it. The page keeps its own `ScaffoldMessenger`, so the snackbar shows in its own scaffold
-/// and not in the shell's.
 class ListPage extends StatefulWidget {
   const ListPage({super.key});
 
@@ -45,8 +35,6 @@ class _ListPageState extends State<ListPage> {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: _model,
-      // Back is the page's while a row is selected: it clears the selection, and the next one
-      // pops (the bar's arrow goes through `maybePop` and so the same way).
       builder: (context, _) => PopScope(
         canPop: !_model.selecting,
         onPopInvokedWithResult: (didPop, _) {
@@ -81,7 +69,6 @@ class _ListPageState extends State<ListPage> {
                     ],
                   ),
                 ),
-                // No scrollbar: a ListView draws none on Android, as the gallery and the twins.
                 Expanded(child: _Rows(_model)),
               ],
             ),
@@ -118,8 +105,6 @@ class _Rows extends StatelessWidget {
     return ListView.builder(
       itemExtent: ListTokens.twoLineHeight,
       itemCount: model.visibleLength,
-      // Rows are keyed by number, so a row (and a swipe in motion in it) moves with its number
-      // when one above it is deleted or a filter takes rows out.
       findChildIndexCallback: (key) {
         final index = model.visibleIndexOf((key as ValueKey<int>).value);
         return index < 0 ? null : index;
@@ -132,10 +117,6 @@ class _Rows extends StatelessWidget {
   }
 }
 
-/// One row: `Dismissible` over a Danger backing, right swipe only, committing past 40% of the
-/// width (Flutter's default). The item is removed once the row has slid out, with no resize
-/// step. To services the row is one button named by its title alone, with a Delete action, and
-/// `compare.sh` finds it by that name (content-desc "Row 3").
 class _Row extends StatelessWidget {
   const _Row(this.model, this.id, {super.key});
 
@@ -183,7 +164,6 @@ class _Row extends StatelessWidget {
                   leading: Leading.avatar,
                   leadingWidget: Avatar(rowInitials(id), selected: selected),
                   selected: selected,
-                  // The avatar's check says the row is selected: no second check at the end.
                   endCheck: false,
                   truncate: true,
                   semanticLabel: rowTitle(id),
@@ -193,7 +173,6 @@ class _Row extends StatelessWidget {
                   onLongPress: () => model.select(id),
                 ),
               ),
-              // The line under the row, from the page margin.
               Positioned(
                 left: Space.l,
                 right: 0,

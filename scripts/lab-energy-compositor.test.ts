@@ -1,6 +1,3 @@
-// Tests of the probe 8 parsers (the HWC layer table, the app's own layer in the timestats) and of the
-// compositor section of the CPU report, on dumps and files written here. Run:
-// bun test scripts/lab-energy-compositor.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,8 +7,8 @@ import { appLayerStats, isAppLayer, parseHwcLayers, parseTimestatsLayers } from 
 import { COMPARISONS, loadArms } from "./lab-energy-report.ts";
 import { buildTrace, railSet } from "./lab-energy-test-support.ts";
 
-// Android 16's table: a "Layer name" line, then `Z | Window Type | Comp Type | ...`, then for each layer
-// its name and a row of values.
+// Android 16's table: a "Layer name" line, the column names, then for each layer its name and a
+// row.
 const dash = "-".repeat(120);
 const android16 = [
   "Display 4619827259835644672 (active) HWC layers:",
@@ -97,7 +94,8 @@ describe("the compositor section of a run on disk", () => {
   const folder = join(dir, "run");
   mkdirSync(folder, { recursive: true });
   const thread = (tid: number, comm: string, ticks: number) => `${tid} (${comm}) S 1 1 0 0 -1 0 0 0 0 0 ${ticks} 0 0 0`;
-  // The ticks (10 ms each) of the app's one thread, surfaceflinger's main thread and its RenderEngine.
+  // The ticks (10 ms each) of the app's one thread, surfaceflinger's main thread and its
+  // RenderEngine.
   const snapshot = (pkg: string, app: number, sf: number, engine: number) => [
     "## uptime", "100.00 0.00", `## proc ${pkg} 500`, thread(500, pkg, app),
     "## proc surfaceflinger 600", thread(600, "surfaceflinger", sf), thread(601, "RenderEngine", engine),
@@ -119,14 +117,14 @@ describe("the compositor section of a run on disk", () => {
   arm(1, "Gfeed", gal, 100, 200, 100, 100, `VRI-${gal}/${gal}.MainActivity#1`, table(`VRI-${gal}/${gal}.MainActivity#1`, "CLIENT"));
   // Compose: 400 frames, surfaceflinger 1,500 ms, the app 5,000 ms.
   arm(2, "Cfeed", comp, 500, 100, 50, 400, `${comp}/${comp}.MainActivity#2`, table(`${comp}/${comp}.MainActivity#2`, "DEVICE"));
-  // Flutter: frames on the SurfaceView; the window layer is also composed (by the client).
+  // Flutter: frames on the SurfaceView. The window layer is composed too, by the client.
   arm(3, "Ffeed", flu, 300, 100, 50, 300, `SurfaceView[${flu}/${flu}.MainActivity]@0(BLAST)#3`, android16);
   const arms = loadArms(dir);
   const report = formatCpuReport(arms, loadCpuArms(arms), 6);
 
   test("prints the presented frames, the surfaceflinger and app CPU per frame and the composition", () => {
     expect(report).toContain("Compositor work per presented frame");
-    // Gallery: 3,000 ms / 100 frames = 30 ms, RenderEngine 1,000 ms, the app 10 ms a frame, CLIENT.
+    // 3,000 ms / 100 frames = 30 ms, and 10 ms a frame for the app.
     expect(report).toMatch(/1\s+Gfeed\s+100\s+2\.5\s+2\s+3000\s+30\.00\s+1000\s+1000\s+10\.00\s+CLIENT/);
     expect(report).toMatch(/2\s+Cfeed\s+400\s+10\.0\s+2\s+1500\s+3\.75\s+500\s+5000\s+12\.50\s+DEVICE/);
     expect(report).toMatch(/3\s+Ffeed\s+300\s+7\.5\s+2\s+1500\s+5\.00\s+500\s+3000\s+10\.00\s+SurfaceView:DEVICE window:CLIENT/);
@@ -147,10 +145,8 @@ describe("the compositor section of a run on disk", () => {
   });
 });
 
-// Probe 9: the transition in the gallery (G), with the old blended dim (GB), without its opaque path
-// (GNO), and in the Compose twin (C), three passes; GtransitionNoDepth (GND) is a label of earlier runs. The GPU energy per presented frame is
-// (GPU mW - floor) x window / presented frames; the GPU group is the two GPU rails, so railSet(gpu)
-// reads `gpu + 10` mW.
+// The GPU group is the two GPU rails, so railSet(gpu) reads `gpu + 10` mW. GtransitionNoDepth is a
+// label of older files.
 describe("probe 9: the GPU energy per presented frame", () => {
   const dir = mkdtempSync(join(tmpdir(), "lab-energy-probe9-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -170,7 +166,7 @@ describe("probe 9: the GPU energy per presented frame", () => {
     writeFileSync(`${prefix}cpu-after.txt`, snapshot(pkg));
     writeFileSync(`${prefix}sf-timestats.txt`, `layerName = ${pkg}/${pkg}.MainActivity#1\ntotalFrames = ${presented}\ndroppedFrames = 0\n`);
   };
-  // The gallery's third arm is an outlier (GPU 40 mW), so the median of its three arms is the first two.
+  // The gallery's third arm is an outlier (GPU 40 mW), so the median is that of the first two.
   for (const gpuMw of [12, 12, 30]) arm("Gtransition", gal, gpuMw, 400);
   for (const _ of [1, 2, 3]) arm("GtransitionNoDepth", gal, 10, 420);
   for (const _ of [1, 2, 3]) arm("GtransitionNoOpaque", gal, 15, 400);
@@ -182,7 +178,7 @@ describe("probe 9: the GPU energy per presented frame", () => {
   const floorPrefix = join(withFloorArm, "arm-01-");
   writeFileSync(`${floorPrefix}meta.txt`, ["arm=1", "label=floor", "kind=floor", "round=1", "window_start_ms=2000", "window_end_ms=42000", "arm_ms=40000"].join("\n"));
   writeFileSync(`${floorPrefix}rails.perfetto-trace`, buildTrace(railSet(0).map((rail) => ({ ...rail, sampleTimes: [1000, 5000, 50000] }))));
-  // Copy the four labels' first arm into the floor run: 1.2 mJ for the gallery against a floor of 10 mW.
+  // The four labels' first arm beside a floor arm of 10 mW.
   for (const [n, label, pkg, gpuMw, presented] of [[2, "Gtransition", gal, 12, 400], [3, "Ctransition", comp, 7, 480]] as const) {
     const prefix = join(withFloorArm, `arm-0${n}-`);
     writeFileSync(`${prefix}meta.txt`, [`arm=${n}`, `label=${label}`, "kind=transition", "round=1", `package=${pkg}`, "window_start_ms=2000", "window_end_ms=42000", "arm_ms=40000"].join("\n"));
@@ -196,7 +192,7 @@ describe("probe 9: the GPU energy per presented frame", () => {
     const arms = loadArms(from);
     return formatCpuReport(arms, loadCpuArms(arms), 6, null, floor);
   };
-  // A line of the energy section: the labels also head lines of the rail tables above it.
+  // A line of the energy section. The labels also head lines of the rail tables above it.
   const line = (text: string, start: string) =>
     text.slice(text.indexOf("GPU energy per presented frame")).split("\n").find((l) => l.trimStart().startsWith(start)) ?? "";
 
@@ -223,7 +219,7 @@ describe("probe 9: the GPU energy per presented frame", () => {
     const text = report(2);
     expect(text).toContain("GPU energy per presented frame");
     expect(line(text, "Gtransition ")).toContain("2.000 mJ");
-    // (20 - 2) x 40 / 420, (25 - 2) x 40 / 400 and (17 - 2) x 40 / 480.
+    // (20 - 2) x 40 / 420 and (25 - 2) x 40 / 400.
     expect(line(text, "GtransitionNoDepth ")).toContain("1.714 mJ");
     expect(line(text, "GtransitionNoOpaque ")).toContain("2.300 mJ");
     // (26 - 2) x 40 / 400.

@@ -1,6 +1,4 @@
-# Step 4, first half: the gallery on its S6 resting frame (property open=s6). Power-stats
-# snapshots 5 s and 25 s after the start show whether the meters move over 20 s of rest; five
-# flings of S6 (a static screen) and a third snapshot follow.
+# The gallery on S6 (open=s6): do the meters move over 20 s of rest? Then five flings.
 echo "screen_w=$W screen_h=$H"
 setprop "$LAB_PROPERTY" open=s6
 am force-stop "$GALLERY"

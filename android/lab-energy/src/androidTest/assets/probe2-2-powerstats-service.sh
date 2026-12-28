@@ -1,5 +1,4 @@
-# Probe 2, step 2: the framework's powerstats service (not the HAL): its output may hold
-# energy meter readings or a refusal.
+# The framework's powerstats service, not the HAL.
 file="$D/02-dumpsys-powerstats.txt"
 dumpsys powerstats > "$file" 2>&1
 code=$?

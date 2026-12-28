@@ -1,19 +1,11 @@
 //! The user's keyring as the engine's keeper: the Secret Service, `org.freedesktop.secrets` on the
-//! session bus, through `zbus`. GNOME Keyring, KWallet and KeePassXC offer it.
-//!
-//! - [`link`]: the one connection of the process, its session with the service, and what is done
-//!   when either is lost.
-//! - [`line`]: one call on the bus, its bound, and whose answer counts.
-//! - [`prompt`]: a window of the service's, run and dismissed.
-//! - [`items`]: what is kept, found, stored and deleted.
-//! - [`unlock`]: the one call that is made to show a window.
+//! session bus, through `zbus`.
 //!
 //! What an answer means is in [`service_rules`](crate::service_rules).
 //!
-//! **Lost connections.** A connection that the bus closed and a service that left are found by the
-//! call that uses them. It goes on once more from its start, on a new connection and a new session.
-//! A service can have unlocked an item for the old connection alone: the new one finds it locked,
-//! and the call is `Locked`.
+//! A call that finds its connection closed or its service gone begins once more, on a new
+//! connection and a new session. A service can have unlocked an item for the old connection alone:
+//! the call is `Locked` then.
 
 use std::sync::Arc;
 
@@ -42,23 +34,22 @@ use line::Failure;
 use link::{Link, Share};
 use stop::Stop;
 
-/// The longest one step waits, in milliseconds: the connection, or one call on the bus with its
-/// answer. Past it the call has timed out, and a put may have stored.
+/// One step is the connection, or one call on the bus with its answer. Past this the call has timed
+/// out, and a put may have stored.
 const MAX_SERVICE_CALL_MS: u32 = 5_000;
 
-/// The longest a put or a delete lets the service's prompt run, in milliseconds. KeePassXC gives
-/// one for every new and every deleted item, also when it has nothing to ask. One that asks the
-/// user is dismissed at this bound.
+/// The longest a put or a delete lets the service's prompt run. KeePassXC gives one for every new
+/// and every deleted item, also when it has nothing to ask. One that asks the user is dismissed at
+/// this bound.
 const MAX_CREATE_PROMPT_MS: u32 = 2_000;
 
-/// The longest a call runs in all, in milliseconds, but for an `unlock`. The app waits 10,000 ms at
-/// most; a service that answers each of many steps slowly would hold back every later call.
+/// The longest a call runs in all, but for an `unlock`. The app waits 10,000 ms at most; a service
+/// that answers each of many steps slowly would hold back every later call.
 const MAX_STORE_CALL_MS: u32 = 15_000;
 
-/// How often a call begins: once, and once more after the connection or the service was lost.
+/// Once more after the connection or the service was lost.
 const MAX_TRIES: usize = 2;
 
-/// The time limits, or a test's own.
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
     step_ms: u32,
@@ -74,16 +65,13 @@ impl Bounds {
     };
 }
 
-/// What a call did before it was cut off or began again.
 #[derive(Default)]
 struct Progress {
     /// A put handed the secret to the service, which may have stored it.
     may_have_stored: bool,
-    /// A delete found an item and had it deleted.
     has_deleted: bool,
 }
 
-/// The app's items in the user's keyring.
 pub(crate) struct ServiceKeeper {
     app: AppId,
     share: Arc<Share>,
@@ -91,7 +79,7 @@ pub(crate) struct ServiceKeeper {
 }
 
 impl ServiceKeeper {
-    /// Over the user's session bus. It connects to nothing until the first call.
+    /// Connects to nothing until the first call.
     pub(crate) fn of_the_system(app: AppId) -> ServiceKeeper {
         ServiceKeeper::over(app, &Link::of_the_process(), Bounds::OF_THE_SYSTEM)
     }
@@ -104,14 +92,14 @@ impl ServiceKeeper {
         }
     }
 
-    /// What the half calls as it closes: the connection ends with the last half that shares it. It
-    /// waits for nothing.
+    /// What the half calls as it closes: the connection ends with the last half that shares it.
+    /// Does not wait.
     pub(crate) fn on_close(&self) -> OnClose {
         let share = Arc::clone(&self.share);
         Box::new(move || share.close())
     }
 
-    /// Runs `work` in the time of one call.
+    /// Runs `work` within the time of one call.
     fn run<T>(
         &self,
         work: impl AsyncFn(&mut Keyring, &mut Progress) -> Result<T, Failure>,
@@ -119,7 +107,7 @@ impl ServiceKeeper {
         let mut progress = Progress::default();
         let all = within(self.bounds.call_ms, self.tries(&mut progress, &work));
         let result = framebind_portal::block_on(all).unwrap_or_else(|| {
-            // Cut off anywhere, so with a rule of a prompt's left on the bus, or a message half
+            // It was cut off anywhere, so a prompt's rule can be left on the bus, or a message half
             // sent.
             self.share.link().forget();
             Err(Failure::TimedOut)
@@ -169,13 +157,14 @@ impl SecretKeeper for ServiceKeeper {
         Readers::AnyProgramOfTheUser
     }
 
-    /// The service keeps its key by the user's password.
+    /// The user's password protects the service's key.
     fn has_hardware(&self) -> Result<Hardware, ErrorCode> {
         Ok(Hardware::CertainlyNone)
     }
 
-    /// The service does not say, and a keyring with an empty password is on disk unencrypted. It is
-    /// asked all the same, so that an app with no keyring hears it from this call too.
+    /// The service does not say how it keeps its key, and a keyring with an empty password is on
+    /// disk unencrypted. It is asked all the same, so that an app with no keyring hears it from
+    /// this call too.
     fn security(&self, _: Strength) -> Result<KeyHolder, ErrorCode> {
         self.run(async |keyring, _| keyring.collections().await.map(|_| ()))?;
         Ok(KeyHolder::Unknown)

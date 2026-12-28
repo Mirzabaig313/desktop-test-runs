@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::tray_rules::{Bar, Refusal};
 use crate::tray_surface::{Balloon, NoButton, Notice, Tray, Window};
 
-/// A hang guard only.
+/// Only stops a hang.
 pub(super) const LONG: Duration = Duration::from_secs(10);
 
 pub(super) const APP: Window = Window(0x100);
@@ -44,12 +44,9 @@ pub(super) struct Desktop {
     pub(super) unanswered_after: Option<usize>,
     /// After the first many calls the second many are refused.
     pub(super) refused_after: Option<(usize, usize)>,
-    /// Every tooltip that a call carried out since the test began or cleared it.
     pub(super) titles: Vec<String>,
     pub(super) pauses: usize,
-    /// Every call that asks for a change, in order.
     pub(super) calls: Vec<&'static str>,
-    /// How many of the next calls about the icon have no answer.
     pub(super) unanswered: usize,
     /// Such a call is carried out all the same.
     pub(super) lands_unanswered: bool,

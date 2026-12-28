@@ -1,5 +1,4 @@
-# Probe 4, one arm, the last script after the window (probe3-after-window.sh has waited for every
-# perfetto process to end): copies the scheduling trace out and removes it from the trace folder.
+# Copies out the scheduling trace, after every perfetto process has ended.
 sched_trace="$TRACE_DIR/fb-sched-$PREFIX.perfetto-trace"
 cp "$sched_trace" "$D/$PREFIX-sched.perfetto-trace" 2> "$D/$PREFIX-sched-cp-output.txt"
 code=$?

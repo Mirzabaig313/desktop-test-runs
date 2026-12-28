@@ -23,16 +23,7 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 
-/**
- * The HTTPS page (`--es open https`): the gallery's HTTPS lab screen as a Compose page, for the
- * HTTPS plugin's comparison (rule 17). The same card ("Send request": one `GET` of the small
- * reply, its status) and the same runs (a wait of [HttpsModel.START_WAIT_MS], then
- * [HttpsModel.REQUESTS] `GET`s of a reply, one after another, each timed from the call to the
- * `ByteArray` in hand), with the gallery's lines. The
- * requests are direct `HttpsURLConnection` calls on a thread of their own, as an Android developer
- * writes them without a library. The host is the measure server's in a build made with
- * `-Pframebind.labHttpsCa=<pem>`, none in any other (build.gradle.kts).
- */
+/** The gallery's HTTPS lab screen. */
 @Composable
 fun HttpsScreen() {
     val host = BuildConfig.LAB_HTTPS_HOST
@@ -51,7 +42,7 @@ fun HttpsScreen() {
             Text(page.cardLine, style = MaterialTheme.typography.bodyLarge)
         }
         AppCard {
-            CardHeader("Runs", "for compare.sh")
+            CardHeader("Runs", "for measuring")
             for (size in HttpsModel.Size.entries) {
                 AppButton(size.button, ButtonVariant.FILLED, { page.run(size) })
                 Text(page.runLine(size), style = MaterialTheme.typography.bodyLarge)
@@ -60,11 +51,6 @@ fun HttpsScreen() {
     }
 }
 
-/**
- * The page's state and its requests. Each request runs on a thread of its own; its line is set on
- * the main thread, and only the newest call of a button sets it ([NewestCall]). [close] stops
- * lines from arriving once the page is gone.
- */
 private class HttpsPage(private val host: String) {
     var cardLine by mutableStateOf(HttpsModel.NOT_SENT)
         private set
@@ -113,7 +99,6 @@ private class HttpsPage(private val host: String) {
 
     fun close() = open.set(false)
 
-    /** A run of [size] on its own thread, which sleeps through the start wait. */
     private fun measure(size: HttpsModel.Size): String? {
         val url = HttpsModel.url(host, size)
         return HttpsModel.run(
@@ -125,11 +110,6 @@ private class HttpsPage(private val host: String) {
         )
     }
 
-    /**
-     * One `GET` of [url]: its status and its body read whole into a `ByteArray`. No cache and no
-     * redirects, as the plugin's; the stream is closed, so the connection goes back to the
-     * platform's keep-alive pool, as the plugin's does.
-     */
     private fun fetch(url: String): Pair<Int, ByteArray> {
         val connection = URL(url).openConnection() as HttpsURLConnection
         connection.useCaches = false
@@ -153,9 +133,7 @@ private class HttpsPage(private val host: String) {
 
     private companion object {
         const val THREAD_NAME = "twin-https"
-        /** The plugin's default connect bound (`DEFAULT_CONNECT_TIMEOUT_MS`). */
         const val CONNECT_TIMEOUT_MS = 10_000
-        /** The plugin's default deadline (`DEFAULT_DEADLINE_MS`), as a read bound. */
         const val READ_TIMEOUT_MS = 30_000
         const val FIRST_ERROR_STATUS = 400
     }

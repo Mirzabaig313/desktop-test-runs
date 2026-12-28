@@ -1,7 +1,7 @@
-//! The scene set drawn on Metal beside the reference renderer, and the counts that tell the two
-//! images apart: the tie mask (the pixels a drawn edge within 1/256 px of a pixel centre
-//! touches, where the rasteriser's coverage steps), the per-level pixel counts, and the
-//! instance classes of a scene.
+//! The scene set on Metal against the reference renderer.
+//!
+//! Coverage steps where a drawn edge lies on a line of pixel centres, so the two may differ there.
+//! The tie mask marks such pixels, to count them apart from the others.
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -17,32 +17,25 @@ use framebind_render::testing::reference::{Image, compare_rgba, render_glass};
 use super::{Shown, blank_image, centre_span, scene_jobs, theme_name};
 use crate::scene_set::{Config, Frame, SceneId};
 
-/// The tie of a drawn edge with a pixel-centre line: the offset from the line is 0.
+/// An edge exactly on a line of pixel centres.
 const EXACT: u8 = 1;
-/// The tie of a drawn edge with a pixel-centre line: the offset is not 0 and at most
-/// [`NEAR_TIE_PX`].
+/// An edge at most [`NEAR_TIE_PX`] from the line.
 const NEAR: u8 = 2;
 
-/// The distance from a pixel-centre line, in px, within which an edge counts as a near tie.
+/// In px.
 const NEAR_TIE_PX: f32 = 1.0 / 256.0;
 
-/// The largest channel difference Metal may show against the CPU reference on any pixel, any
-/// number of pixels at 1 to it. It was set on 2026-12-06 for the first Metal scenes and
-/// holds on the scene set with no exclusion since 2026-12-07 (D-RENDER-24). It
-/// is also the lower edge of the report's top bucket in [`FrameCounts`]. Its twin is
-/// `MAX_METAL_CHANNEL_DELTA` in `framebind-render`'s `src/metal/tests/mod.rs`, which is crate-private
-/// test code; the two change together.
+/// The largest difference allowed in any channel of any pixel. A copy of the private constant of
+/// the same name in `framebind-render`'s `src/metal/tests/mod.rs`.
 const MAX_METAL_CHANNEL_DELTA: u8 = 4;
 
-/// One job of the scene set: a scene at a configuration in the light or dark theme.
 type Job = (SceneId, Config, bool);
 
-/// How an edge sits against the pixel-centre lines.
+/// How an edge lies against the lines of pixel centres.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tie {
-    /// On a centre line.
     Exact,
-    /// Within [`NEAR_TIE_PX`] of one, and not on it.
+    /// Within [`NEAR_TIE_PX`] of a line, but not on it.
     Near,
 }
 
@@ -55,8 +48,7 @@ impl Tie {
     }
 }
 
-/// How `edge`, an x or y in px, sits against the pixel-centre lines (the lines at `n + 0.5`).
-/// A non-finite edge is no tie.
+/// The tie of an x or y in px with the lines at `n + 0.5`. An edge that is not finite has none.
 fn edge_tie(edge: f32) -> Option<Tie> {
     if !edge.is_finite() {
         return None;
@@ -71,22 +63,21 @@ fn edge_tie(edge: f32) -> Option<Tie> {
     }
 }
 
-/// The rectangle a shadow draws to: its bounds grown by the blur's reach on each side. The
-/// edges of the blurred rectangle itself are a smooth ramp, so the drawn quad's edges are the
-/// ones where coverage steps.
+/// The shadow's bounds with the blur's reach on each side. The blurred edge itself is a smooth
+/// ramp, so coverage steps only at the edges of the drawn quad.
 fn drawn_shadow_rect(shadow: &ShadowInstance) -> [f32; 4] {
     let [x, y, w, h] = shadow.bounds;
     let spread = shadow_spread(shadow.blur);
     [x - spread, y - spread, w + 2.0 * spread, h + 2.0 * spread]
 }
 
-/// The pixels of one surface that a tied edge touches, one byte each in row order, holding
-/// [`EXACT`] and [`NEAR`] as bits.
+/// The pixels that a tied edge touches, one byte each in row order, with [`EXACT`] and [`NEAR`] as
+/// bits.
 struct TieMask {
     width: u32,
     height: u32,
     marks: Vec<u8>,
-    /// Every tied edge seen, on the surface or off it.
+    /// On the surface or off it.
     tied_edges: u64,
 }
 
@@ -100,7 +91,7 @@ impl TieMask {
         }
     }
 
-    /// Marks column `edge` rounds to over the rows whose centres lie in `[start, end)`.
+    /// Marks the column at `edge` over the rows whose centres lie in `rows`.
     fn mark_column(&mut self, edge: f32, tie: Tie, rows: Range<f32>) {
         let Some(column) = line_index(edge, self.width) else {
             return;
@@ -111,7 +102,7 @@ impl TieMask {
         }
     }
 
-    /// Marks the row `edge` rounds to over the columns whose centres lie in `[start, end)`.
+    /// Marks the row at `edge` over the columns whose centres lie in `columns`.
     fn mark_row(&mut self, edge: f32, tie: Tie, columns: Range<f32>) {
         let Some(row) = line_index(edge, self.height) else {
             return;
@@ -123,17 +114,15 @@ impl TieMask {
     }
 }
 
-/// The pixel column or row a tied edge lies on, if it is on the surface (`limit` pixels
-/// across). The conversion goes through `i64`, which a finite `f32` fits by saturating, and is
-/// checked against `limit` before it is an index.
+/// The column or row of a tied edge, if it is on the surface. The cast to `i64` saturates and is
+/// checked against `limit`.
 fn line_index(edge: f32, limit: u32) -> Option<usize> {
     let index = (edge - 0.5).round() as i64;
     usize::try_from(index).ok().filter(|&i| i < limit as usize)
 }
 
-/// Marks the pixels the tied edges of `rect` (`[x, y, w, h]`) touch. A rectangle with a
-/// non-finite value, sum included, marks nothing: a NaN edge has no pixel, and its span could
-/// not be told.
+/// Marks the pixels on the tied edges of `rect`, `[x, y, w, h]`. A rectangle that is not finite
+/// marks nothing.
 fn mark_rect(mask: &mut TieMask, rect: [f32; 4]) {
     let [x, y, w, h] = rect;
     let (right, bottom) = (x + w, y + h);
@@ -154,10 +143,8 @@ fn mark_rect(mask: &mut TieMask, rect: [f32; 4]) {
     }
 }
 
-/// The mask of the pixels `scene`'s quads, shadows and glyphs draw tied edges on. The clip is
-/// ignored. A span is the half-open `[start, end)` of pixel centres, so the pixel at the corner
-/// of two tied edges can stay unmarked. The mask is diagnostic only: it splits the counts of the
-/// measuring run, and the bound looks at every pixel. Lines are not masked.
+/// The mask of `scene`'s quads, shadows and glyphs, without their clips and without lines. It only
+/// splits the printed counts; the bound looks at every pixel.
 fn tie_mask(scene: &Scene, surface: Size) -> TieMask {
     let data = testing::instances(scene);
     let mut mask = TieMask::new(surface);
@@ -174,36 +161,35 @@ fn tie_mask(scene: &Scene, surface: Size) -> TieMask {
     mask
 }
 
-/// What two images of one frame differ by, counted by pixel.
+/// The differences between two images of a frame, in pixels.
 #[derive(Default)]
 struct FrameCounts {
-    /// Pixels in the image.
     px: u64,
-    /// Pixels whose largest channel difference is 1 or more.
+    /// With a difference of 1 or more.
     d1: u64,
-    /// Pixels whose largest channel difference is 2 or more.
+    /// With a difference of 2 or more.
     d2: u64,
-    /// Pixels whose largest channel difference is above [`MAX_METAL_CHANNEL_DELTA`].
+    /// Above [`MAX_METAL_CHANNEL_DELTA`].
     above: u64,
-    /// Of those, the pixels the mask marks [`EXACT`].
+    /// Of those, the ones marked [`EXACT`].
     above_exact_tie: u64,
-    /// Of those, the pixels the mask marks [`NEAR`]. A pixel with both bits counts in both.
+    /// Of those, the ones marked [`NEAR`]. A pixel can have both marks.
     above_near_tie: u64,
-    /// Of those, the pixels with no mark.
+    /// Of those, the ones without a mark.
     above_off_tie: u64,
-    /// The largest channel difference of any pixel.
+    /// The largest difference in any channel.
     largest: u8,
-    /// The largest channel difference of a pixel with no mark.
+    /// The largest difference of a pixel without a mark.
     largest_off_tie: u8,
     /// Pixels with any mark.
     tie_px: u64,
 }
 
-/// The counts of `metal` against `reference`, with the pixels `mask` marks told apart.
+/// Counts the differences, with the pixels in `mask` apart.
 ///
 /// # Panics
-/// When the images differ in size or in length, when a length is not whole pixels, or when the
-/// mask is of another size: a part of an image would be compared and the rest left out.
+///
+/// When the sizes of the images or of the mask do not match.
 fn frame_counts(reference: &Image, metal: &Image, mask: &TieMask) -> FrameCounts {
     assert_eq!(
         (reference.width, reference.height),
@@ -252,29 +238,26 @@ fn frame_counts(reference: &Image, metal: &Image, mask: &TieMask) -> FrameCounts
     counts
 }
 
-/// The instances of a scene by the class the measuring reports them under.
+/// The instances of a scene by class.
 #[derive(Default)]
 struct Classes {
     lines: u64,
-    /// Glyphs and colour glyphs drawn at another size than their source rectangle: the
-    /// vertex stage's scaled flag, which reads them with a linear filter.
+    /// Glyphs drawn at another size than their source, which the shader reads with a linear filter.
     scaled_glyphs: u64,
     color_glyphs: u64,
-    /// Instances of any kind with a NaN or an infinite value.
+    /// Instances with a NaN or an infinite value.
     non_finite: u64,
 }
 
-/// Whether `values` holds a NaN or an infinite value.
 fn any_non_finite(values: &[f32]) -> bool {
     values.iter().any(|v| !v.is_finite())
 }
 
-/// Whether any of `parts` holds a NaN or an infinite value.
 fn any_part_non_finite(parts: &[&[f32]]) -> bool {
     parts.iter().any(|part| any_non_finite(part))
 }
 
-/// Whether a glyph drawn in `bounds` from `uv` (both `[x, y, w, h]`) is scaled.
+/// Whether a glyph's `bounds` and its source `uv`, both `[x, y, w, h]`, differ in size.
 fn is_scaled(bounds: [f32; 4], uv: [f32; 4]) -> bool {
     bounds[2..4] != uv[2..4]
 }
@@ -321,7 +304,7 @@ fn classes(scene: &Scene) -> Classes {
     found
 }
 
-/// One frame of a job: the scene the app drew, the reference's image of it and Metal's.
+/// A frame's scene, with the reference's image and Metal's.
 struct MetalFrame<'a> {
     frame: &'a Frame,
     scene: &'a Scene,
@@ -329,31 +312,29 @@ struct MetalFrame<'a> {
     metal: &'a Image,
 }
 
-/// Where a job's time went.
 #[derive(Default)]
 struct JobTimes {
-    /// Opening the Metal renderer (device, buffers, shader compiles).
+    /// Opening the renderer, with its shader compiles.
     open: Duration,
-    /// The reference renders.
     reference: Duration,
-    /// The Metal draws with their readbacks.
+    /// The draws and their readbacks.
     metal: Duration,
-    /// What `each` did with the frames.
+    /// The time spent in `each`.
     compare: Duration,
 }
 
-/// The reference's image of `scene`, which `shown` drew last and whose uploads its atlases hold, as
-/// Metal draws it: with the glass pass run.
+/// The reference's image with the glass pass, as Metal draws it. `shown` must have drawn `scene`
+/// last, so that its atlases match.
 fn reference_of(scene: &Scene, shown: &Shown) -> Image {
     render_glass(scene, shown.clear, shown.surface, &shown.atlases)
 }
 
-/// Draws every frame of `id` at `config` in the light or dark theme on the reference renderer
-/// and on Metal from one upload stream, and hands each pair to `each`. `Ok(None)` when there is
-/// no Metal device and the opt-out is set; the handle has printed its line.
+/// Draws every frame of `id` on both renderers and hands each pair to `each`. `Ok(None)` when there
+/// is no Metal device and the opt-out is set.
 ///
 /// # Errors
-/// The first error of `Renderer::new` or `Renderer::draw`, a warning of a frame included.
+///
+/// The first error of the renderer, with a warning counted as one.
 fn draw_job(
     id: SceneId,
     config: Config,
@@ -369,7 +350,7 @@ fn draw_job(
     times.open = opened.elapsed();
     for frame in id.frames() {
         let scene = shown.draw(frame);
-        // `take_uploads` drains, so once per frame: both renderers read this one stream.
+        // `take_uploads` drains, so both renderers read this one list.
         let uploads = shown.app.text_painter_mut().take_uploads();
         shown.atlases.apply(&uploads);
         let started = Instant::now();
@@ -390,11 +371,11 @@ fn draw_job(
     Ok(Some(times))
 }
 
-/// Whether `metal` is within [`MAX_METAL_CHANNEL_DELTA`] of `reference` in every channel of
-/// every pixel.
+/// Whether every channel is within [`MAX_METAL_CHANNEL_DELTA`].
 ///
 /// # Panics
-/// When the images differ in width or height, or in length.
+///
+/// When the images differ in size.
 fn within_bound(reference: &Image, metal: &Image) -> bool {
     assert_eq!(
         (reference.width, reference.height),
@@ -405,8 +386,7 @@ fn within_bound(reference: &Image, metal: &Image) -> bool {
     difference.max_channel_delta <= MAX_METAL_CHANNEL_DELTA
 }
 
-/// `None` when the frame holds the bound and its scene has no non-finite value; otherwise the
-/// frame's line of counts per level, on and off a tie: names and counts, no pixel or position.
+/// The frame's line of counts when it is outside the bound or has a value that is not finite.
 fn bound_failure(job: Job, frame: &MetalFrame<'_>) -> Option<String> {
     let found = classes(frame.scene);
     if within_bound(frame.reference, frame.metal) && found.non_finite == 0 {
@@ -427,21 +407,19 @@ fn bound_failure(job: Job, frame: &MetalFrame<'_>) -> Option<String> {
     ))
 }
 
-/// What a run of the bound check drew and found.
 struct BoundRun {
-    /// Frames compared.
     frames: u64,
-    /// Frames the jobs hold.
+    /// The frames that the jobs have.
     expected: u64,
-    /// The lines of the frames outside the bound.
     failures: Vec<String>,
 }
 
-/// Draws `jobs` on both renderers and checks each frame against the bound. `Ok(None)` when
-/// there is no Metal device and the opt-out is set.
+/// Draws `jobs` on both renderers against the bound. `Ok(None)` when there is no Metal device and
+/// the opt-out is set.
 ///
 /// # Errors
-/// The first draw error, a warning of a frame included.
+///
+/// The first draw error, with a warning counted as one.
 fn check_bound(jobs: impl IntoIterator<Item = Job>) -> Result<Option<BoundRun>, RenderError> {
     let mut run = BoundRun {
         frames: 0,
@@ -463,8 +441,8 @@ fn check_bound(jobs: impl IntoIterator<Item = Job>) -> Result<Option<BoundRun>, 
 }
 
 /// # Panics
-/// Unless the run compared every frame of its jobs, held at least one, and found none outside
-/// the bound; the message counts the failing frames and lists their lines.
+///
+/// Unless there was a frame, every frame was compared, and all are within the bound.
 fn assert_bound_run(run: &BoundRun) {
     assert_eq!(run.frames, run.expected, "the run did not draw every frame");
     assert!(run.expected > 0, "the run holds no frame");
@@ -476,20 +454,18 @@ fn assert_bound_run(run: &BoundRun) {
     );
 }
 
-/// The totals of a measuring run.
+/// The totals of a measuring run, in frames.
 #[derive(Default)]
 struct Spread {
     frames: u64,
-    /// Frames with a pixel above [`MAX_METAL_CHANNEL_DELTA`].
+    /// With a pixel above [`MAX_METAL_CHANNEL_DELTA`].
     above: u64,
-    /// Frames with such a pixel that no mask mark covers.
+    /// With such a pixel outside the mask.
     above_off_tie: u64,
-    /// Frames with a tied edge or a non-finite value anywhere in the scene: the two classes the
-    /// first Metal slice's own tests leave out.
+    /// With a tied edge or a value that is not finite.
     with_tie_or_non_finite: u64,
 }
 
-/// The line of one frame: names and counts only.
 fn frame_line(job: Job, name: &str, c: &FrameCounts, k: &Classes, ties: u64) -> String {
     let (id, config, dark) = job;
     format!(
@@ -517,7 +493,6 @@ fn frame_line(job: Job, name: &str, c: &FrameCounts, k: &Classes, ties: u64) -> 
     )
 }
 
-/// Compares one frame, prints its line and adds it to `spread`.
 fn measure_frame(job: Job, frame: &MetalFrame<'_>, spread: &mut Spread) {
     let surface = Size {
         w: frame.reference.width,
@@ -536,7 +511,6 @@ fn measure_frame(job: Job, frame: &MetalFrame<'_>, spread: &mut Spread) {
     spread.with_tie_or_non_finite += u64::from(mask.tied_edges > 0 || found.non_finite > 0);
 }
 
-/// The line of one job: names and times only.
 fn job_line(job: Job, t: &JobTimes) -> String {
     let (id, config, dark) = job;
     format!(
@@ -551,8 +525,7 @@ fn job_line(job: Job, t: &JobTimes) -> String {
     )
 }
 
-/// Draws the whole scene set on Metal and the reference, and prints what differs, by frame and
-/// by job. It holds no frame to a bound: only a draw error fails it.
+/// Prints how Metal and the reference differ, by frame and by job. Only a draw error fails it.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn metal_spread_by_scene() -> Result<(), RenderError> {
@@ -579,20 +552,15 @@ fn metal_spread_by_scene() -> Result<(), RenderError> {
     Ok(())
 }
 
-/// The frames of one phone size in both themes hold the bound of D-RENDER-24: no
-/// pixel more than [`MAX_METAL_CHANNEL_DELTA`] levels from the CPU reference in any channel, on
-/// every frame, with no exclusion. The Poco X8 Pro is the size because it holds the worst cases
-/// the measurement found: a frame of every scene with a tied edge at some size (S2 "scrolled"
-/// and "scrolled 1 px down" are tied on the Poco only, S8 "settled" on both sizes) and the one
-/// frame with both a tie and a 2-level pixel. Both themes run because every 2-level frame is in
-/// the dark theme.
+/// One phone size keeps the run short. The Poco has every scene with a tied edge at some size, and
+/// the dark theme has the frames that differ most.
 #[test]
 fn poco_frames_stay_within_the_metal_bound() -> Result<(), RenderError> {
     let poco: Vec<Job> = scene_jobs()
         .into_iter()
         .filter(|&(_, config, _)| config == Config::POCO)
         .collect();
-    // Every scene in both themes: a filter that drops one must not pass as a smaller run.
+    // A filter that drops a scene must not pass as a smaller run.
     assert_eq!(poco.len(), SceneId::ALL.len() * 2);
     if let Some(run) = check_bound(poco)? {
         assert_bound_run(&run);
@@ -600,8 +568,8 @@ fn poco_frames_stay_within_the_metal_bound() -> Result<(), RenderError> {
     Ok(())
 }
 
-/// The whole scene set holds the same bound. Run by hand and when Metal code changes:
-/// `CARGO_INCREMENTAL=0 cargo test -p framebind-gallery every_frame_stays_within_the_metal_bound -- --ignored`.
+/// Run by hand: `CARGO_INCREMENTAL=0 cargo test -p framebind-gallery
+/// every_frame_stays_within_the_metal_bound -- --ignored`.
 #[test]
 #[ignore = "the whole scene set on Metal, about 30 s; run by hand and when Metal code changes"]
 fn every_frame_stays_within_the_metal_bound() -> Result<(), RenderError> {
@@ -644,7 +612,7 @@ fn glyph(bounds: Rect, uv: Rect) -> Glyph {
     }
 }
 
-/// The marked pixels as `(column, row, bits)`, in row order.
+/// The marked pixels as `(column, row, bits)`.
 fn marked(mask: &TieMask) -> Vec<(u32, u32, u8)> {
     let width = mask.width as usize;
     let at = |i: usize| {
@@ -660,12 +628,10 @@ fn marked(mask: &TieMask) -> Vec<(u32, u32, u8)> {
         .collect()
 }
 
-/// `bits` on `column` over `rows`.
 fn column(column: u32, rows: Range<u32>, bits: u8) -> Vec<(u32, u32, u8)> {
     rows.map(|row| (column, row, bits)).collect()
 }
 
-/// `bits` on `row` over `columns`.
 fn row(row: u32, columns: Range<u32>, bits: u8) -> Vec<(u32, u32, u8)> {
     columns.map(|column| (column, row, bits)).collect()
 }
@@ -702,14 +668,14 @@ fn a_tied_edge_marks_a_row_span() {
 #[test]
 fn shadows_are_masked_at_their_drawn_edges() {
     let surface = Size { w: 32, h: 32 };
-    // Blur 2 reaches 6 px: the drawn left edge is 10.5. The other drawn edges (y 2, 17,
-    // x 26.75) are no ties.
+    // A blur of 2 reaches 6 px, so the drawn left edge is at 10.5. The other drawn edges are no
+    // ties.
     let mut scene = Scene::default();
     scene.push_shadow(shadow(rect(16.5, 8.0, 4.25, 3.0), 2.0));
     let mask = tie_mask(&scene, surface);
     assert_eq!(marked(&mask), column(10, 2..17, EXACT));
     assert_eq!(mask.tied_edges, 1);
-    // The bounds' own left edge, 10.5, is no tie once the reach of 3.75 px is added (6.75).
+    // With the reach of 3.75 px the left edge moves from 10.5 to 6.75, which is no tie.
     let mut scene = Scene::default();
     scene.push_shadow(shadow(rect(10.5, 8.0, 4.0, 3.0), 1.25));
     let mask = tie_mask(&scene, surface);
@@ -782,7 +748,7 @@ fn edges_off_the_surface_mark_nothing() {
         mark_rect(&mut mask, rect);
         assert_eq!(marked(&mask), [], "an edge off the surface marks nothing");
     }
-    // The tied edge counts although it is off the surface.
+    // A tied edge counts even off the surface.
     let mut mask = TieMask::new(SURFACE);
     mark_rect(&mut mask, [-3.5, 4.0, 2.25, 3.0]);
     assert_eq!(mask.tied_edges, 1);
@@ -791,7 +757,7 @@ fn edges_off_the_surface_mark_nothing() {
     assert_eq!(marked(&mask), column(10, 0..4, EXACT));
 }
 
-/// `image` with `by` levels added to the green channel of pixel `index`.
+/// Adds `by` levels to the green channel of pixel `index`.
 fn raise(image: &mut Image, index: usize, by: u8) {
     image.pixels[index * 4 + 1] += by;
 }
@@ -912,8 +878,8 @@ fn a_scaled_colour_glyph_is_counted_as_scaled() {
 
 #[test]
 fn classes_count_non_finite_instances() {
-    // `push_glyph` and `push_color_glyph` look at the bounds only, so a NaN in the source
-    // rectangle reaches the instance, and so does an infinite border width.
+    // `push_glyph` and `push_color_glyph` check only the bounds, so a NaN in the source reaches the
+    // instance.
     let mut scene = Scene::default();
     let uv = rect(f32::NAN, 0.0, 6.0, 8.0);
     scene.push_glyph(glyph(rect(2.0, 3.0, 6.0, 8.0), uv));
@@ -962,9 +928,7 @@ fn raised(image: &Image, by: u8) -> Image {
 
 #[test]
 fn the_bound_allows_four_levels_not_five() {
-    // The literals are the bound itself; the twin of the constant is
-    // `MAX_METAL_CHANNEL_DELTA` in `framebind-render`'s `src/metal/tests/mod.rs`, and the two change
-    // together.
+    // The literals pin the bound.
     let reference = blank_image(4, 4);
     assert!(within_bound(&reference, &reference));
     assert!(within_bound(&reference, &raised(&reference, 4)));

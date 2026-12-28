@@ -10,10 +10,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The HTTPS page's plain parts: the URLs it asks for, and lines that match the gallery's HTTPS
- * lab screen word for word, read from its sources.
- */
 class HttpsModelTest {
     private val card = FrameworkSource.read("crates/framebind-gallery/src/plugins/https/mod.rs")
     private val lab = FrameworkSource.read("crates/framebind-gallery/src/plugins/https/lab.rs")
@@ -166,14 +162,12 @@ class HttpsModelTest {
         assertTrue(template.contains("""<domain includeSubdomains="false">$domain</domain>"""))
     }
 
-    /** The `LabHttpsCaResources` class of a build file, from its declaration to its last brace. */
     private fun labTask(build: String): String {
         val start = build.indexOf("abstract class LabHttpsCaResources")
         assertTrue("no LabHttpsCaResources", start >= 0)
         return build.substring(start, build.indexOf("\n}\n", start))
     }
 
-    /** The measure host a build file allows in a measure build. */
     private fun labHost(build: String): String =
         Regex("""val labHttpsHost = "([^"]+)"""").find(build)!!.groupValues[1]
 }

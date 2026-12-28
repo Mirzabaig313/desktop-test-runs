@@ -1,7 +1,6 @@
 //! The half as a real app has it: the main bundle, the app's own folder and the real keychain. This
-//! test program is itself the app, and `tests/simulator/run.sh` installs it, starts it once for
-//! each step, and does between two of them what a test cannot: an update, an uninstall, a closed
-//! file.
+//! test program is itself the app. `tests/simulator/run.sh` installs it, starts it once for each
+//! step, and does between two of them what a test cannot: an update, an uninstall, a closed file.
 
 use framebind_core::plugin::{PluginError, Writer};
 use framebind_plugin_secure_store::platform::{CLEAR, ErrorCode, GET, PUT};
@@ -15,7 +14,6 @@ use crate::keychain::SystemKeychain;
 const NAME: &str = "dev.framebind.test.token";
 const SECRET: &[u8] = b"a test secret";
 
-/// Version 1 of a request, with no switch.
 fn request() -> Writer {
     let mut w = Writer::new();
     w.u8(1);
@@ -42,7 +40,7 @@ fn found() -> Vec<u8> {
     w.finish()
 }
 
-/// What the keychain holds, asked for past the half and its rule.
+/// Asks past the half and its rule.
 fn is_in_the_keychain() -> bool {
     let service = crate::bundle::main_bundle().service().expect("an app");
     match SystemKeychain.find(&Query::one(&service, NAME)) {
@@ -60,13 +58,11 @@ fn a_real_app_does_its_step() {
     let half = SecureStoreHalf::new();
     let step = std::env::var("FRAMEBIND_STORE_STEP").expect("run.sh names the step");
     match step.as_str() {
-        // The first start of an install.
         "new" => {
             assert_eq!(get(&half).as_deref(), Ok(NONE));
             assert_eq!(put(&half).as_deref(), Ok(DONE));
             assert_eq!(get(&half), Ok(found()));
         }
-        // A later start, and the first one after an update.
         "kept" => assert_eq!(get(&half), Ok(found())),
         // What the system left of an app that was deleted.
         "left" => assert!(is_in_the_keychain()),

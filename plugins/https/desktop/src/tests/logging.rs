@@ -1,12 +1,8 @@
-//! No source file of the crate prints or logs: a request's URL, headers and body, and a reply's
-//! headers and body, never reach a console or a log (rule 7).
-
 use std::path::Path;
 
 use framebind_test::plugin::assert_no_logging;
 
-/// The C library's, libcurl's and Windows' ways to print or trace, each built from two pieces so
-/// this file does not hold them.
+/// Built from two pieces, so that the scan does not find them in this file.
 const C_OUTPUT: [&str; 6] = [
     concat!("sys", "log"),
     concat!("fpr", "intf"),

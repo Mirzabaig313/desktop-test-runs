@@ -1,9 +1,9 @@
 //! The pacing of the shows and the ends: one show in flight and one waiting content per live
-//! update, the newest content replacing the waiting one, and what each `PluginError` does.
+//! update, and what each `PluginError` does.
 //!
-//! The platform half answers a show `MIN_UPDATE_INTERVAL_MS` after it posts, so the answer is the
-//! interval: the next show goes out when it arrives. No Rust timer is involved, which matters
-//! because a frame-driven timer does not run while the app has no surface.
+//! The platform half answers a show `MIN_UPDATE_INTERVAL_MS` after its post, and that answer sends
+//! the next one. No Rust timer is involved: a frame-driven one does not run while the app has no
+//! surface.
 
 use framebind_core::Signal;
 use framebind_core::plugin::{Payload, PluginError, Writer};
@@ -16,28 +16,24 @@ use crate::{CHANNEL, LiveState};
 
 /// What to do after an answer changed a slot, once no borrow is held.
 struct Step {
-    /// A state to set on the live update's signal.
     state: Option<(Signal<LiveState>, LiveState)>,
     next: Next,
 }
 
 enum Next {
     Nothing,
-    /// Send the waiting content.
     Pump,
-    /// Ask the receiver to send the busy show again.
     Retry,
 }
 
-/// What `take_next_send` found.
 enum Take {
     Nothing,
-    /// The show to send. It is finished only as the argument of the call.
+    /// It is finished only as the argument of the call.
     Send(Plugin, Writer),
 }
 
-/// A call of the plugin's own, made inside its scope: the owner of the call is that scope, so
-/// the end of a screen that triggered it cancels nothing.
+/// The owner of the call is the plugin's scope, so the end of the screen that triggered it cancels
+/// nothing.
 pub(super) fn call_in_plugin_scope(
     plugin: &Plugin,
     method: u32,
@@ -45,13 +41,13 @@ pub(super) fn call_in_plugin_scope(
     on_reply: impl FnOnce(Result<Payload, PluginError>) + 'static,
 ) {
     plugin.scope.run(|| {
-        // The plugin never cancels a call of its own, so the handle is not kept.
+        // The plugin never cancels a call of its own.
         CHANNEL.call(method, payload, on_reply);
     });
 }
 
-/// Sends an end. `sent_again` counts the sends made again at once so far: a busy answer sends it
-/// again up to `MAX_BUSY_RETRIES` times, and then the end is owed (`Registry::end_refused`).
+/// `sent_again` counts the sends made again at once so far: a busy answer sends the end again up to
+/// `MAX_BUSY_RETRIES` times, and then the end is owed (`Registry::end_refused`).
 pub(super) fn send_end(plugin: &Plugin, end: End, sent_again: u32) {
     let (method, payload) = match &end {
         End::One(id) => (wire::END, wire::end(*id)),
@@ -66,20 +62,20 @@ pub(super) fn send_end(plugin: &Plugin, end: End, sent_again: u32) {
     });
 }
 
-/// What a `PluginError` means for a show. A busy queue is handled before this.
+/// A busy queue is handled before this.
 fn refusal_for(error: &PluginError) -> Refusal {
     match error {
         PluginError::Missing | PluginError::HostGone | PluginError::UnknownMethod => {
             Refusal::Unavailable
         }
-        // A broken message, a message over the limit, a throw in the Kotlin half, a timeout or
+        // A broken message, a message over the limit, a failure of the platform half, a timeout or
         // a cancel (a blocking call's, never a UI call's), and any error added later.
         _ => Refusal::Failed,
     }
 }
 
 impl Slot {
-    /// The slot is finished with `state`: nothing more is sent, and what waits is wiped.
+    /// Nothing more is sent, and what waits is wiped.
     fn close(&mut self, state: LiveState) -> Step {
         // A refusal before anything was shown posted nothing, so its end has nothing to cancel.
         let posted_nothing = matches!(
@@ -100,7 +96,6 @@ impl Slot {
         }
     }
 
-    /// A show was answered.
     fn accept(&mut self, reply: ShowReply) -> Step {
         self.busy_in_a_row = 0;
         self.in_flight = None;
@@ -131,9 +126,8 @@ impl Slot {
         }
     }
 
-    /// A show was answered busy: it is sent again unless it was already sent
-    /// `MAX_BUSY_RETRIES` more times in a row. The newest content goes out: the waiting one,
-    /// else the show that was refused.
+    /// The show is sent again unless it was already sent `MAX_BUSY_RETRIES` more times in a row.
+    /// The newest content goes out: the waiting one, else the show that was refused.
     fn answered_busy(&mut self) -> Step {
         self.busy_in_a_row += 1;
         if self.busy_in_a_row > MAX_BUSY_RETRIES {
@@ -149,7 +143,6 @@ impl Slot {
         }
     }
 
-    /// What an answer, or a failed call, did to the slot.
     fn answered(&mut self, result: Result<Payload, PluginError>) -> Step {
         self.sending = false;
         match result {
@@ -163,12 +156,11 @@ impl Slot {
     }
 }
 
-/// The ends: each is sent until the platform half takes it, for as long as the app runs.
+/// Each end is sent until the platform half takes it, for as long as the app runs.
 impl Registry {
     /// The retry of a busy end. An end-all becomes one end for each live update it closed, so the
-    /// retry never reaches a live update that was started after it; one that closed none goes out
-    /// again only while none is shown, since the next show has the platform half clear the screen
-    /// first.
+    /// retry never reaches one that was started after it. An end-all that closed none goes out
+    /// again only while none is shown: the next show has the platform half clear the screen first.
     pub(super) fn send_end_again(&self, end: End, sent_again: u32) {
         let plugin = self.plugin();
         match end {
@@ -186,8 +178,8 @@ impl Registry {
         }
     }
 
-    /// A full queue refused an end. It is sent again at the next delivery, `MAX_BUSY_RETRIES` times,
-    /// and is owed after that, or when the app's own queue is full too.
+    /// The end is sent again at the next delivery, `MAX_BUSY_RETRIES` times, and is owed after
+    /// that, or when the app's own queue is full too.
     fn end_refused(&self, end: End, sent_again: u32) {
         let plugin = self.plugin();
         let again = Wake::EndAgain(end.clone(), sent_again + 1);
@@ -216,8 +208,8 @@ impl Registry {
         }
     }
 
-    /// The platform half answered an end: nothing is owed for it. An answer that is an error is no
-    /// refusal: the half got the end, and makes a removal that failed again by itself.
+    /// Nothing is owed for an end that the platform half answered. An answer that is an error is no
+    /// refusal: the half got the end, and repeats a removal that failed by itself.
     fn end_taken(&self, end: &End) {
         let mut inner = self.inner.borrow_mut();
         inner.owed.retain(|owed| owed.end != *end);
@@ -265,7 +257,7 @@ impl Registry {
 }
 
 impl Registry {
-    /// Sends the waiting content of live update `id` when no show of it is in flight.
+    /// Sends the waiting content when no show of this live update is in flight.
     pub(super) fn pump(&self, id: u32) {
         match self.take_next_send(id) {
             Take::Nothing => {}
@@ -298,7 +290,6 @@ impl Registry {
         Take::Send(plugin, show)
     }
 
-    /// A show's reply, or the failure of its call, arrived.
     fn show_answered(&self, id: u32, result: Result<Payload, PluginError>) {
         // A live update whose handle is gone, though its end was refused, is ended here and not
         // answered.
@@ -317,7 +308,7 @@ impl Registry {
         self.finish(id, step);
     }
 
-    /// Carries out a step: sets the state, then sends or queues what it asks for.
+    /// Sets the state, then sends or queues what the step asks for.
     fn finish(&self, id: u32, step: Step) {
         if let Some((state, value)) = step.state {
             state.set(value);
@@ -333,7 +324,6 @@ impl Registry {
         }
     }
 
-    /// Closes live update `id` as refused.
     fn refuse(&self, id: u32, refusal: Refusal) {
         let step = {
             let mut inner = self.inner.borrow_mut();

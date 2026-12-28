@@ -1,5 +1,5 @@
-//! Live Activities with no system behind them. They answer at once, inside the call, unless the test
-//! holds that answer back. The notification center's fake is the shared crate's.
+//! Live Activities with no system behind them. They answer at once, inside the call, unless the
+//! test holds that answer back.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -9,7 +9,6 @@ use framebind_notice_center::wait::Done;
 use crate::activity::{ACCESS_ON, ANSWER_DONE, Activities, ActivityContent, Forget, Mark};
 use crate::tests::{LONG, lock};
 
-/// The content of an activity as it was shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShownActivity {
     pub(crate) slot: usize,
@@ -32,11 +31,8 @@ pub(crate) struct ActivitiesState {
     pub(crate) access_after_a_show: Option<i32>,
     pub(crate) show_answer: i32,
     pub(crate) end_answer: i32,
-    /// Whether the answers to shows are held back.
     pub(crate) holds_shows: bool,
-    /// Whether the answers to ends are.
     pub(crate) holds_ends: bool,
-    /// How many ends were forgotten.
     pub(crate) forgotten: Arc<AtomicUsize>,
     pub(crate) held: Vec<Done<i32>>,
     pub(crate) shown: Vec<ShownActivity>,
@@ -53,7 +49,6 @@ pub(crate) struct FakeActivities {
 }
 
 impl FakeActivities {
-    /// Live Activities that are on, with `change` made.
     pub(crate) fn with(change: impl FnOnce(&mut ActivitiesState)) -> FakeActivities {
         let mut state = ActivitiesState {
             access: ACCESS_ON,

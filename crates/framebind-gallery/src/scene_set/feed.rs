@@ -1,4 +1,4 @@
-//! S2, the card feed, and S6, the same feed at rest with a spinner.
+//! S2, the card feed, and S6, the same feed with a spinner.
 
 use std::rc::Rc;
 
@@ -8,26 +8,23 @@ use framebind_widgets::{
     spacer, spinner, text,
 };
 
-/// The spinner's side, in dp, set on the spinner so the scene does not lean on the widget's
-/// default (24 dp; `framebind-widgets` has no public constant for it).
+/// In dp. Set on the spinner, so that the scene does not depend on the widget's default.
 pub(crate) const SPINNER_DP: f32 = 24.0;
 
-/// How many cards the feed holds: enough to scroll past the screen at both configurations.
+/// Enough to scroll at both test displays.
 const CARDS: u32 = 12;
 
 const FIRST_LINE: &str = "A first line of fixed fixture text, long enough to wrap once.";
 const SECOND_LINE: &str = "A second line, shorter.";
 
-/// What each card's "Open" button runs.
 pub(super) type OnOpen = Rc<dyn Fn()>;
 
-/// The feed, scrolled by `offset` (dp); with a spinner in the first card when `spinning`. The
-/// "Open" buttons do nothing.
 pub(crate) fn page(offset: Signal<f32>, spinning: bool) -> impl View {
     page_opening(offset, spinning, None)
 }
 
-/// [`page`], whose cards' "Open" buttons run `on_open` when there is one.
+/// The feed, scrolled by `offset`. The first card has a spinner if `spinning`, and the "Open"
+/// buttons run `on_open` if there is one.
 pub(super) fn page_opening(
     offset: Signal<f32>,
     spinning: bool,
@@ -39,8 +36,6 @@ pub(super) fn page_opening(
     scroll_view((column(cards).gap(SPACE.m).padding(SPACE.l),)).offset(offset)
 }
 
-/// A card: a title, two lines of text and a button, with a spinner beside the button when
-/// `spinning`. The button runs `on_open` when there is one.
 fn feed_card(n: u32, spinning: bool, on_open: Option<&OnOpen>) -> Flex {
     let title = text(format!("Card {n}")).style(TypeRole::Headline);
     let first = text(FIRST_LINE).style(TypeRole::Body);

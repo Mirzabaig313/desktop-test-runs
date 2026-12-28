@@ -1,5 +1,3 @@
-//! What each lock-screen mode and importance posts, and that no text of it is left in memory.
-
 use framebind_plugin_notifications::Importance;
 use framebind_plugin_notifications::platform::{PostedLockScreen, PostedNotification};
 use framebind_portal::notification::{DisplayHint, Priority};
@@ -7,7 +5,6 @@ use framebind_test::free_spy::watch;
 
 use super::super::notice::notice;
 
-/// A notification with every text set.
 fn posted(lock_screen: PostedLockScreen<'static>) -> PostedNotification<'static> {
     let mut posted = PostedNotification::new("the title");
     posted.text = Some("the text");
@@ -59,7 +56,7 @@ fn no_text_can_start_a_tag_and_a_changed_one_is_wiped() {
     let mut posted = posted(PostedLockScreen::Shown);
     posted.title = "a <b>marked title";
     posted.text = Some("a <b>marked text");
-    // The marker is in the changed copies only.
+    // The marker is only in the changed copies.
     let (texts, freed) = watch("‹b>marked", || {
         let notice = notice(&posted);
         let body = notice.body.as_ref().expect("a text").as_str().len();

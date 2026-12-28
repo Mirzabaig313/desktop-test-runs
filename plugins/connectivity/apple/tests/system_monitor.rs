@@ -1,7 +1,6 @@
-//! The half over this Mac's real path monitor. Ignored by default, since what it reads is the
-//! machine's own network; run with
-//! `cargo test -p framebind-plugin-connectivity-apple --test system_monitor -- --ignored --nocapture`,
-//! which shows the three values it read.
+//! The half over this Mac's real path monitor. Ignored by default, as it reads the machine's own
+//! network. Run it with `cargo test -p framebind-plugin-connectivity-apple --test system_monitor --
+//! --ignored --nocapture`.
 #![cfg(target_vendor = "apple")]
 
 use std::sync::Arc;
@@ -14,7 +13,6 @@ use framebind_test::plugin::half::HalfDriver;
 #[ignore = "reads this machine's own network"]
 fn the_system_gives_a_path_in_time() {
     let driver = HalfDriver::new(Arc::new(ConnectivityHalf::new()));
-    // With no path within the half's bound this is `Missing`.
     let read = driver.call(STATE, Vec::new()).answer();
     let read = read.expect("the first path comes within the bound");
     println!("online, metered, kind: {read:?}");

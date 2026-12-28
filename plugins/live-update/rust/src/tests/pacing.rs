@@ -1,6 +1,3 @@
-//! One show in flight and one waiting content per live update, the newest content winning, and
-//! the live update's life from `start` to its end.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 

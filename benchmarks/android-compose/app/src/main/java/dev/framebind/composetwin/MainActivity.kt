@@ -42,15 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 
-/**
- * The screens. Navigation is [NavState] and a `BackHandler`: no navigation library. A screen
- * with a [parent] is pushed over it and Back pops to it; one without is a root that Back leaves
- * the app from. HOME is the root of the tab shell (the tab says which page of it shows) and LIST
- * the page a row pushes on a tab. FEED, SHEETS, SHEETS_ISLAND, TRANSITION, LIVE_UPDATE,
- * CLIPBOARD, OVERLAY, CONTROLS, HTTPS, PLATFORM, IMAGES, GLASS and the Lists page's MIXED, REFRESH, GRID
- * and SECTIONS are only ever the first and only screen ([StartScreen], [SecurityStart]) and have
- * no tab bar; no button opens them. TRANSITION is the feed whose "Open" pushes TEXT.
- */
 enum class Screen(val parent: Screen?) {
     HOME(null),
     LIST(HOME),
@@ -73,7 +64,6 @@ enum class Screen(val parent: Screen?) {
     GLASS(null),
 }
 
-/** What the Theme card shows and changes. */
 @Immutable
 class ThemeChoice(
     val mode: ThemeMode,
@@ -83,23 +73,15 @@ class ThemeChoice(
     val dark: Boolean get() = mode.isDark(systemDark)
 }
 
-/**
- * The one activity: edge to edge, the page area padded by the safe area (system bars, cutout
- * and keyboard), the footer below it, as the twin's MainActivity.
- */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // As the gallery's and the twin's release: out of screenshots and recents unless a local
-        // test build opts in.
         if (!BuildConfig.ALLOW_SCREENSHOTS) {
             window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE,
             )
         }
-        // As the gallery's host and the twin: no content capture of the page's text, and no view
-        // in the app's autofill structure.
         getSystemService(ContentCaptureManager::class.java)?.setContentCaptureEnabled(false)
         window.decorView.importantForAutofill =
             View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -108,7 +90,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Bars over the page with no colour of their own; their icons follow the app's theme. */
 private fun ComponentActivity.applyBars(dark: Boolean) {
     val style = if (dark) {
         SystemBarStyle.dark(Color.TRANSPARENT)
@@ -131,18 +112,13 @@ private fun App(activity: ComponentActivity, start: Screen) {
     }
     var nav by remember { mutableStateOf(NavState(start)) }
     val update = { change: (NavState) -> NavState -> nav = change(nav) }
-    // Back from Home's root is not handled here, so it leaves the app. The List page handles its
-    // own Back first (it clears a selection before it pops).
     BackHandler(enabled = nav.screen != Screen.LIST && nav.back() != null) {
         nav.back()?.let { nav = it }
     }
     val imeUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     ComposeTwinTheme(dark) {
         Surface(color = AppTheme.colors.background, contentColor = AppTheme.colors.onSurface) {
-            // The sheets page's sheet and dialog scrim reach the whole window, so they sit in
-            // this box beside the padded column, not inside it.
             Box(Modifier.fillMaxSize()) {
-                // The glass page reaches the window's bottom edge, as the gallery's.
                 if (nav.screen == Screen.GLASS) {
                     GlassScreen()
                 } else {
@@ -168,17 +144,6 @@ private fun App(activity: ComponentActivity, start: Screen) {
 
 private val TAB_ITEMS = Tab.entries.map { it.label to it.icon }
 
-/**
- * The page stack: a pushed page (List over a tab's root, the text page over the feed on the
- * transition page) slides in from the end edge on a spring with the gallery's SNAPPY values
- * (stiffness 700, damping ratio 1) while the page below shifts by a quarter of the width; Back
- * runs the reverse. A tab switch shows the other tab's root at once, with no slide, as the
- * gallery builds a new navigator for it. The pushed page is on the theme background and the page
- * below is dimmed ([PushLook]), as the gallery's navigator draws a push. A tab root's saveable
- * state (counter, scroll) is kept while it is covered or another tab shows, as the gallery keeps
- * its state in the app; its composition is dropped until it shows again. List's state goes when
- * it is popped ([PageStates]), so it opens at the top each time.
- */
 @Composable
 private fun Pages(
     nav: NavState,
@@ -188,7 +153,6 @@ private fun Pages(
 ) {
     val saved = rememberSaveableStateHolder()
     var shown by remember { mutableStateOf(nav) }
-    // After the move: a page still leaving is not saved when it is disposed.
     LaunchedEffect(nav) {
         if (PageStates.droppedOnMove(shown.screen, nav.screen) != null) saved.removeState(shown.key)
         shown = nav
@@ -214,14 +178,13 @@ private fun Pages(
                     Screen.REFRESH -> RefreshScreen()
                     Screen.GRID -> GridScreen()
                     Screen.SECTIONS -> SectionsScreen()
-                    Screen.GLASS -> Unit // Drawn in the root box, without this page stack (App).
+                    Screen.GLASS -> Unit
                 }
             }
         }
     }
 }
 
-/** The page a tab opens on. */
 @Composable
 private fun TabRoot(tab: Tab, theme: ThemeChoice, open: (GalleryPage) -> Unit) {
     when (tab) {
@@ -248,7 +211,6 @@ private fun AnimatedContentTransitionScope<NavState>.moveOf(): ContentTransform 
         slideInHorizontally(Snappy) { -it / 4 } togetherWith
             slideOutHorizontally(Snappy) { it }
     }
-    // The pushed page (List, the text page) is drawn above its parent in both directions.
     transform.targetContentZIndex = if (push) 1f else 0f
     return transform
 }

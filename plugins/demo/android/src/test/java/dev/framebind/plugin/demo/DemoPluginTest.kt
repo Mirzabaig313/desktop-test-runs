@@ -12,24 +12,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [DemoPlugin]'s calls that post nothing, through `:host`'s test fixtures, on the plugin as an
- * app makes it (on the main looper, which is never reached here). A slow call with a valid
- * duration (method 3), its cancel and the tick are in [DemoPluginPostingTest]. Device info
- * (method 1) with the device's strings reads the host's activity and its package manager, and
- * `TestPluginHost` has no activity: it is checked on a device.
+ * Calls that post nothing. The slow call and the tick are in [DemoPluginPostingTest]. Device info
+ * with the device's strings needs an activity, so only a device checks it.
  */
 class DemoPluginTest {
     private val answers = LinkedBlockingQueue<PluginAnswer>()
     private val host = TestPluginHost()
     private val plugin = DemoPlugin().apply { onAttach(host) }
 
-    /** A posting that does nothing: the default one reaches the main looper in onDetach. */
+    /** The default posting reaches the main looper in `onDetach`. */
     private val idle = object : DemoPlugin.Posting {
         override fun post(delayMs: Long, block: Runnable) {}
         override fun remove(block: Runnable) {}
     }
 
-    /** The plugin on a phone of API level [sdkLevel], attached to [host]. */
     private fun onLevel(sdkLevel: Int) = DemoPlugin(idle, sdkLevel).apply { onAttach(host) }
 
     private fun callAndAnswers(
@@ -123,7 +119,6 @@ class DemoPluginTest {
 
     @Test
     fun belowApi33AccessIsGrantedWithoutAsking() {
-        // POST_NOTIFICATIONS does not exist there, and notifications post without it.
         host.setPermissionState(POST_NOTIFICATIONS, PermissionState.DENIED)
         val granted = PluginAnswer.Reply(byteArrayOf(PermissionState.GRANTED.toByte()))
         for (ask in listOf(false, true)) {
@@ -151,10 +146,7 @@ class DemoPluginTest {
         assertEquals(listOf<PluginAnswer>(PluginAnswer.Error(1, "detached")), answers.toList())
     }
 
-    /**
-     * The guide's section "A plugin that needs a permission" quotes [DemoPlugin]'s method 4
-     * word for word (its lines one indent in), so the guide shows the code that runs.
-     */
+    /** The plugin guide quotes [DemoPlugin]'s method 4 word for word. */
     @Test
     fun theGuideQuotesNotificationAccessWordForWord() {
         val head = "From `plugins/demo/android/src/main/java/dev/framebind/plugin/demo/" +
@@ -172,7 +164,6 @@ class DemoPluginTest {
         assertTrue("DemoPlugin.kt does not hold the guide's block", source.contains(indented))
     }
 
-    /** [relative], looked up from the test's working folder and each folder above it. */
     private fun findAbove(relative: String): File {
         val start = File(System.getProperty("user.dir") ?: ".").absoluteFile
         return generateSequence(start) { it.parentFile }

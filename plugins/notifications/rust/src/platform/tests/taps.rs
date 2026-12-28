@@ -1,5 +1,3 @@
-//! The way of a tap to the app.
-
 use framebind_core::plugin::HalfEvents;
 
 use super::*;
@@ -87,7 +85,6 @@ fn taps_during_a_slow_one_leave_the_newest() {
     let sender = std::thread::spawn(move || first.tell(0, 0));
     held.wait_until_it_runs();
     for id in 1..=5 {
-        // Each returns at once.
         taps.tell(id, 0);
     }
     held.let_go();

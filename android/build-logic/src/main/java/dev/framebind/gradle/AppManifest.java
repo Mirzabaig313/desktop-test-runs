@@ -17,39 +17,39 @@ import java.util.TreeSet;
 import org.gradle.api.GradleException;
 
 /**
- * An app's manifest, {@code framebind-app.properties}: a Java properties file, in UTF-8, that
- * declares the app to the plugin. Reading it checks every key; any failure fails the build.
+ * An app's manifest, {@code framebind-app.properties}: a Java properties file in UTF-8. Reading it
+ * checks every key.
  */
 public final class AppManifest {
-    /** The manifest's file name, in the app module's folder unless the extension names another. */
+    /** The default file name, in the app module's folder. */
     public static final String FILE_NAME = "framebind-app.properties";
 
-    /** The application id (required). */
+    /** The application id. Required. */
     static final String APPLICATION_ID = "app.android.id";
-    /** The Gradle root that builds the app, relative to the manifest's folder (required). */
+    /** The Gradle root that builds the app, relative to the manifest's folder. Required. */
     static final String GRADLE_ROOT = "app.android.project";
-    /** The app module's Gradle path (optional, {@code :app} when absent). */
+    /** The app module's Gradle path. {@code :app} when absent. */
     static final String APP_MODULE = "app.android.module";
-    /** The Cargo workspace's folder, relative to the manifest's folder (required). */
+    /** The Cargo workspace's folder, relative to the manifest's folder. Required. */
     static final String RUST_WORKSPACE = "app.rust.workspace";
-    /** The app's Cargo package (required). */
+    /** The app's Cargo package. Required. */
     static final String RUST_CRATE = "app.rust.crate";
-    /** Whether a release build may allow screenshots (optional, true when absent). */
+    /** Whether a release build may allow screenshots. True when absent. */
     static final String ALLOW_SCREENSHOTS = "app.allow-screenshots";
-    /** The prefix of the keys that list the permissions the app may request. */
+    /** Starts the keys that list the permissions that the app may request. */
     static final String PERMISSION_PREFIX = "permission.";
-    /** The prefix of the keys that hand a build value to Cargo and {@code BuildConfig}. */
+    /** Starts the keys whose value goes to Cargo and to {@code BuildConfig}. */
     static final String ENV_PREFIX = "app.env.";
-    /** The prefix of the keys that name a plugin's Gradle module and class. */
+    /** Starts the keys that name a plugin's Gradle module and class. */
     static final String PLUGIN_PREFIX = "plugin.";
 
-    /** The files one of which marks a folder as a Gradle root. */
+    /** One of these files marks a folder as a Gradle root. */
     static final List<String> GRADLE_SETTINGS_FILES =
             List.of("settings.gradle.kts", "settings.gradle");
-    /** The file that marks a folder as a Cargo workspace. */
+    /** This file marks a folder as a Cargo workspace. */
     static final String CARGO_MANIFEST = "Cargo.toml";
 
-    /** The extension setting that names the manifest: the key of a failure of the file itself. */
+    /** The key of a failure about the whole file. */
     private static final String MANIFEST_SETTING = "framebindApp.manifest";
 
     private final File file;
@@ -61,11 +61,11 @@ public final class AppManifest {
     }
 
     /**
-     * Reads and checks the manifest at {@code file}.
+     * Reads and checks a manifest.
      *
      * @param file the manifest
      * @return the checked manifest
-     * @throws GradleException naming the file and every key at fault
+     * @throws GradleException naming every key at fault
      */
     public static AppManifest read(File file) {
         if (!file.isFile()) {
@@ -81,14 +81,12 @@ public final class AppManifest {
     }
 
     /**
-     * Checks a manifest's bytes. The plugin reads them through Gradle's providers, so the
-     * configuration cache sees the file as an input; a task reads them with {@link #read}. Both
-     * go through this one decoder.
+     * Checks the content of a manifest.
      *
-     * @param file the manifest, named in failures; relative paths resolve against its folder
-     * @param bytes the manifest's content, UTF-8, with or without a byte-order mark
+     * @param file the manifest, named in failures. Its folder is the base of relative paths
+     * @param bytes the content in UTF-8, with or without a byte-order mark
      * @return the checked manifest
-     * @throws GradleException naming the file and every key at fault
+     * @throws GradleException naming every key at fault
      */
     public static AppManifest parse(File file, byte[] bytes) {
         String text = decode(file, bytes);
@@ -105,48 +103,31 @@ public final class AppManifest {
     }
 
     /**
-     * The failure for a manifest file that does not exist.
+     * The failure for a manifest that does not exist.
      *
-     * @param file the path the manifest was looked for at
+     * @param file where the manifest was looked for
      * @return the failure, to throw
      */
     public static GradleException missingFile(File file) {
         return new GradleException(FailureMessage.of(file, MANIFEST_SETTING, "no such file"));
     }
 
-    /**
-     * The application id, {@code app.android.id}.
-     *
-     * @return the id
-     */
+    /** {@return the application id} */
     public String getApplicationId() {
         return values.get(APPLICATION_ID);
     }
 
-    /**
-     * The Cargo workspace's folder, {@code app.rust.workspace}, resolved against the manifest's
-     * folder.
-     *
-     * @return the folder
-     */
+    /** {@return the Cargo workspace's folder} */
     public File getRustWorkspace() {
         return new File(file.getParentFile(), values.get(RUST_WORKSPACE));
     }
 
-    /**
-     * The app's Cargo package, {@code app.rust.crate}.
-     *
-     * @return the package name
-     */
+    /** {@return the app's Cargo package} */
     public String getRustCrate() {
         return values.get(RUST_CRATE);
     }
 
-    /**
-     * The crates of the {@code plugin.<crate>.*} entries.
-     *
-     * @return the crate names, sorted
-     */
+    /** {@return the crates that have {@code plugin.*} entries, sorted} */
     public SortedSet<String> getPluginCrates() {
         SortedSet<String> crates = new TreeSet<>();
         for (String key : values.keySet()) {
@@ -157,11 +138,7 @@ public final class AppManifest {
         return crates;
     }
 
-    /**
-     * The Kotlin class of each plugin entry, {@code plugin.<crate>.class}.
-     *
-     * @return the class names by crate, sorted by crate
-     */
+    /** {@return the Kotlin class of each plugin, by crate} */
     public SortedMap<String, String> getPluginClasses() {
         SortedMap<String, String> classes = new TreeMap<>();
         for (String crate : getPluginCrates()) {
@@ -171,10 +148,8 @@ public final class AppManifest {
     }
 
     /**
-     * The build values, {@code app.env.<NAME>}: each reaches Cargo as the environment variable
-     * {@code <NAME>} and Kotlin as the {@code BuildConfig} field {@code <NAME>}.
-     *
-     * @return the values by name, sorted
+     * {@return the {@code app.env.*} values by name} Cargo gets each as an environment variable and
+     * Kotlin as a field of {@code BuildConfig}.
      */
     public SortedMap<String, String> getEnv() {
         SortedMap<String, String> env = new TreeMap<>();
@@ -187,11 +162,7 @@ public final class AppManifest {
         return env;
     }
 
-    /**
-     * The permissions the app may request: the names of the {@code permission.*} keys.
-     *
-     * @return the full permission names, sorted
-     */
+    /** {@return the permissions that the app may request} */
     public SortedSet<String> getPermissions() {
         SortedSet<String> permissions = new TreeSet<>();
         for (String key : values.keySet()) {
@@ -203,10 +174,8 @@ public final class AppManifest {
     }
 
     /**
-     * The {@code security.off.*} keys: the protections the app acknowledges it turned off
-     * ({@link SecurityOptOut}).
-     *
-     * @return the keys, sorted
+     * {@return the {@code security.off.*} keys} Each acknowledges a protection that the app turned
+     * off ({@link SecurityOptOut}).
      */
     public SortedSet<String> getSecurityOffKeys() {
         SortedSet<String> keys = new TreeSet<>();
@@ -218,21 +187,14 @@ public final class AppManifest {
         return keys;
     }
 
-    /**
-     * Whether a release build may allow screenshots, {@code app.allow-screenshots}; true when
-     * the key is absent.
-     *
-     * @return the setting
-     */
+    /** {@return whether a release build may allow screenshots} */
     public boolean allowsScreenshots() {
         return !"false".equals(values.get(ALLOW_SCREENSHOTS));
     }
 
     /**
-     * The files whose presence the checks read: the Gradle root's settings files and the
-     * workspace's {@code Cargo.toml}. A task that runs the checks declares them as inputs.
-     *
-     * @return the files, present or not
+     * {@return the files whose presence is checked, present or not} A task that reads the manifest
+     * declares them as inputs.
      */
     public List<File> getFilesChecked() {
         File folder = file.getParentFile();
@@ -243,10 +205,7 @@ public final class AppManifest {
                 new File(new File(folder, values.get(RUST_WORKSPACE)), CARGO_MANIFEST));
     }
 
-    /**
-     * Decodes strict UTF-8. A leading byte-order mark is skipped: some editors write one, and
-     * left in it would become part of the first key.
-     */
+    /** Some editors write a byte-order mark. Left in, it would become part of the first key. */
     private static String decode(File file, byte[] bytes) {
         boolean mark =
                 bytes.length >= 3
@@ -270,13 +229,9 @@ public final class AppManifest {
     }
 
     /**
-     * Loads the keys and values. The line scan refuses what Properties throws on (a malformed
-     * {@code \\u} escape) and names the key and the line; the catch here guards against any other
-     * disagreement between the two, so even then the failure keeps the plugin's form.
-     *
-     * @param file the manifest, named in a failure
-     * @param text the manifest's text
-     * @return the keys and their values, stripped of white space
+     * Loads the keys and values. {@link ManifestLineScan} has already refused what {@code
+     * Properties} cannot read, with the line. The catch keeps the form of the failure if the two
+     * ever disagree.
      */
     static SortedMap<String, String> load(File file, String text) {
         Properties properties = new Properties();
@@ -286,7 +241,7 @@ public final class AppManifest {
             throw new GradleException(
                     FailureMessage.of(file, MANIFEST_SETTING, "holds a malformed \\u escape"), e);
         } catch (IOException e) {
-            // Properties.load declares it; a StringReader never throws it.
+            // A StringReader never throws it.
             throw new GradleException(
                     FailureMessage.of(file, MANIFEST_SETTING, "cannot be read"), e);
         }
@@ -298,10 +253,10 @@ public final class AppManifest {
     }
 
     /**
-     * The failure for a manifest file that exists but cannot be read.
+     * The failure for a manifest that cannot be read.
      *
      * @param file the manifest
-     * @param cause the error, kept as the failure's cause; null when there is none
+     * @param cause the error, or null
      * @return the failure, to throw
      */
     public static GradleException unreadableFile(File file, Throwable cause) {

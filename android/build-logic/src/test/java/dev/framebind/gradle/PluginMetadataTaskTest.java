@@ -17,14 +17,10 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 /**
- * {@code generatePluginMetadataDebug} in a fixture build: what it writes from the manifest's
- * entries and the real {@code cargo metadata}, where it sits in the task graph, and its failures.
- * The generated test is not run here: TestKit's Gradle home holds no dependency cache, so a unit
- * test run (Kotlin, JUnit, android.jar) cannot resolve offline; {@code :gallery:testDebugUnitTest}
- * runs the gallery's generated test.
+ * The generated test does not run here, since Kotlin and JUnit cannot be resolved offline. {@code
+ * :gallery:testDebugUnitTest} runs the gallery's.
  */
 public class PluginMetadataTaskTest {
-    /** The fixture project and its Cargo workspace; JUnit deletes them after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String PLUGIN_METADATA =
@@ -48,7 +44,7 @@ public class PluginMetadataTaskTest {
         fixture.writeAppLibrary(GradleFixture.ENTRY_POINT_SOURCE);
     }
 
-    /** The generated file, in whatever folder AGP gave the task's output. */
+    /** In whatever folder the Android plugin chose for the output. */
     private File generated(String name) throws IOException {
         File root = new File(fixture.app, "build/generated");
         if (!root.isDirectory()) {

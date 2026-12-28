@@ -5,41 +5,41 @@ import android.content.Intent
 import dev.framebind.host.RustBridge
 
 /**
- * Rust's plugin queue as the Kotlin half sees it, behind an interface so the bridge runs on the
- * JVM in tests. Production is [JniRustPluginQueue], which calls it through JNI; the methods
- * match `RustBridge.nativePlugin*`, whose KDoc holds their contracts.
+ * Rust's plugin queue, an interface so that the bridge can run in JVM tests. The functions match
+ * `RustBridge.nativePlugin*`.
  */
 internal interface RustPluginQueue {
     /**
-     * Pump thread only. Blocks for the next message; once closed, each call that still waited, then
-     * null, and null from then on.
+     * Pump thread. Blocks for the next message. Once closed, returns the calls that still waited
+     * and then null.
      */
     fun wait(): ByteArray?
 
-    /** Any thread, inside the gate. True when [deliver] must run on the main thread. */
+    /** Any thread, inside the gate. True when [deliver] must run. */
     fun reply(id: Long, status: Int, code: Int, message: String?, payload: ByteArray?): Boolean
 
-    /** Any thread, inside the gate. True when [deliver] must run on the main thread. */
+    /** Any thread, inside the gate. True when [deliver] must run. */
     fun event(channel: String, event: Int, payload: ByteArray): Boolean
 
-    /** Main thread. Runs the UI-side replies and events; true when a frame is wanted. */
+    /**
+     * Main thread. Runs the replies and events that wait for the UI. True when a frame is wanted.
+     */
     fun deliver(): Boolean
 
-    /** Main thread. Has the pump take the calls that wait and then end; fails pending calls. */
+    /** Main thread. Pending calls fail, and the pump ends once it took the calls that wait. */
     fun close()
 
     /**
-     * Frees the handle; called at most once, after the pump ended and with the gate shut and
-     * empty.
+     * Frees the handle. At most once, after the pump has ended and with the gate shut and empty.
      */
     fun release()
 }
 
-/** The activity's side, behind an interface so the bridge needs no Android object in tests. */
+/** What the bridge needs from the activity, an interface for JVM tests. */
 internal interface PluginPlatform {
     val activity: Activity
 
-    /** Main thread, after each [RustPluginQueue.deliver]: schedules the frame it asked for. */
+    /** Main thread, after each [RustPluginQueue.deliver]. */
     fun delivered(frameWanted: Boolean)
 
     /** Main thread. Answer through [PluginBridge.onPermissionResult] with [requestCode]. */
@@ -48,25 +48,18 @@ internal interface PluginPlatform {
     /** Main thread. Answer through [PluginBridge.onActivityResult] with [requestCode]. */
     fun startForResult(intent: Intent, requestCode: Int)
 
-    /** Any thread. Whether runtime [permission] is granted now (`checkSelfPermission`). */
+    /** Any thread. */
     fun isGranted(permission: String): Boolean
 
-    /** Main thread. `shouldShowRequestPermissionRationale` for [permission]. */
+    /** Main thread. `shouldShowRequestPermissionRationale`. */
     fun showsRationale(permission: String): Boolean
 
-    /** Main thread, once as the bridge starts. The permissions the merged manifest requests. */
+    /** Main thread. The permissions that the merged manifest requests. */
     fun declaredPermissions(): Set<String>
 }
 
-/** [RustPluginQueue] over `RustBridge`, with the plugin handle and the activity's [host]. */
 internal class JniRustPluginQueue(handle: Long, private val host: () -> Long) : RustPluginQueue {
-    /**
-     * The plugin handle, 0 once released (as `nativePluginRelease`'s KDoc asks). The bridge
-     * releases it only after the pump has ended and with its gate shut and empty, so no other
-     * use is running or can start: zeroing it races with nothing. Every use checks it anyway,
-     * so a released handle never reaches Rust. A leaked handle (see
-     * [PluginBridge.shutdown]) is never released, so never zeroed.
-     */
+    /** 0 once released. The bridge releases it only when no other use can run or start. */
     @Volatile private var handle = handle
 
     override fun wait(): ByteArray? {

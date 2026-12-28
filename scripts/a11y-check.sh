@@ -1,30 +1,25 @@
 #!/usr/bin/env bash
-# Asks the gallery on a connected phone what a screen reader asks, and performs a screen reader's
-# actions, with no screen reader on. For a change of the Android accessibility adapter
-# (vendor/accesskit_android), of `jni` or of the code that calls them: only a device shows that
-# every JNI call still works. Prints one line for each check and exits 1 when one fails.
+# Checks the gallery's accessibility on a connected phone: asks what a screen reader asks and
+# performs its actions, with no screen reader on. Run it after a change to vendor/accesskit_android,
+# to `jni` or to the code that calls them. Prints one line per check and exits 1 when one fails.
 #
-# Usage: a11y-check.sh               check the gallery that is installed (the phone awake and unlocked)
+# Usage: a11y-check.sh               check the installed gallery (the phone awake and unlocked)
 #        a11y-check.sh --build-only  compile and sign the check app; touches no phone
 #
-# It compiles the small instrumentation app in scripts/a11y-check/ with the SDK's own tools (JDK 17
-# or later; sdk.dir in the framework's android/local.properties, else ANDROID_HOME, else
-# ~/Library/Android/sdk), signs it with a key made for this run, installs it, runs it twice (the
-# gallery's Fields page, then its List and Widgets pages) and uninstalls it. The app reads the
-# screen through UiAutomation, acts only while the gallery's window is in front, and reports names
-# from CHECKS_* below, fixed words and numbers, never a text from the screen.
+# Needs a JDK 17 or later and the Android SDK (sdk.dir in android/local.properties, else
+# ANDROID_HOME, else ~/Library/Android/sdk). With more than one device attached,
+# ANDROID_SERIAL=<serial> selects the phone.
 #
-# What it changes on the phone, and puts back on every exit: debug.framebind.renderer (it must be
-# empty before), the check app (uninstalled), touch exploration (on for about a second, by the
-# check app; Android turns it off when that app ends). The gallery is stopped. The phone's log is
-# read from the start of the run and never cleared.
+# Builds the instrumentation app in scripts/a11y-check/, signs it with a throwaway key, installs it,
+# runs it on the Fields page and on the List and Widgets pages, and uninstalls it. It reports check
+# names, fixed words and numbers, never a text from the screen.
 #
-# With more than one device attached, ANDROID_SERIAL=<serial> selects the phone.
-# Tests: scripts/a11y-check-test.sh (stub tools, no device).
+# On every exit it clears debug.framebind.renderer, which must be empty at the start, removes the
+# check app, checks that touch exploration is off again and stops the gallery.
+# Tests: scripts/a11y-check-test.sh.
 set -euo pipefail
 
 scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# measure.sh's helpers are reused (attached_devices, manual_setprop_command, focus_is).
 # shellcheck source=scripts/measure.sh
 MEASURE_SOURCE_ONLY=1 source "$scripts_dir/measure.sh" debug
 
@@ -32,11 +27,10 @@ GALLERY="dev.framebind.gallery"
 CHECK_APP="dev.framebind.accessibilitycheck"
 RENDERER_PROP="debug.framebind.renderer"
 MIN_SDK=30
-# Every check of a part, in order: the names in AccessibilityCheck.java. One that does not report
-# is a failure.
+# The checks of each part in the order AccessibilityCheck.java reports them.
 CHECKS_FIELDS="fields-window tree-size tree-ends tree-roles tree-bounds tree-links reader-focus refused-click hit-test input-focus event-text set-selection move-by-character refused-selection password-masked event-no-password click-button set-progress"
 CHECKS_LIST="list-window list-collection refused-scroll scroll-forward scroll-back click-checkbox"
-# Limits in seconds. The check app stops itself after 40 s a part; this one is for an app that hangs.
+# In seconds. The check app stops itself after 40 s a part, so this one is for an app that hangs.
 PART_LIMIT_S=48
 CALL_LIMIT_S=10
 INSTALL_LIMIT_S=30
@@ -46,17 +40,13 @@ fail() {
   exit 1
 }
 
-# Every adb call ends at a limit: the alarm outlives the exec and stops adb.
+# The alarm outlives the exec, so it ends an adb call that hangs.
 adb() {
   perl -e 'alarm shift; exec @ARGV or exit 127' "${LIMIT_S:-$CALL_LIMIT_S}" adb "$@" </dev/null
 }
 
-# --- Reading the output (tested without a device) ---
-
-# The checks of a part from `am instrument -r` output on stdin, as "<ok|FAIL|SKIP> <name> <detail>"
-# lines in the order of $1, the names expected. A name that never came is a FAIL, and so are one
-# that is not expected, one that came twice and a status that is none of the three. A detail keeps
-# plain characters only.
+# Turns `am instrument -r` output on stdin into "<ok|FAIL|SKIP> <name> <detail>" lines, in the order
+# of the names in $1. A missing, unexpected or repeated name is a FAIL, and so is an unknown status.
 parse_checks() {
   tr -d '\r' | LC_ALL=C awk -v names="$1" '
     BEGIN { n = split(names, want, " "); for (i = 1; i <= n; i++) known[want[i]] = 1 }
@@ -79,21 +69,17 @@ parse_checks() {
     }'
 }
 
-# The lines of the gallery's log (tag Framebind) on stdin that name a caught failure: the kind and
-# the entry only, never the rest of the line.
+# Caught failures in the gallery's log on stdin: the kind and the entry, never the rest of the line.
 parse_app_errors() {
   LC_ALL=C grep -oE '(a11y_error|panic|panic_at)=[A-Za-z0-9_./:-]+' || true
 }
 
-# The number of crashes of the gallery in the crash buffer on stdin, Java's and native.
+# Counts the gallery's Java and native crashes in the crash buffer on stdin.
 count_crashes() {
   LC_ALL=C grep -cE "(Process: ${GALLERY//./\\.}(,|[[:space:]]*\$)|>>> ${GALLERY//./\\.} <<<)" || true
 }
 
-# --- Building the check app ---
-
-# The Android SDK's folder: the same file, key and order as build-android.sh, whose
-# manifest_value reads a `key = value` line this way (the last one wins).
+# Reads local.properties as build-android.sh does.
 find_sdk() {
   local properties="$scripts_dir/../android/local.properties" found=""
   if [ -f "$properties" ]; then
@@ -120,7 +106,7 @@ find_sdk() {
   printf '%s\n' "$found"
 }
 
-# The newest entry of folder $1 whose name is $2 and a version ("36.0.0", "android-36").
+# The newest entry of folder $1 named $2 and a version ("36.0.0", "android-36").
 newest() {
   local entry best=""
   for entry in "$1/$2"[0-9]*; do
@@ -133,7 +119,7 @@ newest() {
   printf '%s\n' "$best"
 }
 
-# Puts a JDK 17 or later first on the PATH, where d8 and apksigner look for java too.
+# d8 and apksigner look for java on the PATH too.
 use_jdk() {
   local major
   if [ -z "${JAVA_HOME:-}" ] && [ -x /usr/libexec/java_home ]; then
@@ -147,7 +133,7 @@ use_jdk() {
   if [ -z "$major" ] || [ "$major" -lt 17 ]; then fail "no JDK 17 or later: set JAVA_HOME"; fi
 }
 
-# Builds and signs the check app as $work/check.apk. A tool's output is shown only when it fails.
+# Leaves the signed app in $work/check.apk. A tool's output is shown only when it fails.
 build_check_app() {
   local sdk tools platform jar
   sdk="$(find_sdk)"
@@ -165,7 +151,7 @@ build_check_app() {
     --min-sdk-version "$MIN_SDK" --target-sdk-version "${platform##*android-}" -o "$work/plain.apk"
   step zip -q -j "$work/plain.apk" "$work/dex/classes.dex"
   step "$tools/zipalign" -f 4 "$work/plain.apk" "$work/aligned.apk"
-  # The key is for this run alone and goes with the folder; its password never reaches a command line.
+  # A key for this run alone. Its password goes through a file to stay off the command line.
   od -An -N16 -tx1 /dev/urandom | tr -d ' \n' >"$work/pass"
   step keytool -genkeypair -keystore "$work/key.p12" -storetype PKCS12 -storepass:file "$work/pass" \
     -alias check -keyalg EC -groupname secp256r1 -validity 2 -dname "CN=Framebind accessibility check"
@@ -180,15 +166,12 @@ step() {
   fi
 }
 
-# --- The phone ---
-
 is_installed() {
   local path
   path="$(adb shell pm path "$1" 2>/dev/null)" || return 1
   case "$path" in package:*) return 0 ;; *) return 1 ;; esac
 }
 
-# One secure setting of accessibility ("null" when it is not set).
 secure_setting() {
   adb shell settings get secure "$1" | tr -d '\r'
 }
@@ -201,7 +184,7 @@ reader_settings() {
   printf '%s' "$values"
 }
 
-# "null" and "0" both mean off: Android writes a 0 where nothing was.
+# Android writes a 0 where nothing was set, so "null" and "0" both mean off.
 settings_are_back() {
   local now
   now="$(reader_settings)" || return 1
@@ -211,7 +194,6 @@ settings_are_back() {
 PROP_SET=0
 TOUCHED=0
 work=""
-# Runs however the script ends: puts the phone back, says what it could not, removes the folder.
 cleanup() {
   local status=$? i kept=""
   trap '' INT TERM HUP
@@ -263,7 +245,7 @@ require_phone() {
     fail "$RENDERER_PROP holds a value, left by an earlier session; clear it first ($(manual_setprop_command "$RENDERER_PROP" ""))"
   fi
   SETTINGS_BEFORE="$(reader_settings)"
-  # The time tells an old gallery from the one just built.
+  # The install time tells an old gallery from the one just built.
   echo "phone API $sdk; gallery $(adb shell dumpsys package "$GALLERY" | tr -d '\r' | sed -n 's/^ *lastUpdateTime=\([0-9: -]*\)$/installed \1/p' | head -n 1)"
 }
 
@@ -271,13 +253,12 @@ gallery_pid() {
   adb shell pidof "$GALLERY" 2>/dev/null | tr -d '\r' || true
 }
 
-# Starts the gallery on the page $2 and runs part $1, whose checks are $3. Its lines go to
-# $work/results.
+# Opens the gallery on page $2, runs part $1 with the checks $3 and adds its lines to $work/results.
 run_part() {
   local out="$work/part-$1" pid
   adb shell am force-stop "$GALLERY"
-  # HyperOS 4 (Android 17) loses the Back of an app started right after it was stopped in front: the app
-  # is left and never asked. A native Compose app shows the same (2026-12-26).
+  # HyperOS 4 (Android 17) does not deliver Back to an app started right after it was stopped in
+  # front.
   sleep 1
   PROP_SET=1
   adb shell setprop "$RENDERER_PROP" "report=0,open=$2"
@@ -293,7 +274,7 @@ run_part() {
   fi
 }
 
-# The gallery's own log since phone time $1: caught failures and crashes.
+# Reports caught failures and crashes in the phone's log since phone time $1.
 check_log() {
   local errors crashes line
   if ! adb logcat -d -T "$1" -s Framebind:I >"$work/log" 2>/dev/null ||
@@ -323,7 +304,7 @@ summary() {
   [ "$failed" = 0 ]
 }
 
-# A false positive on `exit 0`: it runs when the script is not sourced and `return` fails.
+# `exit 0` runs only when the script is not sourced and `return` fails.
 # shellcheck disable=SC2317
 if [ "${A11Y_CHECK_SOURCE_ONLY:-}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
 
@@ -353,7 +334,7 @@ build_check_app
 : >"$work/results"
 started="$(adb shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')"
 TOUCHED=1
-# One left by a run that was killed has another key, which would refuse the install.
+# A check app left by a killed run has another key, which would refuse the install.
 if is_installed "$CHECK_APP"; then LIMIT_S="$INSTALL_LIMIT_S" adb uninstall "$CHECK_APP" >/dev/null; fi
 if ! LIMIT_S="$INSTALL_LIMIT_S" adb install "$work/check.apk" >"$work/step.log" 2>&1; then
   command cat "$work/step.log" >&2

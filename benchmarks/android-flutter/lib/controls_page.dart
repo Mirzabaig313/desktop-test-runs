@@ -7,10 +7,7 @@ import 'lucide_icon.dart';
 import 'theme.dart';
 import 'ui.dart';
 
-/// The Controls page (`--es open controls`): the cards of the gallery's Controls section
-/// (crates/framebind-gallery/src/control_states/) in a scrolling column, 16 dp padding and 12 dp
-/// between cards, in the order of the gallery's section. The segmented control is Home's Theme
-/// card, not repeated here. The theme follows the system setting.
+/// The gallery's Controls section.
 class ControlsPage extends StatelessWidget {
   const ControlsPage({super.key});
 
@@ -44,7 +41,6 @@ class ControlsPage extends StatelessWidget {
   }
 }
 
-/// The new tokens on one card: Display and Number text, the five tiles, the labelled colours.
 class _TokensCard extends StatelessWidget {
   const _TokensCard();
 
@@ -102,8 +98,6 @@ class _TokensCard extends StatelessWidget {
   }
 }
 
-/// An icon tile: an 18 dp icon in the symbol colour on [fill], 6 dp around it, 8 dp corners. The
-/// tile is named by [label].
 class _Tile extends StatelessWidget {
   const _Tile(this.icon, this.fill, this.label);
 
@@ -124,7 +118,6 @@ class _Tile extends StatelessWidget {
   );
 }
 
-/// A capsule of [fill] with [label] in [on], Caption type.
 class _Swatch extends StatelessWidget {
   const _Swatch(this.label, this.fill, this.on);
 

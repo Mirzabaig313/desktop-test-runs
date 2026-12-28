@@ -1,7 +1,5 @@
-//! What a dialog's card hides of its own shadow: the card priced alone with its shadow on a
-//! surface that holds the shadow's whole extent, by the model and by the reference. The default
-//! look draws no card shadow, so the dialog's (the overlay level, E3) is the shadow the scene set
-//! still prices this way.
+//! How much of its own shadow a dialog's card hides, by the cost model and by the reference. The
+//! card and its shadow are drawn alone on a surface that holds the whole shadow.
 
 use framebind_core::{Rgba, Scene, testing};
 use framebind_render::geometry::{Rect, Size};
@@ -14,25 +12,22 @@ use super::super::Shown;
 use super::OPAQUE;
 use crate::scene_set::Config;
 
-/// The share of one card's shadow that its own card's interior hides.
 pub(super) struct DialogShadow {
-    /// The model's: `hidden` over the shadow's whole extent.
+    /// By the model: the hidden area over the shadow's extent.
     pub(super) share: f64,
-    /// The reference's: the shadow's fragments under the interior over all its fragments.
+    /// By the reference: the fragments under the card's interior over all of the shadow's.
     pub(super) reference_share: f64,
 }
 
-/// The dialog cards of one frame, priced.
 #[derive(Default)]
 pub(super) struct DialogShadows {
-    /// Each dialog card that has a shadow under it.
+    /// The cards that have a shadow.
     pub(super) priced: Vec<DialogShadow>,
-    /// Dialog cards drawn with no shadow of their own in the frame.
+    /// The cards drawn without one.
     pub(super) without_shadow: usize,
 }
 
-/// What a dialog is drawn with in one theme: its fill, its corner radius and its shadow, from
-/// the theme's sheet material and overlay level.
+/// A dialog's fill, corner radius and shadow in one theme.
 struct DialogLook {
     fill: Rgba,
     radius_dp: f32,
@@ -55,7 +50,6 @@ fn dialog_look(dark: bool) -> DialogLook {
     }
 }
 
-/// Prices every dialog card of `scene` alone with its own shadow.
 pub(super) fn dialog_shadows(
     scene: &Scene,
     shown: &Shown,
@@ -74,7 +68,7 @@ pub(super) fn dialog_shadows(
         .iter()
         .filter(|q| q.fill == fill && q.radii == [radius; 4]);
     for card in cards {
-        // A card's shadow is its own box moved down by the shadow's offset.
+        // A card's shadow is its own box, moved down by the offset.
         let moved = [
             card.bounds[0],
             card.bounds[1] + dy,
@@ -97,8 +91,7 @@ pub(super) fn dialog_shadows(
     found
 }
 
-/// A card and its shadow on a surface of their own: the card sits one blur's reach from the top
-/// left, and the surface is the clip, so the shadow is drawn over its whole extent.
+/// A card and its shadow on a surface that is just large enough.
 struct Alone {
     shadow: ShadowInstance,
     card: QuadInstance,
@@ -107,12 +100,12 @@ struct Alone {
 }
 
 impl Alone {
-    /// The room around the card for its shadow's blur.
+    /// The room around the card for the blur.
     fn margin(&self) -> f32 {
         shadow_spread(self.shadow.blur) + 4.0
     }
 
-    /// `b`, `[x, y, w, h]` as the real frame has it, on this surface.
+    /// `b`, `[x, y, w, h]` in the real frame, on this surface.
     fn on_surface(&self, b: [f32; 4]) -> Rect {
         Rect {
             x: b[0] - self.card.bounds[0] + self.margin(),
@@ -140,7 +133,6 @@ impl Alone {
         }
     }
 
-    /// The shadow, and the card over it when `with_card`, with the card's real fill.
     fn scene(&self, with_card: bool) -> Scene {
         assert_eq!(self.fill.3, 255, "the card's fill is opaque");
         let mut scene = Scene::default();
@@ -163,7 +155,6 @@ impl Alone {
         scene
     }
 
-    /// The share of the shadow the card hides, by the model and by the reference.
     fn price(&self, shown: &Shown) -> DialogShadow {
         let size = self.size();
         let cost = self.scene(true).cost_for(size, &OPAQUE);
@@ -177,7 +168,7 @@ impl Alone {
                 OpaqueOrdering::Depth,
             )
         };
-        // Every fragment the shadow makes: nothing hides it when it is alone.
+        // Alone, the shadow is hidden by nothing.
         let fragments = reference(false).pass_b_passed;
         let hidden = reference(true).hidden_under_interiors;
         DialogShadow {

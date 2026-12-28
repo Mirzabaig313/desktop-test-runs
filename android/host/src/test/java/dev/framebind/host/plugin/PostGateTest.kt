@@ -11,9 +11,8 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Every post of the process, spaced so that Android drops none of them. */
 class PostGateTest {
-    /** A plugin's notifications on Android's service, as `TaggedNotifications` posts them. */
+    /** A plugin's notifications, posted as `TaggedNotifications` does. */
     private class Tag(app: FakeNotifyingApp, lagMs: Long, gate: PostGate) : OwnNotifications {
         val service = FakeNotificationService<String>(lagMs = lagMs, app = app)
         val manager = service.Manager()
@@ -76,9 +75,9 @@ class PostGateTest {
     }
 
     /**
-     * Four live updates that change as fast as their Rust half lets them, with a pause now and then
-     * so that they bunch, and a notification beside them, for a minute and [phaseMs] apart. Returns
-     * the longest that the notification waited, in ms.
+     * For a minute, four live updates change as fast as they can, with pauses that make them bunch,
+     * and one notification is posted now and then. Returns the longest wait of that notification in
+     * ms.
      */
     private fun busy(app: FakeNotifyingApp, lagMs: Long, phaseMs: Long, isGated: Boolean): Long {
         val gates = TestGate(app)
@@ -111,7 +110,7 @@ class PostGateTest {
                 }
             }
         }
-        // They go on while the gate's thread waits.
+        // The updates go on while the gate's thread waits.
         gates.eachMs = shows
         while (app.nowMs < end) {
             app.advance(1)
@@ -141,7 +140,7 @@ class PostGateTest {
         assertTrue("a notification waited $longest ms", longest in 1..500)
     }
 
-    /** The most a notification waits: one that comes right behind a post and four live updates. */
+    /** A notification right behind a post and four live updates. */
     @Test
     fun theLongestWaitBesideFourLiveOnes() {
         fill()
@@ -152,7 +151,7 @@ class PostGateTest {
         assertEquals(5 * PostGate.MIN_GAP_MS, notice.waited)
     }
 
-    /** What the gate is for: the phone here does drop them without one. */
+    /** Shows that the fake phone does drop updates. */
     @Test
     fun withoutTheGateUpdatesAreLost() {
         val app = FakeNotifyingApp()
@@ -175,7 +174,6 @@ class PostGateTest {
         assertEquals("no thread for them", 1, test.threads)
     }
 
-    /** After a lull many pass at once, and none of them may take the estimate over the limit. */
     @Test
     fun noUpdateOfABurstIsLost() {
         for (isOld in listOf(false, true)) for (lullMs in listOf(300L, 1_000, 10_000, 3_600_000)) {
@@ -278,7 +276,7 @@ class PostGateTest {
         test.gate.enter(post("c"))
     }
 
-    /** The service still counts what an earlier process posted. */
+    /** Android still counts what an earlier process posted. */
     @Test
     fun aNewProcessWaitsAsIfTheLastOneWasBusy() {
         val time = object : GateTime {
@@ -314,7 +312,6 @@ class PostGateTest {
         assertEquals(listOf("a", "a ended", "b", "b ended"), log)
     }
 
-    /** The real one: its thread is there only while something waits. */
     @Test
     fun theThreadEndsWithTheLastPost() {
         val time = object : GateTime {
@@ -335,8 +332,6 @@ class PostGateTest {
         by!!.join(10_000)
         assertFalse(by!!.isAlive)
     }
-
-    // The posts of a plugin's removals, which overtake what waits.
 
     private val tag = Tag(app, lagMs = 0, gate = test.gate)
 
@@ -388,7 +383,6 @@ class PostGateTest {
         assertFalse(tag.removals.isOwed())
     }
 
-    /** What ended during its post is owed, and a newer one that waits is left alone. */
     @Test
     fun anEndDuringThePostTakesOnlyItsOwn() {
         var isOver = false

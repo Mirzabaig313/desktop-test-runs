@@ -1,6 +1,4 @@
-//! The sidebar form: the sidebar in a `Compact` window in place of the tab bar, the page of each row,
-//! Back, the button that hides the sidebar, and a window that gets too narrow for it and wide again
-//! while a page or a lab frame is open.
+//! The gallery with a sidebar in a `Compact` window, and what stays while the window is resized.
 
 use accesskit::{Action, Role, Toggled, TreeUpdate};
 use framebind_core::testing::{self, AppCounts};
@@ -24,16 +22,15 @@ use crate::{Gallery, LabStart, Layout, Page, gallery, gallery_with_looks};
 
 const WIDE_DP: f32 = 960.0;
 const NARROW_DP: f32 = 500.0;
-/// Tall enough for the whole home screen, so its page rows are in the tree without a scroll.
+/// Tall enough for the whole home screen, so that its rows are in the tree without a scroll.
 const HEIGHT_DP: f32 = 1100.0;
-/// Where the pane ends: every row of the sidebar starts left of it.
+/// Every row of the sidebar starts left of it.
 const PANE_DP: f32 = 236.0;
 
 fn px(dp: f32) -> u32 {
     (dp * SCALE) as u32
 }
 
-/// The gallery in a window of `width_dp`, at rest.
 fn window(density: Density, width_dp: f32) -> Phone {
     let mut p = phone_with(painter(), px(width_dp), px(HEIGHT_DP), Edges::ZERO);
     p.app.set_density(density);
@@ -52,11 +49,11 @@ fn resize(p: &mut Phone, width_dp: f32) {
     refresh(p);
 }
 
-/// The sidebar's rows, in tree order, and whether each is selected; `None` with no sidebar.
+/// The sidebar's rows and whether each is selected, or `None` without a sidebar.
 fn rows(u: &TreeUpdate) -> Option<Vec<(String, bool)>> {
     let node = |id| &u.nodes.iter().find(|(i, _)| *i == id).expect("a node").1;
     let list = u.nodes.iter().find(|(_, n)| {
-        // Over the page the modal pane has the name, and the list in it none.
+        // Over the page, the modal pane has the name and its list has none.
         (n.role() == Role::List || n.is_modal()) && n.label() == Some("Gallery")
     })?;
     let mut below: Vec<_> = list.1.children().iter().rev().copied().collect();
@@ -83,7 +80,7 @@ fn has_bar(p: &mut Phone) -> bool {
     has_node(p, Role::TabList, "Tabs")
 }
 
-/// Opens the sidebar's row `name`; the home screen lists the same names beside it.
+/// The home screen lists the same names, so this looks for the sidebar's row.
 fn open_row(p: &mut Phone, name: &str) {
     let row = side_row(p, name);
     p.tap(row);
@@ -91,18 +88,16 @@ fn open_row(p: &mut Phone, name: &str) {
     refresh(p);
 }
 
-/// The sidebar's row `name`.
 fn side_row(p: &mut Phone, name: &str) -> [f32; 4] {
     list_item(p, name, |x| x < f64::from(PANE_DP))
 }
 
-/// The home screen's row `name`, beside the sidebar where there is one.
 fn home_row(p: &mut Phone, name: &str) -> [f32; 4] {
     let side = rows(&tree(&mut p.app)).map_or(0.0, |_| f64::from(PANE_DP));
     list_item(p, name, |x| x >= side)
 }
 
-/// The box in px of the first row `name` whose start, in dp, `at` takes.
+/// The box in px of the first row `name` whose start in dp `at` accepts.
 fn list_item(p: &mut Phone, name: &str, at: impl Fn(f64) -> bool) -> [f32; 4] {
     let u = tree(&mut p.app);
     let (_, n) = u
@@ -136,8 +131,6 @@ fn navigation(p: &mut Phone, read: impl FnOnce(Gallery) -> usize) -> usize {
     p.app.update(|| read(g))
 }
 
-// ---- the forms ----
-
 #[test]
 fn touch_gallery_builds_the_tab_form() {
     for (width, height) in [(W, H), (px(848.0), px(393.0)), (px(1280.0), px(800.0))] {
@@ -164,7 +157,7 @@ fn compact_wide_window_shows_the_sidebar() {
 
 #[test]
 fn first_painted_frame_shows_the_sidebar_form() {
-    // As a host does: the root is built, then the density and the window come, then a frame.
+    // As a host does: the root, then the density and the window, then a frame.
     let mut app = App::new(painter(), gallery);
     app.set_density(Density::Compact);
     app.set_viewport(px(WIDE_DP), px(HEIGHT_DP), SCALE);
@@ -195,8 +188,6 @@ fn safe_area_is_kept_clear() {
     let button = node_box(&mut p, Role::Button, "Sidebar");
     assert!(home[1] >= 30.0 * SCALE && button[1] >= 30.0 * SCALE);
 }
-
-// ---- the sidebar's button ----
 
 #[test]
 fn every_wide_page_has_the_sidebar_button() {
@@ -247,8 +238,6 @@ fn hidden_sidebar_survives_a_selection_change() {
     assert_eq!(selected_row(&mut p).as_deref(), Some("List"));
 }
 
-// ---- selection and Back ----
-
 #[test]
 fn every_row_opens_its_page() {
     let mut p = wide();
@@ -276,7 +265,7 @@ fn home_rows_select_a_sidebar_row() {
     assert_eq!(p.depth(), 1, "nothing is pushed");
 }
 
-/// The Lab page with the List page of its S1 frame pushed over it.
+/// The Lab page with S1's List page pushed over it.
 fn list_over_lab() -> Phone {
     let mut p = wide();
     open_row(&mut p, "Lab");
@@ -310,8 +299,6 @@ fn tapping_the_selected_row_pops_to_its_root() {
     assert_eq!(p.depth(), 1);
     assert_eq!(selected_row(&mut p).as_deref(), Some("Lab"));
 }
-
-// ---- the lab and resizing ----
 
 #[test]
 fn lab_frame_returns_to_the_lab_page() {
@@ -350,7 +337,7 @@ fn resize_keeps_a_running_lab_frame() {
     click(&mut p, &frame_label(SceneId::CardFeed, 0));
     let before = AppCounts::of(&p.app).live_elements;
     p.app.set_viewport(px(NARROW_DP), px(HEIGHT_DP), SCALE);
-    // A frame built again would start its run of 20 frames again.
+    // A frame that is built again would start its run again.
     let mut drawn = 0;
     for _ in 0..10 {
         p.now += FRAME_NS;
@@ -398,10 +385,7 @@ fn every_wide_page_is_labelled() {
     }
 }
 
-// ---- a window too narrow for the sidebar ----
-
-/// A drag of the window's edge from wide to narrow and back, in dp: past the width, on both sides of
-/// it and at it.
+/// The window's widths in a drag from wide to narrow and back, in dp.
 const DRAG: [f32; 8] = [
     800.0,
     MIN_WIDTH_WITH_SIDEBAR_DP,
@@ -413,8 +397,8 @@ const DRAG: [f32; 8] = [
     WIDE_DP,
 ];
 
-/// Drags the window through [`DRAG`] and fails when a step builds or frees anything, moves the focus,
-/// or needs more than the frame that shows it. `kept` is asked at every width.
+/// Drags the window through [`DRAG`]. No step may build or free anything, move the focus or need
+/// more than one frame. `kept` is checked at every width.
 fn drag_window(p: &mut Phone, kept: impl FnMut(&mut Phone) -> bool) {
     drag_window_of(p, HEIGHT_DP, kept);
 }
@@ -451,7 +435,7 @@ fn resize_keeps_typed_text_and_focus() {
     let text = "abc".to_owned();
     assert!(p.app.ime_edit(ImeEdit::Commit { text, cursor: 1 }));
     p.settle();
-    // A field with the focus blinks its caret: its own timer, no motion of the resize.
+    // The focused field's caret blinks on its own timer.
     drag_window(&mut p, |p| {
         let u = tree(&mut p.app);
         let (id, n) = u
@@ -562,7 +546,7 @@ fn hidden_sidebar_stays_hidden_after_a_resize() {
     let mut p = wide();
     toggle(&mut p);
     resize(&mut p, NARROW_DP);
-    // Shown over the page for a moment: that is not a wish to have it beside the page.
+    // Showing the sidebar over the page is no wish to have it beside the page.
     toggle(&mut p);
     assert!(rows(&tree(&mut p.app)).is_some());
     resize(&mut p, WIDE_DP);
@@ -571,8 +555,8 @@ fn hidden_sidebar_stays_hidden_after_a_resize() {
 
 #[test]
 fn flat_content_paints_the_title_strip_too() {
-    // The strip that a window's title bar keeps clear is the page's colour over a flat panel, and the
-    // chrome over a raised one.
+    // The strip under a title bar has the page's colour over a flat panel, and the chrome's over a
+    // raised one.
     fn flat(input: LookInput) -> Theme {
         let mut theme = DEFAULT_LOOK.theme(input);
         theme.controls.sidebar.content_inset = 0.0;
@@ -592,8 +576,7 @@ fn flat_content_paints_the_title_strip_too() {
         let (scene, clear) = settle_app_with_clear(&mut app, &mut 0);
         let input = LookInput::new(false, Density::Compact);
         let want = look.theme(input).colors.get(role);
-        // The last box over the whole window, or the colour the window is cleared to: a box of that
-        // colour is not drawn again.
+        // The last box over the whole window, or else the clear colour.
         let window = [0.0, 0.0, WIDE_DP * SCALE, HEIGHT_DP * SCALE];
         let strip = testing::instances(&scene)
             .quads
@@ -606,8 +589,7 @@ fn flat_content_paints_the_title_strip_too() {
 
 #[test]
 fn page_column_paints_the_page_colour() {
-    // The bar with the sidebar's button and the page under it are one sheet, inside a raised panel
-    // that has the card's colour.
+    // Inside a raised panel, the button's bar and the page are one sheet.
     let mut p = wide();
     p.app.set_system_dark(true);
     let scene = p.settle();

@@ -11,9 +11,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** [TestPluginHost], through its public names only, as a plugin module outside `:host` sees it. */
+/** Uses public names only, as a plugin module does. */
 class TestPluginHostTest {
-    /** Records its listen hooks, so a test can see the host's state when they ran. */
+    /** Records what [host] said when the listen hooks ran. */
     private class ListeningPlugin(private val host: TestPluginHost) : Plugin {
         override val channel = "framebind.testing"
         override val sensitive = false
@@ -94,14 +94,12 @@ class TestPluginHostTest {
             host.schedule(30) {}
             fail("a block past the limit was taken")
         } catch (e: RejectedExecutionException) {
-            // The bridge throws the same type past MAX_SCHEDULED_BLOCKS.
+            // The bridge throws the same type.
         }
         assertEquals("the waiting blocks were kept", listOf(10L, 20L), host.scheduledDelays)
-        // A cancelled block no longer waits, so it frees its place.
         assertTrue(first.cancel(false))
         host.schedule(30) {}
         assertEquals(listOf(20L, 30L), host.scheduledDelays)
-        // Run blocks no longer wait either.
         assertEquals(2, host.runScheduled())
         host.schedule(40) {}
         host.schedule(50) {}
@@ -116,7 +114,6 @@ class TestPluginHostTest {
             host.schedule(1) {}
             fail("a block past 1,024 waiting was taken")
         } catch (e: RejectedExecutionException) {
-            // As the bridge's MAX_SCHEDULED_BLOCKS.
         }
     }
 

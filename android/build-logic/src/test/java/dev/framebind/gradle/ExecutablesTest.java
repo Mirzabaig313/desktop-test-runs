@@ -14,9 +14,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/** Finding {@code cargo} in a {@code PATH} and a home folder, as the Gradle daemon sees them. */
 public class ExecutablesTest {
-    /** Fake folders holding fake executables. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final File MANIFEST = new File("/ws/app/framebind-app.properties");
@@ -70,8 +68,8 @@ public class ExecutablesTest {
 
     @Test
     public void aRelativePathEntryIsSkipped() throws IOException {
-        // A relative entry resolves against the daemon's working folder, where a committed
-        // `cargo` could sit; the entry here reaches a real one from the test's working folder.
+        // A committed `cargo` could be in the daemon's working folder. This relative entry does
+        // lead to one.
         File bin = executable("bin/cargo").getParentFile();
         Path workingFolder = Path.of(System.getProperty("user.dir")).toAbsolutePath();
         String relative = workingFolder.relativize(bin.toPath().toAbsolutePath()).toString();

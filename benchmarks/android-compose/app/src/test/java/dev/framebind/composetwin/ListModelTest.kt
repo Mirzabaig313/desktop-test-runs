@@ -6,12 +6,6 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The List page's state, as the gallery's `ListModel` (`list_data.rs`) holds it: the chosen
- * filter, the search text, the deleted rows and the selected rows; a row's place is its number.
- * The old cases of this file (the header line, `items()` and `remove`) pinned a page the gallery
- * no longer has: the header line is gone and a row is not stored.
- */
 class ListModelTest {
     private val list by lazy { FrameworkSource.read("crates/framebind-gallery/src/list.rs") }
 

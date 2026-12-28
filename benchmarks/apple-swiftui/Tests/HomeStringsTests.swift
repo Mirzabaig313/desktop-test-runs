@@ -2,9 +2,6 @@ import XCTest
 
 @testable import TwinModel
 
-/// The Home and Pages pages' words against the gallery's Glass trees (`home_glass.rs`,
-/// `pages_glass.rs`), and the controls and theme names both Home trees build from `home.rs`, read
-/// as text.
 final class HomeStringsTests: XCTestCase {
     private func homeGlass() throws -> String {
         try rustSource("crates/framebind-gallery/src/home_glass.rs")
@@ -33,7 +30,6 @@ final class HomeStringsTests: XCTestCase {
     func testCounterAndAppearanceWordsAreTheGlassHomes() throws {
         let glass = try homeGlass()
         XCTAssertEqual(try strings(#"text\("([^"]*)"\)"#, in: glass), [HomeStrings.countLabel])
-        // The Glass groups hold the controls both Home trees build from `home.rs`.
         let groups =
             try rustFunction("counter_section", in: glass) + rustFunction("appearance_section", in: glass)
         XCTAssertEqual(
@@ -58,7 +54,6 @@ final class HomeStringsTests: XCTestCase {
     func testPagesPageTitleIsTheGlassPagesPages() throws {
         let pages = try rustSource("crates/framebind-gallery/src/pages_glass.rs")
         XCTAssertEqual(try strings(#"top_bar\("([^"]*)"\)\.large\(\)"#, in: pages), [HomeStrings.pagesTitle])
-        // The page's one group is the Glass home's Pages group, under its header.
         XCTAssertEqual(try strings(#"(pages_section)\(g\)"#, in: pages), ["pages_section"])
         let group = try rustFunction("pages_section", in: try homeGlass())
         XCTAssertEqual(try strings(#"list_section\(\s*"([^"]*)""#, in: group), [HomeStrings.pagesTitle])

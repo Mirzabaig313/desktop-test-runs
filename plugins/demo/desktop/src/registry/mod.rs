@@ -1,19 +1,12 @@
-//! The registry of the machine, read with `RegGetValueW`.
-//!
-//! The call is given a buffer of this module's own and its size in bytes, writes at most that much
-//! into it, and keeps no pointer after it returns.
-
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::core::HSTRING;
 
 use crate::windows_values::{Registry, RegistryText};
 
-/// The longest text read, in UTF-16 units with its NUL. A longer one counts as not there: the
-/// plugin's reply takes 256 bytes of it at most.
+/// With the NUL. A longer text counts as not there: the reply keeps 256 bytes at most.
 const MAX_REGISTRY_TEXT_UNITS: usize = 512;
 
-/// `HKEY_LOCAL_MACHINE`.
 pub(crate) struct LocalMachine;
 
 impl Registry for LocalMachine {
@@ -22,15 +15,15 @@ impl Registry for LocalMachine {
     }
 }
 
-/// The units stored as `text`; `None` when there is no such text, or one of over `max_units`.
+/// `None` when there is no such text, or it is longer than `max_units`.
 fn read_text(text: RegistryText, max_units: usize) -> Option<Vec<u16>> {
     let (key, name) = (HSTRING::from(text.key), HSTRING::from(text.name));
     let mut units = vec![0_u16; max_units];
     let mut size = u32::try_from(size_of_val(units.as_slice())).ok()?;
-    // SAFETY: `key` and `name` are NUL-terminated UTF-16 that live past the call.
-    // `units` is a live, aligned and initialised block of `size` bytes that nothing else uses
-    // meanwhile, and `size` is a live `u32` of this frame. `HKEY_LOCAL_MACHINE` is a predefined
-    // key, open for the life of the process.
+    // SAFETY: `key` and `name` are NUL-terminated UTF-16 that outlive the call. `units` is a live,
+    // initialised buffer of `size` bytes and `size` a live `u32`, both used by nothing else
+    // meanwhile. The call writes at most `size` bytes and keeps no pointer. `HKEY_LOCAL_MACHINE` is
+    // a predefined key that is always open.
     let result = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,

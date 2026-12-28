@@ -1,11 +1,8 @@
-//! `PickOptions`: the types a pick offers, checked before anything is sent.
-
 use framebind_core::plugin::CancelToken;
 
 use super::{HANG_GUARD, answering, calls, closed_reply, pick_on_worker, picker_with};
 use crate::{MAX_TYPE_BYTES, MAX_TYPES, PickError, PickOptions};
 
-/// The types `with_types` keeps for `types`, or its error.
 fn kept(types: &[&str]) -> Result<Vec<String>, PickError> {
     PickOptions::new()
         .with_types(types)
@@ -40,7 +37,6 @@ fn a_bad_type_is_refused_before_sending() {
     ];
     for bad in refused {
         assert_eq!(kept(&[bad]), Err(PickError::BadType), "{bad:?}");
-        // A bad type among good ones refuses the whole list.
         assert_eq!(
             kept(&["text/plain", bad]),
             Err(PickError::BadType),
@@ -49,8 +45,7 @@ fn a_bad_type_is_refused_before_sending() {
     }
     let nine = ["text/plain"; MAX_TYPES + 1];
     assert_eq!(kept(&nine), Err(PickError::BadType), "more than MAX_TYPES");
-    // No pick can carry a refused type: the error comes from building the options, and a pick
-    // with the options that were kept sends the good types only.
+    // No pick can carry a refused type: the error comes from building the options.
     let (_app, native, picker) = picker_with(answering(closed_reply()));
     assert_eq!(native.take(), []);
     let options = PickOptions::new()

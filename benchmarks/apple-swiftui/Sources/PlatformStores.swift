@@ -3,24 +3,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
-// What the Platform page asks of the system, each call direct: the network path, the notification
-// center and the picked file. The page owns one store of each; none logs anything.
-
-/// The network path, followed while the page shows.
 @MainActor
 final class PathStore: ObservableObject {
-    /// Nil before the first path.
     @Published private(set) var state: NetworkSummary?
     private var monitor: NWPathMonitor?
 
-    /// A cancelled monitor cannot start again, so each start has its own.
     func start() {
         guard monitor == nil else { return }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let state = NetworkSummary.of(PathReading(path))
-            // The monitor calls on the queue it was started with, the main one.
             MainActor.assumeIsolated { self.state = state }
         }
         monitor.start(queue: .main)
@@ -50,10 +43,7 @@ extension PathReading {
     }
 }
 
-/// The app's notification center. Every object of UserNotifications stays inside one call; only
-/// plain values come out.
 enum Notifications {
-    /// The one name of the page's notification: a post under it replaces the one before.
     private static let identifier = "dev.framebind.swiftuitwin.live_update"
 
     static func status() async -> NotificationStatus {
@@ -69,8 +59,6 @@ enum Notifications {
         }
     }
 
-    /// Asks the user, whom the system asks once, then reads the status, which says all that the
-    /// answer and its error do.
     static func ask() async -> NotificationStatus {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
         return await status()
@@ -98,15 +86,12 @@ enum Notifications {
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
     }
 
-    /// Without a delegate the system shows no notification while the app is in front.
     @MainActor
     static func showInFront() {
         UNUserNotificationCenter.current().delegate = NotificationDelegate.shared
     }
 }
 
-/// Shows the page's notification while the app is in front: a start with its banner, an update in
-/// the list only. The center holds its delegate weakly, so `shared` keeps it.
 private final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Sendable {
     static let shared = NotificationDelegate()
 
@@ -119,7 +104,6 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
     }
 }
 
-/// The Permission card's status.
 @MainActor
 final class PermissionStore: ObservableObject {
     @Published private(set) var status: NotificationStatus?
@@ -131,7 +115,6 @@ final class PermissionStore: ObservableObject {
 
     func close() { call?.cancel() }
 
-    /// A newer call takes the place of the one before.
     private func read(_ status: @escaping @Sendable () async -> NotificationStatus) {
         call?.cancel()
         call = Task {
@@ -141,17 +124,14 @@ final class PermissionStore: ObservableObject {
     }
 }
 
-/// The live update card: its state, and its notification.
 @MainActor
 final class LiveUpdateStore: ObservableObject {
     @Published var card = LiveUpdateCard()
     @Published private(set) var access = LiveUpdateCard.accessUnread
     private var request: Task<Void, Never>?
     private var accessCall: Task<Void, Never>?
-    /// The newest post or removal: each waits for the one before, so an end behind a post ends it.
     private var last: Task<Void, Never>?
 
-    /// Asks for the notification permission first, as the gallery's Start buttons do.
     func start(_ sample: LiveSample) {
         request?.cancel()
         request = Task {
@@ -174,7 +154,6 @@ final class LiveUpdateStore: ObservableObject {
         if card.end() { remove() }
     }
 
-    /// The page goes away: its live update ends with it, and a start that still asks starts nothing.
     func close() {
         request?.cancel()
         accessCall?.cancel()
@@ -198,7 +177,6 @@ final class LiveUpdateStore: ObservableObject {
         last = Task {
             await before?.value
             let answer = await Notifications.post(post)
-            // At once and not through `remove()`: a post queued behind this one must stay.
             if card.answered(post, answer) { Notifications.remove() }
         }
     }
@@ -212,10 +190,8 @@ final class LiveUpdateStore: ObservableObject {
     }
 }
 
-/// The File card: whether the system's picker shows, and what the last pick gave.
 @MainActor
 final class FileStore: ObservableObject {
-    /// The picker's binding: the system clears it when the picker closes.
     @Published var isPicking = false
     @Published private(set) var shown = FileShown.noFile
     private var awaitsPick = false
@@ -240,8 +216,6 @@ final class FileStore: ObservableObject {
         }
     }
 
-    /// The picker closed. It tells nothing of a cancel before iOS 17 and macOS 14, so a pick with no
-    /// result is one; a result that comes after this replaces the line.
     func pickerClosed() {
         if awaitsPick {
             awaitsPick = false
@@ -251,8 +225,6 @@ final class FileStore: ObservableObject {
 
     func close() { read?.cancel() }
 
-    /// Off the main thread, and off Swift's shared threads: a file provider may have to fetch the
-    /// file first.
     private static func readFile(at url: URL) async -> FileShown {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -263,13 +235,9 @@ final class FileStore: ObservableObject {
 }
 
 extension FileShown {
-    /// The file at `url`, read in place inside a coordinated read. No error's text, name or path goes
-    /// anywhere but the name to the card.
     fileprivate static func reading(_ url: URL) -> FileShown {
         let isGranted = url.startAccessingSecurityScopedResource()
         defer { if isGranted { url.stopAccessingSecurityScopedResource() } }
-        // Before the coordinator, which fetches a file that is only in the cloud, whatever its size,
-        // and would wait at a pipe.
         if let refusal = refusalReason(currentValues(of: url.resolvingSymlinksInPath())) { return refusal }
         var shown = FileShown.unreadable
         NSFileCoordinator().coordinate(
@@ -301,15 +269,12 @@ extension FileShown {
         }
     }
 
-    /// What the file system says of the file now, not what the URL kept.
     private static func currentValues(of url: URL) -> URLResourceValues? {
         var url = url
         url.removeAllCachedResourceValues()
         return try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey, .isRegularFileKey])
     }
 
-    /// Why a file with `values` is not read: it is a folder, a pipe or anything else but a file, or
-    /// over the cap. What the system does not say refuses nothing.
     private static func refusalReason(_ values: URLResourceValues?) -> FileShown? {
         if values?.isRegularFile == false { return .unreadable }
         if let size = values?.fileSize, size > PickedFile.maxBytes { return .tooLarge }

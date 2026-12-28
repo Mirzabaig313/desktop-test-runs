@@ -4,7 +4,6 @@ import 'package:fluttertwin/app_state.dart';
 import 'package:fluttertwin/main.dart';
 import 'package:fluttertwin/tab_shell.dart';
 
-/// Starts the app as the engine does after `MainActivity.getInitialRoute`.
 Future<void> startWithRoute(WidgetTester t, String route) async {
   t.binding.platformDispatcher.defaultRouteNameTestValue = route;
   addTearDown(t.binding.platformDispatcher.clearDefaultRouteNameTestValue);
@@ -29,7 +28,6 @@ void main() {
     expect(find.text('Gallery'), findsNothing);
     expect(find.text('Card 1'), findsOneWidget);
     expect(find.text('Open'), findsWidgets);
-    // The accessibility tree reads the title as the text "Card n".
     expect(t.getSemantics(find.text('Card 1')).label, 'Card 1');
 
     await t.scrollUntilVisible(find.text('Card 12'), 300);
@@ -37,7 +35,6 @@ void main() {
     expect(t.getSemantics(find.text('Card 12')).label, 'Card 12');
     expect(find.text('Card 13'), findsNothing);
 
-    // Nothing under the feed: Back is not handled, so the system leaves the app.
     expect(await t.binding.handlePopRoute(), isFalse);
     semantics.dispose();
   });
@@ -49,8 +46,6 @@ void main() {
   });
 
   testWidgets('another extra value is ignored', (t) async {
-    // MainActivity keeps Flutter's own route for any value it does not know; a stray route
-    // also gives Home.
     await startWithRoute(t, '/other');
     expect(find.text('Counter'), findsOneWidget);
     expect(find.byType(FeedPage), findsNothing);

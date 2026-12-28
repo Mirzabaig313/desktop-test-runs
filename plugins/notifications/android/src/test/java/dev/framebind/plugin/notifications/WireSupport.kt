@@ -3,10 +3,7 @@ package dev.framebind.plugin.notifications
 import dev.framebind.host.plugin.LockScreen
 import dev.framebind.host.plugin.MessageWriter
 
-/**
- * A reference writer of the requests, written from the header of `wire-vectors.txt` and not from
- * the code under test, so a vector line checks both the file and [NoticeRequests].
- */
+/** Written from the header of `wire-vectors.txt`, not from the code under test. */
 internal object RequestWriter {
     fun show(id: Long, notice: Notice): ByteArray =
         write(MessageWriter().u8(1).u32(id), notice)
@@ -40,7 +37,6 @@ internal object RequestWriter {
     }
 }
 
-/** A notification with only a title: the defaults of the Rust `Notification::fixed`. */
 internal fun notice(
     title: String = "Sync finished",
     text: String? = null,
@@ -49,7 +45,6 @@ internal fun notice(
     lockScreen: LockScreen = LockScreen.Hidden,
 ) = Notice(channel, title, text, place, lockScreen)
 
-/** The fields of one vector line, and the notification they describe. */
 internal class VectorFields(fields: String) {
     private val pairs: Map<String, String> = if (fields == "-") emptyMap() else read(fields)
 
@@ -102,7 +97,6 @@ internal class VectorFields(fields: String) {
             return out
         }
 
-        /** `{n}` after a character stands for that character n times in all. */
         fun repeated(text: String): String = Regex("(.)\\{(\\d+)\\}").replace(text) {
             it.groupValues[1].repeat(it.groupValues[2].toInt())
         }

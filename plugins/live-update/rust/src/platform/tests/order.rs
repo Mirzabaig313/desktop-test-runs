@@ -4,8 +4,7 @@
 use super::*;
 use crate::platform::{ACCESS, END_ALL};
 
-/// Lets every call that the half runs beside a parked one go first. A half that runs one at a time
-/// has none.
+/// A half that runs one call at a time has none beside a parked one.
 fn let_the_other_finish(desk: &Desk, other: &CallTicket) -> Option<Result<Vec<u8>, PluginError>> {
     (desk.engine.concurrency() > 1).then(|| other.answer())
 }

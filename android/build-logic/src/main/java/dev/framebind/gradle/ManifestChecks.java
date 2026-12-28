@@ -20,11 +20,11 @@ import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.TaskProvider;
 
 /**
- * Registers a module's check tasks, each wired to the app's manifest and to the files whose
- * presence reading the manifest checks, so every check is up to date until one of them changes.
+ * Registers a module's check tasks. Those that change nothing are transforms of the merged
+ * manifest, so that every task that uses the manifest runs them first.
  */
 final class ManifestChecks {
-    /** The artifact type of an Android library's resource folder, as AGP's resource merge reads. */
+    /** The type of a library's resource folder, as the Android plugin names it. */
     private static final String ANDROID_RES = "android-res";
 
     private final Project project;
@@ -40,16 +40,10 @@ final class ManifestChecks {
         this.pluginList = registerPluginListCheck();
     }
 
-    /**
-     * The module's {@code checkPluginList}, which the Cargo task runs after.
-     *
-     * @return the task
-     */
     TaskProvider<CheckPluginListTask> pluginList() {
         return pluginList;
     }
 
-    /** Registers the module's {@code checkPluginList}, which every variant check depends on. */
     private TaskProvider<CheckPluginListTask> registerPluginListCheck() {
         return project.getTasks()
                 .register(
@@ -71,11 +65,6 @@ final class ManifestChecks {
                         });
     }
 
-    /**
-     * Registers the module's {@code checkAppManifest}.
-     *
-     * @return the task
-     */
     TaskProvider<CheckAppManifestTask> registerManifestCheck() {
         return project.getTasks()
                 .register(
@@ -91,12 +80,7 @@ final class ManifestChecks {
                         });
     }
 
-    /**
-     * Registers {@code checkAppManifest<Variant>} and makes it a transform of the variant's
-     * merged manifest, so every consumer of that manifest runs it first.
-     *
-     * @param variant the variant
-     */
+    /** Registers {@code checkAppManifest<Variant>}. */
     void registerVariantCheck(ApplicationVariant variant) {
         TaskProvider<CheckAppVariantTask> check =
                 project.getTasks()
@@ -131,11 +115,8 @@ final class ManifestChecks {
     }
 
     /**
-     * Registers {@code checkPermissions<Variant>}, whose report is
-     * {@code build/reports/permissions/<Variant>.txt}, and makes it a transform of the variant's
-     * merged manifest, so every consumer of that manifest runs it first.
-     *
-     * @param variant the variant
+     * Registers {@code checkPermissions<Variant>}, which writes {@code
+     * build/reports/permissions/<Variant>.txt}.
      */
     void registerPermissionCheck(ApplicationVariant variant) {
         String name = capitalized(variant.getName());
@@ -171,12 +152,7 @@ final class ManifestChecks {
                 .toTransform(SingleArtifact.MERGED_MANIFEST.INSTANCE);
     }
 
-    /**
-     * Registers {@code checkMergedManifest<Variant>} and makes it a transform of the variant's
-     * merged manifest, so every consumer of that manifest runs it first.
-     *
-     * @param variant the variant
-     */
+    /** Registers {@code checkMergedManifest<Variant>}. */
     void registerMergedManifestCheck(ApplicationVariant variant) {
         String name = capitalized(variant.getName());
         TaskProvider<CheckMergedManifestTask> check =
@@ -204,17 +180,12 @@ final class ManifestChecks {
     }
 
     /**
-     * Registers {@code checkFinalManifest<Variant>}, which reads the variant's final merged
-     * manifest, and makes the AGP tasks that consume that manifest depend on it. A transform that
-     * the app's build file or a later plugin adds runs after the plugin's own transforms; this
-     * check sees its output.
+     * Registers {@code checkFinalManifest<Variant>}. A transform that the app's build file adds
+     * runs after the ones above, and this check sees its result.
      *
-     * <p>AGP 9.5.1 has no public way to order a task before every consumer of an artifact, so the
-     * consumers are named: {@link #finalManifestConsumers}. The packaging tasks are named too
-     * ({@link #packagingTasks}), so an artifact is still stopped if AGP renames a consumer. The
-     * tests read each named task's own dependencies, and dry-run each packaging task.
-     *
-     * @param variant the variant
+     * <p>The Android plugin has no public way to run a task before every user of an artifact, so
+     * those tasks are named. The packaging tasks are named too, in case one of the others is
+     * renamed.
      */
     void registerFinalManifestCheck(ApplicationVariant variant) {
         String name = capitalized(variant.getName());
@@ -230,17 +201,12 @@ final class ManifestChecks {
                         false);
         Set<String> dependents = new HashSet<>(finalManifestConsumers(name));
         dependents.addAll(packagingTasks(name));
-        dependOnByName(dependents, check);
+        dependOnByName(project, dependents, check);
     }
 
     /**
-     * Registers {@code checkTestApkManifest<Variant>} when the variant has an {@code AndroidTest}
-     * APK: that APK's final merged manifest, read with its own rules and the app's permission list.
-     * The tasks that process and package that manifest depend on it by name, as for
-     * {@link #registerFinalManifestCheck}. AGP 9.5.1 builds a test APK for the debug variant
-     * only by default ({@code testBuildType} moves it to another build type).
-     *
-     * @param variant the variant
+     * Registers {@code checkTestApkManifest<Variant>} when the variant has an AndroidTest APK, by
+     * default the debug variant only.
      */
     void registerTestApkManifestCheck(ApplicationVariant variant) {
         AndroidTest androidTest = variant.getAndroidTest();
@@ -260,25 +226,18 @@ final class ManifestChecks {
                         androidTest.getArtifacts().get(SingleArtifact.MERGED_MANIFEST.INSTANCE),
                         true);
         dependOnByName(
+                project,
                 Set.of("process" + name + "AndroidTestManifest", "package" + name + "AndroidTest"),
                 check);
     }
 
-    /**
-     * Registers {@code checkNetworkConfig<Variant>} on the variant's final merged manifest and its
-     * resources, and makes the AGP tasks that consume that manifest and the packaging tasks depend
-     * on it by name, as for {@link #registerFinalManifestCheck}. The libraries' resources are the
-     * {@code android-res} artifacts of the variant's runtime classpath, the type AGP's own
-     * resource merge reads.
-     *
-     * @param variant the variant
-     */
+    /** Registers {@code checkNetworkConfig<Variant>}. */
     void registerNetworkConfigCheck(ApplicationVariant variant) {
         String name = capitalized(variant.getName());
         SourceDirectories.Layered res = variant.getSources().getRes();
         if (res == null) {
-            // No test reaches this: AGP 9.5.1 gives every application variant res sources; the
-            // API declares the value nullable, so a later AGP that drops them fails here.
+            // The API allows null, but the Android plugin gives every application variant these
+            // sources.
             throw new GradleException(
                     FailureMessage.of(
                             project.getBuildFile(),
@@ -315,7 +274,7 @@ final class ManifestChecks {
                                 });
         Set<String> dependents = new HashSet<>(finalManifestConsumers(name));
         dependents.addAll(packagingTasks(name));
-        dependOnByName(dependents, check);
+        dependOnByName(project, dependents, check);
     }
 
     private TaskProvider<CheckFinalManifestTask> registerFinalCheck(
@@ -342,7 +301,7 @@ final class ManifestChecks {
                         });
     }
 
-    /** The resource folders of the variant's libraries, resolved when a task reads them. */
+    /** Resolved when a task reads them. */
     private static FileCollection libraryResources(ApplicationVariant variant) {
         return variant.getRuntimeConfiguration()
                 .getIncoming()
@@ -357,34 +316,20 @@ final class ManifestChecks {
                 .getFiles();
     }
 
-    /** {@code build/framebind/<task>-passed.txt}, a check's marker. */
     private Provider<RegularFile> passedMarker(String taskName) {
         return project.getLayout()
                 .getBuildDirectory()
                 .file("framebind/" + taskName + "-passed.txt");
     }
 
-    /** The app module's own source manifests and namespace, read lazily. */
     private static void wireAppLaunchers(AppLauncherInputs task, ApplicationVariant variant) {
         task.getSourceManifests().from(variant.getSources().getManifests().getAll());
         task.getNamespace().set(variant.getNamespace());
     }
 
     /**
-     * Makes each task named in {@code dependents} depend on {@code check}, as the task is
-     * created.
-     */
-    private void dependOnByName(Set<String> dependents, TaskProvider<?> check) {
-        dependOnByName(project, dependents, check);
-    }
-
-    /**
-     * Makes each task of {@code project} named in {@code dependents} depend on {@code check}, as
-     * the task is created.
-     *
-     * @param project the app module
-     * @param dependents the tasks' names
-     * @param check the check
+     * Makes the tasks named in {@code dependents} depend on {@code check}, also those created
+     * later.
      */
     static void dependOnByName(Project project, Set<String> dependents, TaskProvider<?> check) {
         project.getTasks()
@@ -397,12 +342,8 @@ final class ManifestChecks {
     }
 
     /**
-     * The AGP 9.5.1 tasks that read a variant's final merged manifest, found by a dry run of
-     * {@code assemble}, {@code bundle}, {@code package<Variant>UniversalApk} and {@code install}:
-     * the manifest for resources, the one packaged into an APK, and the one for a bundle.
-     *
-     * @param variant the variant's name, capitalized
-     * @return the task names
+     * The Android plugin's tasks that read a variant's final merged manifest, found with a dry run
+     * of version 9.5.1. {@code variant} is capitalized.
      */
     static Set<String> finalManifestConsumers(String variant) {
         return Set.of(
@@ -412,11 +353,7 @@ final class ManifestChecks {
     }
 
     /**
-     * The AGP 9.5.1 tasks that make or install a variant's artifact: its APK, its bundle, the
-     * bundle's packaging, the universal APK from the bundle, and the install.
-     *
-     * @param variant the variant's name, capitalized
-     * @return the task names
+     * The Android plugin's tasks that package or install a variant. {@code variant} is capitalized.
      */
     static Set<String> packagingTasks(String variant) {
         return Set.of(
@@ -427,12 +364,12 @@ final class ManifestChecks {
                 "install" + variant);
     }
 
-    /** {@code build/outputs/logs}, where AGP writes each variant's manifest merger report. */
+    /** Where the Android plugin writes the reports of the manifest merger. */
     private Provider<Directory> mergeReports() {
         return project.getLayout().getBuildDirectory().dir("outputs/logs");
     }
 
-    /** The final build-config value of {@code ALLOW_SCREENSHOTS}: one element, none when absent. */
+    /** The final value of {@code ALLOW_SCREENSHOTS}, or an empty list when the field is absent. */
     private static Provider<List<String>> allowScreenshotsField(ApplicationVariant variant) {
         return variant.getBuildConfigFields()
                 .map(

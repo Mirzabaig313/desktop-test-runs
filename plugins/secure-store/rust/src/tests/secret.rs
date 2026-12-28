@@ -1,5 +1,3 @@
-//! `Secret`: what it shows, and that it wipes itself.
-
 use framebind_test::free_spy::watch;
 
 use crate::Secret;
@@ -32,8 +30,8 @@ fn a_dropped_secret_is_wiped() {
 
 #[test]
 fn a_moved_secret_leaves_no_tail() {
-    // The secret goes to the front of the message's buffer. Then the front is cleared and the block
-    // freed as it is, so the spy sees what was left behind it.
+    // The secret moves to the front of the message's buffer. The front is then cleared, so the spy
+    // sees what was left behind it.
     let mut message = vec![b'.'; 40];
     message.extend_from_slice(MARKER.as_bytes());
     let secret = Secret::from_end_of(message.into(), MARKER.len());

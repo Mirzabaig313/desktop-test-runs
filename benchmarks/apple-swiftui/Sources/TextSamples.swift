@@ -1,14 +1,9 @@
-// The Text page's strings (crates/framebind-gallery/src/text.rs). TextSamplesTests parses text.rs
-// and fails when a string differs. No SwiftUI import, so `swift test` can read it.
-
-/// A caption naming the sample, then the sample.
 struct TextSample: Equatable {
     let label: String
     let text: String
 }
 
 enum TextSamples {
-    /// The three cards' title and status, in page order.
     static let cardHeaders = [
         ("Scripts", "a font per run"),
         ("Emoji", "ZWJ sequences and flags"),
@@ -31,7 +26,6 @@ enum TextSamples {
         TextSample(label: "Flags", text: "🇯🇵 🇩🇪 🇧🇦 🇺🇳"),
     ]
 
-    /// Every `sample` of the gallery's page, in order.
     static var allSamples: [TextSample] { scripts + emoji }
 
     static let mixed =

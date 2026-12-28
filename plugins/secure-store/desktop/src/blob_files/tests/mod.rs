@@ -1,5 +1,3 @@
-//! The files: their names, what a failed or a killed put leaves, and when "nothing there" is said.
-
 use std::ffi::OsStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,7 +16,6 @@ const OLD: &[u8] = b"\x01\x01the old file";
 const NEW: &[u8] = b"\x01\x01the new file";
 const OF_A_NEWER_APP: &[u8] = b"\x02a newer file";
 
-/// The files of `app` in `base`.
 fn files_of(app: &str, base: &Path) -> BlobFiles {
     let base = base.to_owned();
     let app = AppId::new(app).expect("the id is good");
@@ -29,7 +26,6 @@ fn files(base: &Path) -> BlobFiles {
     files_of(APP, base)
 }
 
-/// The folder of the secrets of [`APP`] in `base`, made.
 fn made(base: &Path) -> PathBuf {
     let folder = base.join(APP).join("secure-store");
     fs::create_dir_all(&folder).expect("the folder is made");
@@ -91,7 +87,6 @@ fn a_reserved_windows_name_works() {
             assert_eq!(files.replace(name, name.as_bytes()), Ok(()), "{name}");
         }
         for name in ["nul", "con", "com1", "a.", "a", "a..", "-", "nul.txt"] {
-            // Its own bytes: no two of these names are one file.
             assert_eq!(files.count(), Ok(8));
             let folder = files.folder().expect("a folder");
             let path = folder.path.join(names::secret_file(name));
@@ -173,7 +168,6 @@ fn only_our_names_are_ours() {
     assert!(!secret(&own));
 }
 
-/// The steps of a put on which it can fail.
 const FAILING: [Step; 6] = [
     Step::MakeFolder,
     Step::Created,
@@ -316,7 +310,6 @@ fn the_steps_of_a_put_share_its_waits() {
     assert_eq!(files.replace("token", NEW), Err(ErrorCode::Io));
     let all = [Duration::from_millis(50); 40];
     assert_eq!(*waited.lock().expect("no panic"), all, "2 s in all");
-    // The next call has its own.
     waited.lock().expect("no panic").clear();
     assert_eq!(files.replace("token", NEW), Err(ErrorCode::Io));
     assert_eq!(waited.lock().expect("no panic").len(), 40);

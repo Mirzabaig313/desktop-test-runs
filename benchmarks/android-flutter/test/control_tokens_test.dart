@@ -3,8 +3,6 @@ import 'package:fluttertwin/control_tokens.dart';
 
 import 'support/framework_source.dart';
 
-/// The sizes of the new controls (`control_tokens.dart`) against the files they are copied from:
-/// `control_styles.rs` for the `TOUCH_*` styles, and the constants of each widget's own file.
 void main() {
   final styles = readFramework('crates/framebind-widgets/src/control_styles.rs');
   final switchRs = readFramework('crates/framebind-widgets/src/switch.rs');
@@ -104,8 +102,6 @@ void main() {
   });
 
   test('tab bar matches TOUCH_TAB_BAR', () {
-    // `TabBarStyle::new(height, item_width, pill_width, pill_height, icon_size, bottom_inset,
-    // side_inset)`: an attached bar has no inset and Soft draws the label under the pill.
     final args = newArgs(statement(styles, 'TOUCH_TAB_BAR'));
     expect(args[0], TabBarTokens.height);
     expect(args[2], TabBarTokens.pillWidth);
@@ -119,7 +115,6 @@ void main() {
     expect(field(styles, 'label_weight').round(), TabBarTokens.labelWeight);
     expect(styles, contains('pill_role: ColorRole::${TabBarTokens.pillRole},'));
     expect(styles, contains('label_in_pill: false,'));
-    // The top line is `Controls::separator_width`, the fifth argument of `TOUCH_CONTROLS`.
     expect(double.parse(touchControls(controls)[4]), TabBarTokens.line);
   });
 }

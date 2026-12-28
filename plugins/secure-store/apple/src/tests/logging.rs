@@ -1,5 +1,4 @@
-//! No source file of the crate prints or logs: a secret, a name and a system's message never reach
-//! a console or a log.
+//! No source file prints or logs: a secret, a name and a system's message never reach a log.
 
 use std::path::Path;
 

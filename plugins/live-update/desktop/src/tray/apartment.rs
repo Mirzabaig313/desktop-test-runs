@@ -1,5 +1,3 @@
-//! The COM apartment of one call to the taskbar.
-
 use std::marker::PhantomData;
 
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
@@ -7,10 +5,8 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUn
 
 use crate::tray_surface::NoButton;
 
-/// The calling thread's use of COM, from its entry to its drop on the same thread.
-///
-/// The host's threads end when they are idle and the next call may come on another one, so each
-/// call enters and leaves it.
+/// The calling thread's use of COM, from its entry to its drop on the same thread. Each call enters
+/// and leaves it, since the next one may come on another thread.
 pub(super) struct Apartment {
     /// Whether the entry is this value's own.
     must_leave: bool,

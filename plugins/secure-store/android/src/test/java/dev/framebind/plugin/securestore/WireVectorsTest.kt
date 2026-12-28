@@ -11,11 +11,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * Every line of `plugins/secure-store/wire-vectors.txt`, which the Rust half's tests read too, and
- * the codes and sentences in its head. A valid request goes through the plugin and has to be
- * understood as its fields say; a valid reply is written from its fields; an invalid request is
- * refused as the line says, with nothing asked of the system. This half reads no reply, so the
- * invalid replies are counted only.
+ * The vectors the Rust tests read too. This half reads no reply, so invalid replies are only
+ * counted.
  */
 class WireVectorsTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -76,7 +73,7 @@ class WireVectorsTest {
             assertArrayEquals(line.middle.take(60), hexField(line.last), written)
             ours++
         }
-        // The rest: the readers and the holders of the key that only other platforms have.
+        // The rest are values only other platforms have.
         assertEquals(lines.size - 4, ours)
     }
 
@@ -126,7 +123,6 @@ class WireVectorsTest {
         assertEquals(StoreErrorCode.entries, codes.values.sortedBy { it.code })
     }
 
-    /** The table of codes in the file's head, by the names there; each row's sentence is ours. */
     private fun codesOfTheFile(): Map<String, StoreErrorCode> {
         val row = Regex("""(?m)^#   code (\d+) (\w+): (.+)$""")
         return row.findAll(WireVectors.text()).associate { found ->
@@ -161,7 +157,6 @@ class WireVectorsTest {
             fields.split(" | ").associate { it.substringBefore('=') to it.substringAfter('=') }
         }
 
-    /** A text value: a character followed by `{n}` is n of it. */
     private fun expanded(text: String): String =
         Regex("""(.)\{(\d+)\}""").replace(text) { found ->
             found.groupValues[1].repeat(found.groupValues[2].toInt())

@@ -5,7 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The constants and rules of crates/framebind-widgets/src/swipe/mod.rs, for an end-only row. */
 class SwipeDecisionTest {
     private val w = 400f
     private val d = SwipeDecision(w)
@@ -14,7 +13,6 @@ class SwipeDecisionTest {
     fun commits_past_40_percent_of_the_width() {
         assertTrue(d.commits(x = 161f, velocity = 0f))
         assertFalse(d.commits(x = 160f, velocity = 0f))
-        // Flung back hard: no commit even past the share.
         assertFalse(d.commits(x = 200f, velocity = -1_500f))
     }
 
@@ -32,7 +30,6 @@ class SwipeDecisionTest {
     @Test
     fun left_drag_is_resisted_to_15_percent() {
         assertEquals(0f, d.band(0f), 0f)
-        // Rubber band: 0.55 of the finger at first, never past 15% of the width.
         val small = d.band(-1f)
         assertTrue("small $small", small < 0f && small > -0.56f)
         val far = d.band(-10_000f)

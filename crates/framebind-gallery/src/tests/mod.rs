@@ -1,4 +1,4 @@
-//! The gallery driven through an `App` at a phone's size, checked at the `Scene` level.
+//! The gallery driven through an `App` at a phone's size.
 
 use framebind_core::testing;
 use std::sync::{Arc, Mutex};
@@ -15,39 +15,36 @@ use framebind_widgets::{Navigator, default_theme};
 use crate::drawing;
 use crate::{Gallery, Page, color_line, gallery, probe};
 
-/// The test binary's allocator: it counts the heap operations a test thread makes inside
-/// `framebind_test::heap::count`, and passes every call on to the system allocator.
+/// Counts the heap operations inside `framebind_test::heap::count`.
 #[global_allocator]
 static HEAP: framebind_test::heap::CountingAllocator = framebind_test::heap::CountingAllocator;
 
 const FONT: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
-/// framebind-text's test fixture: a Latin-only subset of the font above.
+/// A Latin-only subset of the font above.
 const LATIN: &[u8] = include_bytes!("../../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
-/// A subset of Noto Color Emoji (COLRv1) with the emoji the Text page shows.
+/// A subset of Noto Color Emoji (COLRv1) with the Text page's emoji.
 const COLRV1: &[u8] =
     include_bytes!("../../../framebind-text/tests/fixtures/NotoColorEmoji-COLRv1-subset.ttf");
 
-/// A 1080×2400 px phone at density 2.75 (about 393×873 dp).
+/// A phone of 1080 × 2400 px at 2.75 px per dp, about 393 × 873 dp.
 const W: u32 = 1080;
 const H: u32 = 2400;
 const SCALE: f32 = 2.75;
-/// Typical edge-to-edge system bars: a status bar and a gesture handle, in dp.
+/// A status bar and a gesture handle, in dp.
 const SAFE: Edges = Edges {
     top: 48.0,
     end: 0.0,
     bottom: 24.0,
     start: 0.0,
 };
-/// The tab bar's height above the gesture inset, in dp, and the top of its box (the bar and the
-/// inset under it) at the phone's size, in px. The page ends at that line: `page_quads` and
-/// `page_parts` leave out what lies below it, which is the bar. They are for a page at
-/// `phone()`'s size; a lab frame and a phone of another size use `quads` and `visible_parts`.
+/// The tab bar's height above the gesture inset in dp, and the top of its box in px on `phone()`.
+/// `page_quads` and `page_parts` leave out what lies below it.
 const BAR_DP: f32 = 80.0;
 const BAR_TOP_PX: f32 = H as f32 - (BAR_DP + SAFE.bottom) * SCALE;
 const FRAME_NS: i64 = 16_666_667;
 const MS: i64 = 1_000_000;
 
-/// Whether a box (`[x, y, w, h]`, px) is part of the page, above the tab bar.
+/// Whether a box, `[x, y, w, h]` in px, is part of the page and not of the tab bar.
 fn above_the_bar(b: &[f32; 4]) -> bool {
     b[1] < BAR_TOP_PX - 0.5
 }
@@ -56,8 +53,7 @@ fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// The chain a phone's system fonts give, shortened (the fixture chain of framebind-text's
-/// tests), with the files `load` has.
+/// A short version of a phone's font chain, with the files that `load` has.
 fn system_like_fonts(load: impl FnMut(&str) -> Option<Vec<u8>> + Send + 'static) -> FontCollection {
     let font = |file: &str, index, langs: &[&str]| {
         let langs = langs.iter().map(|&l| l.to_owned()).collect();
@@ -80,8 +76,8 @@ fn system_like_fonts(load: impl FnMut(&str) -> Option<Vec<u8>> + Send + 'static)
     FontCollection::from_chain(primary, fallbacks, None, load).expect("fixture fonts")
 }
 
-/// [`system_like_fonts`] with the Latin subset as Roboto and the full font as Noto Sans CJK
-/// (and as the emoji font); every other file is missing. The log lists every file read.
+/// [`system_like_fonts`] with two real fonts, the full one also as the emoji font. The log lists
+/// every file read.
 fn fallback_painter() -> (TextPainter, Arc<Mutex<Vec<String>>>) {
     let reads = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&reads);
@@ -97,7 +93,7 @@ fn fallback_painter() -> (TextPainter, Arc<Mutex<Vec<String>>>) {
     (TextPainter::with_collection(fonts), reads)
 }
 
-/// Like `fallback_painter`, but the emoji font is the COLRv1 fixture.
+/// Like `fallback_painter`, with the COLRv1 fixture as the emoji font.
 fn colrv1_painter() -> TextPainter {
     let load = |file: &str| match file {
         "Roboto-Regular.ttf" => Some(LATIN.to_vec()),
@@ -109,12 +105,12 @@ fn colrv1_painter() -> TextPainter {
     TextPainter::with_collection(fonts)
 }
 
-/// An app showing the gallery, its state, and the time of the latest event or frame.
+/// The gallery, its state, and the time of the latest event or frame.
 struct Phone {
     app: App,
     g: Gallery,
     now: i64,
-    /// The app's px per dp, which the accessibility tree's dp boxes are turned to px with.
+    /// The app's px per dp.
     scale: f32,
 }
 
@@ -133,8 +129,8 @@ fn phone_with(painter: TextPainter, w: u32, h: u32, safe: Edges) -> Phone {
     }
 }
 
-/// An app on `root` at a phone's size. A root that starts on a lab frame builds no shell, so
-/// there is no [`Phone`] for it until the shell is built.
+/// An app on `root` at a phone's size. A gallery that starts on a lab frame builds no shell, so
+/// there is no [`Phone`] for it yet.
 fn app_on<V: View>(
     root: impl FnOnce() -> V,
     painter: TextPainter,
@@ -148,24 +144,23 @@ fn app_on<V: View>(
     app
 }
 
-/// How many screens `nav` holds, read inside `app`.
 fn navigator_depth(app: &mut App, nav: Navigator) -> usize {
     app.update(|| nav.depth())
 }
 
 impl Phone {
-    /// The next frame, one vsync after the previous event or frame.
+    /// The next frame, one vsync after the last event or frame.
     fn frame(&mut self) -> Option<Scene> {
         self.now += FRAME_NS;
         self.app.frame(self.now).map(|f| f.scene)
     }
 
-    /// Frames until nothing moves; the last scene drawn.
+    /// Draws until nothing moves and returns the last scene.
     ///
     /// # Panics
     ///
-    /// When frames are still wanted after 10 s of them: every test that settles proves the
-    /// app goes idle.
+    /// When frames are still wanted after 10 s, so every test that settles proves that the app goes
+    /// idle.
     fn settle(&mut self) -> Scene {
         settle_app(&mut self.app, &mut self.now)
     }
@@ -174,10 +169,9 @@ impl Phone {
         touch_app(&mut self.app, &mut self.now, phase, x, y, dt_ms);
     }
 
-    /// Plays the Android host's two calls for a soft keyboard `dp` high at `phone()`'s bars (0:
-    /// none shown): the safe area's bottom is the larger of the gesture inset and the keyboard,
-    /// as `nativeInsets` sends it, and the keyboard's inset is set on its own
-    /// (`nativeKeyboardInset`). No frame is drawn.
+    /// Sends a soft keyboard `dp` high as the Android host does, or none for 0: in the safe area's
+    /// bottom, which is the larger of keyboard and gesture inset, and as the keyboard's inset.
+    /// Draws no frame.
     fn keyboard(&mut self, dp: f32) {
         self.app.set_safe_area(Edges {
             bottom: SAFE.bottom.max(dp),
@@ -192,7 +186,7 @@ impl Phone {
         self.touch(PointerPhase::Up, x, y, 30);
     }
 
-    /// A drag from `from` to `to` (px) in `steps` moves `ms_per_step` apart, then a lift.
+    /// A drag in px, in `steps` moves `ms_per_step` apart, and a lift.
     fn drag(&mut self, from: (f32, f32), to: (f32, f32), steps: u32, ms_per_step: i64) {
         drag_app(&mut self.app, &mut self.now, from, to, steps, ms_per_step);
     }
@@ -201,8 +195,7 @@ impl Phone {
         navigator_depth(&mut self.app, self.g.nav)
     }
 
-    /// Taps the `i`th row of the home screen's Pages list, scrolling the home screen to it first,
-    /// and lets the page slide in.
+    /// Taps the `i`th row of the Pages list, scrolling to it first, and lets the page slide in.
     fn open(&mut self, i: usize) -> Scene {
         self.settle();
         let title = Page::ALL[i].title();
@@ -211,14 +204,13 @@ impl Phone {
         let row = self.show_page_row(title);
         self.tap(row);
         self.settle();
-        // The home screen under the page stays where it was when the test started.
+        // Puts the home screen back where the test had it.
         self.app.update(|| offset.set(scrolled));
         self.settle()
     }
 
-    /// The box (`[x, y, w, h]`, px) of the Pages row named `title`, with the home screen
-    /// scrolled down by 60 dp at a time until the row is whole on screen: a row below the fold
-    /// is not in the accessibility tree.
+    /// The box of a Pages row, as `[x, y, w, h]` in px, scrolled until it is whole on screen. A row
+    /// below the fold is not in the tree.
     fn show_page_row(&mut self, title: &str) -> [f32; 4] {
         let offset = self.g.home_offset;
         let mut last = f32::NAN;
@@ -243,17 +235,16 @@ impl Phone {
     }
 }
 
-/// A Pages row is 68 dp tall at the default font scale; a row cut by the screen's edge is less.
+/// A row's height at the default font scale. A row cut by the screen's edge is lower.
 const ROW_DP: f32 = 68.0;
 
-/// One touch event on `app`, `dt_ms` after `now`, which moves to it ([`Phone::touch`]).
+/// One touch event, `dt_ms` after `now`, which moves to it.
 fn touch_app(app: &mut App, now: &mut i64, phase: PointerPhase, x: f32, y: f32, dt_ms: i64) {
     *now += dt_ms * MS;
     app.pointer(PointerEvent::touch(phase, 0, x, y, *now));
 }
 
-/// A drag from `from` to `to` (px) on `app` in `steps` moves `ms_per_step` apart, then a lift
-/// ([`Phone::drag`]).
+/// [`Phone::drag`] on `app`.
 fn drag_app(
     app: &mut App,
     now: &mut i64,
@@ -271,18 +262,16 @@ fn drag_app(
     touch_app(app, now, PointerPhase::Up, to.0, to.1, ms_per_step);
 }
 
-/// Frames of `app`, one vsync apart from `now`, until nothing moves; the last scene drawn
-/// ([`Phone::settle`]).
+/// [`Phone::settle`] on `app`.
 ///
 /// # Panics
 ///
-/// When frames are still wanted after 10 s of them: every test that settles proves the app
-/// goes idle.
+/// When frames are still wanted after 10 s.
 fn settle_app(app: &mut App, now: &mut i64) -> Scene {
     settle_app_with_clear(app, now).0
 }
 
-/// [`settle_app`], with the colour the last frame's surface is cleared to.
+/// [`settle_app`], with the colour that the last frame is cleared to.
 fn settle_app_with_clear(app: &mut App, now: &mut i64) -> (Scene, Rgba) {
     let mut last = None;
     let mut idle = false;
@@ -310,14 +299,14 @@ fn settle_app_with_clear(app: &mut App, now: &mut i64) -> (Scene, Rgba) {
     if let Some(drawn) = last {
         return drawn;
     }
-    // Nothing changed: draw the current state for the caller to look at.
+    // Nothing changed, so the current state is drawn for the caller.
     app.repaint_all();
     *now += FRAME_NS;
     let drawn = app.frame(*now).expect("invalidated");
     (drawn.scene, drawn.clear)
 }
 
-/// `[x, y, w, h]` in physical px of every quad filled with `c`, in paint order.
+/// `[x, y, w, h]` in px of every quad filled with `c`, in paint order.
 fn quads(scene: &Scene, c: Rgba) -> Vec<[f32; 4]> {
     let fill = to_linear_premul(c);
     testing::instances(scene)
@@ -328,15 +317,14 @@ fn quads(scene: &Scene, c: Rgba) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// [`quads`] of a page at `phone()`'s size, without the tab bar's.
+/// [`quads`] without the tab bar's.
 fn page_quads(scene: &Scene, c: Rgba) -> Vec<[f32; 4]> {
     let mut found = quads(scene, c);
     found.retain(above_the_bar);
     found
 }
 
-/// `[x, y, w, h]` in physical px of the one node with `role` named `name`, from the
-/// accessibility tree as it is now.
+/// The box of the one node with `role` and `name`, as `[x, y, w, h]` in px.
 fn node_box(p: &mut Phone, role: accesskit::Role, name: &str) -> [f32; 4] {
     let tree = p.app.accessibility_tree();
     let found: Vec<_> = tree
@@ -355,14 +343,13 @@ fn node_box(p: &mut Phone, role: accesskit::Role, name: &str) -> [f32; 4] {
     ]
 }
 
-/// `[x, y, w, h]` in physical px of the theme control's segment named `name`, from the
-/// accessibility tree as it is now.
+/// The box of the theme control's segment `name`, as `[x, y, w, h]` in px.
 fn theme_segment(p: &mut Phone, name: &str) -> [f32; 4] {
     node_box(p, accesskit::Role::RadioButton, name)
 }
 
-/// Bounds of the cards painted: the quads on `Surface` with a `Separator` line (a Tonal button
-/// has an `Outline` line, a list row none).
+/// The cards: quads on `Surface` with a `Separator` line. A Tonal button's line is `Outline`, and a
+/// list row has none.
 fn card_quads(scene: &Scene) -> Vec<[f32; 4]> {
     let c = default_theme(false).colors;
     let (fill, line) = (to_linear_premul(c.surface), to_linear_premul(c.separator));
@@ -374,8 +361,8 @@ fn card_quads(scene: &Scene) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The Tonal buttons painted, in paint order: the quads on the look's tonal fill with the
-/// `Outline` hairline. A card has the same fill in the light theme and a `Separator` line.
+/// The Tonal buttons: quads on the tonal fill with an `Outline` line. In the light theme a card has
+/// the same fill.
 fn tonal(scene: &Scene, dark: bool) -> Vec<[f32; 4]> {
     let t = default_theme(dark);
     let (fill, line) = (t.colors.get(t.controls.tonal_fill), t.colors.outline);
@@ -388,7 +375,7 @@ fn tonal(scene: &Scene, dark: bool) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The part of `b` inside `clip`, both `[x, y, w, h]`; `None` when nothing of it shows.
+/// The part of `b` inside `clip`, both `[x, y, w, h]`.
 fn visible(b: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
     let x0 = b[0].max(clip[0]);
     let y0 = b[1].max(clip[1]);
@@ -397,7 +384,7 @@ fn visible(b: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
     (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
 }
 
-/// Every visible part of every quad and glyph (shadows spread past their boxes).
+/// The visible part of every quad and glyph. Shadows spread past their boxes and are left out.
 fn visible_parts(scene: &Scene) -> Vec<[f32; 4]> {
     let inst = testing::instances(scene);
     let quads = inst.quads.iter().map(|q| (q.bounds, q.clip));
@@ -410,7 +397,7 @@ fn visible_parts(scene: &Scene) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// [`visible_parts`] of a page at `phone()`'s size, without the tab bar's.
+/// [`visible_parts`] without the tab bar's.
 fn page_parts(scene: &Scene) -> Vec<[f32; 4]> {
     let mut found = visible_parts(scene);
     found.retain(above_the_bar);
@@ -429,7 +416,6 @@ fn inside(b: [f32; 4], x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
         && b[1] + b[3] <= y1 + eps
 }
 
-/// How many glyphs of `scene` are drawn with a colour that is not fully transparent.
 fn visible_glyphs(scene: &Scene) -> usize {
     testing::instances(scene)
         .glyphs
@@ -438,7 +424,6 @@ fn visible_glyphs(scene: &Scene) -> usize {
         .count()
 }
 
-/// The lowest visible glyph's bottom edge, in px.
 fn lowest_glyph(scene: &Scene) -> f32 {
     testing::instances(scene)
         .glyphs
@@ -457,17 +442,15 @@ fn gallery_builds_and_paints_at_phone_size() {
     assert_eq!(frame.clear, light.background);
     let inst = testing::instances(&frame.scene);
     let (w, h) = (W as f32, H as f32);
-    // The page background covers the whole viewport, under the system bars too, as the clear
-    // colour: no quad draws it again.
+    // The background is the clear colour, under the system bars too, so no quad draws it.
     assert!(quads(&frame.scene, light.background).is_empty());
-    // Everything that shows stays inside the safe area: the home screen scrolls under a clip,
-    // and the content stays above the gesture handle.
+    // The home screen scrolls under a clip and stays above the gesture handle.
     let (top, bottom) = (SAFE.top * SCALE, h - SAFE.bottom * SCALE);
     let parts = page_parts(&frame.scene);
     for b in &parts {
         assert!(inside(*b, 0.0, top, w, bottom), "{b:?}");
     }
-    // A card is a 1 dp line with no shadow: the counter and theme cards and the pages group.
+    // The counter and theme cards and the pages group each have a 1 dp line.
     let line = to_linear_premul(light.separator);
     let cards = inst
         .quads
@@ -475,16 +458,14 @@ fn gallery_builds_and_paints_at_phone_size() {
         .filter(|q| q.radii == [16.0 * SCALE; 4] && q.border == line)
         .count();
     assert!(cards >= 3, "counter, theme and pages: {cards}");
-    // A resting card casts no shadow; the Theme control's thumb and the switch's knob have their own small ones.
+    // No card casts a shadow. The Theme control's thumb and the switch's knob cast small ones.
     assert_eq!(
         inst.shadows.len(),
         2,
         "only the thumb and the knob cast one"
     );
     assert!(inst.glyphs.len() > 200, "{} glyphs", inst.glyphs.len());
-    // The Filled "Add one" is the only filled button on Home.
     assert_eq!(quads(&frame.scene, light.primary_fill).len(), 1);
-    // Reset is the only Tonal button on Home.
     assert_eq!(tonal(&frame.scene, false).len(), 1);
 }
 
@@ -501,7 +482,6 @@ fn counter_increments_on_tap() {
     let frame = p.settle();
     let c = default_theme(false).colors;
     let plus = quads(&frame, c.primary)[0];
-    // The only Tonal button on Home.
     let reset = tonal(&frame, false)[0];
     let glyphs = |s: &Scene| {
         testing::instances(s)
@@ -528,11 +508,8 @@ fn counter_increments_on_tap() {
     assert_eq!(glyphs(&reset_frame), before, "back to 0");
 }
 
-/// Where Home's controls are at font scale 1, which the host tests and the device scripts
-/// tap and rely on: `[x, y, w, h]` in px of "Add one", Reset, the Dark segment, the Reduce
-/// motion row and the List row, and the scroll range in dp. The Soft redesign's Home
-/// (task 11) re-recorded it on purpose: the Pages buttons are rows of a grouped list below the
-/// Counter and Theme cards, so the old entries (the page buttons, +1) are gone.
+/// Where Home's controls are, as `[x, y, w, h]` in px, and its scroll range in dp. The host tests
+/// and the device scripts rely on them.
 #[test]
 fn home_controls_stay_where_the_scripts_tap() {
     let mut p = phone();
@@ -553,16 +530,13 @@ fn home_controls_stay_where_the_scripts_tap() {
         // Add one and Reset.
         [88.0, 610.5, 245.53375, 121.0],
         [355.53375, 610.5, 199.49875, 121.0],
-        // The Dark segment of the theme control, then the Reduce motion row.
+        // The Dark segment and the Reduce motion row.
         [690.6666, 951.5, 290.33334, 93.5],
         [44.0, 1102.75, 992.0, 187.0],
         // The List row.
         [44.0, 1460.25, 992.0, 187.0],
     ];
     assert_eq!(got, before);
-    // 80 dp more than before the tab bar, which takes that much of the page; 69 dp (a row and its
-    // separator) more since the Lists row, 69 more since the Desktop row, and 69 more since the
-    // Images row.
     assert_eq!(range, 617.2727, "the home screen's height");
 }
 
@@ -588,11 +562,11 @@ fn theme_override_wins_over_system() {
         p.app.frame(p.now).expect("invalidated").clear
     };
     assert_eq!(clear(&mut p), light.background);
-    // The system switching back and forth does not undo the choice.
+    // The system's setting does not undo the choice.
     p.app.set_system_dark(false);
     p.app.set_system_dark(true);
     assert_eq!(clear(&mut p), light.background);
-    // Nor does a direct write of `dark`: the theme rule undoes it in the same flush.
+    // Nor does a direct write of `dark`, which the theme rule undoes in the same flush.
     let env = p.g.env;
     p.app.update(|| env.dark.set(true));
     assert_eq!(clear(&mut p), light.background);
@@ -617,7 +591,7 @@ fn only_the_lab_page_shows_the_stats_line() {
         p.app
             .set_frame_stats("ui 0.31 ms · render 0.12 ms · gpu 0.09 ms".to_owned());
         p.now += FRAME_NS;
-        // A page with no line has nothing that reads it, so the line paints no frame.
+        // Only the Lab page reads the line, so on any other page it draws no frame.
         assert_eq!(p.app.frame(p.now).is_some(), lab, "page {page}");
         p.app.set_frame_stats(String::new());
         assert!(p.app.back(BackEvent::Invoked));
@@ -625,7 +599,6 @@ fn only_the_lab_page_shows_the_stats_line() {
     }
 }
 
-/// The placeholder has the same three labels as the host's line, with `--` for each number.
 #[test]
 fn the_placeholder_has_three_labels_no_numbers() {
     assert_eq!(crate::NO_STATS, "ui -- ms · render -- ms · gpu -- ms");
@@ -664,7 +637,7 @@ fn safe_area_ignores_bad_values() {
 
 #[test]
 fn home_scrolls_in_landscape() {
-    // 2400×1080 px is about 873×393 dp: the cards do not fit.
+    // About 873 × 393 dp, where the cards do not fit.
     let mut p = phone_with(painter(), H, W, Edges::ZERO);
     let first = p.settle();
     let (w, h) = (H as f32, W as f32);
@@ -682,13 +655,12 @@ fn home_scrolls_in_landscape() {
         "Add one shows"
     );
 
-    // A slow drag up scrolls the content with the finger.
     p.drag((w / 2.0, h * 0.7), (w / 2.0, h * 0.3), 20, 30);
     p.settle();
     let dragged = p.app.update(|| offset.get_untracked());
     assert!(dragged > 100.0, "offset {dragged}");
 
-    // At the end of the range, the last Pages row shows and opens its page.
+    // At the end of the range the last Pages row shows and opens its page.
     p.app.update(|| offset.set(1e6));
     let end = p.settle();
     let max = p.app.update(|| offset.get_untracked());
@@ -714,10 +686,9 @@ fn navigate_to_each_page_and_back() {
         let scene = p.open(page);
         assert_eq!(p.depth(), 2, "page {page} pushed");
         assert!(p.app.can_go_back());
-        // The page ends above the gesture handle, and has no line of its own below its content.
+        // The page ends above the gesture handle.
         let low = lowest_glyph(&scene);
         assert!(low <= bottom, "page {page}: text at {low}");
-        // The top bar's Back button, found by its name: every page's bar is the widget bar.
         let back = node_box(&mut p, accesskit::Role::Button, "Back");
         assert!(back[1] < SAFE.top * SCALE + 80.0 * SCALE, "{back:?}");
         p.tap(back);
@@ -731,7 +702,6 @@ fn navigate_to_each_page_and_back() {
         assert_eq!(p.depth(), 1);
         assert!(!p.app.can_go_back());
         assert!(!p.app.back(BackEvent::Invoked), "the platform's turn");
-        // Home's one Tonal button, Reset, is back on screen.
         assert_eq!(tonal(&home, false).len(), 1, "home shows again");
     }
 }
@@ -750,7 +720,6 @@ fn text_page_uses_fallback_fonts() {
     assert!(read(cjk), "Japanese text reads the CJK font");
     assert!(read("NotoColorEmoji.ttf"), "emoji read the emoji font");
     assert!(testing::instances(&scene).glyphs.len() > 150);
-    // Scrolling to the end of the page shows the color emoji line, and nothing panics.
     let x = W as f32 / 2.0;
     p.drag((x, H as f32 * 0.8), (x, H as f32 * 0.2), 10, 30);
     p.settle();
@@ -761,7 +730,7 @@ fn text_page_draws_color_emoji_with_colrv1_fixture() {
     let mut p = phone_with(colrv1_painter(), W, H, SAFE);
     p.settle();
     p.open(Page::Text.index());
-    // The host reports "yes" once a color glyph is drawn.
+    // The host reports "yes" once a colour glyph is drawn.
     p.app.set_color_emoji(true);
     // Scroll until the emoji card is on screen: 8 faces and hands, the family, the keycap.
     let x = W as f32 / 2.0;
@@ -787,7 +756,6 @@ fn color_emoji_line_follows_the_host() {
         "color emoji: no — an emoji could not be drawn"
     );
     let mut p = phone();
-    // The line is on the Text page.
     p.open(Page::Text.index());
     p.app.set_color_emoji(true);
     assert!(p.frame().is_some(), "the line repaints");
@@ -800,7 +768,6 @@ fn gestures_page_card_springs_back() {
     let mut p = phone();
     let scene = p.open(Page::Gestures.index());
     let surface = default_theme(false).colors.surface;
-    // The drag card is the last card on the page.
     let card = *page_quads(&scene, surface).last().expect("the drag card");
     let (cx, cy) = (card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
     p.touch(PointerPhase::Down, cx, cy, 1);
@@ -810,8 +777,8 @@ fn gestures_page_card_springs_back() {
     }
     let held = p.frame().expect("the card follows the finger");
     let moved = *page_quads(&held, surface).last().expect("the drag card");
-    // It follows the finger from where the pan claimed it (the first move, 10 dp left and 20
-    // dp up), without jumping by the slop.
+    // The first move is 10 dp left and 20 dp up. The card follows from where the pan claimed it,
+    // without a jump by the slop.
     assert!(
         (moved[0] - (card[0] - 90.0 * SCALE)).abs() < 1.0
             && (moved[1] - (card[1] - 180.0 * SCALE)).abs() < 1.0,
@@ -832,7 +799,7 @@ fn motion_page_toggles_without_panicking() {
     let scene = p.open(Page::Motion.index());
     let primary = default_theme(false).colors.primary;
     let boxes = quads(&scene, primary);
-    // Three spring boxes, four tween dots, and the two Filled buttons.
+    // Three spring boxes, four tween dots and two Filled buttons.
     assert_eq!(boxes.len(), 9, "{boxes:?}");
     let springs = &boxes[..3];
     let toggle = boxes[3];
@@ -854,16 +821,16 @@ fn motion_page_toggles_without_panicking() {
     }
 }
 
-/// The Drawing page's index among the home screen's page buttons.
+/// The page's index among the pages.
 const DRAWING: usize = 7;
 
-/// The chart's line: its segments' end points, in px, in order.
+/// The end points of the chart line's segments, in px.
 fn chart_line(scene: &Scene) -> Vec<[f32; 4]> {
     let primary = to_linear_premul(default_theme(false).colors.primary);
     testing::instances(scene)
         .lines
         .iter()
-        // The dots on it are zero-length lines.
+        // A dot is a zero-length line.
         .filter(|l| l.color == primary && (l.points[0], l.points[1]) != (l.points[2], l.points[3]))
         .map(|l| l.points)
         .collect()
@@ -887,22 +854,18 @@ fn drawing_page_draws_its_chart_and_shapes() {
     );
     // Five grid lines, a dot on each point, the line, and the clipped tile's cut edge.
     assert_eq!(inst.lines.len(), 5 + points + (points - 1) + 1);
-    // The values, from the top of the plot (1.0) down: the segments follow the series.
+    // The segments follow the series, measured from the top of the plot.
     let values = drawing::series(1);
     let ys: Vec<f32> = line.iter().map(|l| l[1]).collect();
     for i in 1..points - 1 {
         let (dy, dv) = (ys[i] - ys[i - 1], values[i] - values[i - 1]);
         assert!(dy * dv <= 0.0, "a higher value is drawn higher: {i}");
     }
-    // The shadowed tile's shadow, and the four tiles' names under them.
     assert!(!inst.shadows.is_empty());
     assert!(inst.glyphs.len() > 40, "{} glyphs", inst.glyphs.len());
 }
 
-/// Seen on a phone: the chart's last dot sat on the plot's right
-/// edge, cut in half by the canvas clip. Every dot (a zero-length line in the primary colour)
-/// lies whole inside its clip, for each of six data sets. (No data set reaches 0 or 1; the
-/// next test checks the plot's insets for those.)
+/// No data set here reaches 0 or 1. The next test checks the plot's insets for those.
 #[test]
 fn drawing_page_draws_every_chart_dot_whole() {
     let mut p = phone();
@@ -935,16 +898,13 @@ fn drawing_page_draws_every_chart_dot_whole() {
     }
 }
 
-/// A dot at any edge of the plot (a value of 1.0 at its top, 0.0 at its bottom,
-/// the last point at its right) lies whole inside the canvas, at small and large label sizes
-/// (font scales 0.5 to 3) and on narrow and wide canvases.
+/// At font scales from 0.5 to 3, and on narrow and wide canvases.
 #[test]
 fn the_chart_plot_leaves_room_for_a_whole_dot_at_every_edge() {
     let r = drawing::DOT / 2.0;
     for (w, h) in [(200.0, 160.0), (360.0, 160.0), (900.0, 160.0)] {
         for line_h in [7.8, 15.6, 46.8] {
             let [x, y, pw, ph] = drawing::plot((w, h), 3.0 * line_h, line_h);
-            // Value 1.0 at the top, 0.0 at the bottom, the last point at the right edge.
             assert!(y - r >= 0.0, "top: {w}×{h}, line {line_h}");
             assert!(y + ph + r <= h, "bottom: {w}×{h}, line {line_h}");
             assert!(x + pw + r <= w, "right: {w}×{h}, line {line_h}");
@@ -961,7 +921,7 @@ fn drawing_page_data_repaints_chart_without_layout() {
     let mut p = phone();
     let scene = p.open(DRAWING);
     let before = chart_line(&scene);
-    // New data, the page's one Tonal button (the bar's Back is an icon button).
+    // The page's one Tonal button.
     let new_data = tonal(&scene, false)[0];
     let layouts = AppCounts::of(&p.app).layout_passes;
     p.tap(new_data);
@@ -969,7 +929,7 @@ fn drawing_page_data_repaints_chart_without_layout() {
     let now = chart_line(&after);
     assert_eq!(now.len(), before.len());
     assert_ne!(now, before, "the chart shows the new data");
-    // The line moved up and down only: the points stay where the plot puts them across.
+    // The points move up and down only.
     for (a, b) in now.iter().zip(&before) {
         assert_eq!((a[0], a[2]), (b[0], b[2]));
     }
@@ -994,8 +954,7 @@ fn settle_fails_when_the_app_never_goes_idle() {
 fn gestures_page_cards_keep_their_height_in_landscape() {
     let mut portrait = phone();
     let tall = card_quads(&portrait.open(Page::Gestures.index()));
-    // 2400×1080 px is about 873×393 dp: the three cards do not fit, so the page scrolls
-    // instead of squeezing them over each other.
+    // About 873 × 393 dp: the page has to scroll and must not squeeze the cards.
     let mut p = phone_with(painter(), H, W, SAFE);
     let wide = card_quads(&p.open(Page::Gestures.index()));
     assert_eq!(tall.len(), 3, "{tall:?}");
@@ -1006,8 +965,7 @@ fn gestures_page_cards_keep_their_height_in_landscape() {
     for pair in wide.windows(2) {
         assert!(pair[0][1] + pair[0][3] <= pair[1][1] + 0.5, "{pair:?}");
     }
-    // A long slow drag up on the first card scrolls the page to its end: the drag card, at
-    // its full height, above the gesture handle.
+    // A slow drag to the page's end, where the drag card has its full height.
     let first = wide[0];
     let x = first[0] + first[2] / 2.0;
     let from = first[1] + first[3] / 2.0;
@@ -1035,7 +993,7 @@ fn release_velocity_is_capped() {
         (1_000.0, -2_000.0)
     );
     assert_eq!(release_velocity(1e6, 0.0, fling), (8_000.0, 0.0));
-    // The direction is kept: 6000 × 8000 is 10 000 dp/s.
+    // The direction is kept: 6,000 × 8,000 is 10,000 dp/s.
     let (vx, vy) = release_velocity(-6_000.0, 8_000.0, fling);
     assert!(
         (vx + 4_800.0).abs() < 0.01 && (vy - 6_400.0).abs() < 0.01,
@@ -1046,12 +1004,12 @@ fn release_velocity_is_capped() {
         release_velocity(f32::INFINITY, f32::MAX, fling),
         (0.0, 8_000.0)
     );
-    // The host's cap, and the default's in place of one that is not usable.
+    // The host's cap, or the default's where the host's is not usable.
     let cap = |max| FlingConfig::new(FlingCurve::Spline, 20.0, max);
     assert_eq!(release_velocity(1e6, 0.0, cap(500.0)), (500.0, 0.0));
     assert_eq!(release_velocity(0.0, -1e6, cap(f32::NAN)), (0.0, -8_000.0));
     assert_eq!(release_velocity(1e6, 0.0, cap(0.0)), (8_000.0, 0.0), "zero");
-    // `cap` sets `min_speed` to 20: a cap of 10 is below it, so the limits are out of order.
+    // A cap of 10 is below the `min_speed` of 20, so the limits are out of order.
     assert_eq!(
         release_velocity(1e6, 0.0, cap(10.0)),
         (8_000.0, 0.0),
@@ -1059,9 +1017,7 @@ fn release_velocity_is_capped() {
     );
 }
 
-/// The drag card springs back from its release speed capped at the host's fling speed
-/// (`Env::fling`'s `max_speed`), as a scroll view's and a swipe row's releases are: the same
-/// fast flick carries it less far under a lower cap.
+/// The same flick carries the card less far under a lower cap.
 #[test]
 fn the_drag_cards_release_is_capped_at_the_hosts_fling_speed() {
     let flick = |max_speed: f32| -> f32 {
@@ -1097,13 +1053,12 @@ fn the_drag_cards_release_is_capped_at_the_hosts_fling_speed() {
     );
 }
 
-/// Seen on a phone (2026-11-11): the Back button sat 8 dp from the edge while the cards
-/// below it sit 16 dp in. The bar's Back is an icon button: its box starts where the cards do,
-/// and its arrow sits further in.
+/// The bar's Back is an icon button: its box starts where the cards do, and its arrow sits further
+/// in.
 #[test]
 fn back_button_lines_up_with_the_cards() {
     let mut p = phone();
-    let page = p.open(Page::Gestures.index()); // Gestures: cards below the top bar
+    let page = p.open(Page::Gestures.index());
     let back = node_box(&mut p, accesskit::Role::Button, "Back");
     let card_left = page_quads(&page, default_theme(false).colors.surface)
         .iter()
@@ -1117,11 +1072,8 @@ fn back_button_lines_up_with_the_cards() {
     );
 }
 
-// ---- the Fields page ----
-
-/// Whether a quad with a border is a text field's box: its border is the field border, the
-/// focus border or the error border, in either theme. A card has a `Separator` line and a Tonal
-/// button an `Outline` hairline.
+/// Whether a quad is a text field's box: its border has the field, focus or error colour of either
+/// theme.
 fn is_field_box(q: &framebind_render::instances::QuadInstance) -> bool {
     [false, true].into_iter().any(|dark| {
         let c = default_theme(dark).colors;
@@ -1131,9 +1083,7 @@ fn is_field_box(q: &framebind_render::instances::QuadInstance) -> bool {
     }) && q.border_width > 0.0
 }
 
-/// The field boxes that show, `[x, y, w, h]` px in paint order: of Name, Email, Password,
-/// Note, Code and Nickname, those on screen. They are the quads on the page with a field's
-/// border.
+/// The visible field boxes of the page, as `[x, y, w, h]` in px.
 fn field_boxes(scene: &Scene) -> Vec<[f32; 4]> {
     testing::instances(scene)
         .quads
@@ -1165,9 +1115,7 @@ mod motion_page;
 mod root;
 mod scene_set;
 mod sidebar_form;
-/// The test steps the test files share; `control_states`' tests use its `theme_probe`.
 pub(crate) mod support;
 mod tab_form;
 
-/// The gallery as accessibility services see it: the tree a platform adapter is given.
 mod accessibility;

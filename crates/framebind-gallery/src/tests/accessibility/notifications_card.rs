@@ -1,6 +1,4 @@
-//! The Notifications card, driven through `TestApp` with `TestNative` as the platform half of
-//! `framebind.notifications`: what each button sends, the parts that only some systems have, each
-//! refusal in words, the last tap, and rest.
+//! The Notifications card with `TestNative` as the platform half.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,14 +22,12 @@ use crate::{Layout, tests::Phone};
 
 const CHANNEL: &str = "framebind.notifications";
 
-/// The reply of a system that can do all of it, and of one that can do nothing: the version, then
-/// one flag for each ability.
+/// A version byte, then a flag for each ability.
 const ALL_ABILITIES: [u8; 6] = [1; 6];
 const NO_ABILITIES: [u8; 6] = [1, 0, 0, 0, 0, 0];
 
 type Reply = Result<Vec<u8>, PluginError>;
 
-/// What a show or a schedule carries.
 #[derive(Debug, PartialEq)]
 struct Sent {
     id: u32,
@@ -74,7 +70,7 @@ fn sent(call: &PluginCall) -> Sent {
     }
 }
 
-/// The card alone over a system with `abilities` that takes every call.
+/// The card alone, on a system that takes every call.
 fn card_app(abilities: [u8; 6]) -> (TestApp, Arc<TestNative>) {
     card_app_answering(abilities, |method| match method {
         SHOW | SCHEDULE => Ok(vec![0]),
@@ -84,8 +80,7 @@ fn card_app(abilities: [u8; 6]) -> (TestApp, Arc<TestNative>) {
     })
 }
 
-/// The card alone over a system with `abilities` whose other answers are `answer`'s, after the
-/// question that the card asks as it is built.
+/// The card alone, after the question it asks when it is built. `answer` gives the other answers.
 fn card_app_answering(
     abilities: [u8; 6],
     answer: impl Fn(u32) -> Reply + Send + Sync + 'static,
@@ -105,14 +100,12 @@ fn card_app_answering(
     (app, native)
 }
 
-/// Presses `button` and lets every answer arrive.
 fn press(app: &mut TestApp, button: &str) {
     press_button(app, button);
     app.deliver_plugins();
     app.settle();
 }
 
-/// Presses `button`, and gives the one call it sent.
 fn pressed(app: &mut TestApp, native: &TestNative, button: &str) -> PluginCall {
     press(app, button);
     let mut calls = plugin_calls(native);
@@ -181,7 +174,6 @@ fn remove_takes_one_and_clear_takes_all() {
     );
 }
 
-/// Chooses the segment `name`, as a screen reader does.
 fn choose(app: &mut TestApp, name: &str) {
     app.accessibility_click(&Finder::label(name).and_role(Role::RadioButton));
     app.settle();
@@ -214,7 +206,6 @@ fn each_lock_mode_is_sent_and_explained() {
             ("All", 2, None),
         ];
         for ((name, mode, public_title), words) in modes.into_iter().zip(words) {
-            // The first is chosen from the start, and a tap on it changes nothing.
             choose(&mut app, name);
             assert_eq!(line_text(&mut app, "Notification lock mode"), words);
             let show = sent(&pressed(&mut app, &native, "Show it"));
@@ -261,7 +252,7 @@ fn a_refused_notification_says_why() {
         press(&mut app, button);
         assert_eq!(line_text(&mut app, "Notification"), words);
     }
-    // The two that no answer of a half brings here.
+    // The two errors that no platform half can cause here.
     assert_eq!(
         refusal_words(&NotificationError::Dropped),
         "Not sent: a newer call took its place"
@@ -334,7 +325,6 @@ fn the_permission_line_shows_each_state() {
     );
     let ask = pressed(&mut app, &native, "Ask to notify");
     assert_eq!(ask.method, REQUEST_ACCESS);
-    // A system with no dialog has no button that asks.
     let (mut app, _native) = card_app(NO_ABILITIES);
     assert!(!app.shows(&button_finder("Ask to notify")));
 }
@@ -370,7 +360,6 @@ fn the_card_rests() {
 /// Tall enough that the whole Plugins page is in the accessibility tree.
 const TALL_H: u32 = 30_000;
 
-/// The Plugins page pushed in `layout`, whole.
 pub(super) fn plugins_page(layout: Layout) -> Phone {
     let mut p = phone_in(layout, TALL_H);
     push_plugins(&mut p);
@@ -403,9 +392,8 @@ fn a_tap_before_the_page_opens_is_shown() {
     }
 }
 
-/// Every control of the three cards is on the page once, by name, in both layouts.
 #[test]
-fn both_layouts_have_the_new_cards() {
+fn both_layouts_have_the_app_cards() {
     for layout in [Layout::Soft, Layout::Glass] {
         let mut p = plugins_page(layout);
         let u = super::checked(&mut p, "Plugins");
@@ -433,7 +421,7 @@ fn both_layouts_have_the_new_cards() {
     }
 }
 
-/// The card over a half whose answers the test gives, shown while the signal is true.
+/// The card is shown while the signal is true, and the test gives the answers.
 fn held_card() -> (TestApp, Signal<bool>, Arc<TestNative>) {
     let made = Rc::new(Cell::new(None));
     let out = Rc::clone(&made);

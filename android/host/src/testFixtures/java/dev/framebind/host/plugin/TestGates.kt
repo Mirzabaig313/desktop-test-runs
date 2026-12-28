@@ -1,9 +1,8 @@
 package dev.framebind.host.plugin
 
 /**
- * Tests only (`:host`'s test fixtures; never in the app): a [PostGate] on the time of [app], which
- * passes while it waits. What waits is posted by [run], or, with [isInline], before the call that
- * gave it to the gate returns.
+ * For tests: a [PostGate] on the time of [app], which moves while the gate waits. [run] makes the
+ * posts that wait. With [isInline] they are made before the call that brought them returns.
  */
 class TestGate(private val app: FakeNotifyingApp, private val isInline: Boolean = false) {
     private val works = ArrayDeque<() -> Unit>()
@@ -15,10 +14,10 @@ class TestGate(private val app: FakeNotifyingApp, private val isInline: Boolean 
     /** How long each wait was, in order. */
     val sleeps = ArrayList<Long>()
 
-    /** Run after each millisecond of a wait, with nothing held. */
+    /** Runs after each millisecond of a wait. */
     var eachMs: () -> Unit = {}
 
-    /** Run after each wait, with nothing held: what happens while a post waits. */
+    /** Runs after each wait. */
     var afterSleep: () -> Unit = {}
 
     private val time = object : GateTime {
@@ -40,7 +39,7 @@ class TestGate(private val app: FakeNotifyingApp, private val isInline: Boolean 
         if (isInline) work() else synchronized(works) { works += work }
     }
 
-    /** Posts something else until the gate is busy: the next one waits for the next [run]. */
+    /** Posts something else until the gate is busy, so that the next post waits. */
     fun fill() {
         repeat(MANY) { if (synchronized(works) { works.isEmpty() }) gate.enter(Other) }
         check(synchronized(works) { works.isNotEmpty() }) { "the gate lets everything through" }
@@ -48,7 +47,7 @@ class TestGate(private val app: FakeNotifyingApp, private val isInline: Boolean 
     }
 
     private companion object {
-        /** More than pass at once after any lull of a test. */
+        /** More than can pass at once in any test. */
         const val MANY = 40
     }
 
@@ -58,7 +57,7 @@ class TestGate(private val app: FakeNotifyingApp, private val isInline: Boolean 
         override fun ended() = Unit
     }
 
-    /** Runs the gate's thread, if there is one, until nothing waits. */
+    /** Runs the gate's threads until nothing waits. */
     fun run() {
         while (true) (synchronized(works) { works.removeFirstOrNull() } ?: return)()
     }

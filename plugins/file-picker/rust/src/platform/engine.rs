@@ -1,9 +1,8 @@
-//! The decisions of a file picker half, over the platform's picker as a [`PickerSource`]: which
-//! call shows it, what each call answers, and what a cancel reaches.
+//! The decisions of a file picker half: which call shows the picker, what each call answers, and
+//! what a cancel reaches.
 //!
-//! One lock guards which pick runs. It is held only to read or change that: the source's `show`,
-//! the item's `read`, a cancel hook and the call's reply all run with it free, and it is never
-//! held together with a [`PickCancel`]'s.
+//! One lock guards which pick runs. The source, the item, a cancel hook and the call's reply all
+//! run with it free, and it is never held together with a [`PickCancel`]'s.
 
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -15,35 +14,33 @@ use super::request::decode_request;
 use super::{ErrorCode, ItemReader, PICK, PickCancel, PickReply};
 use crate::CHANNEL;
 
-/// The calls a half runs at once: one pick, which waits for the user on its thread, and one more,
-/// which answers a second pick [`ErrorCode::Busy`] at once.
+/// One pick, which waits for the user on its thread, and one more call, which is answered
+/// [`ErrorCode::Busy`] at once.
 const CONCURRENCY: usize = 2;
 
-/// The platform's file picker, as [`FilePickerEngine`] shows it. Kotlin twin `DocumentSource`.
+/// The platform's file picker, as [`FilePickerEngine`] shows it.
 ///
-/// **Threads.** `show`, and [`PickedItem::read`] after it, run on the `framebind-plugin` thread of
-/// one call, one pick at a time. The next pick may run on another thread, and an idle thread
-/// ends, so a source keeps nothing it set up on the thread (a COM apartment on Windows) from one
-/// call to the next. A cancel runs the hook of [`PickCancel::on_cancel`] on the host's control
-/// thread, whose doc says what a hook may do.
+/// `show`, and [`PickedItem::read`] after it, run on the worker thread of one call, one pick at a
+/// time. The next pick may run on another thread, so a source must not rely on anything it set up
+/// on the thread, such as a COM apartment. A cancel runs the hook of [`PickCancel::on_cancel`] on
+/// the host's control thread.
 ///
-/// **Locks.** The engine calls `show`, `read` and a cancel hook with no lock of its own held, so
-/// each may wait for a callback of the platform's that uses the [`PickCancel`].
+/// The engine holds no lock while it calls `show`, `read` or a cancel hook, so each may wait for a
+/// callback of the platform's that uses the [`PickCancel`].
 pub trait PickerSource: Send + Sync + 'static {
-    /// Shows the picker offering `types` (the grammar of
+    /// Shows the picker offering `types` and blocks, with no deadline, until the user picked or
+    /// closed it. The types are in the grammar of
     /// [`PickOptions::with_types`](crate::PickOptions::with_types), at most
-    /// [`MAX_TYPES`](crate::MAX_TYPES); none means any file) and waits on the calling thread, with
-    /// no deadline, until the user picked or closed it.
+    /// [`MAX_TYPES`](crate::MAX_TYPES). None means any file.
     ///
     /// On a cancel a source closes the picker where its platform can, and returns as soon as it
-    /// can; what it returns then reaches nobody, and an item is dropped unread. Until it returns,
-    /// every other pick is answered [`ErrorCode::Busy`].
+    /// can. What it returns then is dropped, an item unread. Until it returns, every other pick is
+    /// answered [`ErrorCode::Busy`].
     ///
     /// # Errors
     ///
-    /// The error is the call's answer. [`PluginError::Missing`] where the platform has no picker
-    /// to show, so the app reads `PickError::Unavailable`; [`ErrorCode::Unreadable`] (`.into()`)
-    /// for any other failure.
+    /// The error is the call's answer: [`PluginError::Missing`] where the platform has no picker to
+    /// show, [`ErrorCode::Unreadable`] (`.into()`) for any other failure.
     fn show(&self, types: &[&str], cancel: &PickCancel) -> Result<Shown, PluginError>;
 }
 
@@ -56,7 +53,6 @@ pub enum Shown {
     Picked(Box<dyn PickedItem>),
 }
 
-/// Never the item.
 impl fmt::Debug for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -66,51 +62,49 @@ impl fmt::Debug for Shown {
     }
 }
 
-/// The file the user picked, not yet opened. Kotlin twin `PickedDocument`.
+/// The file the user picked, not yet opened.
 ///
 /// It is made, read and dropped on the thread of its pick's `show`, so it need not be `Send`.
 pub trait PickedItem {
-    /// Opens the file and hands it to [`ItemReader::read`] with its name, its type and its size,
-    /// then returns that reply. The size is of the bytes the read gives, so it is taken as close
-    /// to the read as the platform allows: on Apple inside the coordinated read, since a file
-    /// provider may change the file before it. One over the cap refuses the file. The read may run
-    /// inside a callback the platform gives the opened file to, as `NSFileCoordinator` does, where
-    /// that callback runs on this thread. It may block; a hook of the pick's cancel can end a read
-    /// that stalls.
+    /// Opens the file, hands it to [`ItemReader::read`] with its name, type and size, and returns
+    /// that reply.
+    ///
+    /// Take the size as close to the read as the platform allows, as a file provider may change the
+    /// file before it. A size over the cap refuses the file. The read may block. It may run inside
+    /// a callback that the platform gives the opened file to, as `NSFileCoordinator` does, if that
+    /// callback runs on this thread. A hook of the pick's cancel can end a read that stalls.
     ///
     /// # Errors
     ///
-    /// The error is the call's answer: [`ErrorCode::Unreadable`] (`.into()`) for a file that
-    /// cannot be opened or that the half refuses, or what [`ItemReader::read`] gave.
+    /// The error is the call's answer: [`ErrorCode::Unreadable`] (`.into()`) for a file that cannot
+    /// be opened or that the half refuses, or what [`ItemReader::read`] gave.
     fn read(self: Box<Self>, reader: &ItemReader<'_>) -> Result<PickReply, PluginError>;
 }
 
-/// A file picker half over a [`PickerSource`]: a [`PlatformHalf`] on the plugin's channel that a
-/// platform's half hands its calls and hooks to. Kotlin twin `FilePickerPlugin`.
+/// A [`PlatformHalf`] over a [`PickerSource`]. A platform's half forwards its calls and hooks to
+/// it.
 ///
-/// - A [`PICK`] whose request does not decode is `PluginError::BadMessage`; one with a type
-///   outside the grammar, or too many, is [`ErrorCode::BadType`]. Neither shows anything.
-/// - One pick runs at a time, picker and read together: another is [`ErrorCode::Busy`], also while
-///   a cancelled pick's picker is still on screen. The place is free before the answer goes out.
-/// - A cancelled pick answers [`ErrorCode::Cancelled`], which the host drops; its file is not
+/// - A [`PICK`] whose request does not decode is `PluginError::BadMessage`. One with a type outside
+///   the grammar, or with too many, is [`ErrorCode::BadType`]. Neither shows anything.
+/// - One pick runs at a time, picker and read together. Another is [`ErrorCode::Busy`], also while
+///   a cancelled pick's picker is still on screen.
+/// - A cancelled pick answers [`ErrorCode::Cancelled`], which the host drops. Its file is not
 ///   opened, and a read stops before its next step.
 ///
-/// `cancel` and `close` tell the source, through its [`PickCancel`], and wait for nothing.
-/// `Debug` shows whether a pick runs.
+/// `cancel` and `close` tell the source, through its [`PickCancel`], and wait for nothing. `Debug`
+/// shows whether a pick runs.
 pub struct FilePickerEngine<S> {
     source: S,
-    /// The one pick that runs.
     running: Mutex<Option<Pick>>,
 }
 
 struct Pick {
-    /// The id of its call.
     id: u64,
     cancel: PickCancel,
 }
 
 impl<S: PickerSource> FilePickerEngine<S> {
-    /// An engine over `source`, which shows nothing until the first call.
+    /// An engine over `source`. It shows nothing until the first call.
     pub fn new(source: S) -> FilePickerEngine<S> {
         FilePickerEngine {
             source,
@@ -118,8 +112,7 @@ impl<S: PickerSource> FilePickerEngine<S> {
         }
     }
 
-    /// The answer of a [`PICK`], still in the type that wipes it. The place is free again when it
-    /// returns.
+    /// The place is free again when this returns, so before the answer goes out.
     fn pick(&self, call: &HalfCall) -> Result<PickReply, PluginError> {
         let types = decode_request(call.payload())?;
         let place = self.take_place(call.id())?;
@@ -135,7 +128,8 @@ impl<S: PickerSource> FilePickerEngine<S> {
         cancel: &PickCancel,
         reader: &ItemReader<'_>,
     ) -> Result<PickReply, PluginError> {
-        // A cancel that came before the place was taken found no pick to end; its flag shows here.
+        // A cancel that came before the place was taken found no pick to end. The call's flag shows
+        // it here.
         reader.check_wanted()?;
         let item = match self.source.show(types, cancel)? {
             Shown::Closed => return Ok(closed_reply()),
@@ -145,7 +139,7 @@ impl<S: PickerSource> FilePickerEngine<S> {
         item.read(reader)
     }
 
-    /// Makes call `id` the pick that runs, until the place drops.
+    /// Makes call `id` the running pick, until the place drops.
     fn take_place(&self, id: u64) -> Result<Place<'_>, ErrorCode> {
         let mut running = lock(&self.running);
         if running.is_some() {
@@ -162,7 +156,7 @@ impl<S: PickerSource> FilePickerEngine<S> {
         })
     }
 
-    /// Cancels the pick that runs, if `is_meant` says so of its call's id.
+    /// Cancels the running pick, if `is_meant` accepts its call's id.
     fn cancel_pick(&self, is_meant: impl FnOnce(u64) -> bool) {
         let cancel = lock(&self.running)
             .as_ref()
@@ -188,7 +182,7 @@ impl<S: PickerSource> PlatformHalf for FilePickerEngine<S> {
             PICK => self.pick(&call),
             _ => Err(PluginError::UnknownMethod),
         };
-        // Out of its wiping type only here: the call's reply wipes what it does not send.
+        // Leaves its wiping type only here. The call's reply wipes what it does not send.
         call.reply(answer.map(PickReply::into_vec));
     }
 
@@ -210,7 +204,7 @@ impl<S> fmt::Debug for FilePickerEngine<S> {
     }
 }
 
-/// The one pick's place, given back when it drops, by a panic of the source's too.
+/// The one pick's place, given back when it drops, also after a panic of the source.
 struct Place<'a> {
     running: &'a Mutex<Option<Pick>>,
     cancel: PickCancel,
@@ -225,7 +219,7 @@ impl Drop for Place<'_> {
     }
 }
 
-/// A poisoned lock is taken over: no code of a source's or a host's runs under it, so its state is
+/// A poisoned lock is taken over: no code of a source or a host runs under it, so its state is
 /// whole.
 fn lock(running: &Mutex<Option<Pick>>) -> MutexGuard<'_, Option<Pick>> {
     running.lock().unwrap_or_else(PoisonError::into_inner)

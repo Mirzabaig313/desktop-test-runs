@@ -6,13 +6,6 @@ import kotlin.math.sin
 import kotlin.math.cos
 import kotlin.math.sqrt
 
-/**
- * A damped spring with unit mass, as framebind-core's `SpringConfig` (animation/mod.rs): the same
- * closed form, stepped in substeps of at most 4 ms, settled within 0.01 of the target and
- * slower than 0.01 per second, then snapped to it. The platform has no spring
- * (`SpringAnimation` is AndroidX), so a native developer without AndroidX writes one like this.
- * Plain Kotlin, no allocation per step; [SpringDriver] runs it on frames.
- */
 class Spring(val stiffness: Float, val dampingRatio: Float) {
     var position = 0f
     var velocity = 0f
@@ -22,7 +15,6 @@ class Spring(val stiffness: Float, val dampingRatio: Float) {
     private val zeta: Double
 
     init {
-        // Sanitised and clamped as SpringConfig::physics does.
         val k = if (stiffness.isFinite() && stiffness > 0f) stiffness else 700f
         val z = if (dampingRatio.isFinite() && dampingRatio >= 0f) dampingRatio else 1f
         omega = sqrt(k.coerceIn(25f, 1e6f).toDouble())
@@ -31,7 +23,6 @@ class Spring(val stiffness: Float, val dampingRatio: Float) {
 
     fun isSettled(): Boolean = abs(position - target) < SETTLE && abs(velocity) < SETTLE
 
-    /** Moves on by [dtSeconds]. Returns whether it still moves (wants another frame). */
     fun step(dtSeconds: Float): Boolean {
         var left = if (dtSeconds.isFinite()) maxOf(dtSeconds.toDouble(), 0.0) else 0.0
         var x = (position - target).toDouble()
@@ -45,7 +36,6 @@ class Spring(val stiffness: Float, val dampingRatio: Float) {
             if (left <= 0.0) break
             val h = minOf(left, SUBSTEP_S)
             left -= h
-            // The closed form of framebind-core's `spring_step`.
             if (abs(zeta - 1.0) < 1e-4) {
                 val e = exp(-omega * h)
                 val b = v + omega * x
@@ -82,13 +72,10 @@ class Spring(val stiffness: Float, val dampingRatio: Float) {
         private const val SETTLE = 0.01
         private const val SUBSTEP_S = 0.004
 
-        /** `SpringConfig::SNAPPY`: fast, no overshoot. */
         fun snappy() = Spring(700f, 1f)
 
-        /** `SpringConfig::GENTLE`: slower, a hint of overshoot. */
         fun gentle() = Spring(300f, 0.85f)
 
-        /** `SpringConfig::BOUNCY`: a visible bounce. */
         fun bouncy() = Spring(400f, 0.6f)
     }
 }

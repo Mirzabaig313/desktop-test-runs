@@ -1,5 +1,5 @@
-//! Windows' own calls: its encryption for the signed-in user (DPAPI), its SHA-256 (CNG), and the
-//! folder of the user's local app data.
+//! Windows' encryption for the signed-in user (DPAPI), its SHA-256 (CNG), and the folder of the
+//! user's local app data.
 //!
 //! **No call shows a window** (`CRYPTPROTECT_UI_FORBIDDEN`), **none encrypts for the whole
 //! machine,** and none is given a description, which Windows would keep readable beside the data.
@@ -30,7 +30,6 @@ const TOO_LONG: u32 = u32::MAX;
 /// Not one either: a folder that Windows gave with no whole path.
 const NO_PATH: u32 = u32::MAX - 1;
 
-/// Windows' encryption for the signed-in user.
 pub(crate) struct Dpapi;
 
 impl Protector for Dpapi {
@@ -90,7 +89,7 @@ impl Protector for Dpapi {
         // The bindings pass both slices with their lengths, `bytes` to read and `digest`, a live
         // array of the digest's size, to write.
         let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, digest.as_mut()) };
-        // An `NTSTATUS`: every one that is not 0 is taken for a failure.
+        // An `NTSTATUS`: every one that is not 0 counts as a failure.
         if status.0 == 0 {
             Ok(digest)
         } else {
@@ -99,7 +98,7 @@ impl Protector for Dpapi {
     }
 }
 
-/// `bytes` as a call takes them. The pointer is to be read only.
+/// The pointer is only to be read.
 fn input(bytes: &[u8]) -> Result<CRYPT_INTEGER_BLOB, u32> {
     Ok(CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(bytes.len()).map_err(|_| TOO_LONG)?,
@@ -156,9 +155,8 @@ impl Drop for LocalBlock {
     }
 }
 
-/// The folder of the user's local app data, as Windows says it now. This crate reads no variable
-/// for it, but Windows does: a program that is started with another `USERPROFILE` is given
-/// the folder below that one.
+/// Asked of Windows, which follows the program's variable `USERPROFILE`: a program started with
+/// another one is given the folder below that.
 pub(crate) fn local_app_data() -> Result<PathBuf, ErrorCode> {
     known_folder().map_err(|_| ErrorCode::Unavailable)
 }
@@ -166,8 +164,8 @@ pub(crate) fn local_app_data() -> Result<PathBuf, ErrorCode> {
 /// The same, or the code of the call.
 pub(super) fn known_folder() -> Result<PathBuf, u32> {
     // SAFETY: the folder's id is a constant that lives for ever, and no token means this process's
-    // user. The call's page has the caller free its text on a failure too. The `windows` crate drops
-    // that pointer, so a text there would stay until the process ends.
+    // user. The call's page has the caller free its text on a failure too. The `windows` crate
+    // drops that pointer, so a text there would stay until the process ends.
     let found = unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None) };
     let text = found.map_err(|error| code_of(&error))?;
     // SAFETY: the call succeeded, so `text` is a text with an ending zero that nothing else writes.

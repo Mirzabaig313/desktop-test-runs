@@ -21,10 +21,6 @@ internal fun AppColors.tile(color: TileColor): Color = when (color) {
     TileColor.GREEN -> tileGreen
 }
 
-/**
- * The scrolling part of a tab root, below its large title: 16 dp at the sides and 12 dp between
- * the parts. A scrolling `Column` draws no scrollbar, as the gallery.
- */
 @Composable
 fun ColumnScope.ScrollingPage(content: @Composable ColumnScope.() -> Unit) {
     Column(
@@ -38,12 +34,6 @@ fun ColumnScope.ScrollingPage(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-/**
- * The twelve pages as one grouped list under the label "Pages" and the count 12 (the gallery's
- * `pages_section`): a tile, the title, the subtitle, a figure on the List and the Plugins, and a
- * chevron on each row. A row is one node named by its page's title, so `compare.sh` finds the
- * List row by the label "List".
- */
 @Composable
 fun PagesSection(onOpen: (GalleryPage) -> Unit) {
     val colors = AppTheme.colors
@@ -65,7 +55,6 @@ fun PagesSection(onOpen: (GalleryPage) -> Unit) {
     )
 }
 
-/** The Pages tab's root (pages.rs): a large title over the twelve rows, as on Home. */
 @Composable
 fun PagesScreen(onOpen: (GalleryPage) -> Unit) {
     Column(Modifier.fillMaxSize()) {
@@ -77,7 +66,6 @@ fun PagesScreen(onOpen: (GalleryPage) -> Unit) {
     }
 }
 
-/** The page of a tab the twin does not build (Fields, Lab): the large title and nothing else. */
 @Composable
 fun PlaceholderScreen(title: String) {
     Column(Modifier.fillMaxSize()) { LargeBar(title) }

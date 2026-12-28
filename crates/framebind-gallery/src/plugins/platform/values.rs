@@ -1,25 +1,23 @@
-//! The Platform values card: the host values (`app_folders`, `app_version`, `device_info`), read
-//! once when the card is built, and the `Env` values (the locale, the lifecycle, the platform's
-//! accent), followed; with the twin's texts, and "none" for a value the host did not give.
+//! The Platform values card: what the host tells the app about itself, the device and the system's
+//! accent colour.
 
 use framebind_core::{
     Align, AppFolders, AppVersion, BuildCx, DeviceInfo, Dimension, ElementId, LayoutStyle,
-    Lifecycle, Rgba, Semantics, View, Visual, app_folders, app_version, device_info, effect,
+    Lifecycle, Rgba, View, Visual, app_folders, app_version, device_info, effect,
 };
 use framebind_widgets::{RADIUS, SPACE, column, row, switch_row, text};
 
 use super::rebuilt;
 use crate::lab::LookSwitch;
-use crate::{card_header, edge_card};
+use crate::{card_header, edge_card, hide_from_readers};
 
-/// The side of an accent swatch, in dp, the twin's `SWATCH_DP`.
 const SWATCH_DP: f32 = 24.0;
 
-/// What a line shows for a value the host did not give.
+/// For a value that the host did not give.
 const NONE: &str = "none";
 
-/// The card. `looks` is the gallery's Look control, whose look the "Use system accent" switch
-/// gives the platform's accent; while the card is shown it follows a change of that accent.
+/// The "Use system accent" switch gives the accent to the look installed by `looks`, which follows
+/// a change of the accent while the card is shown.
 pub(crate) fn values_card(looks: LookSwitch) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let env = cx.env();
@@ -60,7 +58,7 @@ pub(crate) fn values_card(looks: LookSwitch) -> impl View {
     }
 }
 
-/// The last part of each folder, as the twin shows `filesDir.name` and the others.
+/// The last part of each folder's path.
 fn folders_text(folders: Option<&AppFolders>) -> String {
     let Some(folders) = folders else {
         return NONE.to_owned();
@@ -76,8 +74,7 @@ fn folders_text(folders: Option<&AppFolders>) -> String {
         .join(", ")
 }
 
-/// The version name and build number, the name "none" when the host gave it empty, as the
-/// twin's `versionText`.
+/// The version name and the build number.
 fn version_text(version: Option<&AppVersion>) -> String {
     let Some(version) = version else {
         return NONE.to_owned();
@@ -90,7 +87,6 @@ fn version_text(version: Option<&AppVersion>) -> String {
     format!("{name} ({})", version.build())
 }
 
-/// The OS, its version and level, the maker and the model, as the twin's `deviceText`.
 fn device_text(device: Option<&DeviceInfo>) -> String {
     let Some(d) = device else {
         return NONE.to_owned();
@@ -105,22 +101,20 @@ fn device_text(device: Option<&DeviceInfo>) -> String {
     )
 }
 
-/// The twin's word for each state.
 fn lifecycle_word(state: Lifecycle) -> &'static str {
     match state {
         Lifecycle::Active => "Active",
         Lifecycle::Inactive => "Inactive",
-        // `Lifecycle` may grow; a state the gallery does not know reads as not shown.
+        // `Lifecycle` is `#[non_exhaustive]`.
         _ => "Background",
     }
 }
 
-/// An opaque colour's `#RRGGBB`, as the twin's `hex`.
+/// `#RRGGBB`, without the alpha.
 fn hex(color: Rgba) -> String {
     format!("#{:02X}{:02X}{:02X}", color.0, color.1, color.2)
 }
 
-/// A swatch of `color` and the line `name: #RRGGBB`.
 fn accent_line(name: &'static str, color: Rgba) -> impl View {
     row((
         swatch(color),
@@ -130,9 +124,7 @@ fn accent_line(name: &'static str, color: Rgba) -> impl View {
     .gap(SPACE.s)
 }
 
-/// A square of `color`, the platform's accent: drawn in that colour, not a theme role, since
-/// the colour is what the card shows. Hidden from accessibility services: it is decoration, and
-/// the line beside it says the colour.
+/// Hidden from screen readers, as the line beside it names the colour.
 fn swatch(color: Rgba) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let e = cx.element();
@@ -144,10 +136,7 @@ fn swatch(color: Rgba) -> impl View {
         cx.bind_visual(e, move || {
             Visual::default().background(color).radii([RADIUS.s; 4])
         });
-        cx.bind_semantics(e, || Semantics {
-            hidden: true,
-            ..Semantics::default()
-        });
+        hide_from_readers(cx, e);
         e
     }
 }

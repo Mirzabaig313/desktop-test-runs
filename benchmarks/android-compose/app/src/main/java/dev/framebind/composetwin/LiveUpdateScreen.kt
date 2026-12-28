@@ -27,13 +27,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/**
- * The Live update page: the gallery's live update card (`plugins/live_update/mod.rs`) as a Compose
- * page, so the two can be compared on the phone and measured. The same buttons and the same five
- * result lines in the same order (Live update, Lock screen, Auto advance, Access, Promotion
- * page), with fixed strings only; the notification is posted with the platform classes by
- * [LiveUpdateController]. The page ends its live update when it leaves the composition.
- */
+/** The gallery's live update card. */
 @Composable
 fun LiveUpdateScreen() {
     val context = LocalContext.current
@@ -66,16 +60,10 @@ fun LiveUpdateScreen() {
     }
 }
 
-/** Asks for the notification permission and calls the callback with the answer. */
 private fun interface NotificationRequest {
     fun ask(then: (Boolean) -> Unit)
 }
 
-/**
- * The permission request: below API 33 there is none and the answer is yes, as the plugin's;
- * from API 33 the system dialog (which answers at once when the permission is already decided).
- * A second request replaces the first one's callback.
- */
 @Composable
 private fun rememberNotificationRequest(): NotificationRequest {
     var pending by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
@@ -95,7 +83,6 @@ private fun rememberNotificationRequest(): NotificationRequest {
     }
 }
 
-/** `POST_NOTIFICATIONS` is a runtime permission from API 33. */
 private const val REQUEST_API = 33
 
 @Composable
@@ -171,7 +158,6 @@ private fun SettingsRow(controller: LiveUpdateController, context: Context) {
     }
 }
 
-/** A result line: Body text that a screen reader announces when it changes. */
 @Composable
 private fun ResultLine(value: String) {
     Text(
@@ -181,5 +167,4 @@ private fun ResultLine(value: String) {
     )
 }
 
-/** The look of a picked button: Filled, against the Tonal of the others. */
 private fun chosen(picked: Boolean) = if (picked) ButtonVariant.FILLED else ButtonVariant.TONAL

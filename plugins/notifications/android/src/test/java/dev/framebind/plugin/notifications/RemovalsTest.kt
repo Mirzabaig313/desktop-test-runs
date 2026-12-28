@@ -10,9 +10,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** `remove` and `clear`: nothing is forgotten while it can be there. */
 class RemovalsTest {
-    /** The shown ones 1 to 3 and the scheduled ones 3 to 5, with every answer sent. */
     private fun rig(turnWaitMs: Long = 0): Rig {
         val rig = Rig(turnWaitMs = turnWaitMs).attach()
         for (id in 1..3) rig.show(id)
@@ -36,7 +34,6 @@ class RemovalsTest {
         phone.duringAlarmCancel = { if (it in ids) throw SecurityException("no") }
     }
 
-    /** Runs [work] on a thread that a test waits for with a bound. */
     private fun beside(work: () -> Unit) = thread(name = "plugin-bg", block = work)
 
     private fun Thread.awaitEnd() {
@@ -115,7 +112,6 @@ class RemovalsTest {
         rig.assertNothingLeft()
     }
 
-    /** The system lists a cancelled one until its snooze ends, so its list proves nothing. */
     @Test
     fun aClearTakesASnoozedOneToo() {
         val rig = rig()
@@ -130,9 +126,8 @@ class RemovalsTest {
     }
 
     /**
-     * The activity ends while a show is on its way to the service and a clear waits behind it. The
-     * detach's cancel comes too early. The client would drop a second one through the same manager,
-     * after so many clears, and the list does not have the post yet.
+     * The detach cancels too early: the post is not in the list yet, and the client would drop a
+     * second cancel through the same manager.
      */
     @Test
     fun aClearReachesAPostTheServiceHasNotSeen() {
@@ -146,7 +141,6 @@ class RemovalsTest {
             rig.show(1)
             rig.phone.service.advance(lagMs)
             assertEquals(emptySet<Int>(), rig.phone.ids() + rig.phone.alarmIds())
-            // The detach leaves the marks to the retry, which writes them off the main thread.
             rig.timer.runDue()
             rig.assertNothingLeft()
             assertTrue("nothing waits any more", rig.timer.delays.isEmpty())
@@ -195,10 +189,7 @@ class RemovalsTest {
         assertEquals("After", rig.phone.plan(1).title)
     }
 
-    /**
-     * An old activity ends during its [work] on 1, and [newer] runs then until it waits for the
-     * turn or has ended.
-     */
+    /** An old activity ends during its [work]; [newer] runs until it waits for the turn. */
     private fun besideALateCall(work: Rig.(() -> Boolean) -> Unit, newer: Rig.() -> Unit): Rig {
         val rig = Rig(turnWaitMs = TimeUnit.SECONDS.toMillis(GUARD_S)).attach()
         var isFirst = true
@@ -256,7 +247,6 @@ class RemovalsTest {
         assertEquals(setOf("last"), rig.phone.disk.stored.keys)
     }
 
-    /** A detach beside it finds the debts, although the file is still being read. */
     @Test
     fun theDebtsAreThereBeforeTheMarksAreRead() {
         val rig = rig()
@@ -325,7 +315,6 @@ class RemovalsTest {
         assertTrue("one that holds leaves none", rig.timer.delays.isEmpty())
     }
 
-    /** Runs [work] beside a detach that finds it hanging, and returns once both have ended. */
     private fun detachBeside(rig: Rig, hang: Hang, work: Rig.() -> PluginCall) {
         val background = beside { rig.work() }
         hang.await()
@@ -354,7 +343,6 @@ class RemovalsTest {
         rig.assertNothingLeft()
     }
 
-    /** A post or an alarm that [work] makes lands after the detach. */
     private fun landsAfterTheDetach(rig: Rig, hang: Hang, work: Rig.() -> PluginCall) {
         val background = beside { rig.work() }
         hang.await()

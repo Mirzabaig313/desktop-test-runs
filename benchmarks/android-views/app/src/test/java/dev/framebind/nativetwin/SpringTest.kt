@@ -11,7 +11,6 @@ import org.junit.Test
 class SpringTest {
     private val frame = 1.0 / 120.0
 
-    /** Frames until settled, stepping the twin's spring one 120 Hz frame at a time. */
     private fun framesToSettle(s: Spring): Int {
         var frames = 0
         do {
@@ -23,9 +22,6 @@ class SpringTest {
 
     @Test
     fun snappy_settles_like_the_core() {
-        // The core's rule, computed here independently: the closed form of a critically damped
-        // spring (ω = √700) from 100 units away at rest, sampled every 10 µs, settled within
-        // 0.01 of the target and slower than 0.01 per second (about 0.575 s: frame 69).
         val omega = sqrt(700.0)
         var t = 0.0
         while (true) {
@@ -41,7 +37,6 @@ class SpringTest {
         s.position = 0f
         s.target = 100f
         val frames = framesToSettle(s)
-        // Frames drawn until the frame that settles it, inclusive.
         assertTrue(
             "settled in $frames frames, core $expectedFrames",
             abs(frames - expectedFrames) <= 1,

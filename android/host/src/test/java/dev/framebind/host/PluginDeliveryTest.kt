@@ -4,7 +4,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** When a call into the host is followed by a posted plugin delivery instead of a frame. */
 class PluginDeliveryTest {
     @Test
     fun noSurfacePostsADelivery() {

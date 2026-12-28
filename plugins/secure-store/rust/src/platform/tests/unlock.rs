@@ -1,6 +1,3 @@
-//! `unlock`: it waits for the user on a thread of its own while other calls run, one at a time,
-//! until the user, a cancel or the close ends it.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -18,13 +15,11 @@ use crate::platform::testing::Bench;
 
 const UNLOCK: &str = "framebind-store-unlock";
 
-/// What a prompt that was shown is told.
 enum Word {
     User(Result<(), ErrorCode>),
     Dismiss,
 }
 
-/// The test's end of one prompt.
 pub(super) struct Prompt {
     word: Sender<Word>,
     thread: Option<String>,
@@ -38,8 +33,7 @@ impl Prompt {
     }
 }
 
-/// An `unlock` that shows a prompt, whose test end goes to `shown_to`, and waits for the user or
-/// for its cancel's hook. A dismissed one is `Refused`.
+/// Waits for the user or for its cancel's hook. A dismissed prompt is `Refused`.
 pub(super) fn waiting(shown_to: Sender<Prompt>) -> OnUnlock {
     let shown_to = Mutex::new(shown_to);
     Box::new(move |cancel| {
@@ -109,7 +103,6 @@ fn a_second_unlock_is_busy() {
 
 #[test]
 fn an_unlocks_answer_finds_the_place_free() {
-    // The answer of the first makes another, as an app that unlocks again at once.
     let rig = rig(FakeKeeper::good());
     let (second, second_answer) = call_by_hand(2, unlock(ANY), &Arc::default());
     let second = Mutex::new(Some(second));
@@ -149,7 +142,6 @@ fn a_cancelled_unlock_dismisses_the_prompt() {
     let _prompt = next(&shown, "the prompt shows");
     rig.driver.cancel(&ticket);
     rig.driver.wait_for_hooks();
-    // It ends by the hook alone: the test's end of the prompt says nothing.
     rig.thread_ends(UNLOCK);
     assert_eq!(ticket.try_answer(), None);
     let again = rig.send(unlock(ANY));
@@ -247,7 +239,6 @@ fn a_panic_in_an_unlock_is_unavailable() {
 #[test]
 fn a_hook_drops_when_its_unlock_ends() {
     hook_drops(false);
-    // Also when the keeper panics.
     hook_drops(true);
 }
 

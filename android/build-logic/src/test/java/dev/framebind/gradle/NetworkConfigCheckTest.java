@@ -17,15 +17,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * {@code checkNetworkConfig<Variant>} in a build: an app that requests {@code INTERNET} and names
- * {@code @xml/network_security_config}. Each case builds {@code process<Variant>Manifest}, a task
- * that reads the final merged manifest and depends on the check, so a refused config stops it.
- * The file checked is the one the variant's resources resolve: a debug overlay over
- * {@code src/main/res}, or a library's resource.
- */
+/** Each case runs {@code process<Variant>Manifest}, which depends on the check. */
 public class NetworkConfigCheckTest {
-    /** The fixture project; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String MAIN_CONFIG = "app/src/main/res/xml/network_security_config.xml";
@@ -74,7 +67,7 @@ public class NetworkConfigCheckTest {
                 + anchors(source) + "    </domain-config>\n";
     }
 
-    /** The fixture's application with INTERNET, no clear text and the named config. */
+    /** An application with INTERNET, no clear text and the named config. */
     private static String internetApplication(String configName) {
         return "    <uses-permission android:name=\"android.permission.INTERNET\" />\n"
                 + GradleFixture.APP_APPLICATION.replace(
@@ -99,7 +92,6 @@ public class NetworkConfigCheckTest {
         return new File(fixture.root, path);
     }
 
-    /** Builds {@code process<Variant>Manifest} and expects the check to stop it. */
     private String refused(String variant, String expected) {
         BuildResult result =
                 fixture.runner(":app:process" + variant + "Manifest").buildAndFail();
@@ -108,13 +100,12 @@ public class NetworkConfigCheckTest {
         assertEquals(
                 TaskOutcome.FAILED,
                 result.task(":app:checkNetworkConfig" + variant).getOutcome());
-        // Failures name the file and the element, never a value.
+        // A failure names the file and the element, never a value.
         assertFalse(output, output.contains(DOMAIN));
         assertFalse(output, output.contains(REASON));
         return output;
     }
 
-    /** Builds {@code process<Variant>Manifest} and expects the check to pass. */
     private void passes(String variant) {
         BuildResult result = fixture.runner(":app:process" + variant + "Manifest").build();
         assertEquals(
@@ -192,7 +183,7 @@ public class NetworkConfigCheckTest {
                                 + " debug builds use, such as src/debug/res/xml"));
     }
 
-    /** The named line's working form: the debug-overrides block in a debug-only overlay. */
+    /** User CAs belong in a config that only debug builds use. */
     @Test
     public void debugOverlayWithTheKeyBuildsBothVariants() throws IOException {
         fixture.write(MAIN_CONFIG, SYSTEM_ONLY);
@@ -264,7 +255,7 @@ public class NetworkConfigCheckTest {
                 refused(
                         "Debug",
                         ": base-config/trust-anchors/certificates.src: " + USER_CA_OUTSIDE_DEBUG);
-        // The library's resource folder as AGP hands it on: a file under the library's module.
+        // The path below the library's module.
         assertTrue(
                 output,
                 output.contains("framebind-app: " + file("lib").getPath() + File.separator));
@@ -272,11 +263,9 @@ public class NetworkConfigCheckTest {
     }
 
     /**
-     * A second run reuses the configuration cache and still reads the resources as they are then:
-     * an overlay changed between the runs is the one checked, and the first run's marker goes. No
-     * library module: with one, this check's library resources bring AGP's own
-     * {@code :lib:packageDebugResources} into the graph, and in an offline TestKit build Gradle
-     * fails to store that task's aapt2 input in the configuration cache.
+     * The second run uses the configuration cache and must still see a changed overlay. There is no
+     * library module here, since Gradle cannot store one of its tasks in the configuration cache
+     * offline.
      */
     @Test
     public void theConfigurationCacheReadsTheCurrentResources() throws IOException {
@@ -304,7 +293,7 @@ public class NetworkConfigCheckTest {
             "aliases the network security config to another resource, which the check does not"
                     + " read; keep the file in an xml folder under its own name";
 
-    /** An alias in the release layer would ship evil.xml while src/main's file stays clean. */
+    /** The alias would ship evil.xml in place of the clean file in src/main. */
     @Test
     public void aReleaseValuesAliasIsRefused() throws IOException {
         fixture.write(MAIN_CONFIG, SYSTEM_ONLY);
@@ -319,7 +308,7 @@ public class NetworkConfigCheckTest {
         passes("Debug");
     }
 
-    /** A build file's resValue writes the same alias into a generated values folder. */
+    /** The build file's resValue writes an alias into a generated folder. */
     @Test
     public void aResValueAliasIsRefused() throws IOException {
         fixture.write(MAIN_CONFIG, SYSTEM_ONLY);
@@ -329,7 +318,6 @@ public class NetworkConfigCheckTest {
                         + " resValue(\"xml\", \"network_security_config\", \"@xml/evil\") } }\n",
                 "");
         String output = refused("Release", ": item[type=xml]: " + ALIAS_REFUSED);
-        // AGP's generated resValue folder is one of the variant's res sources.
         assertTrue(
                 output,
                 output.contains(
@@ -338,10 +326,7 @@ public class NetworkConfigCheckTest {
                                 + File.separator));
     }
 
-    /**
-     * A library from a Maven repository reaches the check as an AAR, through AGP's transform of
-     * the AAR to its resource folder, not as a project's folder.
-     */
+    /** A library from a Maven repository arrives as an AAR and not as a project's folder. */
     @Test
     public void anAarLibraryConfigIsChecked() throws IOException {
         writeLocalAar(SYSTEM_ONLY.replace("\"system\"", "\"user\""));
@@ -356,9 +341,8 @@ public class NetworkConfigCheckTest {
     }
 
     /**
-     * Writes {@code repo/}, a Maven repository in the fixture that holds
-     * {@code dev.example:netlib:1.0}, an AAR whose resources hold
-     * {@code xml/lib_network_config.xml}, and adds the repository to the settings.
+     * Writes a Maven repository with the AAR {@code dev.example:netlib:1.0}, which holds {@code
+     * xml/lib_network_config.xml}.
      */
     private void writeLocalAar(String config) throws IOException {
         ByteArrayOutputStream jar = new ByteArrayOutputStream();
@@ -371,7 +355,7 @@ public class NetworkConfigCheckTest {
             zipEntry(out, "AndroidManifest.xml",
                     "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\""
                             + " package=\"dev.example.netlib\">\n"
-                            // Without it the merger implies the permissions of an old SDK.
+                            // Without it the merger adds the permissions of an old SDK.
                             + "    <uses-sdk android:minSdkVersion=\"30\" />\n</manifest>\n");
             out.putNextEntry(new ZipEntry("classes.jar"));
             out.write(jar.toByteArray());

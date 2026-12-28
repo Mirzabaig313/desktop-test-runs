@@ -7,22 +7,16 @@ import android.content.pm.PackageManager
 import android.os.Build
 
 /**
- * Debuggable builds only: fails the start when the manifest misses what [HostActivity] relies
- * on (see its class comment). A store build skips the check; nothing is logged either way.
+ * Fails the start of a debuggable build when the manifest misses what [HostActivity] needs. A
+ * release build skips the check.
  */
 internal object ManifestCheck {
-    /**
-     * A change of size alone recreates an activity that does not handle these, in its old
-     * window.
-     */
+    /** A change of size recreates an activity that does not handle all of these. */
     private const val RESIZE_CONFIG_CHANGES = ActivityInfo.CONFIG_ORIENTATION or
         ActivityInfo.CONFIG_SCREEN_SIZE or ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or
         ActivityInfo.CONFIG_SCREEN_LAYOUT
 
-    /**
-     * Checks [activity]'s manifest entry; throws `IllegalStateException` naming what is
-     * missing.
-     */
+    /** Throws `IllegalStateException` that names what is missing. */
     fun verify(activity: Activity) {
         if ((activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
         val info = activityInfo(activity)

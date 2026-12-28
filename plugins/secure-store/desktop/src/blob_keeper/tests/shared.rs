@@ -1,10 +1,8 @@
-//! The checks that every platform half runs, over the fake Windows and a real folder.
-
 use framebind_plugin_secure_store::platform::testing::{FakeSystem, Planted, check_half};
 
 use super::*;
 
-/// On Windows the half that an app registers; elsewhere that half has another store, so the engine
+/// On Windows the half that an app registers. Elsewhere that half has another store, so the engine
 /// alone, which is a half too.
 #[cfg(windows)]
 type Half = crate::SecureStoreHalf;

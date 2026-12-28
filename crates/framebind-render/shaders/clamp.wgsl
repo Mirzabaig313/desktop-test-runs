@@ -1,19 +1,16 @@
-// Shared by the clamped shaders only: build.rs prepends this file, after common.wgsl, to
-// shadow_clamped.wgsl, quad_clamped.wgsl, glyph_clamped.wgsl and color_glyph_clamped.wgsl, and
-// compose.rs's `picture_source` to picture_clamped.wgsl in both colour forms. It
-// is a file of its own, not part of common.wgsl, because naga writes an unused function into
-// the SPIR-V words of every shader that includes it, which would change today's and 0b's words.
+// Prepended by build.rs, after common.wgsl, to the clamped shaders and their depth variants, and by
+// compose.rs's `picture_source` to picture_clamped.wgsl. Kept out of common.wgsl because naga
+// writes unused functions into the SPIR-V of every shader that includes them.
 
-// The pixels `outside_clip` keeps for `clip` (x, y, w, h in pixels), inside the surface
-// `pc.viewport`, as a rectangle of whole pixels (x, y, w, h, each a whole number held in f32).
-// A pixel is kept when its centre `n + 0.5` is not below the left edge and is below the right
-// edge, which is the sum `clip.xy + clip.zw` rounded to f32 first, as `outside_clip` computes
-// it; so the first kept pixel is `ceil(edge - 0.5)`. A clip that keeps no pixel gives all
-// zeros, which collapses a quad clamped to it. `snap_clip` in src/clip.rs is the Rust twin, and
-// a test holds the two equal for finite clips. A clip is always finite: the scene builds each
-// one by intersecting with NO_CLIP through f32::max and f32::min, which drop a NaN. For a NaN
-// or an infinite edge the result of `clamp` and `max` is undefined in WGSL and SPIR-V, so the
-// tests' NaN and infinity cases check the Rust replica of this function, not a GPU promise.
+// The whole pixels that `outside_clip` keeps for `clip` (x, y, w, h in pixels), inside the surface
+// `pc.viewport`, as x, y, w, h. A pixel is kept when its centre `n + 0.5` is not below the left
+// edge and is below the right edge, `clip.xy + clip.zw` rounded to f32 as `outside_clip` computes
+// it. So the first kept pixel is `ceil(edge - 0.5)`. A clip that keeps no pixel gives all zeros,
+// which collapses a quad clamped to it. `snap_clip` in src/clip/mod.rs is the Rust twin. A test
+// holds it equal to the CPU replica of this function for finite clips. A clip is always finite: the
+// scene builds each one by intersecting with NO_CLIP through f32::max and f32::min, which drop a
+// NaN. For a NaN or infinite edge, WGSL and SPIR-V leave `clamp` and `max` undefined, so the tests
+// of those cases check the Rust replica, not a GPU promise.
 fn snap_clip(clip: vec4<f32>) -> vec4<f32> {
     let first = clamp(ceil(clip.xy - vec2<f32>(0.5)), vec2<f32>(0.0), pc.viewport);
     let past = clamp(ceil(clip.xy + clip.zw - vec2<f32>(0.5)), vec2<f32>(0.0), pc.viewport);

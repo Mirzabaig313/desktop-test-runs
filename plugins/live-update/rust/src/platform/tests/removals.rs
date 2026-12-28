@@ -1,5 +1,3 @@
-//! What is owed to the screen: the sweep of an earlier run, and a removal that failed.
-
 use super::*;
 use crate::platform::{ACCESS, END_ALL, SET_CHANNEL_NAME};
 

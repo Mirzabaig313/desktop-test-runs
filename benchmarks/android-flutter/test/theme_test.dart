@@ -4,20 +4,16 @@ import 'package:material_ui/material_ui.dart';
 
 import 'support/framework_source.dart';
 
-/// The tokens against the framework's own (soft.rs for the colours and the type scale, theme.rs
-/// for the spacing and the radii), so a token change there fails here.
 void main() {
   final theme = readFramework('crates/framebind-widgets/src/theme.rs');
   final soft = readFramework('crates/framebind-widgets/src/soft.rs');
 
-  /// The body of `const NAME: Type = Type { ... };` in [source].
   String block(String source, String name) {
     final start = RegExp('const $name: \\w+ = \\w+ \\{').firstMatch(source);
     if (start == null) throw StateError('no const $name');
     return source.substring(start.end, source.indexOf('\n};', start.end));
   }
 
-  /// soft.rs's named colours: `const ZINC_50: Rgba = Rgba(250, 250, 250, 255);`.
   final named = {
     for (final m in RegExp(
       r'const (\w+): Rgba = Rgba\((\d+), (\d+), (\d+), (\d+)\);',
@@ -30,7 +26,6 @@ void main() {
       ).toARGB32(),
   };
 
-  /// The colours of soft.rs's `LIGHT` or `DARK`, by field: a named constant or a literal.
   Map<String, int> colors(String name) => {
     for (final m in RegExp(
       r'(\w+): (?:([A-Z][A-Z0-9_]*)|Rgba\((\d+), (\d+), (\d+), (\d+)\)),',
@@ -80,7 +75,6 @@ void main() {
     'fill_pressed': c.fillPressed.toARGB32(),
   };
 
-  /// What the twin copies of a theme's colours: the roles it uses, no others.
   Map<String, int> copied(String name) {
     final all = colors(name);
     return {
@@ -95,7 +89,6 @@ void main() {
   });
 
   test('the tonal fill follows the theme', () {
-    // `soft_theme` sets `Controls::tonal_fill` to `Surface` in light and `Fill` in dark.
     expect(AppColors.light.tonalFill, AppColors.light.surface);
     expect(AppColors.dark.tonalFill, AppColors.dark.surfacePressed);
     expect(AppColors.light.surfacePressed.toARGB32(), colors('LIGHT')['fill']);
@@ -103,7 +96,6 @@ void main() {
   });
 
   test('type scale matches TYPE_TOUCH', () {
-    // soft.rs's `TYPE_TOUCH`: five `style(size, line dp, weight)` calls, title first.
     final start = soft.indexOf('const TYPE_TOUCH: TypeScale');
     expect(start, greaterThanOrEqualTo(0));
     final scale = [

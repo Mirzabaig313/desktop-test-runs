@@ -6,12 +6,9 @@ import 'package:fluttertwin/svg_path.dart';
 
 import 'support/framework_source.dart';
 
-/// The twin's icon paths against the gallery's own (`icons/mod.rs`, generated from Lucide), and
-/// the path-data reader that draws them (Flutter has none in the SDK).
 void main() {
   final source = readFramework('crates/framebind-widgets/src/icons/mod.rs');
 
-  /// The text of `pub const NAME: IconData = IconData::new(...);` for the icon [name].
   String constantOf(String name) {
     final rustName = name.toUpperCase().replaceAll('-', '_');
     final start = RegExp('pub const $rustName: IconData\\s*=\\s*IconData::new\\(').firstMatch(source);
@@ -70,13 +67,11 @@ void main() {
   test('relative and absolute lines make the same box', () {
     expect(parseSvgPath('M0 0h10v10').getBounds(), const Rect.fromLTRB(0, 0, 10, 10));
     expect(parseSvgPath('M0 0H10V10').getBounds(), const Rect.fromLTRB(0, 0, 10, 10));
-    // Pairs after the first of an `m` are relative lines; after an `M`, absolute ones.
     expect(parseSvgPath('m1 1 2 2').getBounds(), const Rect.fromLTRB(1, 1, 3, 3));
     expect(parseSvgPath('M1 1 2 2').getBounds(), const Rect.fromLTRB(1, 1, 2, 2));
   });
 
   test('numbers run together as the icons write them', () {
-    // ".245.96" is 0.245 then 0.96; "-1.755-2.96" is two numbers.
     final b = parseSvgPath('M0 0l.245.96').getBounds();
     expect(b.right, closeTo(0.245, 1e-6));
     expect(b.bottom, closeTo(0.96, 1e-6));

@@ -1,6 +1,5 @@
-# Step 4, second half: the gallery started plainly, its List page opened with Tab and Enter (as
-# scripts/measure.sh does, no UI dump), five flings of the List between two snapshots. Input is
-# sent only while the gallery is the focused window.
+# The gallery's List, opened with Tab and Enter, five flings between two snapshots. Input is sent
+# only while the gallery has focus.
 setprop "$LAB_PROPERTY" ''
 am force-stop "$GALLERY"
 start_gallery 04f-list-am-start.txt

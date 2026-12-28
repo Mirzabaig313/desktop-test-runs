@@ -1,12 +1,10 @@
-//! WinHTTP, the system's own HTTPS client, as the half's [`Transfer`]: its sessions, and one
-//! request at a time on each pool thread.
+//! WinHTTP, the system's own HTTPS client, as the half's [`Transfer`].
 //!
-//! Every call of WinHTTP is made on the pool thread of its request; WinHTTP's own threads only
-//! report through the callback in `request`, which closes a write that is about to go out on a kept
-//! connection or a second time. A cancel and the close never touch a request: they
-//! wake its pool thread, which closes the request and returns. The sessions
-//! are closed by whoever lets go of them last, the host's close or the last request; a write's own
-//! is closed with it unless it got a whole response (`write_sessions`).
+//! WinHTTP is called on the pool thread of each request. Its own threads only report through the
+//! callback in `request`, which may close a write that must not go out. A cancel and the close
+//! never touch a request: they wake its pool thread, which closes the request and returns. The
+//! sessions close with their last user, the host's close or the last request. A write's own session
+//! closes with it unless it got a whole response (`write_sessions`).
 
 mod handle;
 mod request;
@@ -27,7 +25,7 @@ use crate::winhttp_rules::write_sessions::WriteSessions;
 use handle::{Handle, windows_build};
 use request::{Request, knows_marks};
 
-/// The client of a half. It opens nothing until a request passed its checks.
+/// Opens nothing until a request passed its checks.
 pub(crate) fn stack() -> Stack {
     Stack::Ready(Arc::new(WinHttpTransfer::new()))
 }
@@ -36,26 +34,21 @@ struct WinHttpTransfer {
     slot: Mutex<Slot>,
 }
 
-/// The half's sessions.
 enum Slot {
     /// No request asked for them yet.
     Unopened,
     Open(Arc<Sessions>),
-    /// The host closed.
     Closed,
 }
 
 /// The last mark given to a request, over every half of the process.
 static MARKS: AtomicU64 = AtomicU64::new(0);
 
-/// The WinHTTP sessions of a half.
 struct Sessions {
-    /// Open for the half's life.
     reads: Handle,
-    /// The sessions of every method but `GET`, on every Windows, and of a `GET`'s second try. No
-    /// request of theirs asks for a connection that stays open.
+    /// The sessions of every method but `GET`, and of a `GET`'s second try. No request of theirs
+    /// asks for a connection that stays open.
     writes: WriteSessions<Handle>,
-    /// What keeps a write off the connections the reads leave open.
     ways: Connections,
 }
 
@@ -75,12 +68,12 @@ impl Sessions {
         })
     }
 
-    /// One more session for writes, as the first one is.
+    /// Opens one more session for writes.
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Io`] when it does not open, or has no pool of its own where the first one has:
-    /// nothing else keeps a write apart there.
+    /// [`ErrorCode::Io`] when it does not open, or has no pool of its own where the first one has.
+    /// Nothing else keeps a write apart there.
     fn open_for_a_write(&self) -> Result<Handle, ErrorCode> {
         let (session, has_own_pool) = open_session()?;
         if self.ways.has_own_pools && !has_own_pool {
@@ -89,9 +82,9 @@ impl Sessions {
         Ok(session)
     }
 
-    /// The request of `task` in `session`, ready to send. One `on_new`, a `GET` that goes out a
-    /// second time, asks for a new connection and keeps none, as a write does. On a Windows where
-    /// nothing keeps sessions apart it can still get one that another user of WinHTTP left open.
+    /// The request of `task` in `session`, ready to send. With `on_new`, for a `GET` that goes out
+    /// a second time, it asks for a new connection and keeps none, as a write does. Where nothing
+    /// keeps sessions apart it can still get one that another user of WinHTTP left open.
     fn request(
         &self,
         session: &Handle,
@@ -113,10 +106,9 @@ impl Sessions {
 
 /// A session with its options set, and whether its pool of connections is its own.
 ///
-/// `WINHTTP_FLAG_SECURE_DEFAULTS` first: with it "WinHttp will require use of TLS 1.2 or newer" and
-/// "TLS fallback will be disabled" (the `WinHttpOpen` page), and which versions from 1.2 on there
-/// are is Windows' own choice. The half never asks for TLS 1.3 by name. A Windows that does not
-/// know the flag refuses the call, and gets a session for TLS 1.2 alone.
+/// `WINHTTP_FLAG_SECURE_DEFAULTS` is tried first: WinHTTP then requires TLS 1.2 or newer and
+/// disables the fallback, and Windows chooses the versions. A Windows that does not know the flag
+/// refuses the call and gets a session for TLS 1.2 alone.
 fn open_session() -> Result<(Handle, bool), ErrorCode> {
     let bounded = open_with(WinHttp::WINHTTP_FLAG_SECURE_DEFAULTS);
     let is_bounded = bounded.is_some();
@@ -127,10 +119,10 @@ fn open_session() -> Result<(Handle, bool), ErrorCode> {
     Ok((session, has_own_pool))
 }
 
-/// A session opened with `flags`, both of whose values here make it asynchronous.
+/// Both values of `flags` used here make the session asynchronous.
 fn open_with(flags: u32) -> Option<Handle> {
-    // SAFETY: no agent, so WinHTTP sends no `User-Agent`; the proxy's name and bypass are null, as
-    // the page asks for every access type but a named proxy.
+    // SAFETY: the agent is null, so WinHTTP sends no `User-Agent`. The proxy's name and bypass are
+    // null, as required for every access type but a named proxy.
     let session = unsafe {
         WinHttp::WinHttpOpen(
             PCWSTR::null(),
@@ -155,8 +147,8 @@ impl WinHttpTransfer {
         }
     }
 
-    /// The half's sessions, opened by the first request. They open with the lock let go, so the
-    /// close never waits for WinHTTP here; of two opened at once one stays.
+    /// The half's sessions, opened by the first request. They open with the lock free, so the close
+    /// never waits for WinHTTP here. When two requests open them at once, one set is kept.
     fn sessions(&self) -> Result<Arc<Sessions>, ErrorCode> {
         match &*self.lock() {
             Slot::Open(sessions) => return Ok(Arc::clone(sessions)),
@@ -173,12 +165,12 @@ impl WinHttpTransfer {
             Slot::Open(sessions) => Ok(Arc::clone(sessions)),
             Slot::Closed => Err(ErrorCode::Io),
         };
-        // Before `opened` drops: sessions that were not kept close with the lock let go.
+        // Before `opened` drops, so that sessions that were not kept close with the lock free.
         drop(slot);
         kept
     }
 
-    /// Locks the slot. A poisoned lock is recovered: only a look and a swap run under it.
+    /// A poisoned lock is taken over: only a look and a swap run under it.
     fn lock(&self) -> MutexGuard<'_, Slot> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -203,8 +195,8 @@ impl Transfer for WinHttpTransfer {
         ended
     }
 
-    /// Lets go of the sessions. With no request running they close here, with the lock let go;
-    /// else with the last request.
+    /// With no request running the sessions close here, with the lock free. Otherwise they close
+    /// with the last request.
     fn close(&self) {
         let old = std::mem::replace(&mut *self.lock(), Slot::Closed);
         drop(old);

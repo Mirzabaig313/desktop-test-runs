@@ -17,13 +17,10 @@ import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.TaskProvider;
 
 /**
- * Registers a variant's Rust library tasks: {@code buildRustLibrary<Variant>}, after
- * {@code checkPluginList}, then {@code checkNativeLibrary<Variant>}, both ahead of the variant's
- * jniLibs merge, {@code checkPackagedLibraries<Variant>} on every merged library, ahead of the
- * packaging tasks, and {@code checkTestApkLibraries<Variant>} on every library of the variant's
- * AndroidTest APK, ahead of its packaging and install. A variant or AndroidTest APK whose jniLibs
- * hold a folder of their own is refused. Nothing runs Cargo while Gradle configures, so a task
- * that needs no library (the unit tests of {@code :host}) runs neither.
+ * The tasks for a variant's native libraries. {@code buildRustLibrary<Variant>} and {@code
+ * checkNativeLibrary<Variant>} run before the libraries are merged. {@code
+ * checkPackagedLibraries<Variant>} and {@code checkTestApkLibraries<Variant>} run on the merged
+ * ones before they are packaged. Cargo never runs while Gradle configures.
  */
 final class RustLibraryTasks {
     private final Project project;
@@ -46,29 +43,24 @@ final class RustLibraryTasks {
     }
 
     /**
-     * Leaves every source set's own jniLibs folders out ({@code src/main/jniLibs},
-     * {@code src/debug/jniLibs}, ...), so a library an older build left there is never packaged;
-     * the only libraries are the ones the Cargo task builds.
-     *
-     * @param android the module's Android settings
+     * Leaves out folders such as {@code src/main/jniLibs}, so that a library left there by an older
+     * build is never packaged.
      */
     static void clearSourceSetJniLibs(ApplicationExtension android) {
         android.getSourceSets().configureEach(set -> set.getJniLibs().getDirectories().clear());
     }
 
     /**
-     * Registers the variant's two tasks and adds their output folders to its jniLibs: the
-     * libraries, and the check's empty folder, which makes the merge depend on the check.
-     *
-     * @param variant the variant
+     * Registers the variant's tasks. The output of {@code checkNativeLibrary} is an empty folder
+     * that is added to the jniLibs, which makes the merge depend on the check.
      */
     void register(ApplicationVariant variant) {
         String name = ManifestChecks.capitalized(variant.getName());
         TaskProvider<BuildRustLibraryTask> build = registerBuild(variant, name);
         SourceDirectories.Layered jniLibs = variant.getSources().getJniLibs();
         if (jniLibs == null) {
-            // No test reaches this: AGP 9.5.1 gives every application variant jniLibs sources;
-            // the API declares the value nullable, so a later AGP that drops them fails here.
+            // The API allows null, but the Android plugin gives every application variant these
+            // sources.
             throw new GradleException(
                     FailureMessage.of(
                             project.getBuildFile(),
@@ -100,11 +92,8 @@ final class RustLibraryTasks {
     }
 
     /**
-     * Registers {@code checkTestApkLibraries<Variant>} when the variant has an AndroidTest APK:
-     * that APK's own merged native libraries, which a test dependency adds to; the tasks that
-     * package and install that APK depend on it by name. The test source sets' own jniLibs
-     * folders are cleared as the app's are ({@link #clearSourceSetJniLibs}), and the check refuses
-     * any folder in the APK's final jniLibs, so its libraries come only from its dependencies.
+     * The AndroidTest APK can get libraries from its dependencies only, so any folder of its own is
+     * refused as well.
      */
     private void registerTestApkCheck(ApplicationVariant variant, String name) {
         AndroidTest androidTest = variant.getAndroidTest();
@@ -113,8 +102,7 @@ final class RustLibraryTasks {
         }
         SourceDirectories.Layered jniLibs = androidTest.getSources().getJniLibs();
         if (jniLibs == null) {
-            // No test reaches this: AGP 9.5.1 gives every AndroidTest component jniLibs sources;
-            // the API declares the value nullable, so a later AGP that drops them fails here.
+            // Null is allowed by the API, but does not happen today.
             throw new GradleException(
                     FailureMessage.of(
                             project.getBuildFile(),
@@ -144,13 +132,9 @@ final class RustLibraryTasks {
     }
 
     /**
-     * Fails when the variant's jniLibs hold a folder of their own, such as a
-     * {@code jniLibs.srcDir(...)} the build file adds after the plugin cleared the source sets':
-     * the only libraries of the app module are the ones the Cargo task builds and the check reads.
-     * This fails while Gradle configures. A folder, static or generated, that a later
-     * {@code onVariants} callback adds is not there yet; {@code checkPackagedLibraries<Variant>}
-     * reads the final folders and refuses it before packaging
-     * ({@link CheckPackagedLibrariesTask#holdsOwnFolder}).
+     * Refuses a {@code jniLibs.srcDir(...)} in the build file, while Gradle configures. A folder
+     * that a later {@code onVariants} callback adds is refused by {@code
+     * checkPackagedLibraries<Variant>}.
      */
     private void refuseStaticJniLibs(
             ApplicationVariant variant, SourceDirectories.Layered jniLibs) {
@@ -160,11 +144,7 @@ final class RustLibraryTasks {
         }
     }
 
-    /**
-     * The absolute paths of a component's jniLibs folders, every layer. Serializable, so the
-     * configuration cache keeps the mapped provider of a generated folder's producer and maps it
-     * when the task runs.
-     */
+    /** The absolute paths of all jniLibs folders. Serializable for the configuration cache. */
     static final class FolderPaths
             implements Transformer<List<String>, List<Collection<Directory>>>, Serializable {
         private static final long serialVersionUID = 1L;
@@ -178,19 +158,16 @@ final class RustLibraryTasks {
         }
     }
 
-    /** {@code build/jniLibs/<variant>}, the Cargo task's output. */
     private Provider<Directory> cargoOutput(ApplicationVariant variant) {
         return project.getLayout().getBuildDirectory().dir("jniLibs/" + variant.getName());
     }
 
-    /** {@code build/framebind/native-library-gate/<variant>}, the native check's output. */
     private Provider<Directory> gate(ApplicationVariant variant) {
         return project.getLayout()
                 .getBuildDirectory()
                 .dir("framebind/native-library-gate/" + variant.getName());
     }
 
-    /** A {@link CheckPackagedLibrariesTask} on {@code mergedLibraries}. */
     private TaskProvider<CheckPackagedLibrariesTask> registerPackagedCheck(
             String taskName,
             String description,
@@ -219,7 +196,6 @@ final class RustLibraryTasks {
                         });
     }
 
-    /** {@code buildRustLibrary<Variant>}, after {@code checkPluginList} through its list. */
     private TaskProvider<BuildRustLibraryTask> registerBuild(
             ApplicationVariant variant, String name) {
         return project.getTasks()
@@ -238,8 +214,7 @@ final class RustLibraryTasks {
                             task.getNdkDirectory().set(ndkDirectory);
                             task.getOutputDir().set(cargoOutput(variant));
                             task.getBuildFile().set(project.getBuildFile());
-                            // The build's own properties (-P, the root's gradle.properties):
-                            // absent for every app unless its build asks for forge.
+                            // Absent unless the build passes them.
                             task.getForgeWrapper()
                                     .set(
                                             project.getProviders()
@@ -255,7 +230,6 @@ final class RustLibraryTasks {
                         });
     }
 
-    /** {@code checkNativeLibrary<Variant>}, on the libraries {@code build} makes. */
     private TaskProvider<CheckNativeLibraryTask> registerCheck(
             ApplicationVariant variant, String name, TaskProvider<BuildRustLibraryTask> build) {
         return project.getTasks()

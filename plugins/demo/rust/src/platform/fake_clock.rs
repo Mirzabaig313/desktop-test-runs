@@ -1,5 +1,4 @@
-//! The tests' clock and seams: time that only a test moves, and points where a test parks a
-//! thread or is told of one.
+//! The tests' clock, which only a test moves, and points where a test parks a thread.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{MutexGuard, PoisonError};
@@ -8,7 +7,6 @@ use std::time::Duration;
 use super::shared::{Shared, State};
 use super::{DemoEngine, DemoSource};
 
-/// A hang guard only.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
@@ -26,7 +24,6 @@ pub(super) struct FakeClock {
 }
 
 impl FakeClock {
-    /// Tells the test that a thread is about to wait for the tick being sent.
     pub(super) fn tell_if_waiting(&self, waits: bool) {
         if waits && let Some(waiting) = &self.waiting {
             let _ = waiting.send(());
@@ -76,7 +73,6 @@ impl Shared {
         }
     }
 
-    /// Waits until `ready`, with a hang guard.
     fn wait_until(&self, what: &str, ready: impl Fn(&State) -> bool) {
         let (state, waited) = self
             .changed
@@ -99,8 +95,8 @@ impl<S: DemoSource> DemoEngine<S> {
         self.shared.changed.notify_all();
     }
 
-    /// Moves the clock, and returns once a wait looked at it: for a check that nothing came, with
-    /// one timed wait running.
+    /// Moves the clock and returns once a wait looked at it, to check that nothing came. Needs one
+    /// running timed wait.
     pub(super) fn advance_and_look(&self, millis: u32) {
         let mut state = self.shared.lock();
         state.fake.now_ms += u64::from(millis);
@@ -140,8 +136,8 @@ impl<S: DemoSource> DemoEngine<S> {
         self.shared.lock().fake.tick_threads_made
     }
 
-    /// Parks the tick thread when its listener ends, before it looks for another one: it says so
-    /// on the first channel and waits for the second.
+    /// Parks the tick thread when its listener ends, before it looks for another one. It reports on
+    /// the first channel and waits for the second.
     pub(super) fn park_tick_thread(&self) -> (Receiver<()>, Sender<()>) {
         let (parked_to, parked) = mpsc::channel();
         let (go, go_from) = mpsc::channel();

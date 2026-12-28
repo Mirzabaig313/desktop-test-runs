@@ -1,39 +1,35 @@
-//! The modelled cost of a frame in ns on the Poco X8 Pro: `Σ area(class) × weight(class) + draws
-//! × draw weight`. The weights are the phone's medians from the calibration scenes under replay
-//! (`benchmarks/results/android/2026-11-28-poco-weights.md`) and belong to that GPU alone, so
-//! they live in these tests and in no framework crate.
+//! The modelled GPU time of a frame on a Poco X8 Pro: `Σ area(class) × weight(class) + draws × draw
+//! weight`. The weights are medians measured with the calibration scenes and hold for that GPU
+//! only.
 //!
-//! The classes hold a glass surface as its fallback quad; [`GlassWeights`] is what the glass pass costs on
-//! top of that: the medians of five rounds of `scripts/glass-weight.sh` on 2026-12-27, which prints the two
-//! numbers. After a new run they go into [`POCO_WEIGHTS`]' field `glass`, and the golden lines are written again.
+//! A glass surface counts as its fallback quad, plus [`GlassWeights`] for the glass pass.
+//! `scripts/glass-weight.sh` prints those two numbers for [`POCO_WEIGHTS`].
 
 use framebind_render::cost::{ClassCost, FrameCost, GlassCost};
 use framebind_render::renderer_config::{RendererConfig, RendererStage, StageChoice};
 
 use crate::scene_set::{Config, SceneId};
 
-/// Stage 0b with stages 1 and 2 opted out.
+/// With the clip test, whole quads.
 pub(super) const COORDINATES: RendererConfig = RendererConfig::new()
     .with_stage(RendererStage::PositionCoordinates, StageChoice::On)
     .with_stage(RendererStage::ClampedClip, StageChoice::Off)
     .with_stage(RendererStage::OpaquePath, StageChoice::Off);
 
-/// Stages 0b and 1 with stage 2 opted out: the clamped set draws each quad whole. It is the
-/// drawing before stage 2 became the default, which the gates of stage 2 compare against.
+/// With clamped clips, whole quads.
 pub(super) const CLAMPED: RendererConfig = RendererConfig::new()
     .with_stage(RendererStage::PositionCoordinates, StageChoice::On)
     .with_stage(RendererStage::ClampedClip, StageChoice::On)
     .with_stage(RendererStage::OpaquePath, StageChoice::Off);
 
-/// Stage 2 with depth, as the backend draws by default on a device that has depth.
+/// With split opaque quads and a depth test, the default on a device with depth.
 pub(super) const OPAQUE: RendererConfig =
     CLAMPED.with_stage(RendererStage::OpaquePath, StageChoice::On);
 
-/// Stage 2 forced to runs, as the backend draws by default on a device without depth.
+/// With split opaque quads in runs, the default on a device without depth.
 pub(super) const RUNS: RendererConfig = OPAQUE.with_lab_override(true).with_depth(false);
 
-/// The renderer settings the golden file keeps a modelled cost for, each with the word its
-/// `modelled` line's key carries.
+/// The settings that the golden file has a modelled cost for, each with its word there.
 pub(super) const MODELLED_STAGES: [(&str, RendererConfig); 4] = [
     ("0b", COORDINATES),
     ("clamp", CLAMPED),
@@ -41,11 +37,10 @@ pub(super) const MODELLED_STAGES: [(&str, RendererConfig); 4] = [
     ("runs", RUNS),
 ];
 
-/// How much a frame may cost more under a stage than under the one before, as a share (design
-/// gate B).
+/// The share by which a frame may cost more under the next setting.
 pub(super) const RISE_TOLERANCE: f64 = 0.005;
 
-/// How much less `after_ns` is than `before_ns`, in percent; 0 for a scene that costs nothing.
+/// 0 for a scene that costs nothing.
 pub(super) fn percent_saved(before_ns: f64, after_ns: f64) -> f64 {
     if before_ns > 0.0 {
         100.0 * (before_ns - after_ns) / before_ns
@@ -54,9 +49,8 @@ pub(super) fn percent_saved(before_ns: f64, after_ns: f64) -> f64 {
     }
 }
 
-/// For each scene of the set, in order, the `values` of its frames at `config` in the light
-/// theme (the cost is the same in both themes), summed. `place` says which scene, configuration
-/// and theme a frame is of.
+/// The `values` of each scene's frames at `config`, summed. Uses the light theme, as the cost is
+/// the same in both. `place` returns a frame's scene, configuration and theme.
 pub(super) fn sum_per_scene<F, const N: usize>(
     frames: &[F],
     config: Config,
@@ -78,9 +72,9 @@ pub(super) fn sum_per_scene<F, const N: usize>(
     SceneId::ALL.iter().map(sum).collect()
 }
 
-/// What a class of shaded area and a draw cost on one GPU.
+/// What a shaded area and a draw cost on one GPU.
 pub(super) struct Weights {
-    /// Each class's cost, in ns per px².
+    /// The classes are in ns per px².
     pub(super) opaque_flat: f64,
     pub(super) blended_plain: f64,
     pub(super) rounded: f64,
@@ -91,55 +85,51 @@ pub(super) struct Weights {
     pub(super) picture: f64,
     pub(super) outside_clip: f64,
     pub(super) hidden: f64,
-    /// The cost of one draw call, in ns.
+    /// In ns.
     pub(super) draw_ns: f64,
-    /// `None` until the glass pass is measured on the GPU: a frame's time then holds none of it, which the
-    /// golden file marks `glass=unweighted`.
+    /// `None` until the glass pass is measured. The golden file then says `glass=unweighted`.
     pub(super) glass: Option<GlassWeights>,
 }
 
-/// What the glass pass costs on one GPU, on top of the fallback quads of its surfaces, in ns per px².
+/// What the glass pass costs on top of the fallback quads, in ns per px².
 #[derive(Clone, Copy)]
 pub(super) struct GlassWeights {
-    /// A pixel the pass writes before the frame: of the page, of the half-size backdrop, or of a blur. It
-    /// holds what the calibration scene's checker costs on the page: a page of more layers costs more.
+    /// A pixel that the pass writes before the frame, of the page, the half-size backdrop or a
+    /// blur. Measured over one layer, so a page of more layers costs more.
     pub(super) pass: f64,
-    /// A pixel of a surface composited from its blur, past what its solid fallback costs.
+    /// A pixel composited from the blur, on top of its solid fallback.
     pub(super) composite: f64,
 }
 
-/// The pixels of the page for one of the half-size backdrop shrunk from it.
+/// The page's pixels for each pixel of the half-size backdrop.
 const PAGE_PER_BACKDROP: f64 = 4.0;
 
 impl GlassWeights {
-    /// The modelled GPU time of a frame's glass surfaces past their fallbacks, in ns.
+    /// In ns, on top of the fallbacks.
     fn modelled_ns(self, glass: &GlassCost) -> f64 {
         let written = (PAGE_PER_BACKDROP + 1.0) * glass.backdrop_area_px + glass.blur_area_px;
         written * self.pass + glass.composite_area_px * self.composite
     }
 }
 
-/// The Poco X8 Pro (Mali-G720) as measured on 2026-11-28.
+/// Measured on a Mali-G720.
 pub(super) const POCO_WEIGHTS: Weights = Weights {
     opaque_flat: 0.01638,
     blended_plain: 0.06842,
     rounded: 0.07153,
     shadow: 0.28753,
     glyph: 0.03423,
-    // No calibration scene draws colour glyphs, and the design counts grey and colour glyphs as
-    // one class: the grey weight stands in.
+    // Not measured: no calibration scene draws colour glyphs, so this is the weight of grey ones.
     color_glyph: 0.03423,
     line: 0.17897,
-    // No calibration scene draws pictures: a picture's fill is priced as a rounded quad's, whose
-    // coverage it runs, until a scene with pictures measures it.
+    // Not measured: the weight of a rounded quad, which has the same coverage code.
     picture: 0.07153,
-    // An upper bound: a fragment outside its clip runs the clip test and discards, which is no
-    // more of the shader than a plain quad's fragment runs.
+    // An upper bound: the fragment runs the clip test and is discarded.
     outside_clip: 0.06842,
-    // A lower bound: the depth test rejects a hidden fragment before it is shaded.
+    // A lower bound: the depth test rejects the fragment before it is shaded.
     hidden: 0.0,
     draw_ns: 375.5,
-    // `scripts/glass-weight.sh` prints the line that goes here.
+    // `scripts/glass-weight.sh` prints this line.
     glass: Some(GlassWeights {
         pass: 0.414_61,
         composite: 0.281_29,
@@ -147,7 +137,7 @@ pub(super) const POCO_WEIGHTS: Weights = Weights {
 };
 
 impl Weights {
-    /// The modelled GPU time of one frame's `cost`, in ns.
+    /// In ns.
     pub(super) fn modelled_ns(&self, cost: &FrameCost) -> f64 {
         let classes = [
             (cost.opaque_flat, self.opaque_flat),
@@ -169,7 +159,7 @@ impl Weights {
         area_ns + cost.draws as f64 * self.draw_ns + glass_ns
     }
 
-    /// The ns that one px² more in each of the glass pass's three areas costs; 0 with no glass weight.
+    /// The ns that one more px² in each of the glass areas costs.
     pub(super) fn glass_weight_sum(&self) -> f64 {
         let mut glass = GlassCost::new();
         glass.backdrop_area_px = 1.0;
@@ -178,7 +168,7 @@ impl Weights {
         self.glass.map_or(0.0, |w| w.modelled_ns(&glass))
     }
 
-    /// The weights of the ten classes, summed: the ns that one px² in every class costs.
+    /// The ns that one px² in every class costs.
     pub(super) fn area_weight_sum(&self) -> f64 {
         self.opaque_flat
             + self.blended_plain
@@ -193,7 +183,6 @@ impl Weights {
     }
 }
 
-/// [`Weights::modelled_ns`] with the Poco's weights.
 pub(super) fn modelled_ns(cost: &FrameCost) -> f64 {
     POCO_WEIGHTS.modelled_ns(cost)
 }
@@ -218,7 +207,7 @@ fn a_glass_weight_adds_to_the_fallbacks() {
         }),
         ..POCO_WEIGHTS
     };
-    // Forty pixels of the page, ten of the backdrop and six of the blur, then the surface.
+    // 40 pixels of the page, 10 of the backdrop and 6 of the blur, then the surface.
     assert!((weighted.modelled_ns(&cost) - solid - 28.0 - 25.0).abs() < 1e-9);
     assert!((weighted.glass_weight_sum() - 3.25).abs() < 1e-9);
     assert_eq!(none.glass_weight_sum(), 0.0);
@@ -230,7 +219,7 @@ fn each_class_and_each_draw_adds_its_weight() {
     assert_eq!(modelled_ns(&cost), 0.0);
     cost.draws = 2;
     assert!((modelled_ns(&cost) - 751.0).abs() < 1e-9);
-    // One px² in each class: the ten weights, and the draws on top.
+    // One px² in each class.
     for class in [
         &mut cost.opaque_flat,
         &mut cost.blended_plain,

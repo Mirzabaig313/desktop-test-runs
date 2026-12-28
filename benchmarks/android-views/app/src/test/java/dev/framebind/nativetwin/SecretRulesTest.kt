@@ -7,17 +7,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The secret fields' rules: what may leave a field (crates/framebind-widgets/src/field/
- * input.rs `menu`), the sensitive clip's clear (android/host Clipboard.kt) and when a shown
- * secret masks again (field/eye.rs `mask_when_unused`).
- */
 class SecretRulesTest {
     private val ids = PlatformIds
 
     @Test
     fun platform_ids_are_the_platforms() {
-        // android.jar's constants are compile-time values, inlined here: no stub runs.
         assertEquals(android.R.id.copy, ids.MENU_COPY)
         assertEquals(android.R.id.cut, ids.MENU_CUT)
         assertEquals(android.R.id.shareText, ids.MENU_SHARE)
@@ -61,7 +55,6 @@ class SecretRulesTest {
         assertEquals(MenuDecision.REFUSE, TextGate.onMenuItem(ids.MENU_CUT, p, true))
         assertEquals(MenuDecision.REFUSE, TextGate.onMenuItem(ids.MENU_SHARE, p, true))
         assertEquals(listOf(ids.MENU_CUT, ids.MENU_SHARE), TextGate.menuItemsToRemove(p, true))
-        // The accessibility copy reaches the menu item, which makes the sensitive clip.
         assertFalse(TextGate.refusesAccessibility(ids.A11Y_COPY, p, revealed = true))
         assertTrue(TextGate.refusesAccessibility(ids.A11Y_CUT, p, revealed = true))
     }
@@ -92,10 +85,8 @@ class SecretRulesTest {
 
     @Test
     fun a_secret_selection_is_never_dragged() {
-        // Editor starts a drag from a long press inside the selection, or a mouse move.
         for (f in listOf(Field.PASSWORD, Field.CODE)) {
             assertTrue(TextGate.consumeLongPress(f, hasSelection = true))
-            // No selection: the platform's word select.
             assertFalse(TextGate.consumeLongPress(f, hasSelection = false))
             assertTrue(TextGate.consumeMouseMove(f, isMouseMove = true, hasSelection = true))
             assertFalse(TextGate.consumeMouseMove(f, isMouseMove = false, hasSelection = true))
@@ -110,7 +101,6 @@ class SecretRulesTest {
         assertEquals(61_000L, clip.dueAtMs)
         assertFalse("not due", clip.shouldClear(currentStamp = 500L, nowMs = 60_999L))
         assertTrue(clip.shouldClear(currentStamp = 500L, nowMs = 61_000L))
-        // Forgotten once cleared.
         assertFalse(clip.shouldClear(currentStamp = 500L, nowMs = 70_000L))
     }
 
@@ -119,7 +109,6 @@ class SecretRulesTest {
         val clip = SensitiveClip()
         clip.copied(stamp = 500L, nowMs = 0L)
         assertFalse(clip.shouldClear(currentStamp = 900L, nowMs = 60_000L))
-        // Forgotten: the user's own clip is never cleared later.
         assertFalse(clip.shouldClear(currentStamp = 500L, nowMs = 90_000L))
     }
 

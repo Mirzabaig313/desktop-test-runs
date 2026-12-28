@@ -5,22 +5,21 @@ import android.os.SystemClock
 import kotlin.concurrent.thread
 import kotlin.math.ceil
 
-/** One post on its way through [PostGate]. */
+/** A post on its way through [PostGate]. */
 interface GatedPost {
-    /** Any thread, with nothing held. Whether nobody wants it any more: it then waits no longer. */
+    /** Any thread. True when nobody wants the post any more. It then waits no longer. */
     fun isMoot(): Boolean
 
     /**
-     * On the caller's thread, or later on the gate's. Posts, [waitedMs] after it was given to the
-     * gate. False when it posted nothing, so that it takes no place.
+     * Posts, on the caller's thread or later on the gate's. [waitedMs] is the time since it was
+     * given to the gate. False when nothing was posted.
      */
     fun post(waitedMs: Long): Boolean
 
-    /** The same thread, right after [post], unless that threw. */
+    /** Runs on the same thread right after [post], unless that threw. */
     fun ended()
 }
 
-/** The time as [PostGate] takes it, behind an interface for the JVM tests. Any thread. */
 interface GateTime {
     /** The time since the phone started, in ms. */
     fun nowMs(): Long
@@ -35,27 +34,19 @@ private object PhoneTime : GateTime {
 }
 
 /**
- * The one way of a process's notifications to Android, for every plugin that posts: it spaces them,
- * so that Android drops none.
+ * Spaces the notifications of a process, for all plugins that post.
  *
- * Android drops an update without a word while its estimate of the app's rate is over 5 a second.
- * The service counts every post of the app that it takes, a new one too, though it drops updates
- * alone (`NotificationManagerService.checkDisqualifyingFeatures`, android-11.0.0_r1 to
- * android-16.0.0_r4). From Android 16 QPR2 the client has an estimate of its own over the updates
- * of one manager, which is never the higher one. [PostPace] keeps the service's estimate at 4 a
- * second or less, and says what the rest is for.
+ * Android silently drops updates while it estimates that the app posts more than 5 a second. New
+ * notifications count too, though only updates are dropped. The gate keeps to 4 a second.
  *
- * **The rule.** A post goes at once, on the thread that brings it, when the estimate allows it and
- * nothing waits. Else it waits in the order it came, and the thread [THREAD_NAME] posts it, one at
- * a time: at most [MIN_GAP_MS] for each one before it and for itself. After ten quiet seconds seven
- * pass at once. The one that brought it goes on meanwhile, so nothing that it has to do next waits,
- * and the thread is there only while a post waits. What is moot ([GatedPost.isMoot]) is ended
- * without a place, at most [MIN_GAP_MS] later.
+ * A post goes out at once when that rate allows it. After ten quiet seconds seven can. Otherwise it
+ * waits its turn, at most [MIN_GAP_MS] for each one before it and for itself, and the thread
+ * [THREAD_NAME] posts it while the caller goes on. The thread exists only while something waits.
  *
- * A limit: it knows nothing of what the app posts by itself or from another process. A post that
- * hangs in Android holds up the ones after it.
+ * It does not see what the app posts itself or from another process. A post that hangs in Android
+ * holds up the ones after it.
  *
- * Tests make a gate of their own; an app has [process] alone, since Android counts for the app.
+ * Use [process]. Another gate is for tests only, since Android counts for the whole app.
  */
 class PostGate(
     private val time: GateTime,
@@ -70,13 +61,14 @@ class PostGate(
     private val pace = PostPace(startedMs)
     private val waiting = ArrayList<Waiting>()
 
-    /** Whether a thread posts, or waits to: it takes what comes meanwhile. */
+    /** A thread posts or waits to, and takes what comes meanwhile. */
     private var isAtWork = false
 
     /**
-     * Not on the main thread. Has [post] made, now or later. What it throws on this thread is
-     * thrown here.
-     * @throws IllegalStateException when [MAX_WAITING_POSTS] wait already.
+     * Not on the main thread. Makes [post], now or later. What it throws on this thread is thrown
+     * here.
+     *
+     * @throws IllegalStateException when [MAX_WAITING_POSTS] already wait.
      */
     fun enter(post: GatedPost) {
         val new = Waiting(post, time.nowMs())
@@ -103,13 +95,13 @@ class PostGate(
         try {
             isPosted = next.post.post(time.nowMs() - next.sinceMs)
         } finally {
-            // One that threw may have reached the service.
+            // One that threw may have reached Android.
             if (isPosted) synchronized(lock) { pace.posted(time.nowMs()) }
         }
         next.post.ended()
     }
 
-    /** By the one at work, as it ends: a thread takes over what waits. */
+    /** A thread takes over what waits. */
     private fun goOn() {
         synchronized(lock) {
             if (waiting.isEmpty()) {
@@ -127,7 +119,6 @@ class PostGate(
         }
     }
 
-    /** The thread [THREAD_NAME]. */
     private fun makeAll() {
         var isDone = false
         try {
@@ -143,11 +134,11 @@ class PostGate(
         }
     }
 
-    /** What to make now, after a wait for it; null when there may be nothing. */
+    /** The next post, after a wait for its time. Null when none waits. */
     private fun next(): Waiting? {
         while (true) {
             val all = synchronized(lock) { waiting.toList() }
-            // Asked with no lock held: it is the plugin's code.
+            // With no lock held, since this runs the plugin's code.
             val moot = all.firstOrNull { it.post.isMoot() }
             val waitMs = synchronized(lock) {
                 if (moot != null || all.isEmpty()) 0 else pace.waitMs(time.nowMs())
@@ -162,13 +153,11 @@ class PostGate(
     }
 
     companion object {
-        /** The longest a post waits once it is the next one: 4 a second. */
+        /** Four posts a second. */
         const val MIN_GAP_MS = 250L
 
-        /** The most posts that wait: more than two activities' plugins have on their way. */
         const val MAX_WAITING_POSTS = 64
 
-        /** The thread that makes the posts that wait. */
         const val THREAD_NAME = "framebind-notification-post"
 
         /** The app's one gate. */
@@ -177,19 +166,15 @@ class PostGate(
 }
 
 /**
- * How soon the next post may go. It computes what Android does: `gap = 0.7 * gap + 0.3 * time since
- * the last one` (`RateEstimator.java`), and lets a post through once that is at
- * [PostGate.MIN_GAP_MS] or more. Up to Android 14 the past counts 0.8: whatever keeps the first
- * estimate at 250 ms keeps that one there too, since it falls more slowly in a burst. Android's
- * limit is a gap of 200 ms. The 50 ms between are for what differs there:
+ * Computes Android's own estimate, `gap = 0.7 * gap + 0.3 * time since the last post`, and lets a
+ * post through while the gap stays at [PostGate.MIN_GAP_MS] or more. Android's limit is 200 ms. The
+ * rest is a reserve, needed most up to Android 14:
+ * - A call can reach Android's service some ms later than the one before it.
+ * - Up to Android 14 a post counts only once it is on the screen, up to 200 ms later.
+ * - Up to Android 14 the summary that Android adds to a group counts too, and the past weighs 0.8.
  *
- * - a call reaches the service some ms later than the one before it did;
- * - up to Android 14 a post counts only when it is on the screen, up to 200 ms after the call, so
- *   the next one can be measured with a time near 0: 0.8 of 250 ms is still 200 ms;
- * - up to Android 14 the summary that Android adds to a group counts too.
- *
- * It begins as if an earlier process had posted at the limit until [startedMs], since the service
- * goes on counting. One thread at a time.
+ * It starts as if an earlier process had posted at the limit until [startedMs], since Android keeps
+ * counting. One thread at a time.
  */
 private class PostPace(startedMs: Long) {
     private var gapMs = PostGate.MIN_GAP_MS.toDouble()
@@ -206,10 +191,10 @@ private class PostPace(startedMs: Long) {
     }
 
     private companion object {
-        /** How much of the estimate is the one before it. */
+        /** The weight of the previous estimate. */
         const val PAST = 0.7
 
-        /** Keeps a last digit of the arithmetic from making a wait 1 ms longer. */
+        /** Keeps rounding errors from adding 1 ms to a wait. */
         const val ROUNDING_MS = 0.001
     }
 }

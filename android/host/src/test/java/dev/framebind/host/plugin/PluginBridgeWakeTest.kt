@@ -14,17 +14,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pins the wake: Rust sends the one-byte message `[4]` when a value waits for the UI thread,
- * and the pump must post exactly one delivery for it, as for every message it takes, while no
- * plugin sees it. Kotlin has no branch for kind 4 (a kind it does not know), so this test is
- * what keeps a later edit of the pump from dropping the wake.
+ * Rust sends the one-byte message `[4]` when a value waits for the UI thread. The pump must post
+ * one delivery for it, though Kotlin has no branch for that kind.
  *
- * The main executor is direct, so the delivery runs in `pumpLoop`'s `finally` on the pump
- * thread, before its next entry into [RustPluginQueue.wait]. That entry is the sync point: after
- * it, the counts are exact. Kotlin does not coalesce: each message, each wake too, gets its own
- * delivery. Rust coalesces the wakes it sends: `QueueNative::wake` in
- * `crates/framebind-host/src/plugin_native/mod.rs` sets one flag, so wakes asked for before the
- * pump takes one make one.
+ * The main executor is direct, so a delivery runs on the pump thread before the next
+ * [RustPluginQueue.wait]. Once the pump waits again, the counts are exact.
  */
 class PluginBridgeWakeTest {
     private val direct = Executor { it.run() }
@@ -54,7 +48,7 @@ class PluginBridgeWakeTest {
         )
     }
 
-    /** Queues [message] and waits until the pump has handled it and waits again. */
+    /** Queues [message] and waits until the pump has handled it. */
     private fun send(message: ByteArray) {
         native.messages += message
         awaitWaits()
@@ -115,7 +109,7 @@ class PluginBridgeWakeTest {
         assertEquals(listOf(1L, 2L), p.calls.map { it.id })
         assertEquals(listOf(1L, 2L), native.replies.map { it.id })
         assertArrayEquals(byteArrayOf(2), native.replies.last().payload)
-        // One per message the wait returned, and one per reply Rust took.
+        // One for each message and one for each reply that Rust took.
         assertDeliveries(5)
         assertEquals(listOf("attach"), p.seen.toList())
     }
@@ -132,14 +126,13 @@ class PluginBridgeWakeTest {
     }
 
     private companion object {
-        /** Rust's wake kind (`plugin_native`'s private `KIND_WAKE`); Kotlin names none. */
+        /** `KIND_WAKE` in Rust's `plugin_native`. */
         const val WAKE: Byte = 4
     }
 }
 
 /**
- * Rust's side for [PluginBridgeWakeTest]: [waits] gets a permit each time the pump enters
- * [wait], which then takes the next message from [messages] (an empty array is the close).
+ * [waits] gets a permit each time the pump enters [wait]. An empty message stands for the close.
  */
 internal class WakeCountingNative : RustPluginQueue {
     val waits = Semaphore(0)

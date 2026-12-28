@@ -1,5 +1,5 @@
-//! Content that wipes its texts when it drops or is replaced: `zeroize` clears the whole
-//! allocation of each text, spare capacity included.
+//! Content that wipes its texts when it drops or is replaced: `zeroize` clears the whole allocation
+//! of each text, spare capacity included.
 
 use std::ops::{Deref, DerefMut};
 
@@ -7,13 +7,11 @@ use zeroize::Zeroize;
 
 use crate::LiveContent;
 
-/// A value that can wipe what it holds.
 pub(crate) trait Wipe {
     fn wipe(&mut self);
 }
 
-/// Wipes the owned texts. The public title is a `&'static str`, which nothing can wipe: it is for
-/// the app's own words.
+/// The public title is a `&'static str`, which cannot be wiped: it is for the app's own words.
 impl Wipe for LiveContent {
     fn wipe(&mut self) {
         self.title.zeroize();
@@ -22,7 +20,6 @@ impl Wipe for LiveContent {
     }
 }
 
-/// Wipes its value when it drops or is replaced.
 pub(crate) struct Wiped<T: Wipe>(T);
 
 impl<T: Wipe> Wiped<T> {

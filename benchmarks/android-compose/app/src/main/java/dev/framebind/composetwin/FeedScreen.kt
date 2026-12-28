@@ -14,15 +14,9 @@ import androidx.compose.ui.unit.dp
 
 private val CardNumbers = (1..FeedModel.CARDS).toList()
 
-/**
- * The Feed page (crates/framebind-gallery/src/scene_set/feed.rs, scene S2): a vertical scroll of
- * 12 cards with 12 dp between them and 16 dp around them. It is a `LazyColumn`, which is what a
- * Compose developer writes for a feed; the gallery builds all 12 cards, a `LazyColumn` composes
- * the ones on screen and a little more. The page has no top bar: the gallery's scene has none.
- */
+/** The gallery's Feed (scene S2). */
 @Composable
 fun FeedScreen(onOpen: () -> Unit = {}) {
-    // No scrollbar: a LazyColumn draws none, as the gallery.
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(Tokens.space.l.dp),
@@ -32,7 +26,6 @@ fun FeedScreen(onOpen: () -> Unit = {}) {
     }
 }
 
-/** A card: the title (Headline), two Body lines, the second muted, and one Tonal button. */
 @Composable
 private fun FeedCard(n: Int, onOpen: () -> Unit) {
     AppCard {
@@ -43,8 +36,6 @@ private fun FeedCard(n: Int, onOpen: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge,
             color = AppTheme.colors.onSurfaceMuted,
         )
-        // Does nothing on the plain feed and on the sheets page, as the gallery's button; on the
-        // transition page it pushes the text page.
         Row { AppButton(FeedModel.BUTTON, ButtonVariant.TONAL, onOpen) }
     }
 }

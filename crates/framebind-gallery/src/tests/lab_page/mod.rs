@@ -1,6 +1,4 @@
-//! The lab page: the scene set on the phone, the frame report's numbers and the run of 20
-//! frames. It is driven through the accessibility tree, as a service would, so a scene frame is
-//! chosen by its button's name.
+//! The Lab page: its frames, the report's numbers and the run of 20 frames.
 
 use accesskit::{Action, Role, TreeUpdate};
 use framebind_core::testing::{self, AppCounts};
@@ -23,10 +21,9 @@ mod rows;
 mod sequence;
 mod stats_line;
 
-/// The Lab row's place in the Pages list.
+/// The page's index among the pages.
 const LAB_PAGE: usize = 9;
 
-/// A phone with the lab page open.
 fn lab() -> Phone {
     let mut p = phone();
     p.open(LAB_PAGE);
@@ -34,20 +31,17 @@ fn lab() -> Phone {
     p
 }
 
-/// The name of the button that shows `frame` of `id`.
 pub(super) fn frame_label(id: SceneId, frame: usize) -> String {
     format!("{}: {}", id.name(), id.frames()[frame].name)
 }
 
-/// The first scroller of `u` that offers `action`.
 fn scroller(u: &TreeUpdate, action: Action) -> Option<accesskit::NodeId> {
     let found = u.nodes.iter().find(|(_, n)| n.supports_action(action));
     found.map(|(id, _)| *id)
 }
 
-/// Clicks the button, radio, tab or list row named `label`, as a service does, without settling.
-/// A control of the list that is out of the tree is reached by scrolling the list, down first and
-/// then up.
+/// Clicks the control named `label` without settling. Scrolls the list to it if it is out of the
+/// tree.
 fn press(p: &mut Phone, label: &str) {
     press_role(
         p,
@@ -56,7 +50,6 @@ fn press(p: &mut Phone, label: &str) {
     );
 }
 
-/// [`press`] for a node of one of `roles` only.
 fn press_role(p: &mut Phone, label: &str, roles: &[Role]) {
     for direction in [Action::ScrollDown, Action::ScrollUp] {
         loop {
@@ -80,14 +73,13 @@ fn press_role(p: &mut Phone, label: &str, roles: &[Role]) {
     panic!("no node named {label:?} of {roles:?}");
 }
 
-/// [`press`], then frames until the app rests: a frame of a scene runs its 20 frames and waits
-/// for a report first.
+/// [`press`], then frames until the app rests. A shown frame runs its 20 frames and waits for a
+/// report.
 pub(super) fn click(p: &mut Phone, label: &str) {
     press(p, label);
     p.settle();
 }
 
-/// The page's scroll view at its top.
 pub(super) fn scroll_to_top(p: &mut Phone) {
     loop {
         let u = tree(&mut p.app);
@@ -101,7 +93,7 @@ pub(super) fn scroll_to_top(p: &mut Phone) {
     }
 }
 
-/// The tree of the list as it scrolls forward a page at a time, from where it is to its end.
+/// The trees of the list from where it is to its end.
 fn list_pages(p: &mut Phone) -> Vec<TreeUpdate> {
     let mut trees = vec![tree(&mut p.app)];
     for _ in 0..30 {
@@ -122,13 +114,12 @@ fn run_counter(p: &mut Phone) -> String {
     line_holding(&tree(&mut p.app), "Frames run")
 }
 
-/// Whether the lab page shows the list of frames: its prompt is on the page.
 fn shows_chooser(p: &mut Phone) -> bool {
     !holding(&tree(&mut p.app), "Choose a frame").is_empty()
 }
 
-/// Everything a scene hands the renderer except atlas coordinates, which depend on what the
-/// app drew before it: its instances' boxes and clips, and its batches.
+/// What a scene gives the renderer, without the atlas coordinates, which depend on what the app
+/// drew before.
 fn geometry(scene: &Scene) -> String {
     let i = testing::instances(scene);
     let glyphs: Vec<_> = i.glyphs.iter().map(|g| (g.bounds, g.clip)).collect();
@@ -142,21 +133,19 @@ fn geometry(scene: &Scene) -> String {
     )
 }
 
-/// How many presses of system Back it takes to get from `frame` of `id` to the lab page: an
-/// open dialog and a page the transition pushed are closed first.
+/// How many times Back is pressed to leave `frame` of `id`. An open dialog and a pushed page close
+/// first.
 fn presses_to_lab(id: SceneId, frame: usize) -> u32 {
     let name = id.frames()[frame].name;
     match id {
         SceneId::StackedSheets if name == "dialog" => 2,
-        // Both frames open the dialog: a Back closes it, a second leaves the scene.
         SceneId::IslandDialog => 2,
         SceneId::Transition if name != "feed" => 2,
         _ => 1,
     }
 }
 
-/// Presses Back from `frame` of `id` as often as it takes and checks where each press lands:
-/// the same scene until the last, then the lab page.
+/// Presses Back that many times and checks where each press lands.
 fn leave(p: &mut Phone, id: SceneId, frame: usize) {
     let label = frame_label(id, frame);
     let presses = presses_to_lab(id, frame);
@@ -168,9 +157,7 @@ fn leave(p: &mut Phone, id: SceneId, frame: usize) {
         assert_eq!(shows_chooser(p), last, "{label}: after press {press}");
     }
     refresh(p);
-    // A frame on the whole surface gives the shell back with the Lab tab shown. S1 is the List
-    // page pushed on the navigator the Lab page was opened on (the home screen's here), so
-    // Back pops it and leaves the Lab page where it was.
+    // S1 is the List page, pushed on the navigator of the home screen here, so Back only pops it.
     let (depth, tab) = if id == SceneId::List {
         (2, Tab::Home)
     } else {
@@ -180,9 +167,8 @@ fn leave(p: &mut Phone, id: SceneId, frame: usize) {
     assert_eq!(p.app.update(|| p.g.navigation.tab()), tab, "{label}");
 }
 
-/// Taps "Run 20 frames" and draws frames, a vsync apart, until none is wanted; how many were
-/// drawn. `each` runs after each frame, with its number. A run waits for a report for up to
-/// [`REPORT_WAIT_MS`] after its 20 frames.
+/// Taps "Run 20 frames" and draws until no frame is wanted. Returns how many were drawn; `each`
+/// runs after every one.
 fn run_frames(p: &mut Phone, mut each: impl FnMut(&mut Phone, u32)) -> u32 {
     let u = tree(&mut p.app);
     let run = one(&u, Role::Button, "Run 20 frames");
@@ -200,8 +186,7 @@ fn run_frames(p: &mut Phone, mut each: impl FnMut(&mut Phone, u32)) -> u32 {
     drawn
 }
 
-/// A frame at rest: none is wanted a vsync later, and a timer is pending only where the lab
-/// shows a scene with one (the caret and the spinner; a held back is the host's).
+/// No frame is wanted a vsync later, and a timer is pending only when expected.
 fn assert_at_rest(p: &mut Phone, what: &str, expect_timer: bool) {
     let deadline = p.app.next_deadline_ns();
     assert_eq!(
@@ -210,7 +195,7 @@ fn assert_at_rest(p: &mut Phone, what: &str, expect_timer: bool) {
         "{what}: timer {deadline:?}"
     );
     p.now += FRAME_NS;
-    // A timer that falls due within this vsync (the spinner's grid line) draws its frame.
+    // A spinner step that falls into this vsync draws its frame.
     if deadline.is_none_or(|due| due > p.now) {
         assert!(p.app.frame(p.now).is_none(), "{what}: no frame at rest");
     }
@@ -222,7 +207,6 @@ fn the_lab_page_lists_every_scene_frame() {
     p.settle();
     p.open(LAB_PAGE);
     assert_eq!(p.depth(), 2);
-    // The list scrolls: each page of it is in the tree while it shows.
     let (mut buttons, mut rows) = (Vec::new(), Vec::new());
     for u in list_pages(&mut p) {
         for (_, n) in u.nodes.iter() {
@@ -244,7 +228,6 @@ fn the_lab_page_lists_every_scene_frame() {
         "Run S6 × 30".to_owned(),
         "Glass".to_owned(),
         "Soft".to_owned(),
-        // The tab bar's four tabs.
         "Home".to_owned(),
         "Pages".to_owned(),
         "Fields".to_owned(),
@@ -252,7 +235,6 @@ fn the_lab_page_lists_every_scene_frame() {
     ];
     expected_buttons.sort();
     assert_eq!(buttons, expected_buttons, "the buttons, and nothing else");
-    // The frames are rows of lists, and the report's numbers are the Frame list's rows.
     let mut expected_rows: Vec<String> = ["UI thread", "Render", "GPU", "Replay median", "Cost"]
         .map(str::to_owned)
         .to_vec();
@@ -282,11 +264,9 @@ fn choosing_a_scene_shows_it_and_rests() {
                 let rows = holding(&tree(&mut p.app), "Row ").len();
                 assert!(rows > 0, "{label}: the list rows show");
             } else {
-                // The scene fills the surface: the page draws nothing around it.
                 let counts = shown.instance_counts();
                 assert_eq!(counts == [0; 7], empty, "{label}: {counts:?}");
             }
-            // The caret and the spinner keep a timer; a held back is the host's, not shown.
             let timer = matches!(f.timer, Some(Timer::Caret | Timer::Spinner));
             assert_at_rest(&mut p, &label, timer);
             leave(&mut p, id, frame);
@@ -304,8 +284,7 @@ fn system_back_returns_from_every_frame() {
             leave(&mut p, id, frame);
         }
     }
-    // Nothing the scenes left behind shadows the navigator: Back goes on to Home, and on the
-    // root it is the platform's.
+    // The scenes left no back handler behind: Back goes to Home and then to the platform.
     assert!(p.app.can_go_back());
     assert!(p.app.back(BackEvent::Invoked));
     p.settle();
@@ -315,8 +294,8 @@ fn system_back_returns_from_every_frame() {
     assert!(!p.app.back(BackEvent::Invoked));
 }
 
-/// A frame whose picture the page can make exactly: it ends at rest with no timer, and none
-/// of its steps up to it is the host's.
+/// Whether the page can show the frame exactly: it rests without a timer, and no step up to it is
+/// the host's.
 fn is_exact(id: SceneId, frame: usize) -> bool {
     let frames = &id.frames()[..=frame];
     let f = &frames[frame];
@@ -367,8 +346,8 @@ fn a_shown_frame_is_the_scene_sets_picture() {
 
 #[test]
 fn the_settled_island_frame_runs_settled() {
-    // The lab times a shown frame over its 20-frame run. S9's settled frame must be the settled
-    // dialog from the first frames of that run; the island's enter lasts longer than the run.
+    // S9's settled frame must be settled from the first frame of the run, which is shorter than the
+    // island's motion.
     let config = Config {
         name: "test phone",
         width_px: W,
@@ -400,7 +379,6 @@ fn the_list_scene_is_not_a_second_gallery() {
     one(&u, Role::Button, "Back");
     assert_eq!(holding(&u, "Gallery").len(), 0, "no home page inside");
     assert!(!holding(&u, "Row ").is_empty(), "the list rows show");
-    // Its shell is the gallery's own, which the meter measures with.
     assert!(p.app.can_go_back());
 }
 
@@ -414,7 +392,7 @@ fn twenty_frame_run_draws_twenty_then_rests() {
             assert_eq!(run_counter(p), format!("Frames run: {expected} of 20"));
         }
     });
-    // No report came: the run waits for one, then rests.
+    // Without a report the run waits for one and then rests.
     let waited = i64::from(REPORT_WAIT_MS) * 1_000_000 / FRAME_NS;
     assert!(
         i64::from(drawn - RUN_FRAMES) >= waited - 2,
@@ -435,7 +413,6 @@ fn a_tap_mid_run_changes_nothing() {
         }
     });
     assert_eq!(run_counter(&mut p), "Frames run: 20 of 20");
-    // A run with no second tap lasts as long.
     assert_eq!(
         run_frames(&mut p, |_, _| {}),
         first,
@@ -446,7 +423,7 @@ fn a_tap_mid_run_changes_nothing() {
 
 #[test]
 fn the_run_waits_for_a_later_report() {
-    // A report that arrives before the last frame does not end the run.
+    // A report from before the last frame does not end the run.
     let mut p = lab();
     let early = run_frames(&mut p, |p, n| {
         if n == 10 {
@@ -457,7 +434,6 @@ fn the_run_waits_for_a_later_report() {
         early > RUN_FRAMES + 30,
         "an early report ends nothing: {early}"
     );
-    // One written after it does, at the next frame.
     let mut fresh = full_report();
     fresh.ui_ns = 410_000;
     let drawn = run_frames(&mut p, |p, n| {
@@ -475,11 +451,9 @@ fn the_run_waits_for_a_later_report() {
 
 #[test]
 fn a_report_written_in_flight_is_ignored() {
-    // With no report the run lasts to the timeout.
     let mut p = lab();
     let timeout = run_frames(&mut p, |_, _| {});
-    // One written after frame 21, before the lag has passed, is not a report of the run's end.
-    // The frame numbers are fixed: they pin the lag at 2.
+    // Written before the lag has passed. The frame numbers are fixed, to pin the lag at 2.
     let mut early = full_report();
     early.ui_ns = 1_000;
     let ignored = run_frames(&mut p, |p, n| {
@@ -488,7 +462,6 @@ fn a_report_written_in_flight_is_ignored() {
         }
     });
     assert_eq!(ignored, timeout, "a report in flight ends nothing");
-    // One written after frame 22 ends it.
     let mut later = early;
     later.ui_ns = 2_000;
     let ended = run_frames(&mut p, |p, n| {
@@ -502,7 +475,7 @@ fn a_report_written_in_flight_is_ignored() {
 #[test]
 fn a_timed_out_run_keeps_no_old_numbers() {
     let mut p = lab();
-    // A report from before the run, as another scene's would be.
+    // A report from before the run.
     p.app.set_frame_report(full_report());
     press(&mut p, &frame_label(SceneId::CardFeed, 0));
     assert!(
@@ -539,7 +512,7 @@ fn the_list_keeps_its_place_across_a_scene() {
     let last = SceneId::ALL[SceneId::ALL.len() - 1];
     let label = frame_label(last, 0);
     let has = |u: &TreeUpdate, l: &str| u.nodes.iter().any(|(_, n)| n.label() == Some(l));
-    // Scrolled to the end, the first card is out of the tree and the last one is in.
+    // The first card is out of the tree and the last one is in.
     let end = list_pages(&mut p).pop().expect("a page");
     assert!(!has(&end, "S1 List: top") && has(&end, &label));
     click(&mut p, &label);
@@ -567,7 +540,7 @@ fn a_scene_runs_numbers_reach_the_list() {
             p.app.set_frame_report(report);
         }
     }
-    // The call that sees the report ends the run and draws nothing itself.
+    // This call ends the run and draws nothing.
     assert!(
         (RUN_FRAMES + 4..=RUN_FRAMES + 5).contains(&drawn),
         "the scene's run ends on the report: {drawn}"
@@ -580,7 +553,7 @@ fn a_scene_runs_numbers_reach_the_list() {
     );
 }
 
-/// A report with every number set: 0.31, 0.12, 0.09 and 0.20 ms, and a scene of 12 instances.
+/// Every number is set.
 fn full_report() -> FrameReport {
     let mut r = FrameReport::new();
     r.ui_ns = 310_000;
@@ -598,7 +571,7 @@ fn full_report() -> FrameReport {
 #[test]
 fn frames_missing_a_host_step_say_so() {
     let mut p = lab();
-    // A frame's note is its row's subtitle, which a service reads as the row's value.
+    // A row's subtitle is its value for a screen reader.
     let mut notes = Vec::new();
     for page in list_pages(&mut p) {
         for (_, n) in page
@@ -663,7 +636,7 @@ fn frames_missing_a_host_step_say_so() {
 #[test]
 fn the_lab_page_meets_the_component_contract() {
     let mut p = lab();
-    // On every page of the list: each button is named once, and is 44 dp (the look's minimum target) or more on both sides.
+    // Each button is named once and is at least 44 dp in both directions.
     for page in list_pages(&mut p) {
         let (_, list) = page
             .nodes
@@ -675,11 +648,9 @@ fn the_lab_page_meets_the_component_contract() {
         for (_, n) in page.nodes.iter().filter(|(_, n)| n.role() == Role::Button) {
             let name = n.label().expect("every button is named").to_owned();
             let b = n.bounds().expect("a button has bounds");
-            // A button cut by the list's edge reports the part that shows. Back is the top bar's
-            // icon button: the look's own minimum target, 44 dp, in both sizes.
+            // The list's edge cuts the box of a button.
             let cut = b.y0 <= view.y0 + 0.01 || b.y1 >= view.y1 - 0.01;
-            // The Look control's segments are 34 dp boxes that reach the 44 dp target by a hit
-            // outset (the widget's own test pins it), which a node's bounds do not show.
+            // The segments reach 44 dp through a hit outset, which a node's bounds do not show.
             let segment = ["Glass", "Soft"].contains(&name.as_str());
             assert!(cut || segment || b.height() >= 43.99, "{name}: {b:?} dp");
             assert!(b.width() >= 43.99, "{name}: {b:?} dp");
@@ -690,10 +661,8 @@ fn the_lab_page_meets_the_component_contract() {
         names.dedup();
         assert_eq!(names.len(), count, "no two buttons share a name");
     }
-    // The counter and the notes are in the scroll view's top: the loop above left it at its end.
     scroll_to_top(&mut p);
     let u = tree(&mut p.app);
-    // The counter and the notes are plain labels: nothing announces them.
     for needle in ["Frames run", "No run yet", "No sequence yet"] {
         let id = holding(&u, needle)[0];
         let (_, n) = u.nodes.iter().find(|(i, _)| *i == id).expect("node");
@@ -703,8 +672,8 @@ fn the_lab_page_meets_the_component_contract() {
             "{needle}"
         );
     }
-    // The keyboard: Tab reaches Back, the Look control (one stop), both run buttons, then the
-    // first frame row, and Enter shows it. The Frame rows have no handler and are not stops.
+    // Tab reaches Back, the Look control, both run buttons and the first frame row. The report's
+    // rows are not stops.
     let tab = KeyEvent::new(Key::Tab, Modifiers::default());
     for _ in 0..5 {
         assert!(p.app.key_event(tab));
@@ -745,9 +714,8 @@ fn lab_page_follows_dark_scale_and_bold() {
     );
     p.app.set_system_dark(false);
     p.settle();
-    // The home screen under this page has two canvases (the Theme control's thumb and the
-    // Reduce motion switch's knob), each of which makes one reactive node at its first repaint
-    // after a change of dark mode; no later change makes another.
+    // The home screen below has two canvases, each of which makes one reactive node at its first
+    // repaint after a change of dark mode.
     let nodes = AppCounts::of(&p.app).live_reactive_nodes;
     p.app.set_font_scale(2.0);
     let large = p.settle();
@@ -775,7 +743,7 @@ fn lab_page_follows_dark_scale_and_bold() {
     );
 }
 
-/// Draws 10 repaints of the same scene: it is the same, in the same room.
+/// Ten repaints give the same scene in the same buffers.
 fn assert_steady(p: &mut Phone, what: &str) {
     let draw = |p: &mut Phone| {
         p.app.repaint_all();
@@ -832,14 +800,13 @@ fn leaving_the_lab_page_frees_the_scene() {
     p.open(LAB_PAGE);
     for (id, frame) in [(SceneId::List, 0), (SceneId::CardFeed, 0)] {
         click(&mut p, &frame_label(id, frame));
-        // The scene that fills the surface replaces the shell and the home screen with it.
+        // The scene replaces the shell, and the home screen with it.
         assert!(
             AppCounts::of(&p.app).live_elements > 50,
             "the scene is built"
         );
         leave(&mut p, id, frame);
     }
-    // The Lab tab is shown at its root: system Back shows the Home tab.
     assert!(p.app.back(BackEvent::Invoked));
     p.settle();
     refresh(&mut p);

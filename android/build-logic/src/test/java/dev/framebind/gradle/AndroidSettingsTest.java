@@ -8,9 +8,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/** The settings every app shares: processor types and screenshots ({@link AndroidSettings}). */
 public class AndroidSettingsTest {
-    /** The fixture project; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private GradleFixture fixture;
@@ -89,7 +87,7 @@ public class AndroidSettingsTest {
 
     @Test
     public void abiFiltersWidenedByALaterFinalizeDslCallbackFail() throws IOException {
-        // The build file's own finalizeDsl runs after the plugin's; the check reads the final DSL.
+        // The build file's own finalizeDsl runs after the plugin's.
         fixture.writeAppBuildFile(
                 "",
                 "androidComponents { finalizeDsl { it.defaultConfig.ndk.abiFilters += \"x86\" }"

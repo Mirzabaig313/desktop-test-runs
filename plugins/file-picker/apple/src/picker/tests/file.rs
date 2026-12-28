@@ -1,5 +1,4 @@
-//! The coordinated read of real files in a folder of the test's own, through the half with the
-//! fake picker.
+//! The coordinated read of real files, through the half with the fake picker.
 
 use std::fs::{self, File};
 use std::os::unix::fs::symlink;
@@ -27,7 +26,6 @@ use super::super::file::{UrlFile, open};
 use crate::tests::fake::{Asked, FakeScreen};
 use crate::tests::{LONG, Reply, coded, file_of, request};
 
-/// A folder of one test, deleted with it.
 struct Folder(PathBuf);
 
 impl Folder {
@@ -40,7 +38,6 @@ impl Folder {
         Folder(path)
     }
 
-    /// The path of a file named `name` that holds `bytes`.
     fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.0.join(name);
         fs::write(&path, bytes).expect("a new file");
@@ -58,13 +55,11 @@ fn url_of(path: &Path) -> Retained<NSURL> {
     NSURL::from_file_path(path).expect("a path of the test's")
 }
 
-/// The answer of a pick of `url`.
 fn read(url: Retained<NSURL>) -> Result<Vec<u8>, PluginError> {
     let (_driver, ticket) = start_read(url);
     ticket.answer()
 }
 
-/// A pick whose user picked `url`; its read runs.
 fn start_read(url: Retained<NSURL>) -> (HalfDriver, CallTicket) {
     let (screen, asked) = FakeScreen::new();
     let driver = HalfDriver::new(screen.half());
@@ -114,7 +109,7 @@ fn what_is_no_regular_file_is_refused() {
     let link = folder.0.join("link");
     symlink(&pipe, &link).expect("a link");
     let missing = folder.0.join("missing");
-    // A page whose path is that of a file here.
+    // A web page whose path is that of a file here.
     let file = folder.file("a.txt", b"bytes");
     let web = format!("https://example.com{}", file.to_str().expect("a path"));
     let web = NSURL::URLWithString(&NSString::from_str(&web));
@@ -138,10 +133,10 @@ fn the_size_is_the_one_at_the_read() {
     file.set_len(over).expect("room for an empty file");
     assert_eq!(read(url_of(&path)), coded(ErrorCode::TooLarge));
 
-    // The URL keeps the size it told once, until it is asked to forget it.
+    // The URL caches its size until it is asked to forget it.
     let url = url_of(&path);
     let mut size: Option<Retained<AnyObject>> = None;
-    // SAFETY: the value is not read, and the key is a constant of Foundation's.
+    // SAFETY: the value is not read, and the key is a constant of Foundation.
     let asked = unsafe { url.getResourceValue_forKey_error(&mut size, NSURLFileSizeKey) };
     assert!(asked.is_ok() && size.is_some());
     file.set_len(3).expect("a shorter file");
@@ -149,7 +144,7 @@ fn the_size_is_the_one_at_the_read() {
     assert_eq!(reply.bytes, [0, 0, 0]);
 }
 
-/// Holds the coordinated write of a file until the sender tells, on a thread of its own.
+/// Holds the coordinated write of a file until the sender tells, on another thread.
 fn hold_write(path: &Path) -> (Sender<()>, JoinHandle<()>) {
     let (go, go_from) = mpsc::channel::<()>();
     let (holds_to, holds) = mpsc::channel();
@@ -199,7 +194,6 @@ fn a_cancel_ends_a_stalled_read() {
     entered.recv_timeout(LONG).expect("the read starts");
     driver.cancel(&ticket);
     driver.wait_for_hooks();
-    // The writer still holds the file.
     driver.wait_for_calls();
     assert_eq!(counts.balance(), (1, 1));
     go.send(()).expect("the writer waited all along");
@@ -233,7 +227,7 @@ fn a_link_put_there_late_is_not_followed() {
 #[test]
 fn a_cancel_before_the_wait_counts() {
     // The cancel can come between the read's hook and its wait. The header does not say what a
-    // cancel with no call to end does; the half rests on what this shows.
+    // cancel with no call to end does, so this test does.
     let folder = Folder::new();
     let path = folder.file("a.txt", b"bytes");
     let (go, writer) = hold_write(&path);
@@ -253,7 +247,6 @@ fn a_cancel_before_the_wait_counts() {
     writer.join().expect("the writer ends");
 }
 
-/// How often a URL's security scope was entered and left.
 #[derive(Default)]
 struct Counts {
     entered: AtomicUsize,
@@ -276,8 +269,8 @@ struct Ivars {
 }
 
 define_class!(
-    // SAFETY: the class adds nothing `NSURL` could miss: it is made by one of its initializers,
-    // and changes three messages that keep their types. It does not implement `Drop`.
+    // SAFETY: the class adds nothing `NSURL` could miss: it is made by one of its initializers, and
+    // overrides three messages with their own types. It does not implement `Drop`.
     #[unsafe(super(NSURL, NSObject))]
     #[name = "FramebindCountingUrl"]
     #[ivars = Ivars]
@@ -305,7 +298,6 @@ define_class!(
 );
 
 impl CountingUrl {
-    /// A URL of `path`, what tells that its scope is entered, and the counts.
     fn of(path: &Path) -> (Retained<NSURL>, Receiver<()>, Arc<Counts>) {
         CountingUrl::with_fault(path, false)
     }

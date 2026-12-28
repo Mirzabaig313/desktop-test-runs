@@ -5,7 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The frame logic of [SpringDriver], without `Choreographer`. */
 class SpringRunTest {
     private val frameNs = 8_333_333L
     private var frames = 0

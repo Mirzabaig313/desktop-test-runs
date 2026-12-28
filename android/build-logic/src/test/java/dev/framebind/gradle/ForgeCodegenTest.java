@@ -23,14 +23,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * The opt-in forge codegen of {@code buildRustLibrary<Variant>}: with neither of
- * {@code framebind.forgeWrapper} and {@code framebind.forgePlugin}, the cargo arguments and the
- * environment the task sets are today's; with both, the wrapper's variables are set last; each
- * refusal names the property and never its value.
- */
 public class ForgeCodegenTest {
-    /** The wrapper, the plugin, a fake NDK and a workspace; JUnit deletes them after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final File BUILD_FILE = new File("/a/app/build.gradle.kts");
@@ -105,7 +98,7 @@ public class ForgeCodegenTest {
                         "CARGO_PROFILE_RELEASE_LTO=false",
                         "CARGO_TARGET_DIR=" + new File(workspace, "target/forge").getPath()),
                 list.subList(list.size() - 4, list.size()));
-        // The manifest's value of a name the task sets is replaced, not kept beside it.
+        // The manifest's value is replaced, not kept beside the other.
         assertEquals(plugin.getPath(), ours.get("FRAMEBIND_FORGE_PLUGIN"));
         assertEquals("x", ours.get("SAMPLE_HOST"));
     }
@@ -129,8 +122,7 @@ public class ForgeCodegenTest {
         assertEquals(
                 new File(workspace, "target/forge").getPath(), environment.get("CARGO_TARGET_DIR"));
         assertEquals(plugin.getPath(), environment.get("FRAMEBIND_FORGE_PLUGIN"));
-        // An inherited forge knob would change the code forge writes; __FORGE_LLVM_CODEGEN would
-        // make LLVM write it.
+        // Any of these would silently change the code that forge writes.
         assertEquals(List.of(), forgeKnobs(environment));
         assertEquals("/home/dev", environment.get("HOME"));
     }
@@ -155,7 +147,7 @@ public class ForgeCodegenTest {
                 forge);
         assertEquals(List.of(), forgeKnobs(environment));
         assertEquals("x", environment.get("SAMPLE_HOST"));
-        // An LLVM build passes every app.env entry, first and in order, as before.
+        // An LLVM build passes every app.env entry on, in order.
         List<String> llvm =
                 entries(
                         BuildRustLibraryTask.cargoEnvironment(
@@ -171,7 +163,6 @@ public class ForgeCodegenTest {
                 llvm.subList(0, 6));
     }
 
-    /** The names of {@code environment} that forge reads as knobs. */
     private static List<String> forgeKnobs(Map<String, ?> environment) {
         return environment.keySet().stream()
                 .filter(name -> name.startsWith("FORGE_") || name.startsWith("__FORGE_"))
@@ -267,7 +258,7 @@ public class ForgeCodegenTest {
                 () -> forge(wrapper.getPath(), ""),
                 BuildRustLibraryTask.FORGE_PLUGIN_PROPERTY,
                 "is not an absolute path");
-        // Path.of refuses a NUL with an exception that quotes the value.
+        // The exception of Path.of quotes the value.
         assertFailure(
                 () -> forge(folder.getRoot().getPath() + "/a\0b", plugin.getPath()),
                 BuildRustLibraryTask.FORGE_WRAPPER_PROPERTY,
@@ -314,7 +305,7 @@ public class ForgeCodegenTest {
 
     @Test
     public void onlyTheUserOrRootMayOwnTheFiles() {
-        // The refusal itself needs a file another user owns, which a test cannot make.
+        // A test cannot make a file that belongs to another user.
         assertTrue(BuildRustLibraryTask.ownedByUserOrRoot("dev", "dev"));
         assertTrue(BuildRustLibraryTask.ownedByUserOrRoot("root", "dev"));
         assertFalse(BuildRustLibraryTask.ownedByUserOrRoot("mallory", "dev"));
@@ -330,7 +321,7 @@ public class ForgeCodegenTest {
                 "names a file that is not executable");
     }
 
-    /** The failure names the build file and the property, and holds neither path's value. */
+    /** The message names the property and holds neither path. */
     private void assertFailure(
             org.junit.function.ThrowingRunnable run, String property, String what) {
         GradleException failure = assertThrows(GradleException.class, run);

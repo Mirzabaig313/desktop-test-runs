@@ -19,12 +19,11 @@ thread_local! {
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
 
-/// Shows the window, calls `started`, then runs the app until the process exits.
+/// Runs the app until the process exits.
 pub fn run_app(started: impl FnOnce()) {
-    // SAFETY: on the main thread, which `main` runs on: `NSApplication.h:198,306,236,253` and
-    // `NSWindow.h`'s designated initializer (a titled window, 1, with the buffered store, 2),
-    // `setTitle:`, `center` and `makeKeyAndOrderFront:`. The window is kept in `WINDOW` and never
-    // closed, so nothing releases it behind this code.
+    // SAFETY: on the main thread, which `main` runs on. Each message has the arguments its header
+    // declares (`NSApplication.h`, `NSWindow.h`). The window is kept in `WINDOW` and never closed,
+    // so nothing releases it behind this code.
     unsafe {
         let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
         let _: bool = msg_send![&app, setActivationPolicy: 0_isize];
@@ -47,20 +46,17 @@ pub fn run_app(started: impl FnOnce()) {
     }
 }
 
-/// Whether a sheet is on the window.
 pub fn has_sheet() -> bool {
     with_window(|window| {
-        // SAFETY: the getter of `NSWindow.h:593`, on the main thread.
+        // SAFETY: a getter of `NSWindow`, on the main thread.
         let sheet: Option<Retained<AnyObject>> = unsafe { msg_send![window, attachedSheet] };
         sheet.is_some()
     })
 }
 
-/// Whether the app shows a window beside its own.
 pub fn has_other_window() -> bool {
     with_window(|window| {
-        // SAFETY: the getters of `NSApplication.h:198,287` and `NSWindow.h:435`, on the main
-        // thread.
+        // SAFETY: getters of `NSApplication` and `NSWindow`, on the main thread.
         unsafe {
             let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
             let windows: Retained<NSArray<AnyObject>> = msg_send![&app, windows];
@@ -72,11 +68,10 @@ pub fn has_other_window() -> bool {
     })
 }
 
-/// Takes the window off the screen, so the app has none in use.
 pub fn hide() {
     with_window(|window| {
         let sender: Option<&AnyObject> = None;
-        // SAFETY: `NSWindow.h:425`, on the main thread.
+        // SAFETY: a method of `NSWindow` that takes a nullable sender, on the main thread.
         let () = unsafe { msg_send![window, orderOut: sender] };
         true
     });

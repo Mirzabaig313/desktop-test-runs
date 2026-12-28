@@ -1,5 +1,5 @@
 //! The dictionaries as the system gets them, the wiped copy of a secret, and what the keychain says
-//! to a program that no provisioning profile stands behind.
+//! to a program without a provisioning profile.
 //!
 //! Every item named here begins with `dev.framebind.test.`.
 
@@ -27,7 +27,7 @@ fn secret(bytes: &[u8]) -> Secret {
     Secret::new(bytes.to_vec().into())
 }
 
-/// What `made` holds, with each key by the value that Apple's constant has.
+/// Each key by the value that Apple's constant has.
 fn read_back(made: &Dictionary) -> Vec<(String, String)> {
     let (keys, values) = made.to_vecs();
     let mut pairs: Vec<(String, String)> = keys
@@ -51,7 +51,6 @@ fn in_words(value: &AnyObject) -> String {
     }
 }
 
-/// The values of Apple's constants are seen in any keychain dump and in the published source.
 #[test]
 fn each_dictionary_reads_back_as_asked() {
     let (service, secret) = (service(), secret(b"four"));
@@ -104,7 +103,6 @@ fn sorted(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs
 }
 
-/// The switches are Core Foundation's booleans, which the keychain compares them with.
 #[test]
 fn a_flag_is_a_boolean() {
     let service = service();
@@ -114,7 +112,6 @@ fn a_flag_is_a_boolean() {
     assert!(std::ptr::eq(&raw const *flag, (&raw const *same).cast()));
 }
 
-/// The system reads our copy in place, so there is no other to wipe, for a short secret too.
 #[test]
 fn the_data_wipes_its_copy() {
     const SHORT: &str = "a secret";
@@ -133,7 +130,6 @@ fn the_data_wipes_its_copy() {
     }
 }
 
-/// The keychain's client may let go on a thread of its own.
 #[test]
 fn the_data_can_go_on_another_thread() {
     let marker = "a secret that another thread lets go of";
@@ -163,10 +159,9 @@ impl SentData {
 // thread.
 unsafe impl Send for SentData {}
 
-/// A test program is signed ad hoc by the linker. The keychain takes nothing from it and names the
-/// reason. **On a Mac a search says "not found" instead,** so a "none" of a search alone says
-/// nothing: the published source gives every program of a Mac the read-only group of smart cards.
-/// Should an add ever work, the deletes behind it take the item away.
+/// A test program is signed ad hoc by the linker, so the keychain takes nothing from it. **On a Mac
+/// a search says "not found" instead of the reason.** Should an add ever work, the deletes after it
+/// take the item away.
 #[test]
 fn an_unsigned_program_gets_no_keychain() {
     let (service, secret) = (service(), secret(b"a test secret"));
@@ -206,7 +201,6 @@ fn failed<T>(answer: Result<T, Status>) -> Status {
     answer.err().unwrap_or(Status::SUCCESS)
 }
 
-/// So each call of the app's items says it, a get and a count among them.
 #[test]
 fn an_unsigned_program_hears_the_reason() {
     use framebind_plugin_secure_store::platform::ErrorCode;
@@ -226,8 +220,7 @@ fn an_unsigned_program_hears_the_reason() {
     assert_eq!(answers, [Some(ErrorCode::NotSigned); 7]);
 }
 
-/// The whole half in an app with a bundle id and no provisioning profile. By hand: this test
-/// program is put in an app bundle first, as the crate's README says.
+/// Needs this test program in an app bundle, as the ignore reason says.
 #[test]
 #[ignore = "needs this program in an app bundle that is signed ad hoc"]
 fn an_unsigned_app_is_told_so() {
@@ -236,7 +229,6 @@ fn an_unsigned_app_is_told_so() {
     };
 
     let half = crate::SecureStoreHalf::new();
-    // Version 1; the switches where the method has them; the name `a`.
     let calls = [
         (SECURITY, vec![1, 0]),
         (GET, vec![1, 0, 1, 0, 0, 0, b'a']),
@@ -285,7 +277,6 @@ fn with_more(query: &Query<'_>, key: &NSString, value: &AnyObject) -> Retained<D
     NSDictionary::from_slices(&keys, &values)
 }
 
-/// The accessibility class of the item under `name`, as the keychain names it.
 fn class_of(service: &Service, name: &str) -> String {
     let query = Query::one(service, name);
     let asked = with_more(
@@ -304,7 +295,6 @@ fn class_of(service: &Service, name: &str) -> String {
     in_words(&class)
 }
 
-/// Every call against the real keychain. By hand: in a program that has access.
 #[test]
 #[ignore = "needs a program that the keychain gives access to"]
 fn a_signed_program_keeps_secrets() {
@@ -335,7 +325,6 @@ fn a_signed_program_keeps_secrets() {
     assert_eq!(items.clear(), Ok(()));
 }
 
-/// An item with another class, as an earlier version could have made it.
 #[test]
 #[ignore = "needs a program that the keychain gives access to"]
 fn a_signed_programs_put_writes_the_class() {
@@ -350,7 +339,6 @@ fn a_signed_programs_put_writes_the_class() {
     assert_eq!(class_of(&signed.0, NAME), "aku");
 }
 
-/// The first-run rule's note, which no call of the app's sees.
 #[test]
 #[ignore = "needs a program that the keychain gives access to"]
 fn a_signed_programs_note_is_no_item() {
@@ -379,8 +367,6 @@ fn a_signed_programs_delete_takes_no_limit() {
     assert_eq!(signed.items().count(), Ok(1));
 }
 
-/// The first-run rule over the real keychain and a real folder: an install, a restart, and the
-/// install after the folder went.
 #[test]
 #[ignore = "needs a program that the keychain gives access to"]
 fn a_signed_programs_new_install_starts_empty() {

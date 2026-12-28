@@ -1,6 +1,3 @@
-//! The calibration scenes: each fills the surface with one class of pixels, laid out as its
-//! builder says.
-
 use framebind_core::Scene;
 use framebind_core::testing;
 use framebind_widgets::{TypeRole, default_theme};
@@ -9,20 +6,18 @@ use super::{at_every_config_and_theme, frames, named, visible};
 use crate::scene_set::calibration::{GLYPH_ROW, LINE_SPACING_DP, ROUNDED_RADIUS_DP};
 use crate::scene_set::{Calibration, Config, SceneId};
 
-/// The calibration scene `c`'s one frame.
 fn scene(c: Calibration, config: Config, dark: bool) -> Scene {
     let mut f = frames(SceneId::Calibration(c), config, dark);
     assert_eq!(f.len(), 1, "{c:?}");
     f.remove(0).1
 }
 
-/// `[shadows, glass, quads, pictures, lines, glyphs, colour glyphs]`, with every count above 0
-/// read as 1.
+/// `[shadows, glass, quads, pictures, lines, glyphs, colour glyphs]`, each 1 if there are any.
 fn kinds(scene: &Scene) -> [usize; 7] {
     scene.instance_counts().map(|n| n.min(1))
 }
 
-/// Whether the part of `b` inside `clip` is the whole `w` × `h` surface.
+/// Whether the part of `b` inside `clip` is the whole surface.
 fn fills(b: [f32; 4], clip: [f32; 4], w: f32, h: f32) -> bool {
     visible(b, clip) == Some([0.0, 0.0, w, h])
 }
@@ -41,9 +36,8 @@ fn check_quads(c: Calibration, scene: &Scene, config: Config) {
     assert_eq!(q.radii, [radius; 4], "{c:?}");
 }
 
-/// The line grid: 45° lines, one physical px wide, `LINE_SPACING_DP` apart, from the left of
-/// the canvas less its height to its right edge. The painter cuts each line to the canvas, so
-/// a line is told by where it crosses the top edge's line, `x - y` along it.
+/// The painter cuts each line to the canvas, so a line is identified by `x - y`, where it crosses
+/// the top edge.
 fn check_lines(scene: &Scene, config: Config) {
     let w = config.width_px as f32;
     let h = config.height_px as f32;
@@ -69,8 +63,7 @@ fn check_lines(scene: &Scene, config: Config) {
     );
 }
 
-/// The glyph grid: one row of `GLYPH_ROW` per body line, every row cut at the same glyph by
-/// the right edge, and as many rows as start inside the surface.
+/// One row of `GLYPH_ROW` per body line, all cut at the same glyph.
 fn check_glyphs(scene: &Scene, config: Config) {
     let (w, h) = (config.width_px as f32, config.height_px as f32);
     assert_eq!(kinds(scene), [0, 0, 0, 0, 0, 1, 0]);
@@ -104,7 +97,7 @@ fn check_glyphs(scene: &Scene, config: Config) {
     assert!(right > 0.95 * w, "the rows reach the right edge: {right}");
 }
 
-/// The scene's one glass surface: `w` by `h` dp with `radius`, in the middle of the window.
+/// One surface of `w` by `h` dp with `radius`, in the middle of the window.
 fn check_surface(scene: &Scene, [w, h, radius]: [f32; 3], config: Config) {
     let glass = testing::instances(scene).glass[0];
     let [x, y, width, height] = glass.bounds;
@@ -141,7 +134,7 @@ fn check_calibration(c: Calibration, config: Config, dark: bool) {
         }
         Calibration::Glyphs => check_glyphs(&scene, config),
         Calibration::Lines => check_lines(&scene, config),
-        // The one scene of two classes: its subject is the number of draws.
+        // The one scene with two classes, since it measures the number of draws.
         Calibration::Batches => {
             assert_eq!(scene.instance_counts(), [0, 0, 200, 0, 200, 0, 0]);
             let tiny = |b: [f32; 4]| b[2] <= 1.0 && b[3] <= 1.0;
@@ -163,13 +156,12 @@ fn check_calibration(c: Calibration, config: Config, dark: bool) {
             assert_eq!(scene.instance_counts(), [0; 7]);
             assert!(scene.batches().is_empty());
         }
-        // One glass surface with its shadow, over what its pass blurs.
         Calibration::Glass => {
             assert_eq!(scene.instance_counts(), [1, 1, 1 + 34 * 26 / 2, 0, 0, 0, 0]);
             check_surface(&scene, [200.0, 120.0, 24.0], config);
         }
         Calibration::GlassLens => {
-            // Its 44 dp are under the size class's 62: the model casts no shadow there.
+            // At 44 dp the glass model casts no shadow.
             assert_eq!(kinds(&scene), [0, 1, 0, 0, 1, 1, 0]);
             assert_eq!(i.lines.len(), 200, "the stripes");
             assert!(i.lines.iter().all(|l| (l.half_width - 0.5).abs() < 0.001));
@@ -185,7 +177,6 @@ fn calibration_scenes_hold_one_class_each() {
             check_calibration(c, config, dark);
         }
     });
-    // The frame is looked up by name like every other scene's.
     let f = frames(
         SceneId::Calibration(Calibration::Empty),
         Config::PIXEL_6,

@@ -14,14 +14,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** The bytes of a file, and what a file of other bytes is. */
 class BlobCodecTest {
     @get:Rule val temporary = TemporaryFolder()
 
     private val system by lazy { FakeSystem(temporary.root) }
     private val plugin by lazy { system.plugin() }
 
-    /** What the other tests here stand on: the JVM has no Keystore, and its cipher's own IV. */
+    /** The other tests rely on this. */
     @Test
     fun theJvmHasACipherAndNoKeystore() {
         assertThrows(KeyStoreException::class.java) {
@@ -37,7 +36,7 @@ class BlobCodecTest {
         assertFalse(ivs[0].contentEquals(ivs[1]))
     }
 
-    /** One file worked out with Node's `crypto`, apart from this code. */
+    /** Computed with Node's `crypto`, independently of this code. */
     @Test
     fun aFileMadeElsewhereOpens() {
         val key = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
@@ -72,13 +71,11 @@ class BlobCodecTest {
     fun aFlippedByteIsCorrupt() {
         plugin.ask(put("token", SECRET))
         val file = system.file("token").readBytes()
-        // Every byte of the IV, of the ciphertext and of the tag.
         for (i in 2 until file.size) {
             val flipped = file.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
             system.file("token").writeBytes(flipped)
             assertEquals("byte $i", CORRUPT, plugin.ask(get("token")))
         }
-        // A version or a key's id of 0 in front of what is whole otherwise.
         for (i in 0 until 2) {
             system.file("token").writeBytes(file.copyOf().also { it[i] = 0 })
             assertEquals("byte $i", CORRUPT, plugin.ask(get("token")))
@@ -129,7 +126,7 @@ class BlobCodecTest {
     @Test
     fun anUnknownVersionIsKept() {
         plugin.ask(put("other", SECRET))
-        // A newer version, and a newer key's id, whatever the size.
+        // A newer version or key id, whatever the size.
         val heads = listOf(
             byteArrayOf(2), byteArrayOf(2, 0), byteArrayOf(-1, 1), byteArrayOf(1, 2),
             byteArrayOf(1, -1),

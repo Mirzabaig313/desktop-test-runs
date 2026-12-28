@@ -1,19 +1,17 @@
 #![forbid(unsafe_code)]
-//! The demo plugin: a small example of a plugin on the `framebind.demo` channel, written as an outside
-//! author would write one. This crate is its Rust half, a typed API over the channel. On Android
-//! its platform half is the Kotlin class `dev.framebind.plugin.demo.DemoPlugin` in
-//! `plugins/demo/android`; on any other platform it is a half written in Rust over [`platform`],
-//! which the app registers with `AppConfig::platform_half`.
+//! An example of a Framebind plugin, on the channel `framebind.demo`. This crate is the Rust half,
+//! a typed API over the channel. The platform half is the Kotlin class
+//! `dev.framebind.plugin.demo.DemoPlugin` on Android. Elsewhere it is a half written in Rust over
+//! [`platform`], which the app registers with `AppConfig::platform_half`.
 //!
-//! Methods (each reply is one message of the plugin codec, `framebind_core::plugin::codec`):
-//! 1. [`device_info`]: no payload; replies `str model, str os_version, str app_version`.
-//! 2. [`fail`]: no payload; always fails with `Plugin { code: 7, message: "demo failure" }`.
-//! 3. [`slow`]: `u32 millis`; replies (empty) after that long, unless cancelled.
-//! 4. [`access`] and [`request_access`]: `bool ask`; replies `u8 state`, the
-//!    [`PermissionState`] of the permission to post notifications. The worked example of a
-//!    plugin that needs a permission.
+//! Methods, with replies in the plugin codec (`framebind_core::plugin::codec`):
+//! 1. [`device_info`]: no payload. Replies `str model, str os_version, str app_version`.
+//! 2. [`fail`]: no payload. Always fails with `Plugin { code: 7, message: "demo failure" }`.
+//! 3. [`slow`]: `u32 millis`. Replies with nothing after that long, unless cancelled.
+//! 4. [`access`] and [`request_access`]: `bool ask`. Reply with `u8 state`, the [`PermissionState`]
+//!    of the permission to post notifications.
 //!
-//! Event 1 ([`on_tick`]): `u64` seconds since listening began, once a second while listened to.
+//! Event 1 ([`on_tick`]): `u64` seconds since listening began, once a second.
 
 pub mod platform;
 
@@ -21,19 +19,20 @@ use framebind_core::plugin::{
     CallHandle, Channel, Payload, PermissionState, PluginError, Reader, Writer,
 };
 
-use platform::{DEVICE_INFO, FAIL, NOTIFICATIONS_ACCESS, SLOW, TICK};
+use platform::{DEVICE_INFO, FAIL, NOTIFICATIONS_ACCESS, SLOW, TICK, bad};
 
 /// The demo plugin's channel.
 pub const CHANNEL: Channel = Channel::plain("framebind.demo");
 
-/// The longest string [`device_info`] accepts in its reply, in bytes.
+/// In bytes, for each string of a [`device_info`] reply.
 const MAX_INFO_LEN: usize = 256;
 
-/// The longest wait [`slow`] may ask for, in ms. The plugin answers a longer one with a bad
-/// message.
+/// The longest wait [`slow`] may ask for, in ms. A longer one is answered with
+/// [`PluginError::BadMessage`].
 pub const MAX_SLOW_MILLIS: u32 = 10_000;
 
-/// What [`device_info`] tells about the device; each is empty when the platform does not give it.
+/// What [`device_info`] tells about the device. A string is empty when the platform does not give
+/// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     /// The device's model name (Android's `Build.MODEL`).
@@ -44,11 +43,10 @@ pub struct DeviceInfo {
     pub app_version: String,
 }
 
-/// Method 1. Reply: str model, str os_version, str app_version.
+/// Reads the device's model, the OS version and the app's version.
 ///
-/// A reply that does not decode, or has a string over 256 bytes, is
-/// [`PluginError::BadMessage`]. UI thread, inside the runtime; the call belongs to the calling
-/// scope as [`Channel::call`] says.
+/// A reply that does not decode, or has a string over 256 bytes, is [`PluginError::BadMessage`].
+/// Call it on the UI thread. The call belongs to the calling scope, as [`Channel::call`] says.
 ///
 /// # Panics
 ///
@@ -59,10 +57,9 @@ pub fn device_info(on_reply: impl FnOnce(Result<DeviceInfo, PluginError>) + 'sta
     })
 }
 
-/// Method 2. Always fails with `Plugin { code: 7, message: "demo failure" }`.
+/// Always fails with `Plugin { code: 7, message: "demo failure" }`.
 ///
-/// A reply that carries a payload is [`PluginError::BadMessage`]. UI thread, inside the
-/// runtime; the call belongs to the calling scope as [`Channel::call`] says.
+/// Call it on the UI thread. The call belongs to the calling scope, as [`Channel::call`] says.
 ///
 /// # Panics
 ///
@@ -71,11 +68,9 @@ pub fn fail(on_reply: impl FnOnce(Result<(), PluginError>) + 'static) -> CallHan
     CHANNEL.call(FAIL, Vec::new(), move |r| on_reply(r.and_then(empty)))
 }
 
-/// Method 3. Replies after `millis` (0..=10_000; outside → the plugin answers bad message). For
-/// showing cancel: [`CallHandle::cancel`] reaches the native side, which drops the reply.
+/// Replies after `millis`, at most [`MAX_SLOW_MILLIS`]. [`CallHandle::cancel`] ends the wait.
 ///
-/// A reply that carries a payload is [`PluginError::BadMessage`]. UI thread, inside the
-/// runtime; the call belongs to the calling scope as [`Channel::call`] says.
+/// Call it on the UI thread. The call belongs to the calling scope, as [`Channel::call`] says.
 ///
 /// # Panics
 ///
@@ -86,16 +81,13 @@ pub fn slow(millis: u32, on_reply: impl FnOnce(Result<(), PluginError>) + 'stati
     CHANNEL.call(SLOW, w.finish(), move |r| on_reply(r.and_then(empty)))
 }
 
-/// Method 4, asked to read: the state of the permission to post notifications, without asking
-/// the user. Sends `bool ask` `false`; the reply is one byte, the state's
-/// [`PermissionState::to_wire`] code, read with [`PermissionState::from_wire`].
+/// Reads the state of the permission to post notifications, without asking the user.
 ///
-/// On Android the permission is `POST_NOTIFICATIONS`, which the plugin's manifest declares, and
-/// a read never answers [`PermissionState::Blocked`] (see its doc): only [`request_access`]
-/// does. Below API 33, where the permission does not exist, both answer
-/// [`PermissionState::Granted`] without asking. A reply that is not one byte naming a state is
-/// [`PluginError::BadMessage`]. UI thread,
-/// inside the runtime; the call belongs to the calling scope as [`Channel::call`] says.
+/// On Android the permission is `POST_NOTIFICATIONS`, which the plugin's manifest declares. A read
+/// there never answers [`PermissionState::Blocked`], only [`request_access`] does. Below API 33,
+/// where the permission does not exist, both answer [`PermissionState::Granted`].
+///
+/// Call it on the UI thread. The call belongs to the calling scope, as [`Channel::call`] says.
 ///
 /// # Panics
 ///
@@ -104,16 +96,14 @@ pub fn access(on_reply: impl FnOnce(Result<PermissionState, PluginError>) + 'sta
     notifications_access(false, on_reply)
 }
 
-/// Method 4, asked to request: the state of the permission to post notifications, after the
-/// system's dialog when one is needed. Sends `bool ask` `true`; the reply is as [`access`]'s.
+/// Asks for the permission to post notifications, with the system's dialog when one is needed.
 ///
-/// Answers [`PermissionState::Granted`] at once when the permission is granted,
-/// [`PermissionState::NotDeclared`] without asking when the app's manifest lacks it, and
-/// otherwise what the dialog gives: `Granted`, `Denied`, or `Blocked` when the system shows no
-/// dialog any more. On `Blocked` only the app's settings page changes it:
-/// [`framebind_core::open_app_settings`] opens it. A reply that is not one byte naming a state
-/// is [`PluginError::BadMessage`]. UI thread, inside the runtime; the call belongs to the
-/// calling scope as [`Channel::call`] says.
+/// Answers [`PermissionState::Granted`] at once when the permission is granted, and
+/// [`PermissionState::NotDeclared`] without asking when the app's manifest lacks it. Otherwise the
+/// dialog decides: `Granted`, `Denied`, or `Blocked` when the system shows no dialog any more. Then
+/// only the app's settings page changes it, which [`framebind_core::open_app_settings`] opens.
+///
+/// Call it on the UI thread. The call belongs to the calling scope, as [`Channel::call`] says.
 ///
 /// # Panics
 ///
@@ -124,7 +114,6 @@ pub fn request_access(
     notifications_access(true, on_reply)
 }
 
-/// Method 4 with `ask`: read only (`false`) or request (`true`).
 fn notifications_access(
     ask: bool,
     on_reply: impl FnOnce(Result<PermissionState, PluginError>) + 'static,
@@ -136,12 +125,11 @@ fn notifications_access(
     })
 }
 
-/// Event 1, u64 seconds since listening began, once a second while listened to.
+/// Calls `on_tick` once a second with the seconds since listening began.
 ///
-/// Listens for as long as the calling scope lives (see [`Channel::listen`]); the native side
-/// starts counting from 0 when the first listener comes. An event that does not decode is
-/// skipped. UI thread, inside the runtime; made by a handler, the listener belongs to the
-/// handler's parent scope, as [`Channel::listen`] says.
+/// Listens for as long as the calling scope lives. The count starts when the first listener comes.
+/// An event that does not decode is skipped. Call it on the UI thread. A listener made by a handler
+/// belongs to the handler's parent scope, as [`Channel::listen`] says.
 ///
 /// # Panics
 ///
@@ -163,7 +151,7 @@ pub fn on_tick(mut on_tick: impl FnMut(u64) + 'static) {
 fn decode_device_info(payload: &[u8]) -> Result<DeviceInfo, PluginError> {
     let mut r = Reader::new(payload);
     let mut field = || -> Result<String, PluginError> {
-        let s = r.str().map_err(|_| PluginError::BadMessage)?;
+        let s = r.str().map_err(bad)?;
         if s.len() > MAX_INFO_LEN {
             return Err(PluginError::BadMessage);
         }
@@ -174,19 +162,17 @@ fn decode_device_info(payload: &[u8]) -> Result<DeviceInfo, PluginError> {
         os_version: field()?,
         app_version: field()?,
     };
-    r.finish().map_err(|_| PluginError::BadMessage)?;
+    r.finish().map_err(bad)?;
     Ok(info)
 }
 
-/// A reply of one byte that names a [`PermissionState`].
 fn decode_state(payload: &[u8]) -> Result<PermissionState, PluginError> {
     let mut r = Reader::new(payload);
-    let byte = r.u8().map_err(|_| PluginError::BadMessage)?;
-    r.finish().map_err(|_| PluginError::BadMessage)?;
+    let byte = r.u8().map_err(bad)?;
+    r.finish().map_err(bad)?;
     PermissionState::from_wire(byte)
 }
 
-/// A reply that carries nothing.
 fn empty(payload: Payload) -> Result<(), PluginError> {
     if payload.is_empty() {
         Ok(())

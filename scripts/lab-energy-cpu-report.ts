@@ -1,27 +1,19 @@
-// Prints where the CPU power goes, from a probe 4 run of scripts/lab-energy.sh (the folder Test Lab
-// pulled from /sdcard/Download/framebind-probe4/):
-//   1. the rail tables of scripts/lab-energy-report.ts (per arm, per app, and the differences,
-//      among them GF against GF0 and GF against G);
-//   2. the floor (no app drawing), and each arm's CPU rails over the floor;
-//   3. CPU time per thread of the app, surfaceflinger and system_server from the /proc snapshots;
-//   4. the average frequency and busy share per core cluster from /proc and /sys;
-//   5. when the Perfetto sched trace is there, each top thread's time per cluster and its
-//      time-weighted average frequency.
-//
-// Probe 8's files add the compositor's work per presented frame of the app's own layer, and the
-// composition type of its layers (lab-energy-compositor-report.ts). For transition arms (probes 9
-// and 11) the GPU energy is read per presented frame there and per push-and-pop cycle in
-// lab-energy-cycle-report.ts: per label, the gallery's against the Compose twin's as a ratio of
-// the means with an approximate 95% interval, and a verdict.
+// Prints where the CPU power goes in a run of lab-energy.sh, from the folder that Test Lab pulled
+// from the phone:
+//   1. the rail tables of lab-energy-report.ts;
+//   2. the floor (no app drawing), and each arm's CPU rails over it;
+//   3. CPU time per thread of the app, surfaceflinger and system_server;
+//   4. the average frequency and busy share per core cluster;
+//   5. with a sched trace, each top thread's time per cluster and its average frequency.
+// Files of probe 7 add the frame counts and the history of the gallery's threads
+// (lab-energy-frames-report.ts), files of probe 8 and later the compositor's work per frame
+// (lab-energy-compositor-report.ts), transition arms the GPU energy per push and pop
+// (lab-energy-cycle-report.ts).
 //
 // Usage: bun scripts/lab-energy-cpu-report.ts <folder> [--top N] [--logcat <file>] [--gpu-floor <mW>]
-//   N threads per process, default 6; --gpu-floor is the GPU rail power to subtract from each arm's
-//   GPU energy per presented frame and per push-and-pop cycle (probes 8, 9 and 11; without it the
-//   floor arms' GPU power is used, and a run with no floor arm subtracts nothing); --logcat names
-//   Test Lab's logcat file (probe 7), read when an arm has no framebind-log file of its own.
-//
-// Probe 7's files add: the gallery's own frame counts and SurfaceFlinger's (lab-energy-frames.ts),
-// and the history of the gallery's threads from the trace that started before it did.
+//   --top        threads per process (default 6)
+//   --logcat     Test Lab's logcat file, for an arm without a framebind-log file of its own
+//   --gpu-floor  the GPU power to subtract (default: that of the run's floor arms, else 0)
 import { existsSync, readFileSync, statSync } from "node:fs";
 import {
   clustersOf,
@@ -46,15 +38,15 @@ export type ArmCpu = {
   arm: Arm;
   before: Snapshot | null;
   after: Snapshot | null;
-  /** Seconds between the two snapshots, from the uptime lines. */
+  /** Seconds between the two snapshots. */
   seconds: number;
-  /** Thread deltas by process name: the app's package, surfaceflinger, system_server. */
+  /** By process name: the app's package, surfaceflinger, system_server. */
   procs: Record<string, ThreadDelta[]>;
-  /** Per process name and thread name: ns per cluster and the average MHz, from the sched trace. */
+  /** By process and thread name, from the sched trace. */
   sched: Map<string, { clusterMs: number[]; mhz: number | null }> | null;
   clusterNames: string[];
   schedSpanS: number;
-  /** busy share per cluster from /proc/stat, 0 to 1, and the average MHz per cluster from time_in_state. */
+  /** Per cluster: the busy share from /proc/stat, 0 to 1, and the average MHz from time_in_state. */
   busy: number[];
   mhz: Array<number | null>;
 };
@@ -94,7 +86,6 @@ function loadSched(arm: Arm, names: string[], before: Snapshot | null): Pick<Arm
   return { sched: result, schedSpanS: span / 1e9, clusterNames };
 }
 
-/** Reads the snapshots and the sched trace of each arm. */
 export function loadCpuArms(arms: Arm[]): ArmCpu[] {
   return arms.map((arm) => {
     const beforeText = read(`${arm.prefix}cpu-before.txt`);
@@ -125,7 +116,6 @@ export function loadCpuArms(arms: Arm[]): ArmCpu[] {
 
 const median0 = (values: number[]) => (values.length === 0 ? null : median(values));
 
-/** The rail power of the floor arms: median and spread per group. */
 function floorLines(arms: Arm[]): string[] {
   const floor = arms.filter((arm) => arm.kind === "floor");
   const lines = ["", `Floor: the lab app's empty activity in front, no input (${floor.length} arms), rail power in mW`];
@@ -141,7 +131,6 @@ function floorCpu(arms: Arm[]): number | null {
   return median0(arms.filter((a) => a.kind === "floor").map((a) => a.power["CPU"]).filter((v): v is number => v !== null));
 }
 
-/** Per app: the CPU rails over the floor, and per cluster. */
 function overFloorLines(arms: Arm[]): string[] {
   const floor = floorCpu(arms);
   const lines = ["", "CPU rails over the floor (mW), median over the app's arms: total, then little, mid, big"];
@@ -160,7 +149,6 @@ function overFloorLines(arms: Arm[]): string[] {
   return lines;
 }
 
-/** Per app: CPU ms per thread, as a share of one core over the snapshots' span. */
 function threadLines(cpuArms: ArmCpu[], top: number): string[] {
   const lines = ["", `CPU time per thread from /proc (median over the app's arms; % of one core over the window; top ${top})`];
   for (const label of new Set(cpuArms.map((c) => c.arm.label))) {
@@ -178,7 +166,7 @@ function threadLines(cpuArms: ArmCpu[], top: number): string[] {
   return lines;
 }
 
-/** Threads by name (a name that several threads share is summed per arm); the median over arms of each. */
+/** Threads that share a name are summed per arm. The median over the arms. */
 function topThreads(perArm: ThreadDelta[][], seconds: number, top: number): string[] {
   const byName = new Map<string, number[]>();
   for (const deltas of perArm) {
@@ -191,7 +179,6 @@ function topThreads(perArm: ThreadDelta[][], seconds: number, top: number): stri
     .map((r) => `      ${r.name.padEnd(16)} ${fixed(r.ms, 0).padStart(7)} ms  ${fixed((r.ms / (seconds * 1000)) * 100).padStart(6)}%`);
 }
 
-/** Per app: the average frequency and the busy share of each core cluster. */
 function clusterLines(cpuArms: ArmCpu[]): string[] {
   const lines = ["", "Core clusters from /proc/stat and time_in_state (median over the app's arms): busy share, average MHz"];
   for (const label of new Set(cpuArms.map((c) => c.arm.label))) {
@@ -207,7 +194,6 @@ function clusterLines(cpuArms: ArmCpu[]): string[] {
   return lines;
 }
 
-/** Per app and thread: time per cluster and average frequency from the sched trace. */
 function schedLines(cpuArms: ArmCpu[], top: number): string[] {
   const withTrace = cpuArms.filter((c) => c.sched !== null);
   const lines = ["", "Threads by core cluster and average frequency from the sched trace (median over the app's arms; ms inside the traced part of the window)"];
@@ -271,8 +257,7 @@ if (import.meta.main) {
     console.error(`no arm-NN-meta.txt file under ${dir}`);
     process.exit(1);
   }
-  // Test Lab's own logcat file, for a run whose per-arm log is missing: its lines have no year or zone,
-  // so the first arm's wall-clock date and zone (from the meta file) are used.
+  // Test Lab's logcat lines have no year or zone, so the first arm's meta file gives them.
   const logcatIndex = process.argv.indexOf("--logcat");
   let logcat: FrameLine[] | null = null;
   if (logcatIndex > 0 && process.argv[logcatIndex + 1] && existsSync(process.argv[logcatIndex + 1])) {

@@ -2,11 +2,9 @@
 
 use libfuzzer_sys::fuzz_target;
 
-// A random 32-bit side is almost always past the source's cap, so by default the sides keep
-// their high bits only: the source's reach four times its cap of 32,768 px, the ask's and the
-// sampled ones' twice theirs of 4,096 px, the signed ones on both sides of 0. With `full` set
-// they keep every bit, so `i32::MIN` and `i32::MAX` are tried too. The stride is 64-bit, so a
-// stride times the height can pass `usize::MAX` and reach the rows' overflow refusal.
+// A random 32-bit side is almost always over the caps, so the sides are shifted down to about their
+// range. With `full` they keep every bit, up to `i32::MIN` and `i32::MAX`. The stride has 64 bits,
+// so that stride times height can overflow.
 type Input = (bool, (i32, i32), (u32, u32), (i32, i32), u64, i32);
 
 fuzz_target!(|input: Input| {

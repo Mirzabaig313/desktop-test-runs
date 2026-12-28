@@ -1,5 +1,4 @@
 plugins {
-    // The framework's plugin (build-logic) brings AGP 9.5.1 for every module of this root, so
-    // `:gallery`, `:host` and `:plugin-demo` apply their Android plugins with no version.
+    // Loads the Android plugin for every module, so the modules name no version.
     id("dev.framebind.app") apply false
 }

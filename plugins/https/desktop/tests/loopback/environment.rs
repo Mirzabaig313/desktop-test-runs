@@ -1,5 +1,5 @@
-//! What the process's environment changes, each case in a child process with its own: the test
-//! binary run again for the one test, with the variables set before anything starts.
+//! What the process's environment changes. Each case runs this test binary again in a child
+//! process, with the variables set before anything starts.
 
 use std::process::Command;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use super::call::Running;
 use super::server::Folder;
 use super::wire::Wire;
 
-/// Set in the child: what the parent hands it.
+/// Set in the child: what the parent passes to it.
 const CHILD: &str = "FRAMEBIND_LOOPBACK_CHILD";
 
 /// Runs the test `name` again in a child with `value` and the variables `set`.
@@ -52,8 +52,7 @@ fn the_key_log_variable_refuses_every_call_and_loads_nothing() {
     assert!(!maps.contains("libcurl"), "libcurl is not loaded");
 }
 
-/// A `getaddrinfo` that says it was called, in the file the environment names, and fails after
-/// 3 s.
+/// A `getaddrinfo` that notes in a file that it was called, and fails after 3 s.
 const STALLED_LOOKUP: &str = r#"
 #include <fcntl.h>
 #include <netdb.h>
@@ -109,9 +108,8 @@ fn a_cancel_and_a_close_do_not_wait_for_a_stalled_lookup() {
         hooks.elapsed() < Duration::from_secs(1),
         "the hooks only signal"
     );
-    // The answer of a closed half, which a host drops.
     assert_eq!(call.code(), 4);
-    // Below 8.20.0 libcurl waits for its lookup thread; from there on it does not.
+    // Below 8.20.0 libcurl waits for its lookup thread, and from there on it does not.
     println!("the call ended after {} ms", start.elapsed().as_millis());
 }
 

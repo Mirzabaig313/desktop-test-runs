@@ -7,28 +7,20 @@ import android.content.Intent
 import android.os.SystemClock
 
 /**
- * [Alarms] on the platform's `AlarmManager`: one inexact alarm for each id, which needs no
- * permission (`AlarmManager.setAndAllowWhileIdle`). It counts the time since the phone started, so
- * a clock that is set again moves none.
+ * One inexact alarm per id, which needs no permission. It uses the time since boot, so setting the
+ * clock moves nothing.
  *
- * **What an app may count on:** a notification never comes before its time, and "at about this
- * time" is all that Android promises. How late it can be, by `AlarmManagerService`
- * (android-11.0.0_r1 to android-16.0.0_r4):
+ * A notification never comes early, and Android promises only "about this time":
+ * - Under 5 s comes after 5 s; 5 to 10 s comes on time.
+ * - From 10 s it can be 3/4 of the delay late. From Android 12 at most an hour; Android 11 has no
+ * such cap.
+ * - In deep idle Android 11 allows one alarm every 9 minutes, Android 12 and later 7 an hour.
+ * - On Android 11 alarms are 5 s apart even when awake.
+ * - The standby bucket and battery saver can delay more.
  *
- * - One of less than 5 s comes after 5 s. One of 5 s to under 10 s comes at its time.
- * - One of 10 s or more comes up to 3/4 of its delay late: 9 s for one of 12 s, which phones do
- *   use, and 45 minutes for one of an hour. From Android 12 on that ends at an hour; Android 11 has
- *   no such end, so one of a day can be 18 hours late there.
- * - While the phone idles deeply Android 11 lets one alarm of the app through every 9 minutes, and
- *   Android 12 and later 7 in an hour. The others wait.
- * - On Android 11 two alarms of the app are 5 s apart also while the phone is awake, so 24 of one
- *   moment take 2 minutes.
- * - The app's standby bucket and the battery saver can hold one back longer.
- *
- * An alarm is known by its [PendingIntent]: this app, [ScheduledReceiver] and the id. So a later
- * run finds the one of an earlier run, with no list. The intent carries the notification's texts,
- * which lie in the memory of the system's process until the alarm fires or is cancelled. A restart
- * of the phone and a force stop of the app drop the alarm with them.
+ * The intent carries the texts, which stay in the system process's memory until the alarm fires or
+ * is cancelled. A reboot or force stop drops the alarm. The [PendingIntent] identifies an alarm, so
+ * a later run finds it without a list.
  */
 internal class AndroidAlarms(private val context: Context) : Alarms {
     private val manager: AlarmManager = context.getSystemService(AlarmManager::class.java)
@@ -45,10 +37,7 @@ internal class AndroidAlarms(private val context: Context) : Alarms {
         )
     }
 
-    /**
-     * The intent goes first: without it the alarm shows nothing, whatever becomes of the second
-     * call.
-     */
+    /** The intent first: without it the alarm shows nothing, even if the second call fails. */
     override fun cancel(id: Int) {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE
         val operation = PendingIntent.getBroadcast(context, id, intent(), flags) ?: return
@@ -56,6 +45,6 @@ internal class AndroidAlarms(private val context: Context) : Alarms {
         manager.cancel(operation)
     }
 
-    /** Explicit: it names the receiver's class, and no other app can take it. */
+    /** Explicit, so no other app can take it. */
     private fun intent() = Intent(context, ScheduledReceiver::class.java)
 }

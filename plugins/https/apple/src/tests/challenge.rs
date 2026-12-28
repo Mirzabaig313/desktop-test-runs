@@ -1,8 +1,3 @@
-//! An authentication challenge answered once: the session hands the challenge's failure response
-//! (a 401, or a proxy's 407) to the call's state and cancels the challenge, so the request is
-//! never sent twice; the task's cancel code then answers that status and its kept headers with
-//! an empty body, unless a reason the half recorded or another end decides.
-
 use std::sync::atomic::Ordering;
 
 use framebind_core::plugin::PlatformHalf;
@@ -12,21 +7,16 @@ use super::fake::CANCELLED;
 use super::{GET, Running, Wire, vector_half};
 use crate::engine::{Flow, TaskEnd};
 
-/// The kept name of the tests' requests.
 const KEPT: &str = "WWW-Authenticate";
 
-/// The challenge's header.
 const BASIC: &str = "Basic realm=\"api\"";
 
-/// A `GET` of `/auth` that keeps `WWW-Authenticate`.
 fn keeping() -> Vec<u8> {
     let mut wire = Wire::to(GET, "/auth");
     wire.kept = vec![KEPT.to_owned()];
     wire.encode()
 }
 
-/// The reply of `status` with `WWW-Authenticate` set to `value` and an empty body, as the
-/// request's cap allows.
 fn empty_reply(status: i64, value: &str) -> Vec<u8> {
     let writer = ReplyWriter::new(status, &[Some(value)], 0, Wire::to(GET, "/").max_body_bytes)
         .expect("a valid status and kept value");

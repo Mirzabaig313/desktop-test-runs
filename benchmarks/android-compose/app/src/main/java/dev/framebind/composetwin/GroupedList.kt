@@ -36,12 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * One row of a grouped list (grouped_list.rs `ListRow`, switch.rs `switch_row`): a title, an
- * optional subtitle and value, a chevron, a leading slot ([leading] says which kind, for the
- * separator above the next row), a check when it can be [selected] (null: it cannot), and a
- * switch at the end when [switched] is set. A row with no [onClick] and no switch takes no touch.
- */
 @Immutable
 class RowSpec(
     val title: String,
@@ -54,19 +48,9 @@ class RowSpec(
     val enabled: Boolean = true,
     val switched: Boolean? = null,
     val onClick: (() -> Unit)? = null,
-    /**
-     * The name the row has for accessibility services, as one node: without it a clickable row
-     * merges its title, subtitle and value. `compare.sh` finds a page's row by its title.
-     */
     val label: String? = null,
 )
 
-/**
- * A section: the label in Caption at weight 500 and an optional count at the end (both muted, 4 dp
- * in from the group, 24 dp above and 8 dp below), then the group, an inset card of rows with
- * separators that start at the text of the row below. Material 3's `ListItem` makes each row; it
- * keeps its own padding and its 56 and 72 dp heights (Soft's are 56 and 68).
- */
 @Composable
 fun ListSection(label: String, rows: List<RowSpec>, count: String? = null) {
     val c = AppTheme.colors
@@ -142,7 +126,6 @@ private fun ListRow(row: RowSpec) {
             if (onClick != null) semanticsOnClick { onClick(); true }
         }
     }
-    // The row's own press is Material's ripple; Soft fills the row with `FillPressed`.
     ListItem(
         headlineContent = {
             Text(
@@ -177,7 +160,6 @@ private fun ListRow(row: RowSpec) {
     )
 }
 
-/** The end of a row: its value, the chevron, the check of a selectable row, or the switch. */
 private fun trailing(row: RowSpec, selected: Boolean, faint: Boolean): (@Composable () -> Unit)? {
     val hasEnd = row.value != null || row.chevron || row.selected != null || row.switched != null
     if (!hasEnd) return null
@@ -199,7 +181,6 @@ private fun trailing(row: RowSpec, selected: Boolean, faint: Boolean): (@Composa
                 LucideIcon(Lucide.CHEVRON_RIGHT, ListTokens.TRAILING_ICON.dp, c.onSurfaceFaint)
             }
             if (row.selected != null) {
-                // Always laid out, so a row does not move when it is chosen.
                 val tint = if (selected) c.primary else Color.Transparent
                 LucideIcon(Lucide.CHECK, ListTokens.TRAILING_ICON.dp, tint)
             }
@@ -208,7 +189,6 @@ private fun trailing(row: RowSpec, selected: Boolean, faint: Boolean): (@Composa
     }
 }
 
-/** A 32 dp icon tile: [icon] in the symbol colour on [fill], 9 dp corners and a 1 dp line. */
 @Composable
 fun IconTile(icon: IconPaths, fill: Color) {
     val c = AppTheme.colors
@@ -225,11 +205,6 @@ fun IconTile(icon: IconPaths, fill: Color) {
     }
 }
 
-/**
- * An avatar (avatar.rs): a 40 dp disc on `Fill` with a 1 dp `Separator` line and two initials in
- * Label-sized 600 text in the muted colour; selected, a `PrimaryFill` disc with a white check.
- * It is an image to accessibility services only with a [label]. Material 3 has no avatar.
- */
 @Composable
 fun Avatar(initials: String, selected: Boolean = false, label: String? = null) {
     val c = AppTheme.colors

@@ -1,21 +1,16 @@
-// The release publication every published Android library of the framework shares: `:host`,
-// `:plugin-https`, `:plugin-connectivity`, `:plugin-file-picker`, `:plugin-secure-store` and
-// `:plugin-notifications` apply this file after `maven-publish`, beside publishing.gradle.kts, with
-// `apply(from = ...)` and a path relative to the module, so it holds in every Gradle root that
-// includes the module. The module registers its publication `release` (its artifact id, POM name and
-// description) and its AGP component (`singleVariant("release")`); this file gives that publication
-// the component and an empty javadoc JAR, and passes the release POM and the file repository
-// `unitTest`, which publishing.gradle.kts adds, to the module's unit tests, which check what the
-// publication writes.
+// The `release` publication of an Android library. Apply it after `maven-publish`, with
+// publishing.gradle.kts. The module registers the publication and `singleVariant("release")`. This
+// file adds the component and a javadoc JAR, and passes the results to the module's
+// ReleasePublicationTest.
 //
-// The script uses Gradle's own API only: a script applied by path cannot see the Android Gradle
-// plugin's types (D-PLUGIN-17).
+// It uses Gradle's own API only, since a script applied by path cannot see the Android plugin's
+// types.
 
 val publishing = the<PublishingExtension>()
 
 /**
- * An empty javadoc JAR: Maven Central asks for one beside every artifact and accepts a
- * placeholder. AGP's own javadoc JAR runs Dokka, a tool this build does not use.
+ * Maven Central asks for a javadoc JAR and accepts an empty one. The Android plugin's own needs
+ * Dokka.
  */
 val emptyJavadocJar = tasks.register<Jar>("emptyJavadocJar") {
     archiveClassifier.set("javadoc")
@@ -26,14 +21,13 @@ val releasePublications = publishing.publications.withType<MavenPublication>()
 
 releasePublications.configureEach { artifact(emptyJavadocJar) }
 
-// AGP creates the `release` component once the variants exist, after the module's build file
-// runs; the publication takes it when it appears instead of in an afterEvaluate block.
+// The Android plugin creates the `release` component late, after the module's build file has run.
 components.matching { it.name == "release" }.configureEach {
     val component = this
     releasePublications.configureEach { from(component) }
 }
 
-/** Passes files to the tests as system properties, read when the test task starts. */
+/** Passes files to the tests as system properties. */
 abstract class PathArguments : CommandLineArgumentProvider {
     @get:Internal
     abstract val paths: MapProperty<String, FileSystemLocation>
@@ -42,8 +36,6 @@ abstract class PathArguments : CommandLineArgumentProvider {
         paths.get().map { (name, location) -> "-D$name=${location.asFile.path}" }
 }
 
-// The module's ReleasePublicationTest reads the release POM and the files the publication writes
-// to the unit tests' repository (the release variant is built for it).
 tasks.withType<Test>().configureEach {
     dependsOn(
         "generatePomFileForReleasePublication",

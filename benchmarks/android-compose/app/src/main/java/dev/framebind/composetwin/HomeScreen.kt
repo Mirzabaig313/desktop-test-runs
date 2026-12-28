@@ -26,12 +26,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/**
- * The Home screen, the tab root (crates/framebind-gallery/src/home.rs, the Soft tree): the large
- * title, then in a scrolling column the subtitle, the Counter card, the Theme card with the Reduce
- * motion row, and the twelve pages as one grouped list, 16 dp at the sides and 12 dp between the
- * parts. Only the List row opens a page; the others do nothing, as the twin's Home has always done.
- */
+/** The gallery's Home screen. */
 @Composable
 fun HomeScreen(theme: ThemeChoice, onOpen: (GalleryPage) -> Unit) {
     Column(Modifier.fillMaxSize()) {
@@ -50,7 +45,6 @@ fun HomeScreen(theme: ThemeChoice, onOpen: (GalleryPage) -> Unit) {
     }
 }
 
-/** The line under the title, in line with it: 4 dp in from the cards. */
 @Composable
 private fun Subtitle() {
     Text(
@@ -61,13 +55,11 @@ private fun Subtitle() {
     )
 }
 
-/** The room under the last row, so the page ends a page margin above the window's edge. */
 @Composable
 fun RoomBelow() {
     Spacer(Modifier.height(Tokens.space.l.dp))
 }
 
-/** The Counter card: the count in Number type beside the title, and the two buttons under them. */
 @Composable
 private fun CounterCard() {
     var count by rememberSaveable { mutableIntStateOf(0) }
@@ -81,7 +73,6 @@ private fun CounterCard() {
                     color = AppTheme.colors.onSurfaceMuted,
                 )
             }
-            // Services announce it when it changes (the gallery's live count text).
             Text(
                 count.toString(),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -95,14 +86,7 @@ private fun CounterCard() {
     }
 }
 
-/**
- * The Theme card: the label and Material's own single-choice segmented row in Soft's colours (an
- * outlined row whose chosen segment is filled, with no sliding thumb; it reports a radio role to
- * accessibility services, as the gallery's `segmented` does, which slides a thumb),
- * then a line across the card and the Reduce motion row. The card has no padding of its own: the
- * line and the row reach its edges. The switch is the row's state only: nothing in this app
- * follows it (README, parity table).
- */
+/** Material's segmented row on purpose: it has no sliding thumb. */
 @Composable
 private fun ThemeCard(theme: ThemeChoice) {
     val c = AppTheme.colors

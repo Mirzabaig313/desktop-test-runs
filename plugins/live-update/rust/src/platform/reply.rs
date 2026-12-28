@@ -1,12 +1,11 @@
-//! The reply writers, in the layouts of `plugins/live-update/wire-vectors.txt`: the twins of the
-//! reply readers in `wire`. Kotlin twin `LiveWire`. No reply holds a text.
+//! The replies, as a platform half writes them. None holds a text.
 
 use framebind_core::plugin::Writer;
 
 use super::{Outcome, ShowReply};
 use crate::{Access, Promotion, PromotionAccess};
 
-/// The reply of `ACCESS` and `REQUEST_NOTIFICATIONS`.
+/// Of `ACCESS` and `REQUEST_NOTIFICATIONS`.
 pub(crate) fn access_reply(access: Access) -> Vec<u8> {
     let promotion = match access.promotion {
         PromotionAccess::Allowed => 0,
@@ -20,14 +19,12 @@ pub(crate) fn access_reply(access: Access) -> Vec<u8> {
     w.finish()
 }
 
-/// The reply of `OPEN_PROMOTION_SETTINGS`.
 pub(crate) fn opened_reply(opened: bool) -> Vec<u8> {
     let mut w = Writer::new();
     w.bool(opened);
     w.finish()
 }
 
-/// The reply of `SHOW`.
 pub(crate) fn show_reply(reply: ShowReply) -> Vec<u8> {
     let outcome = match reply.outcome {
         Outcome::Shown => 0,
@@ -46,7 +43,7 @@ pub(crate) fn show_reply(reply: ShowReply) -> Vec<u8> {
     w.finish()
 }
 
-/// The reply of `SET_CHANNEL_NAME`, `END` and `END_ALL`.
+/// Of `SET_CHANNEL_NAME`, `END` and `END_ALL`.
 pub(crate) fn empty_reply() -> Vec<u8> {
     Vec::new()
 }

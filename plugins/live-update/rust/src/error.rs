@@ -1,6 +1,3 @@
-//! The errors of the plugin. Each `Display` is a fixed sentence that names the field and never
-//! holds the text that was refused (guideline 43, rule 7).
-
 use std::fmt;
 
 /// The field of a live update that a [`ContentError`] names.
@@ -17,9 +14,9 @@ pub enum Field {
     PublicTitle,
     /// The name of the plugin's notification channel.
     ChannelName,
-    /// `LiveContent::progress`: a determinate value over its maximum, or a maximum that is 0 or
-    /// over `MAX_PROGRESS`; a journey whose segment lengths sum to more than `MAX_PROGRESS`, or
-    /// whose value is over that sum.
+    /// `LiveContent::progress`: a determinate value over its maximum, a maximum that is 0 or over
+    /// `MAX_PROGRESS`, or a journey whose segment lengths sum to more than `MAX_PROGRESS` or to
+    /// less than its value.
     Progress,
     /// The segments of a journey.
     Segments,
@@ -54,24 +51,22 @@ impl fmt::Display for Field {
 #[non_exhaustive]
 pub enum ContentError {
     /// The title is empty, or holds only characters that show nothing: white space, the joiners
-    /// U+200D and U+200C, tag characters, variation selectors, U+180E, U+034F, U+2061 to U+2064
-    /// and U+2800. A text may hold them; a title of them alone shows nothing. Android promotes a
-    /// notification only when it has a title.
+    /// U+200D and U+200C, tag characters, variation selectors, U+180E, U+034F, U+2061 to U+2064 and
+    /// U+2800. A text may hold them.
     EmptyTitle,
     /// A text is longer than its limit in UTF-8 bytes (`MAX_TITLE_BYTES`, `MAX_TEXT_BYTES`,
     /// `MAX_CHIP_TEXT_BYTES`).
     TooLong(Field),
     /// A journey has more segments or points than `MAX_SEGMENTS` or `MAX_POINTS`.
     TooManyItems(Field),
-    /// A value is outside its range: a determinate value over its maximum, a maximum of 0 or
-    /// over `MAX_PROGRESS`, a journey with no segments or a segment of length 0, a journey sum
-    /// over `MAX_PROGRESS` or a journey value over the sum, a point at 0 or at the end, a
-    /// countdown of 0 or over `MAX_COUNTDOWN_MS`, a `stale_after_ms` outside
-    /// `MIN_STALE_AFTER_MS` to `MAX_STALE_AFTER_MS`, or an empty channel name.
+    /// A value is outside its range: a determinate value over its maximum, a maximum of 0 or over
+    /// `MAX_PROGRESS`, a journey with no segments or a segment of length 0, a journey sum over
+    /// `MAX_PROGRESS` or a journey value over the sum, a point at 0 or at the end, a countdown of 0
+    /// or over `MAX_COUNTDOWN_MS`, a `stale_after_ms` outside `MIN_STALE_AFTER_MS` to
+    /// `MAX_STALE_AFTER_MS`, or an empty channel name.
     OutOfRange(Field),
     /// A text holds a control character, a line or paragraph separator, a character that changes
-    /// the direction of text, or an invisible character that could hide or pad a text. Such
-    /// characters could reorder, break or hide the text on the lock screen or in the chip.
+    /// the direction of text, or an invisible character that could hide or pad a text.
     BadCharacter(Field),
 }
 

@@ -1,8 +1,5 @@
-// Tests of scripts/ax-compare.ts on the hand-written dumps in scripts/fixtures/ax-compare/, which
-// hold known differences between a gallery page and the SwiftUI twin's page. No app and no
-// Accessibility grant is needed. The last block runs the built reader's `--self-test` when
-// target/apple/tools/ax-dump exists.
-// Run: bun test scripts/ax-compare.test.ts
+// Tests of ax-compare.ts on the hand-written dumps in scripts/fixtures/ax-compare/. The last block
+// runs the built reader's `--self-test` when target/apple/tools/ax-dump exists.
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

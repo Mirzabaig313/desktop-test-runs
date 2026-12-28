@@ -1,19 +1,14 @@
 #!/usr/bin/env bash
-# Tests forge-pin.sh check and install on a forge install and a forge release this test makes:
-# a stand-in plugin, the recorded manifest.json and `rustc -vV` of scripts/fixtures/forge-pin/,
-# a throwaway signing key made with the real ssh-keygen, and the real shasum and tar. A stub curl
-# serves the release folder and records its arguments; a stub rustc prints the recorded -vV (or
-# STUB_VV) and STUB_SYSROOT for --print sysroot. HOME, FORGE_HOME and TMPDIR point into the
-# test's folder. The script is copied into a temporary scripts/ folder with the pin.txt and
-# allowed_signers of the case. Needs no device, no network and no forge.
-# The test's folder must have no folder above it that its group or others can write (the check's
-# ownership rule): TMPDIR on macOS (/var/folders/...) is such a folder; /tmp is not.
+# Tests forge-pin.sh check and install, and forge-test-host.sh, on a stand-in release signed with a
+# throwaway key. ssh-keygen, shasum and tar are real; curl, rustc and uname are stubs. No network
+# and no forge. TMPDIR must have no folder above it that others can write, which forge-pin.sh
+# refuses. The macOS default is fine, /tmp is not.
 # Usage: scripts/forge-pin-test.sh (exits non-zero when a case fails)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixtures="$here/fixtures/forge-pin"
-# The system bash on macOS is 3.2, the oldest the scripts have to run under.
+# bash 3.2 on macOS is the oldest the scripts have to run under.
 shell=/bin/bash
 if [ ! -x "$shell" ]; then shell=bash; fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/forge-pin-test.XXXXXX")"
@@ -46,14 +41,12 @@ check() {
   fi
 }
 
-# yes when text $1 contains $2, else no.
 has() {
   if [[ $1 == *"$2"* ]]; then echo yes; else echo no; fi
 }
 
 sha() { shasum -a 256 "$1" | awk '{ print $1 }'; }
 
-# The tools: stub curl and rustc first on PATH.
 mkdir -p "$work/bin" "$work/sysroot/lib" "$work/tmp" "$work/scripts/forge"
 cat >"$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -82,7 +75,7 @@ case "$*" in
   *) echo "stub rustc: unexpected arguments" >&2; exit 64 ;;
 esac
 STUB
-# The build machine: this Mac unless the case sets STUB_UNAME ("<system> <machine>").
+# An Apple silicon Mac, unless the case sets STUB_UNAME ("<system> <machine>").
 cat >"$work/bin/uname" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -97,7 +90,6 @@ driver=librustc_driver-97877d6cb8c2c408.dylib
 : >"$work/sysroot/lib/$driver"
 cp "$here/forge-pin.sh" "$work/scripts/"
 
-# The release: an archive in the installer's layout, its SHA256SUMS.txt, and their signatures.
 ssh-keygen -q -t ed25519 -N '' -C forge-pin-test -f "$work/release-key"
 ssh-keygen -q -t ed25519 -N '' -C forge-pin-test-other -f "$work/other-key"
 signer=releases@forge.prismsdk.dev
@@ -133,8 +125,8 @@ asset_sha="$(sha "$work/release/$asset")"
 sums_sha="$(sha "$work/release/SHA256SUMS.txt")"
 rustc_commit="$(awk '/^commit-hash:/ { print $2 }' "$fixtures/rustc-vV.txt")"
 
-# Writes the case's pin.txt: the test release's values, then each KEY=value argument in place of
-# its line.
+# Writes the case's pin.txt: the test release's values, with each KEY=value argument in place of its
+# line.
 write_pin() {
   {
     echo "# forge-pin-test"
@@ -171,8 +163,7 @@ make_install() {
   chmod 600 "$1/backend/librustc_codegen_forge.rustc-version"
 }
 
-# Runs forge-pin.sh with the stubs; HOME is $work/home unless the case sets it. Prints the output
-# (both streams) and then "exit=<code>".
+# Runs forge-pin.sh with the stubs. Prints the output (both streams) and then "exit=<code>".
 pin() {
   local code=0
   PATH="${EXTRA_PATH:-}$work/bin:$PATH" HOME="${CASE_HOME:-$work/home}" TMPDIR="$work/tmp" \
@@ -182,13 +173,13 @@ pin() {
   echo "exit=$code"
 }
 
-# The case's output without its exit line, counted in lines.
+# The number of lines of a case's output, without its exit line.
 lines() { printf '%s\n' "$1" | sed '$d' | wc -l | tr -d ' '; }
 
 home="$work/home/.forge"
 mkdir -p "$work/home"
 
-# Checks that `check` fails with exit 2 and one line holding $2, for case name $1.
+# Expects `check` to exit 2 with one line that holds $2, for case $1.
 refused_check() {
   local out
   out="$(FORGE_HOME="$home" pin check)"
@@ -197,7 +188,6 @@ refused_check() {
   check "check refuses $1: names it" "$(has "$out" "$2")" yes
 }
 
-# check: passes on the fixture install.
 write_pin
 make_install "$home"
 out="$(FORGE_HOME="$home" pin check)"
@@ -256,8 +246,7 @@ if [ "$(id -u)" = 0 ]; then
 else
   echo "skip check refuses a plugin owned by another user: making one needs root"
 fi
-# The same rule seen from the other side: a stub id makes check run as another user, so the
-# plugin and its folders are another user's.
+# With a stub id the plugin and its folders belong to another user.
 mkdir -p "$work/bin-id"
 printf '#!/bin/sh\necho 4242\n' >"$work/bin-id/id"
 chmod +x "$work/bin-id/id"
@@ -274,7 +263,6 @@ out="$(FORGE_HOME="$home" pin check)"
 check "check refuses a pin without rustc_driver" "$(has "$out" "rustc_driver") $(printf '%s\n' "$out" | tail -1)" "yes exit=2"
 write_pin
 
-# install: a good release installs, in the installer's layout, and passes check.
 new="$work/new/.forge"
 rm -f "$work/curl.log"
 out="$(FORGE_HOME="$new" pin install)"
@@ -290,7 +278,6 @@ check "install leaves no scratch folder" "$(find "$work/tmp" -mindepth 1 | wc -l
 out="$(FORGE_HOME="$new" pin install)"
 check "install refuses a home that holds a plugin" "$(has "$out" "already") $(printf '%s\n' "$out" | tail -1)" "yes exit=2"
 
-# A release with one top folder installs too.
 mkdir -p "$work/tree-top"
 cp -R "$work/tree" "$work/tree-top/forge-v0.2.0-aarch64-apple-darwin"
 make_release "$work/release-top" "$work/tree-top" "$work/release-key"
@@ -299,7 +286,7 @@ out="$(STUB_RELEASE="$work/release-top" FORGE_HOME="$work/top/.forge" pin instal
 check "install takes a release with one top folder" "$(printf '%s\n' "$out" | tail -1) $(sha "$work/top/.forge/$plugin_rel" 2>/dev/null || echo none)" "exit=0 $plugin_sha"
 write_pin
 
-# Checks that `install` from release folder $2 fails with exit 2 holding $3, and installs nothing.
+# Expects `install` from release folder $2 to exit 2 with $3 in its output and to install nothing.
 refused_install() {
   local out target="$work/refused/.forge"
   rm -rf "$work/refused"
@@ -310,7 +297,7 @@ refused_install() {
   check "install refuses $1: leaves no scratch folder" "$(find "$work/tmp" -mindepth 1 | wc -l | tr -d ' ')" 0
 }
 
-# A wrong asset: other bytes behind the same SHA256SUMS.txt line.
+# Other bytes behind the same SHA256SUMS.txt line.
 cp -R "$work/release" "$work/release-asset"
 printf 'x' >>"$work/release-asset/$asset"
 refused_install "a wrong asset hash" "$work/release-asset" "the asset"
@@ -323,34 +310,30 @@ write_pin sums_sha256="$(sha "$work/release-line/SHA256SUMS.txt")"
 refused_install "a wrong SHA256SUMS.txt line" "$work/release-line" "line for the asset"
 write_pin
 
-# A SHA256SUMS.txt other than the pinned one.
 write_pin sums_sha256=0000000000000000000000000000000000000000000000000000000000000000
 refused_install "a SHA256SUMS.txt that is not the pinned one" "$work/release" "sums_sha256"
 write_pin
 
-# A bad signature: SHA256SUMS.txt signed by another key.
 cp -R "$work/release" "$work/release-sig"
 sign "$work/other-key" "$work/release-sig/SHA256SUMS.txt"
 refused_install "a bad signature" "$work/release-sig" "signature"
 
-# A second allowed_signers line for the same signer, with another key, signs SHA256SUMS.txt: the
-# first line's key is the one whose fingerprint matches the pin, and only it may sign.
+# A second allowed_signers line for the same signer, with another key, signs SHA256SUMS.txt. Only
+# the key whose fingerprint matches the pin may.
 write_pin
 printf '%s namespaces="file" %s\n' "$signer" "$(cut -d' ' -f1,2 "$work/other-key.pub")" \
   >>"$work/scripts/forge/allowed_signers"
 refused_install "a signature by a second key for the signer" "$work/release-sig" "signature"
 write_pin
 
-# A signer key with another fingerprint than the pin's.
 write_pin signer_fingerprint="$(ssh-keygen -l -f "$work/other-key.pub" | awk '{ print $2 }')"
 refused_install "a signer key with another fingerprint" "$work/release" "fingerprint"
 write_pin
 
-# A missing download.
 mkdir -p "$work/release-empty"
 refused_install "a release it cannot download" "$work/release-empty" "download"
 
-# A release whose plugin is not the pinned one, behind matching hashes and a good signature.
+# The plugin is not the pinned one, behind matching hashes and a good signature.
 cp -R "$work/tree" "$work/tree-plugin"
 printf 'another plugin\n' >"$work/tree-plugin/$plugin_rel"
 make_release "$work/release-plugin" "$work/tree-plugin" "$work/release-key"
@@ -358,8 +341,7 @@ write_pin asset_sha256="$(sha "$work/release-plugin/$asset")" sums_sha256="$(sha
 refused_install "a release with another plugin" "$work/release-plugin" "SHA-256"
 write_pin
 
-# On Linux the five values that differ between build machines come from
-# pin-linux-<machine>.txt, and every other value from pin.txt.
+# Five values differ between machines and come from pin-linux-<machine>.txt on Linux.
 linux_plugin=backend/librustc_codegen_forge.so
 linux_asset=forge-v0.2.0-aarch64-unknown-linux-gnu.tar.gz
 linux_driver=librustc_driver-0123456789abcdef.so
@@ -389,7 +371,7 @@ check "linux: a Mac does not read the Linux values" "$(has "$out" "no plugin at"
 out="$(STUB_UNAME="Linux riscv64" FORGE_HOME="$home" pin check)"
 check "linux: a machine with no pin is refused" \
   "$(has "$out" "pin-linux-riscv64.txt has no plugin line") $(printf '%s\n' "$out" | tail -1)" "yes exit=2"
-# A shared value in a machine's file changes nothing: pin.txt is its one source.
+# A shared value in a machine's file changes nothing.
 echo "version=9.9.9" >>"$linux_pin"
 out="$(STUB_UNAME="Linux aarch64" FORGE_HOME="$linux_home" pin check)"
 check "linux: the version comes from pin.txt alone" "$(has "$out" "forge 0.2.0 checked")" yes
@@ -407,7 +389,7 @@ check "sha256_of reads sha256sum where there is no shasum" \
   "$(PATH="$work/bin-debian" "$shell" -c '. "$1"; sha256_of "$2"' sha "$work/scripts/forge-pin.sh" /x 2>&1 || true)" 0123abcd
 
 # The repository's own pins name one release: each Linux file holds the five values of its machine
-# and no other key, and its asset is that machine's file of pin.txt's version.
+# and no other key.
 pinned_version="$(sed -n 's/^version=//p' "$here/forge/pin.txt")"
 for machine in aarch64 x86_64; do
   file="$here/forge/pin-linux-$machine.txt"
@@ -418,8 +400,7 @@ for machine in aarch64 x86_64; do
   check "pins: $machine has two SHA-256 values" "$(LC_ALL=C grep -cE '^(asset|plugin)_sha256=[0-9a-f]{64}$' "$file")" 2
 done
 
-# The flag every forge build sets, and the marker that ties a target folder to it, as the
-# wrapper and forge-test-host.sh call them: each call sources the script in a fresh bash.
+# Each call sources the script in a fresh bash, as the wrapper and forge-test-host.sh do.
 flags_fn() {
   local code=0
   # shellcheck disable=SC2016 # the inner bash expands $1 and $@, not this one
@@ -435,8 +416,6 @@ for bad in "dse heap2stack" "dse;rm" DSE "dse=1" "dse/x" "\$x"; do
   check "flags: '$bad' is refused" "$(flags_fn forge_opt_disable "$bad")" " exit=1"
 done
 
-# forge-test-host.sh's tie: a folder with no file is tied, a folder that holds files and no
-# marker is refused, a marker of other flags is refused, the same flags pass again.
 mkdir -p "$work/host-fresh"
 check "flags: an empty folder is tied" \
   "$(flags_fn forge_flags_tie "$work/host-fresh" FORGE_OPT_DISABLE=heap2stack forge_folder_has_files)" " exit=0"
@@ -452,8 +431,7 @@ check "flags: files and no marker are refused" \
   "$(flags_fn forge_flags_tie "$work/host-old" FORGE_OPT_DISABLE=heap2stack forge_folder_has_files)" " exit=2"
 check "flags: a refused folder gets no marker" "$([ -e "$work/host-old/framebind-forge-flags" ] && echo marker || echo none)" none
 check "flags: a missing folder holds no files" "$(flags_fn forge_folder_has_files "$work/host-missing")" " exit=1"
-# A marker that cannot be written is its own refusal (3), not "other flags": a folder that is not
-# writable, and a marker path that is a folder (the link lands inside it, no file appears).
+# A folder that is not writable, and a marker path that is a folder.
 mkdir -p "$work/host-locked"
 chmod 555 "$work/host-locked"
 check "flags: an unwritable folder is refused as such" \
@@ -462,7 +440,6 @@ chmod 755 "$work/host-locked"
 mkdir -p "$work/host-dir/framebind-forge-flags"
 check "flags: a marker path that is a folder is refused" \
   "$(flags_fn forge_flags_tie "$work/host-dir" FORGE_OPT_DISABLE=heap2stack false)" " exit=3"
-# A marker that cannot be read is its own refusal (4), and nothing is printed.
 mkdir -p "$work/host-unreadable"
 printf 'FORGE_OPT_DISABLE=heap2stack\n' >"$work/host-unreadable/framebind-forge-flags"
 chmod 000 "$work/host-unreadable/framebind-forge-flags"
@@ -470,9 +447,8 @@ check "flags: an unreadable marker is refused as such" \
   "$(flags_fn forge_flags_tie "$work/host-unreadable" FORGE_OPT_DISABLE=heap2stack false)" " exit=4"
 chmod 644 "$work/host-unreadable/framebind-forge-flags"
 
-# forge_unset_internal, which the wrapper and forge-test-host.sh run first: every inherited
-# __FORGE_* variable is gone from the shell and from what it runs, a name that only looks alike
-# and forge's documented FORGE_* knobs stay, and it prints nothing.
+# Every inherited __FORGE_* variable is gone from the shell and from what it runs. A name that only
+# looks alike and forge's documented FORGE_* settings stay.
 internal_names() {
   # shellcheck disable=SC2016 # the inner bash expands $1, $2 and the substitution, not this one
   env __FORGE_LLVM_CODEGEN=1 __FORGE_X=1 __FORGEX=1 FORGE_OPT_DISABLE=dse "$shell" -c \
@@ -481,16 +457,14 @@ internal_names() {
     internal "$work/scripts/forge-pin.sh" "$shell"
 }
 check "internal: inherited __FORGE_ names are unset" "$(internal_names)" "said: FORGE_OPT_DISABLE __FORGEX "
-# A name bash cannot unset (bash 3.2 lists __FORGE_A.B among the exported names): the function
-# fails and prints nothing, so its caller stops with a fixed line of its own.
+# bash 3.2 lists __FORGE_A.B among the exported names and cannot unset it.
 # shellcheck disable=SC2016 # the inner bash expands $1 and $code, not this one
 out="$(env '__FORGE_A.B=secret-value' "$shell" -c \
   '. "$1"; code=0; forge_unset_internal || code=$?; echo "exit=$code"' \
   internal "$work/scripts/forge-pin.sh" 2>&1)"
 check "internal: a name bash cannot unset fails silently" "$out" "exit=1"
 
-# forge_unset_knobs, which the same two scripts run: every inherited FORGE_* variable is gone but
-# the names it is given, and a name that only looks alike stays.
+# Every inherited FORGE_* variable is gone but the names given.
 knob_names() {
   # shellcheck disable=SC2016 # the inner bash expands $1, $2 and the substitution, not this one
   env FORGE_NO_FAST_O0=1 FORGE_OPT=0 FORGE_OPT_DISABLE=dse FORGE_HOME=/x FORGEX=1 __FORGE_X=1 "$shell" -c \
@@ -501,10 +475,8 @@ knob_names() {
 check "knobs: the names kept" "$(knob_names FORGE_HOME FORGE_OPT_DISABLE)" "said: FORGEX FORGE_HOME FORGE_OPT_DISABLE __FORGE_X "
 check "knobs: a kept name is a whole name" "$(knob_names FORGE_OPT)" "said: FORGEX FORGE_OPT __FORGE_X "
 
-# forge-test-host.sh, run on the fixture install with forge-pin.sh check's stubs: the fixture's
-# bin/forge exits 0, so every test step passes at once and only the script's own logic runs. Its
-# target/forge-host marker holds the flags and the pin's plugin hash, and forge-pin.sh check runs
-# before the marker is read or written.
+# forge-test-host.sh runs on the fixture install, whose bin/forge exits 0, so only the script's own
+# logic is tested.
 cp "$here/forge-test-host.sh" "$work/scripts/"
 write_pin
 make_install "$home"
@@ -519,8 +491,8 @@ host_dir="$work/target/forge-host"
 host_marker() {
   if [ -f "$host_dir/framebind-forge-flags" ]; then command cat "$host_dir/framebind-forge-flags"; else echo none; fi
 }
-# The forge command gets no FORGE_* variable of the caller's but FORGE_HOME and FORGE_OPT_DISABLE,
-# beside the ones the script sets. This bin/forge writes the names it gets, never the values.
+# The forge command gets only the caller's FORGE_HOME and FORGE_OPT_DISABLE, beside the ones the
+# script sets. This bin/forge writes the names it gets, never the values.
 # shellcheck disable=SC2016 # the stub's own variables
 printf '#!/bin/bash\ncompgen -e | grep "^FORGE_" >"$STUB_KNOBS"\n' >"$home/bin/forge"
 rm -rf "$work/target"
@@ -534,8 +506,7 @@ check "host: a fresh run passes" "$(host_run)" "exit=0"
 check "host: the marker holds the flags and the pin's plugin hash" "$(host_marker)" \
   "FORGE_OPT_DISABLE=heap2stack plugin_sha256=$plugin_sha"
 check "host: the pin step runs first" "$(grep -m1 '^== step' "$work/host.out")" "== step pin: scripts/forge-pin.sh check"
-# Refused with one line, before any test step, the marker kept: another plugin hash, a marker
-# with no hash (written before the hash was recorded), other flags.
+# Refused with one line, before any test step, and the marker is kept.
 host_refused() {
   local name="$1" marker="$2" want="$3"
   mkdir -p "$host_dir"
@@ -551,8 +522,8 @@ host_refused "a marker with no plugin hash" "FORGE_OPT_DISABLE=heap2stack" \
   "target/forge-host was built with another forge plugin: delete it, run again"
 host_refused "other flags" "FORGE_OPT_DISABLE=dse,heap2stack plugin_sha256=$plugin_sha" \
   "target/forge-host was built with other flags than FORGE_OPT_DISABLE=heap2stack: delete it, run again"
-# On Linux, in the container, target/ is the Mac's: the run has its own folder, and no
-# step for the Metal tests, which exist on Apple targets only.
+# In the Linux container target/ is the Mac's, so the run has its own folder. The Metal tests exist
+# on Apple targets only.
 rm -rf "$work/target"
 cp "$work/scripts/forge/pin.txt" "$linux_pin"
 check "host: a Linux run passes" "$(host_run STUB_UNAME="Linux aarch64")" "exit=0"
@@ -563,13 +534,11 @@ check "host: a Mac run has the Metal step" "$(host_run) $(grep -c '^== step meta
 # GNU mktemp refuses a name without X's, which macOS's -t takes.
 # shellcheck disable=SC2016 # the script's own text
 check "host: mktemp gets a template both systems take" "$(grep -c 'mktemp "${TMPDIR:-/tmp}/forge-test-host.XXXXXX"' "$here/forge-test-host.sh")" 1
-# A failing check stops the run before the marker is written.
 rm -rf "$work/target"
 printf 'x' >>"$home/$plugin_rel"
 check "host: a failing check stops the run" "$(host_run)" "exit=2"
 check "host: a failing check writes no marker" "$(host_marker)" none
 make_install "$home"
-# An inherited __FORGE_ name bash cannot unset stops the run with one fixed line.
 check "host: an invalid __FORGE_ name stops the run" "$(host_run '__FORGE_A.B=secret-value')" "exit=2"
 check "host: an invalid __FORGE_ name: one fixed line" "$(command cat "$work/host.err")" \
   "forge-test-host: an inherited variable whose name starts with __FORGE_ cannot be unset: remove it"
@@ -578,7 +547,6 @@ check "host: an invalid FORGE_ name: one fixed line" "$(command cat "$work/host.
   "forge-test-host: an inherited variable whose name starts with FORGE_ cannot be unset: remove it"
 rm -rf "$work/target"
 
-# Bad arguments.
 out="$(pin)"
 check "no command exits 64" "$(printf '%s\n' "$out" | tail -1)" "exit=64"
 out="$(pin verify)"

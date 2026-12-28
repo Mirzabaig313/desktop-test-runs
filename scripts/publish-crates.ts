@@ -1,36 +1,32 @@
-// Publishes every publishable crate of the workspace to crates.io, one after the other, each after the
-// crates it depends on. The order comes from the manifests (`cargo metadata`), not from a list.
+// Publishes every publishable crate of the workspace to crates.io, each after the crates it depends
+// on.
 //
 // Usage: bun scripts/publish-crates.ts --commit <tag or commit> [--dry-run | --upload --owner <login>]
 //   --commit <tag or commit>  what is published: the git tree must be clean and at this commit
-//   --dry-run                 the default: every check and `cargo package` with its test builds, no upload
+//   --dry-run                 the default: every check and `cargo package`, no upload
 //   --upload                  the same checks, then a typed confirmation, then the uploads
-//   --owner <login>           your crates.io (GitHub) login; --upload needs it, and a dry run once one of
-//                             the names exists there
+//   --owner <login>           your crates.io (GitHub) login; --upload needs it, and a dry run once
+//                             one of the names exists there
 //
-// crates.io lets an account publish 5 new crates at once and then one every 10 minutes (new versions of
-// existing crates: 30, then one a minute). The tool publishes one crate, waits until the index shows it,
-// and goes on; when crates.io answers "too many" (HTTP 429) it waits until the time crates.io names.
+// crates.io limits how fast an account can publish. The tool waits until the index shows each
+// crate, and on a 429 until the time crates.io names.
 //
-// It can be stopped at any point and started again with the same command: it keeps no notes, and reads
-// from the index which crates are there. A crate whose version is there is skipped when its checksum is
-// the one of the package made here, and stops the tool when it is not. The same content proves nothing
-// about who published it, since anybody can make these packages from the public commit: so every name
-// that exists must belong to --owner, at the start, after each upload and once more at the end. Before
-// each upload the names that are still free are looked up again.
+// It can be stopped at any point and started again with the same command, since it reads from the
+// index which crates are there. A crate whose version is there is skipped when its checksum is that
+// of the package made here. Anybody can make these packages from the public commit, so every name
+// that exists must also belong to --owner.
 //
-// The token: run `cargo login` before. This tool takes no token, reads none and prints none; cargo
-// finds it. How a release goes from start to end: docs/guides/releasing.md
+// Run `cargo login` before: this tool takes no token, reads none and prints none. A release from
+// start to end: docs/guides/releasing.md
 // Exit codes: 0 done, 1 stopped with a sentence that says why, 64 bad arguments.
-// Tests: bun test scripts/publish-crates.test.ts
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Stop, UsageError, askTerminal, localTime, printable, run, systemClock, type Clock, type Ran } from "./publish-support.ts";
 
-/** The most bytes crates.io takes for one package. */
+/** crates.io's limit for one package. */
 const MAX_PACKAGE_BYTES = 10 * 1024 * 1024;
-/** crates.io's limits (https://crates.io/docs/rate-limits): how many at once, then one every so often. */
+/** How many at once, then one every so often (https://crates.io/docs/rate-limits). */
 const NEW_CRATES = { atOnce: 5, everyMs: 10 * 60_000 };
 const NEW_VERSIONS = { atOnce: 30, everyMs: 60_000 };
 /** How long the index may take to show an uploaded crate, and how often it is asked. */
@@ -42,20 +38,22 @@ const RETRY_MARGIN_MS = 5_000;
 const MIN_RETRY_MS = 30_000;
 /** A time further away than this is not waited for. */
 const MAX_RETRY_MS = 24 * 3_600_000;
-/** How many 429 answers in a row for one crate before the tool stops. */
+/** 429 answers in a row for one crate before the tool stops. */
 const MAX_REFUSALS = 20;
 /** How often a wait prints that it is still waiting. */
 const WAIT_LINE_MS = 5 * 60_000;
-/** One request's time limit, and how often a request that got no answer is made. */
 const REQUEST_MS = 30_000;
 const REQUEST_TRIES = 3;
-/** crates.io asks programs to send at most one request a second to its site (not to the index). */
+/** crates.io asks for at most one request a second to its site. The index has no such limit. */
 const SITE_PAUSE_MS = 1_000;
-/** How often the owners of a crate are asked for while the site does not know the crate. */
+/** How often to ask for a crate's owners while the site does not know the crate. */
 const OWNER_TRIES = 12;
-/** Variables that make cargo log its requests; the uploads run without them. */
+/** They make cargo log its requests, so the uploads run without them. */
 const LOG_VARIABLES = ["CARGO_LOG", "CARGO_HTTP_DEBUG"];
-/** How the variables of cargo's own tests begin; one of them sends uploads, and the token, to another address. */
+/**
+ * The variables of cargo's own tests. One of them sends uploads, and the token, to another
+ * address.
+ */
 const CARGO_TEST_VARIABLES = "__CARGO_TEST_";
 const LOST_NAME_ADVICE =
   "Stop here: publish nothing more, do not release the Maven Central deployment, and write to help@crates.io " +
@@ -63,7 +61,7 @@ const LOST_NAME_ADVICE =
 
 const USAGE = "usage: bun scripts/publish-crates.ts --commit <tag or commit> [--dry-run | --upload --owner <login>]";
 
-/** Everything outside the tool, so a test can put stand-ins in its place. */
+/** Everything outside the tool, for tests to replace. */
 export interface World {
   /** The workspace's folder. */
   root: string;
@@ -149,8 +147,8 @@ export function publishableCrates(packages: MetadataPackage[]): Crate[] {
 }
 
 /**
- * The crates, each after what it needs; where the manifests leave the order open, by name. A crate with
- * programs only comes last: nothing can depend on it, and people run it once the libraries are there.
+ * Each crate after what it needs, else by name. Crates with programs only come last: people run
+ * them once the libraries are there.
  */
 export function publishOrder(crates: Crate[]): Crate[] {
   const left = [...crates].sort((a, b) => Number(a.programOnly) - Number(b.programOnly) || (a.name < b.name ? -1 : 1));
@@ -171,7 +169,10 @@ export function publishOrder(crates: Crate[]): Crate[] {
   return order;
 }
 
-/** Where the sparse index keeps a crate (https://doc.rust-lang.org/cargo/reference/registry-index.html). */
+/**
+ * Where the sparse index keeps a crate
+ * (https://doc.rust-lang.org/cargo/reference/registry-index.html).
+ */
 export function indexPath(name: string): string {
   const lower = name.toLowerCase();
   if (lower.length <= 2) return `${lower.length}/${lower}`;
@@ -180,9 +181,9 @@ export function indexPath(name: string): string {
 }
 
 /**
- * When crates.io lets the next publish through, read from what cargo printed: null when the failure is
- * no 429, `unknown` when it names no time. cargo prints the answer's text ("Please try again after Sun,
- * 27 Dec 2026 10:00:00 GMT") or, for an answer that is not crates.io's own JSON, its headers.
+ * When crates.io lets the next publish through, from cargo's output: null when the failure is no
+ * 429, `unknown` when it names no time. cargo prints the answer's text ("Please try again after
+ * Sun, 27 Dec 2026 10:00:00 GMT") or, for an answer that is not crates.io's JSON, its headers.
  */
 export function retryTime(output: string, now: number): number | "unknown" | null {
   if (!/\(status 429\b|got 429\b/.test(output)) return null;
@@ -204,7 +205,7 @@ function duration(ms: number): string {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-/** crates.io counts `-` and `_` as the same letter in a name: the other way to write this one. */
+/** crates.io counts `-` and `_` as the same letter in a name. */
 function twin(name: string): string {
   return name.replaceAll("-", "_");
 }
@@ -213,7 +214,7 @@ function lostName(name: string): string {
   return `the name ${name} now belongs to somebody else on crates.io: it was taken while this release was under way. ${LOST_NAME_ADVICE}`;
 }
 
-/** Reads crates.io without a token: which versions a name has, and who owns it. */
+/** Reads crates.io without a token. */
 class Registry {
   constructor(private readonly world: World) {}
 
@@ -256,10 +257,10 @@ class Registry {
     return found;
   }
 
-  /** The logins of a crate's owners; a team's is `github:<organisation>:<team>`. */
+  /** The logins of a crate's owners. A team's is `github:<organisation>:<team>`. */
   async owners(name: string): Promise<string[]> {
     let text: string | null = null;
-    // The site may know a crate that was uploaded just now a little later than the index does.
+    // The site may know a new crate a little later than the index does.
     for (let attempt = 0; text === null && attempt < OWNER_TRIES; attempt++) {
       await this.world.clock.sleep(attempt === 0 ? SITE_PAUSE_MS : INDEX_POLL_MS);
       text = await this.get(`${this.world.site}/api/v1/crates/${name}/owners`);
@@ -273,7 +274,7 @@ class Registry {
   }
 }
 
-/** One run of the tool, after its command line is read. */
+/** One run of the tool. */
 class Release {
   private readonly registry: Registry;
   private target = "";
@@ -318,7 +319,10 @@ class Release {
     return run([this.world.git, ...args], { cwd: this.world.root });
   }
 
-  /** The commit the user named: by a tag, or by its id. HEAD or a branch moves along with the tree and would say nothing. */
+  /**
+   * The commit named by a tag or its id. HEAD or a branch moves along with the tree and would
+   * prove nothing.
+   */
   private async namedCommit(): Promise<string> {
     const { commit } = this.options;
     const tag = await this.git("rev-parse", "--verify", "--quiet", `refs/tags/${commit}^{commit}`);
@@ -331,7 +335,7 @@ class Release {
     throw new Stop(`${commit} is no tag and no commit id in this repository (HEAD or a branch does not do: name what you release)`);
   }
 
-  /** The tree holds what the user named and nothing else. Run again before each upload. */
+  /** Checks that the tree holds the named commit and nothing else. Run again before each upload. */
   private async checkTree(): Promise<void> {
     const wanted = await this.namedCommit();
     const head = await this.git("rev-parse", "--verify", "HEAD");
@@ -372,7 +376,7 @@ class Release {
     return twin(name) !== name && (await this.registry.versions(twin(name))) !== null;
   }
 
-  /** Stops unless a crate that exists belongs to --owner, whatever its versions and their content are. */
+  /** Stops unless --owner owns the crate, whatever its versions hold. */
   private async checkOwner(name: string): Promise<void> {
     const { owner } = this.options;
     if (!owner) throw new Stop(`crates.io has a crate ${name} already; if it is yours, name your crates.io login with --owner`);
@@ -383,7 +387,7 @@ class Release {
     this.shared.add(name);
   }
 
-  /** The names that were free at the start and are still to come: each is free, or it is ours by now. */
+  /** Checks that each name that was free at the start is still free, or ours by now. */
   private async checkNamesLeft(names: string[]): Promise<void> {
     const taken = await Promise.all(names.map(async (name) => ({ name, itself: (await this.registry.versions(name)) !== null, twin: await this.isTwinTaken(name) })));
     for (const { name, itself, twin } of taken) {
@@ -424,7 +428,7 @@ class Release {
     });
   }
 
-  /** Whether the index has this version; stops when it has it with another content. */
+  /** Whether the index has this version. Stops when it is there with other content. */
   private isThere(crate: Package, versions: Map<string, string> | null): boolean {
     const found = versions?.get(crate.version);
     if (found === undefined) return false;
@@ -492,7 +496,10 @@ class Release {
     throw new Stop(`crates.io refused ${crate.name} ${MAX_REFUSALS} times in a row for its limits; run the same command again later`);
   }
 
-  /** The package made alone, now that what it needs is in the index, is the one that was checked. */
+  /**
+   * What the crate needs is in the index by now, so the package made alone must be the one that
+   * was checked.
+   */
   private async checkSamePackage(crate: Package): Promise<void> {
     const ran = await this.cargo("package", "--locked", "--no-verify", "-p", `${crate.name}@${crate.version}`);
     if (ran.code !== 0) throw new Stop(`cargo package failed for ${crate.name}; it was not uploaded. Run the same command again to go on from here`);
@@ -501,7 +508,7 @@ class Release {
     }
   }
 
-  /** After an upload that was not refused for the limits: it is in the index, or the tool stops. */
+  /** After an upload that no limit refused: the crate is in the index, or the tool stops. */
   private async settle(crate: Package, ran: Ran): Promise<void> {
     const sent = ran.code === 0 || /already (uploaded|exists)/.test(ran.output);
     // An upload whose answer was lost may have arrived all the same.
@@ -547,7 +554,7 @@ class Release {
   }
 }
 
-/** Runs the tool and answers its exit code; every expected failure is one printed sentence. */
+/** Runs the tool and returns its exit code. Every expected failure is one printed sentence. */
 export async function main(args: string[], world: World): Promise<number> {
   try {
     await new Release(world, readArguments(args)).start();

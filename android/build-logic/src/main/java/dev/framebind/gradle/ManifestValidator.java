@@ -9,22 +9,20 @@ import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 /**
- * Checks every key and value of a loaded manifest. It collects every failure, so one build shows
- * them all; each message names the key and never repeats the value.
+ * Checks every key and value of a manifest and collects all failures. A message names the key,
+ * never the value.
  */
 final class ManifestValidator {
     private static final Pattern APPLICATION_ID =
             Pattern.compile("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+");
     private static final Pattern GRADLE_PATH = Pattern.compile("(:[A-Za-z0-9_][A-Za-z0-9_.-]*)+");
-    // A published Kotlin half: group and artifact id only. The version stays in the app's own
-    // dependency line, so the manifest and the build file cannot name two versions. Each part
-    // starts with a letter or digit, so "." and ".." never pass as a part.
+    // Without a version, which stays in the app's dependency line. Each part starts with a letter
+    // or digit, so ".." never passes.
     private static final Pattern MAVEN_MODULE =
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._-]*");
     private static final Pattern CARGO_PACKAGE = Pattern.compile("[A-Za-z][A-Za-z0-9_-]*");
     private static final Pattern ENV_NAME = Pattern.compile("[A-Z][A-Z0-9_]*");
-    // No dollar sign: a nested class's binary name has one. A plugin class is a top-level class,
-    // which the generated metadata names by its simple name.
+    // No dollar sign, which nested classes have. The generated metadata uses the simple name.
     private static final Pattern CLASS_NAME =
             Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*");
     private static final Pattern PERMISSION =
@@ -58,27 +56,20 @@ final class ManifestValidator {
                     "NDK_HOME",
                     "RUST_TARGET_PATH");
 
-    /**
-     * Prefixes of names that change the toolchain or the loader: the cc crate's per-target forms
-     * ({@code CC_<target>}, {@code CFLAGS_<target>}), its {@code TARGET_*} and {@code HOST_*}
-     * forms, bindgen's {@code BINDGEN_*}, the dynamic loaders' {@code LD_*} and {@code DYLD_*}, and
-     * cargo's, rustc's and rustup's own.
-     */
+    /** Variables of the C compilers, bindgen, the dynamic loaders, cargo, rustc and rustup. */
     private static final List<String> RESERVED_ENV_PREFIXES =
             List.of(
                     "CARGO_", "RUSTC", "RUSTUP_", "CC_", "CXX_", "AR_", "CFLAGS_", "CXXFLAGS_",
                     "TARGET_", "HOST_", "BINDGEN_", "LD_", "DYLD_");
 
-    /** The longest name after {@code app.env.}. */
     static final int MAX_ENV_NAME = 64;
 
-    /** The longest {@code app.env.*} value, in characters. */
+    /** In characters. */
     static final int MAX_ENV_VALUE = 4096;
 
-    /** The most {@code app.env.*} keys one manifest holds. */
     static final int MAX_ENV_ENTRIES = 64;
 
-    /** The longest reason a {@code security.off.*} key gives, in characters. */
+    /** In characters. */
     static final int MAX_SECURITY_REASON = 512;
 
     private static final String PLUGIN_PREFIX = AppManifest.PLUGIN_PREFIX;
@@ -96,10 +87,10 @@ final class ManifestValidator {
     }
 
     /**
-     * Returns every failure message of the manifest's values, empty when they are all valid.
+     * One message for each failure.
      *
      * @param file the manifest, named in each message
-     * @param values the manifest's keys and their values, already stripped of white space
+     * @param values the keys and their values, without surrounding white space
      */
     static List<String> validate(File file, SortedMap<String, String> values) {
         ManifestValidator validator = new ManifestValidator(file, values);
@@ -159,8 +150,6 @@ final class ManifestValidator {
             expect(key, value.equals("true"), "the value must be true");
         } else if (SecurityOptOut.isKnownKey(key)
                 || key.equals(NetworkConfigRules.USER_CA_IN_DEBUG)) {
-            // Both kinds of security.off key: a SecurityOptOut, acknowledged with a Rust marker,
-            // and the manifest-only switch the network config check reads.
             checkSecurityReason(key, value);
         } else {
             fail(key, "unknown key");
@@ -189,7 +178,6 @@ final class ManifestValidator {
                 "the value is longer than " + MAX_ENV_VALUE + " characters");
     }
 
-    /** A {@code security.off.*} key's value is the reason, as plain text of bounded length. */
     private void checkSecurityReason(String key, String value) {
         expect(
                 key,
@@ -209,19 +197,7 @@ final class ManifestValidator {
                 "the manifest holds more than " + MAX_ENV_ENTRIES + " app.env keys");
     }
 
-    /**
-     * Whether {@code name} is one the build sets or reads itself: the Cargo task's environment
-     * ({@code PATH}, {@code HOME}, {@code ANDROID_NDK_HOME}, {@code CARGO_INCREMENTAL}), the
-     * variables that change how cargo, rustc, rustup, the C compilers, bindgen, the NDK lookup or
-     * the dynamic loader work ({@link #RESERVED_ENV_PREFIXES}, {@code RUSTFLAGS}, {@code CC},
-     * {@code LD}, {@code TMPDIR}, {@code SHELL} and the rest of {@link #RESERVED_ENV_NAMES}), the
-     * variables the cargo runs remove because they change what a build script compiles or links
-     * ({@link Executables#isBuildScriptVariable}: {@code LIBRARY_PATH}, {@code CPATH},
-     * {@code C_INCLUDE_PATH}, {@code CPLUS_INCLUDE_PATH}, {@code PKG_CONFIG}, {@code BASH_ENV},
-     * and the {@code PKG_CONFIG_*}, {@code TARGET_PKG_CONFIG*}, {@code HOST_PKG_CONFIG*} and
-     * {@code OPENSSL_*} names), and the {@code BuildConfig} fields AGP and the plugin write. A
-     * manifest value would replace them.
-     */
+    /** Whether the build sets the variable itself, or it changes how the tools work. */
     private static boolean isSetByTheBuild(String name) {
         return RESERVED_ENV_NAMES.contains(name)
                 || RESERVED_ENV_PREFIXES.stream().anyMatch(name::startsWith)
@@ -257,11 +233,7 @@ final class ManifestValidator {
                 "the name between plugin. and ." + field + " is not a Cargo package name");
     }
 
-    /**
-     * A relative path to a folder that holds one of {@code markers}. The check reads only the
-     * markers' presence, so a task can declare exactly those files as its inputs
-     * ({@link AppManifest#getFilesChecked}).
-     */
+    /** A relative path to a folder that holds one of {@code markers}. */
     private void checkFolder(String key, String value, List<String> markers) {
         if (new File(value).isAbsolute()) {
             fail(key, "the path must be relative to the manifest's folder");
@@ -288,7 +260,7 @@ final class ManifestValidator {
         }
     }
 
-    /** A plugin entry names both its module and its class, or neither. */
+    /** A plugin needs both its module and its class. */
     private void checkPluginPairs() {
         for (String crate : pluginModules) {
             if (!pluginClasses.contains(crate)) {

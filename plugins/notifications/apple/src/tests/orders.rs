@@ -1,6 +1,5 @@
 //! Random orders of an app's calls over three notification centers, each of which refuses, is
-//! silent, is late and ignores removals, with the app in front and behind. The checks are those of
-//! every half's.
+//! silent, is late and ignores removals, with the app in front and behind.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -20,7 +19,7 @@ const WAIT: Duration = Duration::from_millis(3);
 /// How a center brings a notification on screen, and what comes due by itself.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// It is there as the post is answered, so a removal is one for certain.
+    /// It is there as the post is answered, so a removal is certain.
     Prompt,
     /// It is up to 900 ms on its way, in neither list, so a removal can only be asked for.
     Late,
@@ -28,11 +27,9 @@ enum Kind {
     ComesDue,
 }
 
-/// A device, for one order.
 struct Device {
     kind: Kind,
     center: Arc<FakeCenter>,
-    /// How many runs of the app there were.
     runs: AtomicU32,
 }
 
@@ -45,7 +42,6 @@ impl Device {
         })
     }
 
-    /// The center is as at the start, and answers what it held back.
     fn settle(&self) {
         self.center.read(|state| {
             state.status = 2;
@@ -59,7 +55,6 @@ impl Device {
         self.center.release();
     }
 
-    /// The time of a scheduled one comes, if there is any.
     fn come_due(&self, choice: u32) {
         let count = self.center.read(|state| state.scheduled.len());
         if count > 0 {

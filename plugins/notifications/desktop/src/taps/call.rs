@@ -1,13 +1,12 @@
 //! What a call to the app's name on the bus holds. Any program of the user can make one, so all of
-//! it is hostile input: what is not one of the two calls below, exactly, is refused.
+//! it is hostile input: what is not exactly one of the two calls below is refused.
 //!
 //! - `ActivateAction`, for the action [`ACTION`] and no other, with one target of two `u32`, an id
 //!   under `MAX_NOTIFICATIONS` and a place. That is a tap.
 //! - `Activate`, which GNOME makes for a notification with no such action. It tells the app
 //!   nothing.
 //!
-//! A tap may bring an activation token, for the compositor alone. No other text of a call is used, and
-//! `Open`, which names files, is refused.
+//! A tap may bring an activation token, for the compositor alone. No other text of a call is used.
 
 use std::collections::HashMap;
 
@@ -20,22 +19,20 @@ use super::ACTION;
 /// The interface by which a desktop opens an app.
 const APPLICATION: &str = "org.freedesktop.Application";
 
-/// The longest body of a call that is read, in bytes: read whole, one of the bus's 128 MiB takes many
-/// times its own size. A desktop's is under 200, and the longest token fits.
+/// In bytes. Read whole, a body of the bus's 128 MiB would take many times its own size. A
+/// desktop's is under 200, and the longest token fits.
 pub(super) const MAX_CALL_BYTES: usize = 8_192;
 
 /// The key of the token in what a desktop sends along.
 const TOKEN_KEY: &str = "activation-token";
 
-/// A call that the app answers.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum AppCall {
-    /// An `Activate`. What it brings is not used: the app is told nothing, so no wake would have the
-    /// host look for a token.
+    /// An `Activate`. What it brings is not used: the app is told nothing, so no wake would have
+    /// the host look for a token.
     Opened,
-    /// A tapped notification.
     Tap {
-        /// Its id and its place.
+        /// The id and the place.
         target: (u32, u32),
         /// As it came: `keep_activation_token` checks it.
         token: Option<String>,
@@ -76,7 +73,6 @@ pub(super) fn read_call(message: &Message, path: &str) -> Option<AppCall> {
     }
 }
 
-/// The id and the place in what came with the action.
 fn read_target(targets: &[Variant<'_>]) -> Option<(u32, u32)> {
     let [Variant::Structure(target)] = targets else {
         return None;

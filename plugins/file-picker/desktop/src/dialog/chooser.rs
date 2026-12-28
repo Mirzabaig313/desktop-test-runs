@@ -23,21 +23,21 @@ const _: () = {
     assert!(NO_DIALOG == REGDB_E_CLASSNOTREG.0);
 };
 
-/// Shows the dialog on this thread, over the app's window, unless `is_wanted` says no just before
-/// it would show. It runs its own message loop here until the user closed it. The shell's path of
-/// the chosen file, without a NUL.
+/// Shows the dialog on this thread, over the app's window, and runs its message loop until the user
+/// closes it. `is_wanted` is asked just before it would show. Returns the shell's path of the
+/// chosen file, without a NUL.
 ///
 /// # Errors
 ///
-/// The `HRESULT` of the call that failed; [`CLOSED_BY_USER`] when the user closed the dialog, or
-/// it was not wanted.
+/// The `HRESULT` of the call that failed. [`CLOSED_BY_USER`] when the user closed the dialog, or it
+/// was not wanted.
 pub(super) fn choose(
     filter: Option<&Filter>,
     is_wanted: &dyn Fn() -> bool,
 ) -> Result<Zeroizing<Vec<u16>>, i32> {
-    // The first value here, so every COM object below is released before it ends.
+    // Declared first, so every COM object below is released before the apartment ends.
     let _apartment = Apartment::enter()?;
-    // SAFETY: the thread is in an apartment, there is no outer object, and the class makes the
+    // SAFETY: the thread is in an apartment, there is no outer object, and the class implements the
     // interface asked for.
     let dialog: IFileOpenDialog =
         unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.map_err(code)?;
@@ -45,18 +45,16 @@ pub(super) fn choose(
     if !is_wanted() {
         return Err(CLOSED_BY_USER);
     }
-    // SAFETY: the dialog is this thread's own. The window was there a moment ago; the call fails
-    // for one that is gone.
+    // SAFETY: the dialog is this thread's own. The call fails for a window that is gone by now.
     unsafe { dialog.Show(app_window()) }.map_err(code)?;
     // SAFETY: the dialog is this thread's own, and `Show` succeeded, so there is a result.
     let item = unsafe { dialog.GetResult() }.map_err(code)?;
     // SAFETY: the item is this thread's own.
     let path = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }.map_err(code)?;
-    // SAFETY: the shell gave the string to this caller, which frees it once, with the guard's drop.
+    // SAFETY: the shell gave the string to this caller, and the guard frees it once, when it drops.
     Ok(unsafe { ShellString::new(path) }.to_units())
 }
 
-/// Sets the dialog's options and its filter, before it shows.
 pub(super) fn set_up(dialog: &IFileOpenDialog, filter: Option<&Filter>) -> Result<(), Error> {
     let options = FOS_FORCEFILESYSTEM
         | FOS_FILEMUSTEXIST
@@ -77,8 +75,7 @@ pub(super) fn set_up(dialog: &IFileOpenDialog, filter: Option<&Filter>) -> Resul
     Ok(())
 }
 
-/// The error's code alone. The error itself can hold a COM object, which goes here, in the
-/// apartment.
+/// The error's code alone. The error can hold a COM object, which drops here, inside the apartment.
 fn code(error: Error) -> i32 {
     error.code().0
 }
@@ -86,19 +83,19 @@ fn code(error: Error) -> i32 {
 /// A string the shell allocated, wiped and freed when it drops.
 pub(super) struct ShellString {
     text: PWSTR,
-    /// Its length without its NUL; of a string over [`MAX_PATH_UNITS`], one more than that.
+    /// Without the NUL. For a string over [`MAX_PATH_UNITS`], one more than that.
     len: usize,
 }
 
 impl ShellString {
     /// # Safety
     ///
-    /// `text` is null, or a string with a NUL at its end from the COM task allocator that nothing
-    /// else uses or frees.
+    /// `text` is null, or a NUL-terminated string from the COM task allocator that nothing else
+    /// uses or frees.
     pub(super) unsafe fn new(text: PWSTR) -> ShellString {
         let is_end = |at: usize| {
             // SAFETY: every unit before `at` was read and is no NUL, so `at` is within the string
-            // or its NUL.
+            // or at its NUL.
             unsafe { *text.0.add(at) == 0 }
         };
         let len = if text.is_null() {
@@ -111,7 +108,7 @@ impl ShellString {
         ShellString { text, len }
     }
 
-    /// A copy without the NUL; empty for none.
+    /// A copy without the NUL. Empty for a null string.
     pub(super) fn to_units(&self) -> Zeroizing<Vec<u16>> {
         if self.text.is_null() {
             return Zeroizing::default();

@@ -2,10 +2,6 @@ import XCTest
 
 @testable import TwinModel
 
-/// What `Theme.swift` still holds: the theme choice, the Theme card's status line and the footer's
-/// placeholder. The colours, type scale, spacing, radii, shadow, touch size, disabled opacity and
-/// button colours it used to copy from theme.rs, containers.rs and button.rs are the system's now,
-/// so nothing compares them.
 final class ThemeTests: XCTestCase {
     func testFooterPlaceholderMatchesTheGallery() throws {
         let lib = try rustSource("crates/framebind-gallery/src/lib.rs")

@@ -1,7 +1,4 @@
-# Probe 7, one arm, the first script of the arm: before the apps are stopped and the gallery is
-# started. The caller sets PREFIX and TASK_MS. Starts the thread-history trace in the background
-# (config on stdin, the trace file in the trace folder, perfetto's own output, which holds its pid,
-# in a file on /sdcard), keeps the pid, and waits a second for ftrace to start.
+# Starts the thread-history trace before the apps are stopped, and keeps its pid.
 trace="$TRACE_DIR/fb-task-$PREFIX.perfetto-trace"
 rm -f "$trace"
 TASK_DURATION_MS="$TASK_MS"

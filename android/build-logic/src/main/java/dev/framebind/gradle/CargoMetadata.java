@@ -17,16 +17,15 @@ import java.util.regex.Pattern;
 import org.gradle.api.GradleException;
 
 /**
- * The output of {@code cargo metadata --format-version 1}: the workspace's members, every
- * package, and the resolved dependency graph. {@code JsonSlurper} comes with Gradle's own Groovy,
- * so the plugin needs no JSON library.
+ * The output of {@code cargo metadata --format-version 1}. {@code JsonSlurper} comes with Gradle,
+ * so no JSON library is needed.
  */
 final class CargoMetadata {
     private static final String SHAPE =
             "cargo metadata printed JSON without the fields of format version 1 (packages,"
                     + " workspace_members, resolve.nodes)";
 
-    /** A library name that is safe in a file name: {@code lib<name>.so}. */
+    /** Safe in the file name {@code lib<name>.so}. */
     private static final Pattern LIBRARY_NAME = Pattern.compile("[A-Za-z0-9_]+");
 
     private final Map<String, Map<?, ?>> packagesById;
@@ -43,20 +42,17 @@ final class CargoMetadata {
     }
 
     /**
-     * The packages reached from the app's crate through normal dependencies.
+     * What the app's crate reaches through normal dependencies.
      *
-     * @param packageNames the names of every package reached, the app's crate excluded
+     * @param packageNames the names of all packages, without the app's crate
      * @param plugins the plugin crates among them, by name
      */
     record Tree(SortedSet<String> packageNames, SortedMap<String, PluginCrate> plugins) {}
 
     /**
-     * Parses {@code cargo metadata}'s output.
+     * Parses the output. A failure names {@code manifest}, the app's manifest.
      *
-     * @param manifest the app's manifest, named in a failure
-     * @param json the output
-     * @return the parsed output
-     * @throws GradleException when it is not JSON, or not of format version 1's shape
+     * @throws GradleException when it is not JSON of the expected form
      */
     static CargoMetadata parse(File manifest, String json) {
         Object root;
@@ -70,8 +66,7 @@ final class CargoMetadata {
                             "cargo metadata printed output that does not parse as JSON"),
                     e);
         } catch (StackOverflowError e) {
-            // The parser recurses per level of nesting; CargoRun bounds the output's size, not its
-            // depth.
+            // The parser recurses for each level, and only the size of the output is limited.
             throw new GradleException(
                     FailureMessage.of(
                             manifest,
@@ -89,42 +84,28 @@ final class CargoMetadata {
                         && top.get("resolve") instanceof Map<?, ?> resolve
                         && readNodes(resolve.get("nodes"), deps);
         if (!shaped) {
-            throw new GradleException(
-                    FailureMessage.of(manifest, AppManifest.RUST_WORKSPACE, SHAPE));
+            throw unexpectedShape(manifest);
         }
         return new CargoMetadata(packages, members, deps);
     }
 
     /**
-     * Walks the normal dependencies of {@code appCrate}, on every platform and transitively. Dev
-     * and build dependencies are not part of the library, so they are not followed.
+     * Follows the normal dependencies of {@code appCrate} on every platform. Dev and build
+     * dependencies are not part of the library.
      *
      * @param manifest the app's manifest, named in a failure
      * @param appCrate {@code app.rust.crate}
-     * @return the packages reached and the plugin crates among them
-     * @throws GradleException when the crate is no member of the workspace, the graph is not of the
-     *     expected shape, or a reached package's {@code [package.metadata.framebind]} is at fault
+     * @throws GradleException when the workspace has no such crate, or a plugin's metadata is at
+     *     fault
      */
     Tree walk(File manifest, String appCrate) {
-        String start = null;
-        for (String id : members) {
-            if (appCrate.equals(name(id))) {
-                start = id;
-            }
-        }
-        if (start == null) {
-            throw new GradleException(
-                    FailureMessage.of(
-                            manifest,
-                            AppManifest.RUST_CRATE,
-                            "no member of the workspace at app.rust.workspace has this name"));
-        }
+        String start = member(manifest, appCrate);
         SortedSet<String> names = new TreeSet<>();
         SortedMap<String, PluginCrate> plugins = new TreeMap<>();
         Map<String, File> pluginFiles = new HashMap<>();
         Map<String, String> channelHolders = new HashMap<>();
         List<String> problems = new ArrayList<>();
-        // Sorted ids: the walk's result and its messages do not depend on hash order.
+        // Sorted, so that the messages always come in the same order.
         for (String id : reachedFrom(manifest, start)) {
             Map<?, ?> pkg = packagesById.get(id);
             names.add(name(id));
@@ -162,33 +143,16 @@ final class CargoMetadata {
     }
 
     /**
-     * The name of the {@code cdylib} target of the workspace member {@code appCrate}: the
-     * library's file is {@code lib<name>.so}. Cargo prints the name with dashes already turned into
-     * underscores.
+     * The name of {@code appCrate}'s {@code cdylib} target, whose file is {@code lib<name>.so}.
      *
      * @param manifest the app's manifest, named in a failure
      * @param appCrate {@code app.rust.crate}
-     * @return the library's name
-     * @throws GradleException when the crate is no member, has no {@code cdylib} target, or the
-     *     target's name is not letters, digits and underscores
+     * @throws GradleException when the crate or its {@code cdylib} target is missing
      */
     String libraryName(File manifest, String appCrate) {
-        Map<?, ?> pkg = null;
-        for (String id : members) {
-            if (appCrate.equals(name(id))) {
-                pkg = packagesById.get(id);
-            }
-        }
-        if (pkg == null) {
-            throw new GradleException(
-                    FailureMessage.of(
-                            manifest,
-                            AppManifest.RUST_CRATE,
-                            "no member of the workspace at app.rust.workspace has this name"));
-        }
+        Map<?, ?> pkg = packagesById.get(member(manifest, appCrate));
         if (!(pkg.get("targets") instanceof List<?> targets)) {
-            throw new GradleException(
-                    FailureMessage.of(manifest, AppManifest.RUST_WORKSPACE, SHAPE));
+            throw unexpectedShape(manifest);
         }
         for (Object target : targets) {
             if (target instanceof Map<?, ?> fields
@@ -214,18 +178,14 @@ final class CargoMetadata {
                                 + " framebind_android::app!"));
     }
 
-    /**
-     * Every package reached from {@code start} through normal dependencies, {@code start}
-     * excluded.
-     */
+    /** Without {@code start} itself. */
     private SortedSet<String> reachedFrom(File manifest, String start) {
         SortedSet<String> reached = new TreeSet<>();
         Deque<String> queue = new ArrayDeque<>(List.of(start));
         while (!queue.isEmpty()) {
             List<?> deps = depsById.get(queue.pop());
             if (deps == null) {
-                throw new GradleException(
-                    FailureMessage.of(manifest, AppManifest.RUST_WORKSPACE, SHAPE));
+                throw unexpectedShape(manifest);
             }
             for (Object dep : deps) {
                 String pkg = normalDependency(manifest, dep);
@@ -233,8 +193,7 @@ final class CargoMetadata {
                     continue;
                 }
                 if (!packagesById.containsKey(pkg)) {
-                    throw new GradleException(
-                    FailureMessage.of(manifest, AppManifest.RUST_WORKSPACE, SHAPE));
+                    throw unexpectedShape(manifest);
                 }
                 if (!pkg.equals(start) && reached.add(pkg)) {
                     queue.push(pkg);
@@ -245,25 +204,46 @@ final class CargoMetadata {
     }
 
     /**
-     * The dependency's package id when one of its kinds is normal ({@code kind} null), else null.
-     * An entry of another shape fails: skipping it could hide a plugin crate.
+     * The package id of a normal dependency, or null for another kind. An entry of an unknown form
+     * fails, since it could hide a plugin crate.
      */
     private static String normalDependency(File manifest, Object dep) {
         if (!(dep instanceof Map<?, ?> fields)
                 || !(fields.get("pkg") instanceof String pkg)
                 || !(fields.get("dep_kinds") instanceof List<?> kinds)) {
-            throw new GradleException(
-                    FailureMessage.of(manifest, AppManifest.RUST_WORKSPACE, SHAPE));
+            throw unexpectedShape(manifest);
         }
         boolean normal = false;
         for (Object kind : kinds) {
             if (!(kind instanceof Map<?, ?> entry) || !entry.containsKey("kind")) {
-                throw new GradleException(
-                    FailureMessage.of(manifest, AppManifest.RUST_WORKSPACE, SHAPE));
+                throw unexpectedShape(manifest);
             }
             normal |= entry.get("kind") == null;
         }
         return normal ? pkg : null;
+    }
+
+    /** The package id of the workspace member {@code appCrate}. */
+    private String member(File manifest, String appCrate) {
+        String found = null;
+        for (String id : members) {
+            if (appCrate.equals(name(id))) {
+                found = id;
+            }
+        }
+        if (found == null) {
+            throw new GradleException(
+                    FailureMessage.of(
+                            manifest,
+                            AppManifest.RUST_CRATE,
+                            "no member of the workspace at app.rust.workspace has this name"));
+        }
+        return found;
+    }
+
+    private static GradleException unexpectedShape(File manifest) {
+        return new GradleException(
+                FailureMessage.of(manifest, AppManifest.RUST_WORKSPACE, SHAPE));
     }
 
     private String name(String id) {

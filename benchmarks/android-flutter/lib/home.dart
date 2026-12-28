@@ -8,9 +8,7 @@ import 'soft_switch.dart';
 import 'theme.dart';
 import 'ui.dart';
 
-/// The home page, the Soft tree (crates/framebind-gallery/src/home.rs): a large title, then in a
-/// scrolling column with 16 dp at the sides and 12 dp between parts the subtitle, a Counter card,
-/// a Theme card with the Reduce motion row, and the Pages as a grouped list.
+/// The gallery's Home page.
 class HomePage extends StatelessWidget {
   const HomePage({required this.state, super.key});
 
@@ -23,14 +21,12 @@ class HomePage extends StatelessWidget {
       children: [
         const LargeBar('Gallery'),
         Expanded(
-          // A SingleChildScrollView draws no scrollbar on Android, as the gallery and the twins.
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: Space.l),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: Space.m,
               children: [
-                // Lines up with the title, which sits 4 dp further in than the cards.
                 Padding(
                   padding: const EdgeInsets.all(Space.xs),
                   child: MutedCaption(PageTable.subtitleLine),
@@ -48,7 +44,6 @@ class HomePage extends StatelessWidget {
   }
 }
 
-/// The Counter card: the count in Number type beside the title, and the two buttons under them.
 class _CounterCard extends StatelessWidget {
   const _CounterCard(this.count);
 
@@ -70,7 +65,6 @@ class _CounterCard extends StatelessWidget {
                 children: [_CounterTitle(), MutedCaption('A signal, no rebuild')],
               ),
             ),
-            // Services announce it when it changes (the gallery's live count text).
             ValueListenableBuilder(
               valueListenable: count,
               builder: (context, value, _) => Semantics(
@@ -99,8 +93,6 @@ class _CounterTitle extends StatelessWidget {
   Widget build(BuildContext context) => Text('Counter', style: Theme.of(context).textTheme.titleMedium);
 }
 
-/// The Theme card: the control and, under a line across the card, the Reduce motion row. The
-/// card has no padding of its own, so the line and the row reach its edges.
 class _ThemeCard extends StatelessWidget {
   const _ThemeCard(this.state);
 
@@ -139,8 +131,6 @@ class _ThemeCard extends StatelessWidget {
   }
 }
 
-/// The three theme choices on Material's `SegmentedButton`, in Soft's track, thumb and label
-/// colours.
 class _ThemeControl extends StatelessWidget {
   const _ThemeControl(this.mode);
 

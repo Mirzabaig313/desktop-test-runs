@@ -2,11 +2,7 @@ package dev.framebind.host
 
 import java.io.File
 
-/**
- * One file of the repository, for the tests that read the other side's source: its path from
- * the `framebind/` folder, found above the test's working folder (the `:host` module), and its
- * text.
- */
+/** A file of the repository, found by its path from the root above the test's working folder. */
 internal class RepositoryFile(val path: String) {
     val text: String by lazy {
         val start = File(System.getProperty("user.dir") ?: ".").absoluteFile

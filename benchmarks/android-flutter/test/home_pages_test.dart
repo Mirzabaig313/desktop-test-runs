@@ -8,13 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import 'support/app_harness.dart';
 import 'support/framework_source.dart';
 
-/// The Home and Pages tables against the gallery's sources (`lib.rs`, `home.rs`), and the two
-/// pages that show them.
 void main() {
   final lib = readFramework('crates/framebind-gallery/src/lib.rs');
   final home = readFramework('crates/framebind-gallery/src/home.rs');
 
-  /// The `Page::X => ...` arms of `fn name(self)` in lib.rs, by variant.
   Map<String, String> arms(String name, RegExp arm) {
     final start = lib.indexOf('fn $name(self)');
     final end = lib.indexOf('\n    }\n', start);
@@ -52,16 +49,16 @@ void main() {
     expect(body, contains('Page::Plugins => Some(plugins::PLUGIN_COUNT.to_string())'));
     final values = {for (final p in PageTable.rows) p.title: p.value};
     expect(values, {
-      for (final p in PageTable.rows) p.title: switch (p.title) { 'List' => '10,000', 'Plugins' => '2', _ => null },
+      for (final p in PageTable.rows) p.title: switch (p.title) { 'List' => '10,000', 'Plugins' => '7', _ => null },
     });
   });
 
   test('the subtitle counts the pages and plugins', () {
     final plugins = readFramework('crates/framebind-gallery/src/plugins/mod.rs');
-    final names = RegExp(r'const PLUGIN_NAMES: \[&str; (\d+)\]').firstMatch(plugins)!;
-    expect(PageTable.pluginCount, int.parse(names.group(1)!));
+    final count = RegExp(r'const PLUGIN_COUNT: usize = (\d+)').firstMatch(plugins)!;
+    expect(PageTable.pluginCount, int.parse(count.group(1)!));
     expect(home, contains('"{} pages and {PLUGIN_COUNT} plugins"'));
-    expect(PageTable.subtitleLine, '12 pages and 2 plugins');
+    expect(PageTable.subtitleLine, '12 pages and 7 plugins');
   });
 
   test('the theme choices are the gallerys', () {
@@ -74,7 +71,7 @@ void main() {
   testWidgets('Home reads in the mock-ups order', (t) async {
     await startWithRoute(t, '/');
     String? above;
-    for (final text in ['Gallery', '12 pages and 2 plugins', 'Counter', 'Theme', 'Reduce motion', 'Pages']) {
+    for (final text in ['Gallery', '12 pages and 7 plugins', 'Counter', 'Theme', 'Reduce motion', 'Pages']) {
       final top = t.getTopLeft(find.text(text).first).dy;
       if (above != null) expect(top, greaterThan(t.getTopLeft(find.text(above).first).dy), reason: text);
       above = text;
@@ -106,7 +103,6 @@ void main() {
     final semantics = t.ensureSemantics();
     await startWithRoute(t, '/');
     final row = t.getSemantics(find.widgetWithText(ListTile, 'List').first);
-    // compare.sh matches content-desc exactly, and Android joins label, value and hint.
     expect((row.label, row.value, row.hint), ('List', '', ''));
     semantics.dispose();
   });

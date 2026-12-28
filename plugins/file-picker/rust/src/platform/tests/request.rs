@@ -1,5 +1,3 @@
-//! The request reader: every request line of the vectors, and messages that do not decode.
-
 use framebind_core::plugin::{PluginError, Writer};
 
 use super::answered;
@@ -61,7 +59,7 @@ fn a_request_that_does_not_decode_is_bad() {
         ("a byte after the types", trailing),
         ("a count past the types", request(1, 2, &["image/png"])),
         ("a forged count", request(1, u32::MAX, &["image/png"])),
-        // The layout is judged before a type is, as in the Kotlin half.
+        // The layout is checked before a type is, as in the Kotlin half.
         (
             "a bad type and a missing one",
             request(1, 2, &["IMAGE/PNG"]),

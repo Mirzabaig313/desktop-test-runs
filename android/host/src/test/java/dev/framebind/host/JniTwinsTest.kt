@@ -7,13 +7,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * The code lists and limits that Kotlin and Rust keep by hand on both sides of JNI, each
- * compared with its Rust twin as written in the Rust source. The Rust test
- * `framebind-android/src/ime/tests/kotlin_twins.rs` reads this side's sources the same way, so
- * a value changed on one side only fails a test on both. Where the twins' names differ, each
- * test lists the pairs. The request and back codes have one shared list instead
- * (`RequestAndBackCodesTest`). A private Kotlin constant is read from its own source too:
- * reflection would run the class's initializer against the Android stubs.
+ * Compares the constants that Kotlin and Rust both write down with those in the Rust source. The
+ * Rust test `ime/tests/kotlin_twins.rs` in `framebind-android` does the same from its side.
+ *
+ * Private Kotlin constants are read from the source too, since reflection would run the
+ * initializers against Android's stubs.
  */
 class JniTwinsTest {
     private fun kotlin(name: String) =
@@ -31,13 +29,12 @@ class JniTwinsTest {
     private val coreTextInput = RepositoryFile("crates/framebind-core/src/text_input/mod.rs")
     private val textEdit = RepositoryFile("crates/framebind-text/src/edit/mod.rs")
 
-    /** How many lines of [source], trimmed, are [line]. */
     private fun countLines(source: RepositoryFile, line: String) =
         source.text.lineSequence().count { it.trim() == line }
 
     /**
-     * What follows the one head of [heads] that starts a line of [sources], indent trimmed.
-     * Fails unless exactly one line in all of [sources] matches.
+     * The rest of the one line in [sources] that starts with one of [heads]. Fails when there is
+     * not exactly one.
      */
     private fun afterHead(
         sources: List<RepositoryFile>,
@@ -56,10 +53,7 @@ class JniTwinsTest {
             ?: error("${sources.map { it.path }} have ${found.size} lines for $name, not one")
     }
 
-    /**
-     * The value of `const <name>: <type> = …;` in one of [sources], any visibility, as a
-     * [Long] or a [Double] (see [evaluate]). A name in the value is looked up in [sources] too.
-     */
+    /** The value of `const <name>: <type> = …;` in [sources], with any visibility. */
     private fun rustValue(sources: List<RepositoryFile>, name: String): Number {
         val heads = listOf("", "pub ", "pub(crate) ").map { "${it}const $name: " }
         val value = afterHead(sources, name, heads).substringAfter(" = ", "")
@@ -72,7 +66,7 @@ class JniTwinsTest {
 
     private fun rustConst(source: RepositoryFile, name: String) = rustConst(listOf(source), name)
 
-    /** The value of `const val <name> = …` in [source], `private` or `internal` too. */
+    /** The value of `const val <name> = …` in [source], with any visibility. */
     private fun kotlinValue(source: RepositoryFile, name: String): Number {
         val heads = listOf("", "private ", "internal ").map { "${it}const val $name = " }
         return evaluate(afterHead(listOf(source), name, heads).trim()) { kotlinValue(source, it) }
@@ -82,12 +76,8 @@ class JniTwinsTest {
         kotlinValue(source, name).toDouble()
 
     /**
-     * A constant's value as the two sources write them: operands (a number: decimal with `_`,
-     * hex, a float, a Kotlin `L` or `f` suffix, a leading `-`; or a constant resolved by
-     * [resolve]) joined by `*` and `/`, or by `<<` and Kotlin's `shl`, folded left to right in
-     * whole numbers ([Long]) as both languages do (`/` truncates). A float literal is a
-     * [Double]. Any other shape (another operator, the two groups mixed, an operator on a
-     * float) fails the test, so a value this test cannot read never passes unchecked.
+     * Folds numbers and constants joined by `*` and `/`, or by `<<` and `shl`, as both languages
+     * do. Anything else fails, so that no value passes unread.
      */
     private fun evaluate(expr: String, resolve: (String) -> Number): Number {
         val tokens = expr.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -114,7 +104,7 @@ class JniTwinsTest {
         return value
     }
 
-    /** One operand of [evaluate]: a constant's name, or a number literal. */
+    /** A constant's name, or a number. */
     private fun operand(token: String, resolve: (String) -> Number): Number {
         if (token.first().isUpperCase()) return resolve(token)
         val negative = token.startsWith("-")
@@ -159,7 +149,6 @@ class JniTwinsTest {
         }
     }
 
-    /** Asserts each Kotlin value equals the value [rust] reads for its Rust twin's name. */
     private fun assertTwins(rust: (String) -> Double, pairs: List<Pair<Number, String>>) {
         for ((kotlin, rustName) in pairs) {
             assertEquals("Rust's $rustName", rust(rustName), kotlin.toDouble(), 0.0)
@@ -230,7 +219,7 @@ class JniTwinsTest {
         ),
     )
 
-    /** Kotlin's kinds are private to `PluginBridge`, so they are read from its source. */
+    /** Kotlin's kinds are private. */
     @Test
     fun messageKindsEqualTheirRustTwins() {
         val bridge = kotlin("plugin/PluginBridge.kt")
@@ -259,7 +248,7 @@ class JniTwinsTest {
         ),
     )
 
-    /** `MAX_SAMPLE_FLOATS` multiplies by `framebind-core`'s `MAX_HOST_FLINGS`. */
+    /** `MAX_SAMPLE_FLOATS` uses a constant of `framebind-core`. */
     @Test
     fun flingSampleSizesEqualTheirRustTwins() = assertTwins(
         { rustConst(listOf(hostFling, coreFlingHost), it) },
@@ -275,7 +264,6 @@ class JniTwinsTest {
         listOf(PlatformFlings.MAX_FLINGS to "MAX_HOST_FLINGS"),
     )
 
-    /** The slots of `nativeAutofillFields`' array and its bound. */
     @Test
     fun autofillSlotsEqualTheirRustTwins() = assertTwins(
         { rustConst(hostAutofill, it) },
@@ -294,7 +282,6 @@ class JniTwinsTest {
         ),
     )
 
-    /** Rust numbers each hint in `hint_number`; the word at that number is the hint's own. */
     @Test
     fun autofillHintsEqualTheirRustNumbers() {
         val body = hostAutofill.text.substringAfter("pub const fn hint_number(", "")
@@ -323,25 +310,20 @@ class JniTwinsTest {
         }
     }
 
-    /** `MAX_PASTE_UNITS` is private to `Clipboard`; Rust's is `DEFAULT_MAX_LEN_BYTES / 2`. */
+    /** Private in Kotlin. */
     @Test
     fun thePasteLimitEqualsItsRustTwin() = assertTwins(
         { rustConst(listOf(utf16, textEdit), it) },
         listOf(kotlinConst(kotlin("Clipboard.kt"), "MAX_PASTE_UNITS") to "MAX_TEXT_UNITS"),
     )
 
-    /** `SENSITIVE_CLEAR_MS` is internal to `Clipboard`; Rust's is core's public `u32` constant. */
+    /** Private in Kotlin, `u32` in Rust. */
     @Test
     fun theSensitiveClipboardTimeEqualsItsRustTwin() = assertTwins(
         { rustConst(coreTextInput, it) },
         listOf(kotlinConst(kotlin("Clipboard.kt"), "SENSITIVE_CLEAR_MS") to "SENSITIVE_CLIP_MS"),
     )
 
-    /**
-     * `nativeEditorInfo`'s array: `Host::editor_info` writes `[i32; N]` in the order of its
-     * `Some([…])`, and `HostView` reads each `EditorInfo` field from that slot, from arrays of
-     * length N.
-     */
     @Test
     fun theEditorInfoSlotsEqualTheirRustWrites() {
         val body = host.text.substringAfter("pub fn editor_info(&self) -> Option<[i32; ", "")
@@ -352,7 +334,7 @@ class JniTwinsTest {
         assertEquals("the slots editor_info writes", length, written.size)
         val hostView = kotlin("HostView.kt")
         val view = hostView.text.lineSequence().map { it.trim() }.toList()
-        // nativeEditorInfo refuses an array shorter than what it writes.
+        // Rust refuses an array shorter than what it writes.
         val arrays = listOf(hostView to "info", hostView to "probe", activity to "editorInfo")
         for ((source, array) in arrays) {
             assertEquals(
@@ -378,17 +360,14 @@ class JniTwinsTest {
         }
     }
 
-    /** `HostActivity.kt`, for its `editorInfo` array. */
     private val activity = kotlin("HostActivity.kt")
 
-    /** The plugin queue's two bounds and their Rust twins in `plugin_native/mod.rs`. */
     @Test
     fun thePluginQueueBoundsEqualTheirRustTwins() = assertTwins(
         { rustConst(pluginNative, it) },
         listOf(MAX_QUEUED_CALLS to "MAX_QUEUED", MAX_QUEUED_BYTES to "MAX_QUEUED_BYTES"),
     )
 
-    /** The slots of `nativeCreate`'s info array and their Rust twins in `host/values.rs`. */
     @Test
     fun theInfoSlotsEqualTheirRustTwins() = assertTwins(
         { rustConst(hostValues, it) },

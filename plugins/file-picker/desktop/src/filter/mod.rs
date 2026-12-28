@@ -1,6 +1,6 @@
 //! What the dialog offers for the types asked for. Windows filters by the ends of names, so each
-//! type is looked up in the registry's file types: the `Content Type` of each extension's key, and
-//! the one extension that the MIME database names for a type.
+//! type is looked up in the registry: the `Content Type` of each extension's key, and the one
+//! extension that the MIME database names for a type.
 //!
 //! The registry is hostile input: every program the user runs can write its own file types.
 
@@ -8,64 +8,56 @@ use std::collections::BTreeSet;
 
 use zeroize::Zeroizing;
 
-/// The type that offers every file.
 const ANY_TYPE: &str = "*/*";
 
 /// The longest name of a registry key, in UTF-16 units (Microsoft's "Registry Element Size
 /// Limits"), and so the longest extension with its dot.
 pub(crate) const MAX_KEY_UNITS: usize = 255;
 
-/// The most keys looked through for extensions. With more, the dialog offers every file.
+/// With more keys the dialog offers every file.
 pub(crate) const MAX_CLASS_KEYS: u32 = 65_536;
 
-/// The most extensions one filter names. With more, the dialog offers every file.
+/// With more extensions the dialog offers every file.
 pub(crate) const MAX_FILTER_EXTENSIONS: usize = 1_024;
 
-/// The characters no file name has, and `;`, which parts the patterns of a filter.
+/// The characters no file name has, and `;`, which separates the patterns of a filter.
 const NOT_IN_PATTERN: &str = "<>:\"/\\|?*;";
 
-/// One key under the system's file types, by its place among them.
 pub(crate) enum ClassKey {
-    /// Its name.
     Named(Vec<u16>),
-    /// There is no key at this place, nor at a later one.
+    /// There is no key at this index, nor at a later one.
     End,
-    /// The keys cannot be read.
     Unreadable,
 }
 
-/// The system's file types, as the registry has them.
 pub(crate) trait Classes {
-    /// The key at `index`, in the system's own order.
     fn key_at(&self, index: u32) -> ClassKey;
 
-    /// The MIME type registered for `extension`, which starts with its dot; `None` for none, and
-    /// for one that is not ASCII text or is longer than a type can be.
+    /// The MIME type registered for `extension`, which starts with its dot. `None` also for one
+    /// that is not ASCII text or is longer than a type can be.
     fn type_of(&self, extension: &[u16]) -> Option<Zeroizing<String>>;
 
-    /// The extension that the MIME database names for `mime_type`.
     fn extension_of(&self, mime_type: &str) -> Option<Vec<u16>>;
 }
 
-/// The dialog's one filter: both texts end in a NUL.
+/// The dialog's one filter. Both texts end in a NUL.
 pub(crate) struct Filter {
-    /// What the user reads: the types themselves.
+    /// Shown to the user: the types themselves.
     pub(crate) name: Vec<u16>,
     /// `*.jpg;*.png`.
     pub(crate) patterns: Vec<u16>,
 }
 
 impl Filter {
-    /// The filter for `types`; `None` when the dialog offers every file: for no type, for
-    /// `*/*`, and when the system has no extension for one of the types, since a file the user
-    /// cannot choose is worse than a longer list.
+    /// `None` when the dialog offers every file: for no type, for `*/*`, and when the system has no
+    /// extension for one of the types. A file the user cannot choose is worse than a longer list.
     pub(crate) fn of(types: &[&str], classes: &impl Classes) -> Option<Filter> {
         if types.is_empty() || types.contains(&ANY_TYPE) {
             return None;
         }
         let mut found = Found::new(types);
         for mime_type in types {
-            // An exact type only: the database has no key with a `*`.
+            // Finds exact types only, as the database has no key with a `*`.
             let extension = classes.extension_of(mime_type);
             if let Some(extension) = extension.as_deref().and_then(read_extension) {
                 found.take(&extension, mime_type);
@@ -76,11 +68,10 @@ impl Filter {
     }
 }
 
-/// The extensions found so far.
 struct Found<'a> {
     /// Each type asked for, and whether an extension was found for it.
     types: Vec<(&'a str, bool)>,
-    /// In lower case, so one is named once.
+    /// In lower case, so that each is named once.
     extensions: BTreeSet<String>,
 }
 
@@ -102,7 +93,7 @@ impl<'a> Found<'a> {
         }
     }
 
-    /// Takes every extension of `classes` with a type asked for; `None` when they cannot all be
+    /// Takes every extension of `classes` with a type asked for. `None` when not all of them can be
     /// looked at.
     fn look_through(&mut self, classes: &impl Classes) -> Option<()> {
         for index in 0..MAX_CLASS_KEYS {
@@ -139,7 +130,7 @@ impl<'a> Found<'a> {
     }
 }
 
-/// Whether `asked`, a type with or without a wildcard as its subtype, covers `mime_type`.
+/// Whether `asked`, which may have a wildcard as its subtype, covers `mime_type`.
 fn covers(asked: &str, mime_type: &str) -> bool {
     let is_same_kind = |kind: &str| {
         mime_type
@@ -152,8 +143,8 @@ fn covers(asked: &str, mime_type: &str) -> bool {
     }
 }
 
-/// The extension that a key's name is: a dot and at least one character, none that would make its
-/// pattern another one.
+/// The extension that a key's name is: a dot and at least one character, and none that would change
+/// the filter's pattern.
 fn read_extension(name: &[u16]) -> Option<String> {
     if name.len() > MAX_KEY_UNITS || name.first() != Some(&u16::from(b'.')) {
         return None;
@@ -163,8 +154,8 @@ fn read_extension(name: &[u16]) -> Option<String> {
     (extension.len() > 1 && extension.chars().all(is_plain)).then_some(extension)
 }
 
-/// The text of a `Content Type`: ASCII, as every type is, and `None` for any other. It says
-/// something of the picked file, so it wipes itself, and its one block never grows.
+/// The text of a `Content Type`, or `None` when it is not ASCII. It tells something of the picked
+/// file, so it is wiped when it drops, and it never grows.
 pub(crate) fn read_type(units: &[u16]) -> Option<Zeroizing<String>> {
     let mut mime_type = Zeroizing::new(String::with_capacity(units.len()));
     for unit in units {
@@ -174,8 +165,7 @@ pub(crate) fn read_type(units: &[u16]) -> Option<Zeroizing<String>> {
     Some(mime_type)
 }
 
-/// `text` as UTF-16 with a final NUL. A type and an extension hold no NUL: the wire's grammar and
-/// [`read_extension`] see to it.
+/// `text` must hold no NUL. The request's grammar and [`read_extension`] ensure that.
 pub(crate) fn with_nul(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }

@@ -19,12 +19,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
-/**
- * The parts of the Keystore's half that a JVM can run: when a key counts as missing, what a level
- * says, and the values the key is made with.
- */
 class AndroidKeySourceTest {
-    /** A key store that gives what [answers] say, one for each `getKey`. */
     private class ScriptedSpi(vararg answers: () -> Key?) : KeyStoreSpi() {
         private val left = ArrayDeque(answers.toList())
         val calls = ArrayList<String>()
@@ -79,7 +74,7 @@ class AndroidKeySourceTest {
         assertEquals(listOf(GET), spi.calls)
     }
 
-    /** On API 30 `getKey` gives null also when the service is away. */
+    /** On API 30 `getKey` also returns null when the service is away. */
     @Test
     fun noKeyIsAskedTwiceOnApi30() {
         val spi = ScriptedSpi({ null }, { null })

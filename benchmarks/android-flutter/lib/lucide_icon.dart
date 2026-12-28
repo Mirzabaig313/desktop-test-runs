@@ -3,10 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import 'lucide.dart';
 import 'svg_path.dart';
 
-/// A Lucide icon: its paths stroked 2 units wide with round caps and joins on a 24 unit view
-/// box, scaled to [size], as the gallery draws them. With a [semanticLabel] it is an image to
-/// accessibility services; without one it is decoration, as the gallery's icons inside a named
-/// control.
 class LucideIcon extends StatelessWidget {
   const LucideIcon(this.icon, {required this.size, required this.color, this.semanticLabel, super.key});
 
@@ -26,7 +22,6 @@ class LucideIcon extends StatelessWidget {
   }
 }
 
-// The parsed paths of each icon, made once.
 final Map<IconPaths, List<Path>> _parsed = {};
 
 class _IconPainter extends CustomPainter {
@@ -45,7 +40,6 @@ class _IconPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     canvas.save();
-    // The stroke is in view box units, so the canvas scale sizes it too.
     canvas.scale(scale);
     final paths = _parsed.putIfAbsent(icon, () => [for (final d in icon.paths) parseSvgPath(d)]);
     for (final path in paths) {

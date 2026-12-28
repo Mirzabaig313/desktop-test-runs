@@ -61,23 +61,12 @@ import androidx.lifecycle.LifecycleOwner
 import java.io.FileInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * The Platform page (`--es open platform`): the gallery's Platform cards (its Plugins page) made
- * with direct platform calls, for rule 17's service comparison: the actions (`ACTION_VIEW` with
- * `CATEGORY_BROWSABLE`, `Intent.createChooser`, `View.performHapticFeedback`,
- * `ACTION_APPLICATION_DETAILS_SETTINGS`), the values (`LocalConfiguration`'s locale, the
- * activity's lifecycle, `filesDir`, `cacheDir` and `noBackupFilesDir`, `PackageInfo`, `Build`,
- * the dynamic schemes' primaries), the notification permission, `ConnectivityManager`'s default
- * network ([PlatformConnectivityCard]) and a document picked with `OpenDocument`
- * ([PlatformFileCard]).
- * The texts are [PlatformModel]'s. Nothing is logged.
- */
+/** The gallery's Platform cards, made with direct platform calls. */
 @Composable
 fun PlatformScreen() {
     val accent = rememberSystemAccent()
     var useAccent by remember { mutableStateOf(false) }
     val dark = isSystemInDarkTheme()
-    // The "Use system accent" switch sets this page's accent, as the gallery's sets its look's.
     val fill = accent?.takeIf { useAccent }?.let { Color(if (dark) it.dark else it.light) }
         ?: AppTheme.colors.primaryFill
     Column(
@@ -96,10 +85,8 @@ fun PlatformScreen() {
     }
 }
 
-/** The light and dark primaries of the dynamic schemes (API 31 and later). */
 private class SystemAccent(val light: Int, val dark: Int)
 
-/** The dynamic schemes' primaries, read again on a configuration change; null below API 31. */
 @Composable
 private fun rememberSystemAccent(): SystemAccent? {
     val activity = LocalActivity.current ?: return null
@@ -116,7 +103,6 @@ private fun rememberSystemAccent(): SystemAccent? {
     }
 }
 
-/** A Filled button of this page, in the page's accent [fill]. */
 @Composable
 private fun PlatformButton(label: String, fill: Color, onClick: () -> Unit) {
     Button(
@@ -130,7 +116,6 @@ private fun PlatformButton(label: String, fill: Color, onClick: () -> Unit) {
     ) { Text(label, maxLines = 1) }
 }
 
-/** One line of a card, in Body. */
 @Composable
 private fun PlatformLine(text: String) {
     Text(text, style = MaterialTheme.typography.bodyLarge)
@@ -162,14 +147,12 @@ private fun ActionsCard(fill: Color) {
     }
 }
 
-/** Opens [PlatformModel.LINK] with the app that handles it, browsable components only. */
 private fun openLink(activity: Activity, view: View) {
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PlatformModel.LINK))
         .addCategory(Intent.CATEGORY_BROWSABLE)
     startOrRefuse(activity, view, intent)
 }
 
-/** The system share sheet with [PlatformModel.SHARE_TEXT] as plain text. */
 private fun shareText(activity: Activity, view: View) {
     val send = Intent(Intent.ACTION_SEND)
         .setType("text/plain")
@@ -177,7 +160,6 @@ private fun shareText(activity: Activity, view: View) {
     startOrRefuse(activity, view, Intent.createChooser(send, null))
 }
 
-/** The app's own page of the system settings. */
 private fun openAppSettings(activity: Activity, view: View) {
     val intent = Intent(
         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -186,10 +168,6 @@ private fun openAppSettings(activity: Activity, view: View) {
     startOrRefuse(activity, view, intent)
 }
 
-/**
- * Starts [intent]; a start no app takes or the system refuses plays the gallery host's refusal
- * feedback (a buzz and the "invalid key" click) instead of failing.
- */
 private fun startOrRefuse(activity: Activity, view: View, intent: Intent) {
     try {
         activity.startActivity(intent)
@@ -206,7 +184,6 @@ private fun refuse(view: View) {
         ?.playSoundEffect(AudioManager.FX_KEYPRESS_INVALID)
 }
 
-/** The facts the activity knows at start, read once. */
 private class StartValues(val folders: String, val version: String, val device: String)
 
 private fun readStartValues(activity: Activity): StartValues {
@@ -274,7 +251,6 @@ private fun AccentLine(name: String, argb: Int) {
 
 private const val SWATCH_DP = 24
 
-/** The activity's lifecycle as the gallery's three states, followed while the page shows. */
 @Composable
 private fun rememberLifecycleState(activity: Activity): LifecycleState {
     val owner = activity as? LifecycleOwner ?: return LifecycleState.ACTIVE
@@ -289,20 +265,12 @@ private fun rememberLifecycleState(activity: Activity): LifecycleState {
     return state
 }
 
-/** Resumed is active, started (paused: a dialog over it) inactive, anything less background. */
 private fun lifecycleState(state: Lifecycle.State): LifecycleState = when {
     state.isAtLeast(Lifecycle.State.RESUMED) -> LifecycleState.ACTIVE
     state.isAtLeast(Lifecycle.State.STARTED) -> LifecycleState.INACTIVE
     else -> LifecycleState.BACKGROUND
 }
 
-/**
- * The notification permission's card, the twin of the gallery's Permission card (the demo
- * plugin's notification access): "Check notification access" reads the state, "Ask for
- * access" asks through the system dialog and reads the answer with the permission base's rule
- * ([PlatformModel.refusal]), and "Open app settings" shows while it is blocked. Below API 33
- * the permission is granted at install, so both read granted.
- */
 @Composable
 private fun PermissionCard(fill: Color) {
     val activity = LocalActivity.current ?: return
@@ -339,7 +307,6 @@ private fun PermissionCard(fill: Color) {
     }
 }
 
-/** Granted or denied, never blocked: Android tells blocked only in a request's answer. */
 private fun notificationAccess(activity: Activity): Access {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return Access.GRANTED
     val granted = activity.checkSelfPermission(NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -348,11 +315,6 @@ private fun notificationAccess(activity: Activity): Access {
 
 private const val NOTIFICATIONS = Manifest.permission.POST_NOTIFICATIONS
 
-/**
- * The Connectivity card: the default network's summary, read once when the page opens (no
- * callback fires in airplane mode) and then followed through a default network callback on the
- * main thread, unregistered when the page goes.
- */
 @Composable
 private fun PlatformConnectivityCard() {
     val activity = LocalActivity.current ?: return
@@ -391,7 +353,6 @@ private fun summaryOf(caps: NetworkCapabilities): NetworkSummary = PlatformModel
     PlatformModel.READ_TRANSPORTS.filter(caps::hasTransport).toSet(),
 )
 
-/** What the File card shows: a status line, then the file's lines once read. */
 private sealed class FileLines {
     data class Status(val line: String) : FileLines()
 
@@ -399,12 +360,6 @@ private sealed class FileLines {
         FileLines()
 }
 
-/**
- * The File card: "Pick" opens the system document picker (`OpenDocument`, any type, no
- * persistable grant), then a `ContentResolver` read on a thread of its own shows the name, the
- * type, the size and [PlatformModel.addToSum]'s sum. A file past
- * [PlatformModel.MAX_PICKED_FILE_BYTES] reads "File too large", as the file picker refuses it.
- */
 @Composable
 private fun PlatformFileCard(fill: Color) {
     val activity = LocalActivity.current ?: return
@@ -442,13 +397,6 @@ private fun PlatformFileCard(fill: Color) {
     }
 }
 
-/**
- * Reads the picked document [uri] through [resolver] (the application's, so the read thread
- * holds no activity): its display name and type, each optional as the file picker treats them,
- * the size the provider reports checked against the cap before any read, then the bytes through
- * one reused buffer, each chunk zero-filled once summed and the whole buffer on every end. No
- * exception's message goes anywhere.
- */
 private fun readPicked(resolver: ContentResolver, uri: Uri): FileLines {
     val name = PlatformModel.fileName(displayName(resolver, uri))
     val type = PlatformModel.fileType(providerType(resolver, uri))
@@ -477,15 +425,12 @@ private fun readPicked(resolver: ContentResolver, uri: Uri): FileLines {
             }
         }
     } catch (_: Exception) {
-        // IOException, SecurityException, IllegalArgumentException and the provider's own: any
-        // failure of another app's provider reads as unreadable, as the file picker answers.
         FileLines.Status(UNREADABLE)
     } finally {
         buffer.fill(0)
     }
 }
 
-/** The document's display name, or null when the provider gives none or cannot answer. */
 private fun displayName(resolver: ContentResolver, uri: Uri): String? = try {
     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
         val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -496,15 +441,12 @@ private fun displayName(resolver: ContentResolver, uri: Uri): String? = try {
         }
     }
 } catch (_: RuntimeException) {
-    // A provider that cannot answer the query: the name is optional, the file is not.
     null
 }
 
-/** The provider's type, or null when it gives none or cannot answer. */
 private fun providerType(resolver: ContentResolver, uri: Uri): String? = try {
     resolver.getType(uri)
 } catch (_: RuntimeException) {
-    // As for the name: the card then shows application/octet-stream.
     null
 }
 
@@ -513,5 +455,4 @@ private const val TOO_LARGE = "File too large"
 private const val UNREADABLE = "File unreadable"
 private const val FILE_THREAD = "twin-file"
 
-/** The read's one buffer, zero-filled once summed. */
 private const val READ_BUFFER_BYTES = 65_536

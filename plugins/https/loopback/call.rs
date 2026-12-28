@@ -1,5 +1,4 @@
-//! One call to a half, run as the host's pool runs it: `PlatformHalf::call` on a thread of its
-//! own, answered through its `HalfReply`.
+//! One call to a half, run as the host's pool runs it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -12,7 +11,6 @@ use framebind_plugin_https::platform::SEND;
 use super::wire::{Reply, Wire};
 use super::{HttpsHalf, LONG};
 
-/// The answer a call got.
 type Answer = Result<Vec<u8>, PluginError>;
 
 pub struct Running {
@@ -23,7 +21,6 @@ pub struct Running {
 }
 
 impl Running {
-    /// SEND call `id` of `wire` on `half`.
     pub fn send(half: &Arc<HttpsHalf>, id: u64, wire: &Wire) -> Running {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (answer_to, answers) = mpsc::channel();
@@ -56,8 +53,7 @@ impl Running {
         half.cancel(self.id);
     }
 
-    /// Waits for `call` to return; its one answer, if it gave one. A call answers from its own
-    /// thread, before it returns.
+    /// Waits for `call` to return, and gives its one answer, if any.
     pub fn finished(&self) -> Option<Answer> {
         self.returned.recv_timeout(LONG).expect("the call returned");
         let answer = self.answers.try_recv().ok();
@@ -65,7 +61,6 @@ impl Running {
         answer
     }
 
-    /// The reply the call answered.
     pub fn reply(&self) -> Reply {
         match self.finished() {
             Some(Ok(bytes)) => Reply::decode(&bytes),
@@ -73,7 +68,6 @@ impl Running {
         }
     }
 
-    /// The error code the call answered.
     pub fn code(&self) -> i32 {
         match self.finished() {
             Some(Err(PluginError::Plugin { code, .. })) => code,

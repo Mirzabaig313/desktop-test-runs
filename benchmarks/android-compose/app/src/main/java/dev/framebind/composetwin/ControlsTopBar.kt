@@ -23,15 +23,7 @@ import androidx.compose.ui.unit.dp
 
 private const val BAR_ICON_DP = 20f
 
-/**
- * Soft's large title on Material 3's `LargeTopAppBar`, expanded and never collapsing (no scroll
- * behaviour): the title in Display (28 sp at 600, Material's headlineMedium slot), an optional
- * Caption [subtitle] under it, and icon buttons in `Primary`. The bar takes no window insets
- * (the page is already inside the safe area) and no container colour. Material's large bar is
- * 152 dp tall with its buttons in a row above the title, where Soft's is one row of 64 dp with the
- * buttons beside the title; Material insets the title 16 dp, Soft 20 dp. A tap on a button runs
- * [onAction].
- */
+/** The gallery's large title on Material 3's `LargeTopAppBar`, which here never collapses. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LargeBar(
@@ -65,11 +57,6 @@ fun LargeBar(
     )
 }
 
-/**
- * The standard bar: the Headline title, with an optional Caption [subtitle] under it, then icon
- * buttons in `Primary` that run [onAction], in a row padded 16 by 8 dp with 12 dp between (the
- * Back button needs a navigator).
- */
 @Composable
 private fun StandardBar(
     title: String,
@@ -95,11 +82,6 @@ private fun StandardBar(
     }
 }
 
-/**
- * The top bar's card: the standard form, the standard form with a subtitle and two buttons, the
- * large title, and the large title with a subtitle and two buttons. The four buttons count their
- * taps in one line under the header ([TopBarTaps]).
- */
 @Composable
 fun TopBarCard() {
     val muted = AppTheme.colors.onSurfaceMuted
@@ -108,7 +90,6 @@ fun TopBarCard() {
     val tap = { taps = taps.tapped() }
     AppCard {
         CardHeader("Top bar", "standard and large")
-        // Caption in the default text colour, as the gallery's line (not the muted `caption`).
         Text(taps.text(), style = caption)
         Text("Standard", style = caption, color = muted)
         StandardBar("Details")

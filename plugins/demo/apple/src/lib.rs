@@ -1,9 +1,7 @@
-//! The demo plugin's platform half for Apple systems (iPhone, Mac Catalyst and macOS): a small
-//! example of a half written in Rust, as an outside author would write one. The twin of the
-//! Kotlin class `DemoPlugin`, on the same channel.
+//! The demo plugin's platform half for iPhone, Mac Catalyst and macOS: a small example of a half
+//! written in Rust. It serves the same channel as the Kotlin class `DemoPlugin`.
 //!
-//! An app registers one [`DemoHalf`] in its `app!` line, beside the Rust half
-//! `framebind_plugin_demo`, which asks:
+//! Register one [`DemoHalf`] in the `app!` line, beside the Rust half `framebind_plugin_demo`:
 //!
 //! ```ignore
 //! framebind_apple::app!(|| {
@@ -13,27 +11,23 @@
 //! });
 //! ```
 //!
-//! The app links UserNotifications itself: a static library's own link line does not reach the
-//! `swiftc` link of an Apple app. The crate's manifest names it under
+//! The app has to link UserNotifications itself. The crate's manifest names it under
 //! `[package.metadata.framebind.apple]`.
 //!
-//! What the calls answer on Apple systems:
+//! What the calls answer:
 //!
 //! - **`device_info`:** the model is the hardware's identifier (`iPhone17,1`, `Mac16,12`), not a
-//!   name for people; the OS version is `27.3` or `27.3.1`; the app's version is the bundle's
-//!   `CFBundleShortVersionString`, empty in a program with none.
-//! - **`access` and `request_access`:** whether the app may post notifications. Before the user was
-//!   asked it is `Denied`, after a refusal `Blocked`, since only the system's settings change
-//!   that. It is never `NotDeclared`: Apple has no manifest entry for it. `request_access` shows
-//!   the system's dialog the first time and waits for the user on its own thread, also after the
-//!   call was cancelled. A program with no bundle identifier cannot post, and is answered
-//!   `PluginError::Missing`.
+//!   name for people. The OS version is `27.3` or `27.3.1`. The app's version is the bundle's
+//!   `CFBundleShortVersionString`, empty when there is none.
+//! - **`access` and `request_access`:** whether the app may post notifications. It is `Denied`
+//!   before the user was asked and `Blocked` after a refusal, as only the system's settings change
+//!   that. It is never `NotDeclared`. `request_access` shows the system's dialog the first time and
+//!   waits for the user, also after the call was cancelled. A program with no bundle identifier
+//!   cannot post and gets `PluginError::Missing`.
 //! - **`fail`, `slow` and the tick** are the shared engine's, the same on every platform.
 //!
-//! What leaves the app: nothing. Nothing is logged.
-//!
-//! Off Apple systems the crate builds, and its half answers every call as with no half; its
-//! tests, with a fake system, run on every host.
+//! Nothing leaves the app, and nothing is logged. On other systems the crate builds, and its half
+//! answers every call as with no half.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The network rules of a measure build, one given the measure server's certificate: the
-     LabHttpsCaResources task of the gallery's and of the Compose twin's build file copies this
-     file into the build's generated resources. Never in a normal build. -->
+<!-- For builds that measure the HTTPS plugin: trusts the test server's certificate, for localhost
+     only. The build adds this file when it is given that certificate. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>

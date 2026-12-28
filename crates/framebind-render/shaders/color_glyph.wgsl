@@ -1,26 +1,25 @@
-// Color glyphs (emoji): straight sRGB RGBA from the color atlas, premultiplied here and
-// scaled by the instance's opacity; the red, green and blue are also scaled by its darken
-// factor, which leaves the alpha as it is. The text color does not tint them.
-// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main and fs_main; a
-// snapshot test in `src/testing/reference/tests/` fails when these change.
+// Color glyphs (emoji) from the color atlas, premultiplied here and scaled by the instance's
+// opacity. The darken factor scales red, green and blue but not alpha. The text color does not tint
+// them.
+// The CPU replica in `src/testing/reference/shaders.rs` copies vs_main and fs_main. Snapshot tests
+// in `src/testing/reference/tests/` fail when they change.
 
-// The R8G8B8A8_SRGB color atlas: sampling decodes sRGB to linear. Texels are straight (not
-// premultiplied). The nearest-texel sampler never blends neighbours, so premultiplying after
-// sampling is exact; the linear sampler of a scaled glyph blends straight texels, so a scaled
-// glyph's edge, where a transparent texel is one of the four, is a little darker than a
-// premultiplied blend would be.
+// R8G8B8A8_SRGB, so sampling decodes to linear. Texels are straight, not premultiplied. The
+// nearest-texel sampler blends no neighbours, so premultiplying after it is exact. The linear
+// sampler of a scaled glyph blends straight texels, so an edge where one of the four is transparent
+// is a little darker than a premultiplied blend would be.
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 @group(0) @binding(1) var atlas_sampler: sampler;
-// The linear sampler of a glyph drawn scaled (see `scaled` below).
+// For a glyph drawn scaled.
 @group(0) @binding(2) var atlas_sampler_linear: sampler;
 
-// Per-instance attributes; same order and sizes as `ColorGlyphInstance`.
+// Same order and sizes as `ColorGlyphInstance`.
 struct ColorGlyphInput {
     @location(0) bounds: vec4<f32>,
     @location(1) uv: vec4<f32>,
     @location(2) clip: vec4<f32>,
     @location(3) opacity: f32,
-    // `ColorGlyphInstance::color_factor`, at byte 56: `1 - darken`, 1 when nothing is darkened.
+    // `ColorGlyphInstance::color_factor`, at byte 56: `1 - darken`.
     @location(4) color_factor: f32,
 }
 
@@ -30,9 +29,8 @@ struct ColorGlyphVarying {
     @location(0) uv: vec2<f32>,
     @location(1) @interpolate(flat) clip: vec4<f32>,
     @location(2) @interpolate(flat) opacity: f32,
-    // 1 when the glyph is drawn scaled: the fragment stage samples it linearly.
+    // 1 when the glyph is drawn scaled, which samples linearly.
     @location(3) @interpolate(flat) scaled: u32,
-    // The darken factor the fragment stage multiplies the colour by.
     @location(4) @interpolate(flat) color_factor: f32,
 }
 
@@ -46,9 +44,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, glyph: ColorGlyphInput) -> 
     out.clip = glyph.clip;
     out.opacity = glyph.opacity;
     out.color_factor = glyph.color_factor;
-    // A glyph is drawn scaled when its quad's size differs from its source rectangle's (both in
-    // pixels), which is derived from the raw instance: the instance has no spare bit, and a
-    // glyph drawn 1:1 has equal sizes and keeps the nearest-texel sampler.
+    // Scaled as in `glyph.wgsl`: the quad's size differs from the source rectangle's.
     out.scaled = select(0u, 1u, any(glyph.bounds.zw != glyph.uv.zw));
     return out;
 }

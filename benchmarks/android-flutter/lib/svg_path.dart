@@ -1,13 +1,7 @@
 import 'dart:ui' show Offset, Path, Radius;
 
-// A reader of SVG path data for the Lucide icons: Flutter's SDK has none, and no package is
-// added. It reads the commands the bundled icons use (M, L, H, V, C, A in both cases, and Z);
-// any other command is refused, so an icon that needs one fails a test instead of drawing wrong.
-
 final RegExp _number = RegExp(r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?');
 
-/// The path of the path data [d]. Throws a [FormatException] for a command it does not read, a
-/// missing number, or data that does not start with a move.
 Path parseSvgPath(String d) {
   final reader = _Reader(d);
   final path = Path();
@@ -37,7 +31,6 @@ Path parseSvgPath(String d) {
         path.moveTo(x, y);
         startX = x;
         startY = y;
-        // The pairs after the first of a move are lines.
         command = relative ? 'l' : 'L';
       case 'L':
         (x, y) = _point(reader, x, y, relative);
@@ -78,8 +71,6 @@ Path parseSvgPath(String d) {
   if (rx == 0 || ry == 0) {
     path.lineTo(ex, ey);
   } else {
-    // SVG's sweep flag 1 is the positive angle direction, clockwise with y down: Flutter's
-    // `clockwise`.
     path.arcToPoint(
       Offset(ex, ey),
       radius: Radius.elliptical(rx, ry),
@@ -97,7 +88,6 @@ class _Reader {
   final String _d;
   int position = 0;
 
-  /// Skips spaces and commas; false at the end of the data.
   bool skipSeparators() {
     while (position < _d.length && (_d[position] == ' ' || _d[position] == ',' || _d[position] == '\n')) {
       position++;
@@ -117,7 +107,6 @@ class _Reader {
     return double.parse(match.group(0)!);
   }
 
-  /// An arc flag: one digit, 0 or 1, which may run into the next number.
   bool flag() {
     skipSeparators();
     if (position >= _d.length || (_d[position] != '0' && _d[position] != '1')) {

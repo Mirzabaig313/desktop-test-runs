@@ -25,20 +25,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** The gallery's `ButtonVariant`. */
 enum class ButtonVariant { FILLED, TONAL, TEXT }
 
 private val ButtonPadding = PaddingValues(horizontal = Tokens.space.l.dp)
 
-/** The look's button shape: `ButtonShape::Rounded(12.0)`, the medium radius. */
 private val ButtonShape = RoundedCornerShape(Tokens.radius.m.dp)
 
-/**
- * A Material 3 button with the gallery's look: Label type (Material's labelLarge), 12 dp corners
- * (the look's button radius), 16 dp side padding, 48 dp minimum height, the variant's colours. Material keeps its own 58 dp
- * minimum width and its ripple (README, parity table). A disabled button takes no touch and
- * no accessibility click.
- */
 @Composable
 fun AppButton(
     label: String,
@@ -62,7 +54,6 @@ fun AppButton(
             ),
             contentPadding = ButtonPadding,
         ) { text() }
-        // White in light and the quiet fill in dark, with the look's 1 dp `Outline` hairline.
         ButtonVariant.TONAL -> FilledTonalButton(
             onClick = onClick,
             enabled = enabled,
@@ -86,10 +77,6 @@ fun AppButton(
     }
 }
 
-/**
- * A card: Surface colour, 16 dp corners, a 1 dp `Separator` line and no shadow, 16 dp padding
- * (a card whose rows reach its edges is an [EdgeCard]).
- */
 @Composable
 fun AppCard(
     gap: Float = Tokens.space.s,
@@ -111,11 +98,6 @@ fun AppCard(
     }
 }
 
-/**
- * A card whose rows reach its edges (the gallery's `edge_card`): [lines] [gap] apart in a column
- * padded 16 dp, then a line across the card and [rows], with no padding and no gap of the card's
- * own. A row has its own side padding; anything else in [rows] brings its own.
- */
 @Composable
 fun EdgeCard(
     gap: Float,
@@ -133,7 +115,6 @@ fun EdgeCard(
     }
 }
 
-/** A card's title (Headline) with a short muted Caption status on the right, one line. */
 @Composable
 fun CardHeader(title: String, status: String) {
     Row(

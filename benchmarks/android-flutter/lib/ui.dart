@@ -2,15 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-/// The gallery's `ButtonVariant`.
 enum ButtonVariant { filled, tonal, text }
 
-/// The look's button shape: `ButtonShape::Rounded(12.0)`, the medium radius.
 final _buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Space.radiusM));
 
-/// A Material 3 button with the gallery's look: Label type, 12 dp corners, 16 dp side padding,
-/// 48 dp minimum height, the variant's colours. Material keeps its own minimum width (64 dp) and
-/// its ink ripple (README, parity table).
 class AppButton extends StatelessWidget {
   const AppButton(this.label, this.variant, this.onPressed, {super.key});
 
@@ -38,7 +33,6 @@ class AppButton extends StatelessWidget {
           child: child,
         );
       case ButtonVariant.tonal:
-        // White in light and the quiet fill in dark, with the look's 1 dp `Outline` hairline.
         return FilledButton.tonal(
           onPressed: onPressed,
           style: FilledButton.styleFrom(
@@ -66,10 +60,6 @@ class AppButton extends StatelessWidget {
   }
 }
 
-/// A card: Surface colour, 16 dp corners, a 1 dp `Separator` line and no shadow, 16 dp padding.
-/// Material's `Card` merges its texts into one accessibility node; [separateNodes] turns that
-/// off, so each text is its own node, as in the gallery. A card with no [padding] lets its
-/// children reach its edges.
 class AppCard extends StatelessWidget {
   const AppCard({
     required this.children,
@@ -109,7 +99,6 @@ class AppCard extends StatelessWidget {
   }
 }
 
-/// A card's title (Headline) with a short muted Caption status on the right, one line.
 class CardHeader extends StatelessWidget {
   const CardHeader(this.title, this.status, {super.key});
 
@@ -137,7 +126,6 @@ class CardHeader extends StatelessWidget {
   }
 }
 
-/// A Caption line in the muted colour: a card's caption and a section's note.
 class MutedCaption extends StatelessWidget {
   const MutedCaption(this.text, {super.key});
 

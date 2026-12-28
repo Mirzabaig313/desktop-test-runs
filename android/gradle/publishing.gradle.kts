@@ -1,30 +1,22 @@
-// The release metadata every published Gradle artifact of the framework shares: `:host`,
-// `:plugin-https`, `:plugin-connectivity`, `:plugin-file-picker`, `:plugin-secure-store` and
-// `:plugin-notifications` (Maven Central) and the Gradle plugin in `build-logic` (Maven Central and
-// the Gradle Plugin Portal) apply this file after their publishing plugins. It sets the group and
-// version, the POM fields Maven Central asks for, the plugin's website and VCS URL, the file
-// repositories `staging` and `unitTest`, and signing from the maintainer's own keys. It publishes
-// nothing by itself, and refuses to sign or publish while a `gradle.properties` of the repository
-// sets a signing or Plugin Portal secret.
+// What the published Gradle artifacts share: the group, the version, the POM fields that Maven
+// Central asks for, two local file repositories and signing. Apply it after the publishing plugins.
+// It publishes nothing by itself.
 
 import org.gradle.plugin.devel.GradlePluginDevelopmentExtension
 import org.gradle.plugins.signing.Sign
 import org.gradle.plugins.signing.SigningExtension
 
 /**
- * The repository's address: the POM's `url` and `scm`, and the plugin's `website` and `vcsUrl`.
- * The Gradle property `framebind.repositoryUrl` replaces it, for a fork; a blank value is ignored.
+ * The repository's address in the POM and on the Plugin Portal. The Gradle property
+ * `framebind.repositoryUrl` replaces it in a fork.
  */
 val repositoryUrl: Provider<String> = providers.gradleProperty("framebind.repositoryUrl")
     .filter { it.isNotBlank() }
     .orElse("https://github.com/Framebind/Framebind")
 
 /**
- * The Cargo workspace's manifest, the root `Cargo.toml`: the nearest `Cargo.toml` in a folder
- * above the applying project's own. The projects that apply this file sit at different depths
- * below the workspace's root (`android/host`, `android/build-logic`, `plugins/<name>/android`), and no
- * folder between them and the root holds a `Cargo.toml`. Each candidate is read through
- * `providers.fileContents`, so the configuration cache tracks the files the lookup looked at.
+ * The root `Cargo.toml`: the nearest one above the project, whose depth differs from module to
+ * module. Read through `providers.fileContents`, so that the configuration cache notices a change.
  */
 fun findWorkspaceManifest(): RegularFile {
     val start = layout.projectDirectory.asFile
@@ -41,8 +33,8 @@ fun findWorkspaceManifest(): RegularFile {
 val workspaceManifest: RegularFile = findWorkspaceManifest()
 
 /**
- * The version of the Rust workspace (`[workspace.package] version` in the root `Cargo.toml`),
- * so the crates, the host and the plugin carry one version (D-API-12).
+ * `[workspace.package] version`, so that the crates, the host and the Gradle plugin have one
+ * version.
  */
 fun workspaceVersion(): String {
     val manifest = workspaceManifest
@@ -81,7 +73,7 @@ pluginManager.withPlugin("maven-publish") {
                     }
                 }
                 developers {
-                    // The copyright holder that LICENSE-MIT names.
+                    // As in LICENSE-MIT.
                     developer {
                         id.set("framebind-authors")
                         name.set("The Framebind authors")
@@ -101,11 +93,7 @@ pluginManager.withPlugin("maven-publish") {
     }
 }
 
-/**
- * Registers a file repository that every publication of the project can be published to. It is
- * emptied before a publish, so a file a publication no longer has does not stay behind. Gradle
- * writes each file's checksums there.
- */
+/** Adds a local repository. It is emptied before each publish, so no old file stays behind. */
 fun fileRepository(name: String, location: Provider<Directory>) {
     configure<PublishingExtension> {
         repositories.maven {
@@ -115,21 +103,18 @@ fun fileRepository(name: String, location: Provider<Directory>) {
     }
     val capitalized = name.replaceFirstChar { it.uppercase() }
     val clean = tasks.register<Delete>("clean${capitalized}Repository") { delete(location) }
-    // One task per publication, `publish<Name>PublicationTo<Repository>Repository`. Several in
-    // one build share the one clean, which runs before the first of them.
+    // Several publications in one build share the clean, which runs before the first of them.
     tasks.named { it.startsWith("publish") && it.endsWith("PublicationTo${capitalized}Repository") }
         .configureEach { dependsOn(clean) }
 }
 
 pluginManager.withPlugin("maven-publish") {
-    // The release route's repository: what an upload to Maven Central takes, signed with
-    // -Pframebind.sign=true (the release plan, section 9). Its folder is fixed, also where a
-    // Gradle root moves the build folder (build-logic's own does), so the upload finds it.
+    // The files for an upload to Maven Central. The folder is fixed, also for build-logic, which
+    // moves its build folder.
     val staging = layout.projectDirectory.dir("build/staging-repo")
     fileRepository("staging", provider { staging })
-    // The unit tests' own repository: a test build never passes -Pframebind.sign, so it is
-    // unsigned, and a test run leaves the staging files alone. A project that moves its build
-    // folder does so before it applies this file.
+    // For the unit tests, so that they leave the staging files alone. A project that moves its
+    // build folder has to do so before it applies this file.
     fileRepository("unitTest", layout.buildDirectory.dir("unit-test-repo"))
 }
 
@@ -141,9 +126,8 @@ pluginManager.withPlugin("java-gradle-plugin") {
 }
 
 /**
- * The secret properties no `gradle.properties` of the repository may set: the signing plugin's
- * (`signingKey`, `signingKeyId`, `signingPassword`, `signing.*`) and the Plugin Portal's API key
- * (`gradle.publish.*`). A name ending in a dot is a prefix.
+ * Secrets that no `gradle.properties` in the repository may set. A name that ends in a dot is a
+ * prefix.
  */
 val refusedPropertyNames = listOf(
     "signingKey",
@@ -154,18 +138,15 @@ val refusedPropertyNames = listOf(
 )
 
 /**
- * Refuses to sign or publish while a `gradle.properties` of the repository sets a secret
- * property. Gradle has read such a file by then, but nothing is signed or uploaded with what it
- * holds. Each file is loaded as `java.util.Properties` reads it (any separator, comments,
- * continuation lines). The message names the file and the property, never its value.
+ * Fails the build before anything is signed or published when a `gradle.properties` in the
+ * repository sets a secret. The message never shows the value.
  */
 abstract class CheckSecretProperties : DefaultTask() {
-    /** The repository's `gradle.properties` files; one that does not exist is skipped. */
+    /** Files that do not exist are skipped. */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.ABSOLUTE)
     abstract val files: ConfigurableFileCollection
 
-    /** The refused property names, or prefixes ending in a dot. */
     @get:Input
     abstract val refused: ListProperty<String>
 
@@ -191,9 +172,7 @@ abstract class CheckSecretProperties : DefaultTask() {
 }
 
 pluginManager.withPlugin("maven-publish") {
-    // The framework's gradle.properties (`android/`, found from the Cargo workspace,
-    // whatever the module's depth) and the module's own, from every Gradle root that includes
-    // the module.
+    // The `gradle.properties` of `android/` and of the module itself.
     val frameworkProperties = workspaceManifest.asFile.resolveSibling("android/gradle.properties")
     val check = tasks.register<CheckSecretProperties>("checkSecretProperties") {
         files.from(frameworkProperties, layout.projectDirectory.file("gradle.properties"))
@@ -201,27 +180,22 @@ pluginManager.withPlugin("maven-publish") {
     }
     tasks.withType<Sign>().configureEach { dependsOn(check) }
     tasks.withType<AbstractPublishToMaven>().configureEach { dependsOn(check) }
-    // The Plugin Portal upload of com.gradle.plugin-publish.
+    // The upload to the Plugin Portal.
     tasks.named { it == "publishPlugins" }.configureEach { dependsOn(check) }
 }
 
 val release = providers.gradleProperty("framebind.sign").map { it == "true" }.orElse(false)
 
 pluginManager.withPlugin("maven-publish") {
-    // Build-logic names no `signing` in its plugins block: com.gradle.plugin-publish signs every
-    // publication of a project that has the signing plugin, with or without the switch below.
+    // Applied only here: com.gradle.plugin-publish signs in every build of a project that has the
+    // signing plugin.
     if (release.get()) pluginManager.apply("signing")
 }
 
 pluginManager.withPlugin("signing") {
-    // Signing runs only on the release route: with `-Pframebind.sign=true`, which the
-    // maintainer passes to the publish that makes the upload's files (the release plan,
-    // section 9). Ordinary builds, the unit tests' publish and `publishToMavenLocal`
-    // never sign, even with a key in ~/.gradle/gradle.properties, so no gpg agent asks for a
-    // passphrase during a build or a test.
-    // The key: in memory (`signingKey`, `signingPassword`, optionally `signingKeyId`), or the
-    // gpg agent (`signing.gnupg.keyName`, `signing.gnupg.passphrase`), both from the
-    // maintainer's ~/.gradle/gradle.properties or ORG_GRADLE_PROJECT_* variables.
+    // Only with `-Pframebind.sign=true`, so that no other build asks for a passphrase. The key is
+    // `signingKey` with `signingPassword` and optionally `signingKeyId`, or the gpg agent's
+    // `signing.gnupg.keyName`, from ~/.gradle/gradle.properties or ORG_GRADLE_PROJECT_* variables.
     if (release.get()) {
         val key = providers.gradleProperty("signingKey")
         val gnupgKeyName = providers.gradleProperty("signing.gnupg.keyName")

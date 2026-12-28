@@ -1,9 +1,3 @@
-// The rows of the sidebar and which one `--open` selects. Plain Swift with no SwiftUI import, so
-// `swift test` can read it.
-
-/// The sidebar's thirteen rows: Home, then the gallery's twelve pages in the order of its
-/// `Page::ALL`. The twin builds List, Text, Fields and Desktop; the other rows show a page with
-/// their title only.
 enum SidebarPage: CaseIterable, Hashable {
     case home
     case list
@@ -37,27 +31,21 @@ enum SidebarPage: CaseIterable, Hashable {
         }
     }
 
-    /// The twelve pages, the rows of the Pages groups (Home's and the Pages page's).
     static var pages: [SidebarPage] { Array(allCases.dropFirst()) }
 
-    /// The colour of the page's icon: the gallery's five tile colours in turn, in page order
-    /// (`Page::tile`).
     var tile: Tile {
         let index = Self.pages.firstIndex(of: self) ?? 0
         return Tile.allCases[index % Tile.allCases.count]
     }
 
-    /// The figure at the end of the page's row, for the List's rows and the plugins
-    /// (`Page::count`).
     var count: String? {
         switch self {
         case .list: ListModel.itemCountLabel
-        case .plugins: "2"
+        case .plugins: "7"
         default: nil
         }
     }
 
-    /// The row's SF Symbol: the nearest system symbol to the gallery's Lucide icon.
     var symbol: String {
         switch self {
         case .home: "house"
@@ -76,20 +64,16 @@ enum SidebarPage: CaseIterable, Hashable {
         }
     }
 
-    /// The page the twin builds for this row, nil for a row whose page the twin lacks.
     var openArgument: OpenArgument? {
         OpenArgument(name: title.lowercased())
     }
 
-    /// The row `--open` selects, or Home when the arguments name no page.
     static func first(arguments: [String]) -> SidebarPage {
         guard let argument = OpenArgument.parse(arguments) else { return .home }
         return allCases.first { $0.openArgument == argument } ?? .home
     }
 }
 
-/// The gallery's tile colours (`ColorRole::Tile*`), in the order `Page::tile` takes them. The
-/// raw value is the role's name after `Tile`.
 enum Tile: String, CaseIterable {
     case blue = "Blue"
     case orange = "Orange"

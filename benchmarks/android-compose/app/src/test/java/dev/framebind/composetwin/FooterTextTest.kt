@@ -5,7 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The footer line in the gallery host's format, as the twin's FooterTest. */
 class FooterTextTest {
     @Test
     fun formats_like_stats_text() {
@@ -22,7 +21,6 @@ class FooterTextTest {
             "ui 1.23 ms · render -- ms · gpu -- ms",
             FooterText.format(1_234, FooterText.UNKNOWN, FooterText.UNKNOWN),
         )
-        // Rust's {:.2} on the double: 0.125 is exact, a tie, to even.
         assertEquals(
             "ui 0.12 ms · render 0.13 ms · gpu 0.00 ms",
             FooterText.format(125, 126, 0),

@@ -2,8 +2,6 @@ import XCTest
 
 @testable import TwinModel
 
-/// The List page's model against the gallery's `list_data.rs` and the shared vectors of its
-/// tests (`src/tests/list_data.rs`), read as text.
 final class ListModelTests: XCTestCase {
     private func data() throws -> String {
         try rustSource("crates/framebind-gallery/src/list_data.rs")
@@ -13,12 +11,10 @@ final class ListModelTests: XCTestCase {
         try rustSource("crates/framebind-gallery/src/tests/list_data.rs")
     }
 
-    /// A Rust integer literal, `10_003` included.
     private func integer(_ literal: String) throws -> Int {
         try XCTUnwrap(Int(literal.replacingOccurrences(of: "_", with: "")), literal)
     }
 
-    /// A `TimeSection` variant's name in the Rust source.
     private func section(named name: String) throws -> TimeSection {
         let byName: [String: TimeSection] = [
             "Today": .today, "EarlierToday": .earlierToday, "Yesterday": .yesterday,

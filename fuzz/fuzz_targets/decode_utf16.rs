@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-// The input is read as little-endian UTF-16 code units; an odd last byte is dropped.
+// The input is little-endian UTF-16. An odd last byte is dropped.
 fuzz_target!(|data: &[u8]| {
     let units: Vec<u16> = data
         .chunks_exact(2)

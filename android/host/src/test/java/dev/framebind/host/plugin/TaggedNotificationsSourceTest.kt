@@ -6,10 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Reads [TaggedNotifications], which the JVM tests cannot run: every call goes through the one
- * manager of the application, and touches the plugin's tag alone.
- */
+/** Reads the source, since the JVM tests have no `NotificationManager`. */
 class TaggedNotificationsSourceTest {
     private val file = File("src/main/java/dev/framebind/host/plugin/TaggedNotifications.kt")
     private val code = MainSources.stripComments(file.readText())
@@ -23,7 +20,6 @@ class TaggedNotificationsSourceTest {
         assertEquals(1, count("getSystemService("))
     }
 
-    /** A memory that the client keeps for each manager drops no cancel of an empty one. */
     @Test
     fun everyRemovalHasAManagerThatNothingKeeps() {
         val made = code.substringAfter("override fun canceller()").substringBefore("\n    }")
@@ -43,14 +39,12 @@ class TaggedNotificationsSourceTest {
         assertFalse("the app's own are not touched", code.contains("cancelAll"))
     }
 
-    /** The one that posts learns of the cancel, after the one that is sure to reach the service. */
     @Test
     fun thePostingManagerLearnsOfEachCancel() {
         val sure = code.indexOf("fresh.cancel(tag, id)")
         assertTrue(sure in 0 until code.indexOf("            manager.cancel(tag, id)"))
     }
 
-    /** Everything that Android lists of the app counts, not the plugin's own alone. */
     @Test
     fun theRoomIsTheWholeApps() {
         assertEquals(1, count("val all = manager.activeNotifications"))

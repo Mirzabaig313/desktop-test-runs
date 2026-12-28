@@ -1,10 +1,6 @@
-//! The request reader: each request in the layout of `plugins/live-update/wire-vectors.txt`, read
-//! strictly, the twin of the writers in `wire`. Kotlin twin `LiveContentModel` (`readShow`,
-//! `readEnd`, `readChannelName`, `readEmpty`).
-//!
-//! The texts of a request are borrowed from its payload. A `decode_` function reads the whole
-//! message; a `read_` function applies the content rules after it, and answers a fault of either
-//! kind as `PluginError::BadMessage`.
+//! Reads the requests strictly, as hostile input. A `decode_` function reads the whole message; a
+//! `read_` function also applies the content rules, and answers a fault of either kind as
+//! `PluginError::BadMessage`. The texts are borrowed from the payload.
 
 use std::borrow::Cow;
 
@@ -15,17 +11,15 @@ use super::{PostedContent, PostedLockScreen};
 use crate::validate::validate_channel_name;
 use crate::{Point, Progress, Segment};
 
-/// The encoded size of a segment and of a point: two `u32`s.
+/// Two `u32`s.
 const ITEM_BYTES: usize = 8;
 
-/// The show of a live update whose content passes every rule: its id and its content.
 pub(super) fn read_show(payload: &[u8]) -> Result<(u32, PostedContent<'_>), PluginError> {
     let (id, content) = decode_show(payload).map_err(|_| PluginError::BadMessage)?;
     content.validate().map_err(|_| PluginError::BadMessage)?;
     Ok((id, content))
 }
 
-/// The id of an `end`.
 pub(super) fn read_end(payload: &[u8]) -> Result<u32, PluginError> {
     decode_end(payload).map_err(|_| PluginError::BadMessage)
 }
@@ -36,12 +30,11 @@ pub(super) fn read_channel_name(payload: &[u8]) -> Result<(), PluginError> {
     validate_channel_name(name).map_err(|_| PluginError::BadMessage)
 }
 
-/// Checks that a request with no fields has none.
 pub(super) fn read_empty(payload: &[u8]) -> Result<(), PluginError> {
     decode_empty(payload).map_err(|_| PluginError::BadMessage)
 }
 
-/// A show's id and content, whose rules are not checked.
+/// The rules of the content are not checked.
 pub(crate) fn decode_show(payload: &[u8]) -> Result<(u32, PostedContent<'_>), DecodeError> {
     let mut r = Reader::new(payload);
     let id = r.u32()?;
@@ -97,8 +90,8 @@ fn progress(r: &mut Reader) -> Result<Progress, DecodeError> {
     })
 }
 
-/// A list of a number and a colour each. Its count is held to the bytes left, so a forged one
-/// makes no large allocation.
+/// Each item is a number and a colour. The count is held to the bytes left, so a forged one makes
+/// no large allocation.
 fn items<T>(r: &mut Reader, item: impl Fn(u32, Rgba) -> T) -> Result<Vec<T>, DecodeError> {
     (0..r.list_len(ITEM_BYTES)?)
         .map(|_| Ok(item(r.u32()?, color(r.u32()?))))

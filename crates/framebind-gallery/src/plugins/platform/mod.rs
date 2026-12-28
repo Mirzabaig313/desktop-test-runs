@@ -1,20 +1,7 @@
-//! The Plugins page's Platform cards, one for each platform basic, the gallery's half of the
-//! comparison against the Compose twin's Platform page (`--es open platform`), with the same
-//! fixed texts:
+//! The Plugins page's cards for host services: actions, values, a permission, connectivity and the
+//! file picker.
 //!
-//! - **Platform actions** (`actions`): Open link, Share text, the eight haptics and Open app
-//!   settings, each one host request;
-//! - **Platform values** (`values`): the locale, the lifecycle, the app's folders, its version,
-//!   the device and the platform's accent, with the "Use system accent" switch that gives the
-//!   gallery's look that accent;
-//! - **Permission** (`permission`): the demo plugin's notification access, read and asked, with
-//!   Open app settings while it is blocked;
-//! - **Connectivity** (`connectivity`): the connectivity plugin's state, followed live;
-//! - **File** (`file`): one file picked with the file picker plugin, shown by its name, type,
-//!   size and byte sum.
-//!
-//! No card sends anything before a tap but the connectivity card, which asks for the state and
-//! listens while the page is shown. No line shows a path, and nothing is logged.
+//! Only the connectivity card asks for something before a tap. No card shows a path.
 
 mod actions;
 mod connectivity;
@@ -33,8 +20,8 @@ pub(crate) use values::values_card;
 use framebind_core::{BuildCx, Direction, ElementId, LayoutStyle, View};
 use framebind_widgets::SPACE;
 
-/// A column whose content `make` gives (none for `None`), built again whenever a signal `make`
-/// reads changes: for a card part whose lines differ in number from one state to another.
+/// A column built again whenever a signal that `make` reads changes, for a part whose lines come
+/// and go.
 pub(super) fn rebuilt(mut make: impl FnMut() -> Option<Box<dyn View>> + 'static) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let e = cx.element();

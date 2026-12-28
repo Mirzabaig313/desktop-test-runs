@@ -7,13 +7,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The constants of [PermissionState] against `plugins/permission-states.txt`, the list the Rust
- * test of `framebind_core::plugin::PermissionState` reads too: every name in the list is a
- * constant of that name and code, and no constant is missing from the list.
- */
+/** The names and codes come from `plugins/permission-states.txt`, which the Rust test reads too. */
 class PermissionStatesTest {
-    /** The list's `NAME = code` lines, read as strictly as the Rust test reads them. */
+    /** The lines `NAME = code`. */
     private fun sharedList(): Map<String, Int> {
         val states = LinkedHashMap<String, Int>()
         val text = RepositoryFile("plugins/permission-states.txt").text
@@ -31,7 +27,6 @@ class PermissionStatesTest {
         return states
     }
 
-    /** The `const val` Int fields of [PermissionState], by name. */
     private fun constants(): Map<String, Int> =
         PermissionState::class.java.declaredFields
             .filter { Modifier.isStatic(it.modifiers) && it.type == Int::class.javaPrimitiveType }

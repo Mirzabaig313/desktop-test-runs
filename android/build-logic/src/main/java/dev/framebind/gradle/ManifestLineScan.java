@@ -7,26 +7,20 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The checks {@link java.util.Properties} cannot make, run on the manifest's lines before it is
- * loaded. Properties keeps the last of two equal keys silently, joins a line ending in a
- * backslash with the next one, and throws an exception with no line or key for a malformed
- * {@code \\u} escape.
+ * Checks what {@link java.util.Properties} accepts silently or reports without a line: a key given
+ * twice, a line that continues on the next one, and a malformed {@code \\u} escape.
  *
- * <p>A key may hold no backslash. Every other spelling of a key in a properties file goes through
- * a backslash escape ({@code app.rust\\.crate}, {@code \\u0061pp...}), so with none allowed the
- * key on the line is the key Properties loads, and the duplicate check compares the real keys.
- * The line rules (white space, comments, separators) are the ones Properties uses.
+ * <p>Keys may hold no backslash, since a key could be written in several ways with escapes. White
+ * space, comments and separators are read as Properties does.
  */
 final class ManifestLineScan {
     private ManifestLineScan() {}
 
     /**
-     * Returns one failure message per key given twice, per key holding a backslash, per line
-     * ending in a backslash and per malformed {@code \\u} escape.
+     * One message for each problem.
      *
      * @param file the manifest, named in each message
      * @param text the manifest's text
-     * @return the failure messages, empty when the lines are sound
      */
     static List<String> scan(File file, String text) {
         List<String> problems = new ArrayList<>();
@@ -35,7 +29,7 @@ final class ManifestLineScan {
         boolean continued = false;
         for (int index = 0; index < lines.length; index++) {
             String line = stripLeadingBlanks(lines[index]);
-            // The line after a continued one is part of its value, not a key of its own.
+            // The line after a continued one belongs to its value.
             boolean skip =
                     continued || line.isEmpty() || line.startsWith("#") || line.startsWith("!");
             continued = !skip && line.endsWith("\\");
@@ -86,7 +80,7 @@ final class ManifestLineScan {
         }
     }
 
-    /** White space as Properties counts it: space, tab and form feed. */
+    /** White space as Properties counts it. */
     private static boolean isBlank(char c) {
         return c == ' ' || c == '\t' || c == '\f';
     }
@@ -99,7 +93,7 @@ final class ManifestLineScan {
         return line.substring(start);
     }
 
-    /** The key of a line as Properties reads it: up to the first '=', ':' or blank. */
+    /** The key as Properties reads it. */
     private static String keyOf(String line) {
         for (int index = 0; index < line.length(); index++) {
             char c = line.charAt(index);
@@ -111,9 +105,8 @@ final class ManifestLineScan {
     }
 
     /**
-     * Whether {@code text} holds a {@code \\u} not followed by four hex digits, the one escape
-     * Properties refuses. A backslash escapes the character after it, so {@code \\\\u} is a
-     * backslash and a plain {@code u}.
+     * Whether a {@code \\u} is not followed by four hex digits. In {@code \\\\u} the first
+     * backslash escapes the second.
      */
     private static boolean hasMalformedUnicodeEscape(String text) {
         for (int index = 0; index < text.length(); index++) {
@@ -137,10 +130,7 @@ final class ManifestLineScan {
         return false;
     }
 
-    /**
-     * Properties reads ASCII hex digits only; {@link Character#digit} also takes other scripts'
-     * digits.
-     */
+    /** Properties reads ASCII digits only, unlike {@link Character#digit}. */
     private static boolean isAsciiHexDigit(char c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
     }

@@ -1,8 +1,6 @@
-// Tests of scripts/first-frame-trace.ts on a small trace built here with known numbers: a gallery
-// with a slow burst (its second vsync callback comes 22 ms after the first, while SurfaceFlinger
-// switches the panel from 60 to 120 Hz) and a normal one, SurfaceFlinger's mode-switch prints, the
-// input dispatcher's events, clock snapshots, frequencies and a frame timeline.
-// Run: bun test scripts/first-frame-trace.test.ts
+// Tests of first-frame-trace.ts on a small trace built here: a gallery with a slow burst (its
+// second vsync callback comes 22 ms after the first, while SurfaceFlinger switches the panel from
+// 60 to 120 Hz) and a normal one.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,8 +19,6 @@ import {
   readFrameTrace,
 } from "./first-frame-trace.ts";
 import { bytesField, numberField, textField } from "./lab-energy-test-support.ts";
-
-// ---- builders of the few message shapes the reader needs ----
 
 const BASE_MS = 10_000;
 const OFFSET_NS = 4e9; // boot time minus monotonic time
@@ -63,7 +59,10 @@ const COMPOSE: AppSpec = { label: "compose", pkg: "dev.framebind.composetwin", r
 
 type Frame = { vsync: number; id: number; rate?: number; renderCpu: number; queue: number };
 
-/** One frame's events, per CPU: the main thread wakes, runs onVsync and doFrame, wakes the render thread, which queues. */
+/**
+ * One frame's events per CPU: the main thread wakes, runs onVsync and doFrame and wakes the
+ * render thread, which queues.
+ */
 function frameEvents(f: Frame): Map<number, number[][]> {
   const v = f.vsync;
   const cpu4 = [
@@ -77,13 +76,13 @@ function frameEvents(f: Frame): Map<number, number[][]> {
     sw(v + 0.6, IDLE, RENDER), print(f.queue, GR, `B|${G}|queueBuffer`), print(f.queue + 0.05, GR, `B|${G}|queueBuffer`),
     print(f.queue + 0.1, GR, `E|${G}`),
   ];
-  // The outer queueBuffer ends in a later bundle of another CPU: the reader must sort by time.
+  // The outer queueBuffer ends in a later bundle of another CPU, so the reader must sort by time.
   const late = [print(f.queue + 0.2, GR, `E|${G}`), sw(f.queue + 0.3, RENDER, IDLE)];
   return new Map([[4, cpu4], [f.renderCpu, render], [9, late]]);
 }
 
-// Burst 1, slow: vsyncs at 1026 (render rate 60) and 1048 (120), a 22 ms gap; then 1056.33.
-// Burst 2, normal: vsyncs every 8.333 ms from 2526, the panel already at 120 Hz.
+// Burst 1, slow: vsyncs at 1026 (render rate 60) and 1048 (120), a 22 ms gap; then 1056.33. Burst
+// 2, normal: vsyncs every 8.333 ms from 2526, the panel already at 120 Hz.
 const slow: Frame[] = [
   { vsync: 1026, id: 11, rate: 60, renderCpu: 6, queue: 1027.8 },
   { vsync: 1048, id: 12, rate: 120, renderCpu: 7, queue: 1049.5 },
@@ -91,8 +90,8 @@ const slow: Frame[] = [
 ];
 const normal: Frame[] = [0, 1, 2].map((k) => ({ vsync: 2526 + 8.333 * k, id: 21 + k, renderCpu: 6, queue: 2527.5 + 8.333 * k }));
 const presents = [1046, 1070.7, 1079.033, 2546, 2554.333, 2562.666];
-// The third frame of burst 2 is drawn by the render thread under `DrawFrames 22`: it chains to
-// vsync 22, not to the later doFrame 23.
+// The third frame of burst 2 is drawn under `DrawFrames 22`: it chains to vsync 22, not to the
+// later doFrame 23.
 const drawFrames = [print(2543.5, GR, `B|${G}|DrawFrames 22`), print(2545, GR, `E|${G}`)];
 
 function buildTrace(): Uint8Array {
@@ -155,7 +154,7 @@ describe("reading packets", () => {
     const path = join(dir, "trace.perfetto-trace");
     writeFileSync(path, traceBytes);
     const fromBytes = [...packetsOf(traceBytes)].map((p) => [...p].join(","));
-    // 64-byte chunks: most packets straddle a chunk boundary.
+    // With 64-byte chunks most packets straddle a chunk boundary.
     const fromFile = [...filePackets(path, 64)].map((p) => [...p].join(","));
     expect(fromFile.length).toBeGreaterThan(5);
     expect(fromFile).toEqual(fromBytes);
@@ -178,7 +177,7 @@ describe("the trace", () => {
   test("finds the gallery's threads and skips an app the trace does not hold", () => {
     expect(gallery?.pid).toBe(G);
     expect(gallery?.mainTid).toBe(G);
-    // Another process's RenderThread queues too; the render thread is the gallery's own.
+    // Another process has a RenderThread that queues too.
     expect(gallery?.renderTid).toBe(GR);
     expect(trace.apps.get("compose")).toBeUndefined();
   });
@@ -220,7 +219,7 @@ describe("the trace", () => {
 describe("the bursts", () => {
   test("align with the frame file by their rest gaps", () => {
     expect(reading?.alignment?.matchedBursts).toBe(2);
-    // Rest gap from the presents 1,466.97 ms, from the queues 1,469.70 ms.
+    // The rest gap is 1,466.97 ms by the presents and 1,469.70 ms by the queues.
     expect(ms(reading?.alignment?.restGapDiffMaxNs)).toBe(2.73);
     expect(reading?.alignment?.presentsOnDisplayFrames).toBe(2);
   });
@@ -238,12 +237,13 @@ describe("the bursts", () => {
     expect(first.renderRate).toBe(60);
     expect(ms(first.latencyNs)).toBe(18);
     expect(first.main && [at(first.main.wakeNs), at(first.main.runNs), first.main.cpu, first.main.khz]).toEqual([1025.8, 1025.85, 4, 1_200_000]);
-    // On CPU from 1025.85 to 1027.1; counted inside onVsync's start to doFrame's end, 1026.0 to 1027.0.
+    // On CPU from 1025.85 to 1027.1, counted from onVsync's start to doFrame's end, 1026.0 to
+    // 1027.0.
     expect(ms(first.main?.runTimeNs)).toBe(1);
     expect(first.render && [at(first.render.wakeNs), at(first.render.runNs), first.render.cpu, first.render.khz]).toEqual([1026.5, 1026.6, 6, 2_000_000]);
     expect(ms(first.render?.runTimeNs)).toBe(1.4);
     expect(first.gpuKhz).toBe(260_000);
-    // SurfaceFlinger showed frame 1 a refresh before the time its vsync event named; frame 2 on it.
+    // SurfaceFlinger showed frame 1 a refresh before the time its vsync event named, frame 2 on it.
     expect(ms((first.expectedPresentNs ?? 0) - first.presentNs)).toBe(8.33);
     expect(ms((second.expectedPresentNs ?? 0) - second.presentNs)).toBe(0);
     expect(third.expectedPresentNs).toBeNull();
@@ -313,7 +313,7 @@ describe("a long interval's cause", () => {
   });
 });
 
-// ---- a gallery drawn from the NDK vsync callback (F7): no Choreographer slices, SurfaceFlinger holds ----
+// A gallery drawn from the NDK's vsync callback: no Choreographer slices, SurfaceFlinger holds.
 
 type NdkFrame = { queue: number; present: number; held: boolean };
 const QUEUE_TO_PRESENT_MS = 18.5;
@@ -322,7 +322,7 @@ const HOLD_MS = 4.14;
 const ndkBurst = (first: number, held: boolean[]): NdkFrame[] =>
   held.map((h, k) => ({ queue: first + 8.333 * k, present: first + 8.333 * k + QUEUE_TO_PRESENT_MS, held: h }));
 // A warm-up burst the frames file does not hold, then three bursts. Bursts 1 and 2 rest 918 ms
-// apart, under the one second the reader once split queues at.
+// apart, under a second.
 const warmUp = ndkBurst(-500, [false, false, false]);
 const ndkBursts = [ndkBurst(1000, [true, false, true]), ndkBurst(1935, [false, false, false]), ndkBurst(3500, [false, true, false])];
 const ndkRows: Array<[number, string, number, number]> = ndkBursts.flatMap((frames, b) =>
@@ -335,14 +335,14 @@ function buildNdkTrace(withHolds: boolean): Uint8Array {
   for (const f of [...warmUp, ...ndkBursts.flat()]) {
     events.push(sw(f.queue - 0.2, IDLE, RENDER), print(f.queue, GR, `B|${G}|queueBuffer`), print(f.queue + 0.3, GR, `E|${G}`), sw(f.queue + 0.4, RENDER, IDLE));
   }
-  // The one Java deadline frame of the run, 2.4 ms before burst 1's first queue.
+  // A single Java frame, 2.4 ms before burst 1's first queue.
   events.push(print(997.5, G, `B|${G}|Choreographer#onVsync 77`), print(997.6, G, `E|${G}`), print(997.6, G, `B|${G}|Choreographer#doFrame 77`), print(999.6, G, `E|${G}`));
   const holds: number[][] = [];
   if (withHolds) {
     for (const f of ndkBursts.flat()) if (f.held) holds.push(holdSlice(f.present - 8, f.present - 4.15));
-    // Another layer's hold, far from any present; and one whose wanted time fits burst 2's first
-    // frame but is written before that frame was queued. A held frame's slice is written after the
-    // next frame's queue began (8 ms before its present, a frame later at 120 Hz).
+    // Another layer's hold, far from any present, and one whose wanted time fits burst 2's first
+    // frame but is written before that frame was queued. A held frame's slice comes after the next
+    // frame's queue began.
     holds.push(holdSlice(2500, 2510), holdSlice(1900, ndkBursts[1][0].present - 4.15));
   }
   const bytes: number[] = [
@@ -367,7 +367,7 @@ const ndkFrames = ndkReading?.bursts.map((b) => b.frames) ?? [];
 
 describe("a gallery drawn from the NDK vsync callback", () => {
   test("keeps SurfaceFlinger's holds with their wanted and expected times", () => {
-    // Three held frames and the two holds that belong to no frame of the frames file.
+    // Three held frames, and the two holds that belong to no frame of the frames file.
     expect(ndkTrace.sf.holds.length).toBe(5);
     const first = ndkTrace.sf.holds[0];
     expect(ms(first.wantedNs - first.expectedNs)).toBe(HOLD_MS);
@@ -383,7 +383,8 @@ describe("a gallery drawn from the NDK vsync callback", () => {
   });
 
   test("still refuses a frames file whose rest gaps differ by more than the tolerance", () => {
-    // 60 ms later keeps burst 3's first present within the latency window of its queue, so only the rest gap tells.
+    // 60 ms later keeps burst 3's first present within the latency window of its queue, so only the
+    // rest gap tells.
     const shifted = ndkRows.map(([b, p, f, when]): [number, string, number, number] => [b, p, f, b === 3 ? when + 60 : when]);
     expect(ndkApp && analyseApp(ndkTrace, ndkApp, parseFramesTsv(tsvOf(shifted))).alignment).toBeNull();
   });
@@ -441,7 +442,7 @@ describe("a gallery drawn from the NDK vsync callback", () => {
     // Not "early_frames=0/0": no frame has the expected time a vsync event names.
     expect(lines.find((l) => l.startsWith("gallery pop bursts="))).toContain("early_frames=not_measurable");
     expect(lines.find((l) => l.startsWith("gallery push bursts="))).toContain("early_frames=not_measurable");
-    // No gap is "n/a", not 0, when no frame has a vsync; the push phase has one that does.
+    // "n/a", not 0, when no frame has a vsync. The push phase has one that does.
     expect(lines.find((l) => l.startsWith("gallery pop bursts="))).toContain("vsync_gap_before_p1=n/a vsync_gap_after_p1=n/a");
     expect(lines.find((l) => l.startsWith("gallery push bursts="))).toContain("vsync_gap_before_p1=0 vsync_gap_after_p1=0");
   });
@@ -469,7 +470,7 @@ describe("a long interval's cause without a vsync", () => {
 describe("the drag", () => {
   const slice = (start: number, end: number) => ({ start: t(start), end: t(end), id: 1 });
   // Vsyncs at 0, 8.33 and 16.67 ms with a move each: drawn after it, drawn before it by the NDK
-  // callback, and not drawn; a fourth vsync delivers none.
+  // callback, and not drawn. A fourth vsync delivers none.
   const app = {
     doFrame: [slice(0, 2), slice(9.3, 10.5), slice(16.67, 18), slice(25, 26)],
     moves: [t(0.2), t(9.5), t(16.9)],

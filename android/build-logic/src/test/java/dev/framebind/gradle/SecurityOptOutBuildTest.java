@@ -14,15 +14,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * {@code checkNativeLibrary<Variant>} on a real library: one that exports the marker of
- * {@code app!(.., zero_on_free = off)} builds only with {@code security.off.zero-on-free} in the
- * manifest, and the key is refused without the marker. A library with neither is every other
- * case of {@link NativeLibraryBuildTest}. Each case builds the fixture's tiny crate for
- * {@code x86_64}.
- */
+/** Each case builds the fixture's small crate for {@code x86_64}. */
 public class SecurityOptOutBuildTest {
-    /** The fixture project; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String X86_64 = "-Pframebind.abis=x86_64";
@@ -92,7 +85,7 @@ public class SecurityOptOutBuildTest {
                                         + " is not built with "
                                         + TURNED_OFF_BY
                                         + "; remove the key")));
-        // The failure names the key, never its value (guideline 76).
+        // The failure never shows the reason.
         assertFalse(output, output.contains("the fixture tests the opt-out"));
         assertEquals(TaskOutcome.FAILED, result.task(":app:checkNativeLibraryDebug").getOutcome());
     }

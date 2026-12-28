@@ -1,7 +1,3 @@
-//! The half with a fake transfer, on every host: each check before any I/O, the request the
-//! transfer gets, the reply built from its events, every error code, cancel, close and the wipes;
-//! libcurl's option table, error table and load steps, with no library; and the same of WinHTTP.
-
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,15 +23,14 @@ mod settings;
 mod winhttp;
 mod wipes;
 
-// Counts the blocks freed while they still hold the marker text, so a test sees that a request
-// or a reply is wiped before its block is freed. It passes every call to the system allocator.
+// Counts the blocks freed while they still hold the marker text, so a test sees that a request or a
+// reply was wiped first.
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The marker text of the wipe tests; a `'static` literal, so a test holds no heap copy of it.
+/// A literal, so a test holds no heap copy of it.
 const MARKER: &str = "framebind-https-desktop-secret";
 
-/// The allowed hosts of the vectors' default configuration.
 const VECTOR_HOSTS: [&str; 2] = ["api.example.com", "api.example.com:8443"];
 
 const IO: i32 = 4;
@@ -43,14 +38,14 @@ const TOO_LARGE: i32 = 5;
 const REFUSED: i32 = 6;
 const PLATFORM_STORES: i32 = 7;
 
-/// Locks a test's mutex; a panic of another test thread does not hide this one's result.
+/// A panic of another test thread does not hide this one's result.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 type Script = dyn Fn(&TaskSpec, &mut Exchange<'_>) -> Result<(), ErrorCode> + Send + Sync;
 
-/// A transfer with no network: it counts the requests and plays a script to each.
+/// A transfer with no network, which plays a script to each request.
 struct Fake {
     script: Box<Script>,
     started: Mutex<usize>,
@@ -68,7 +63,6 @@ impl Fake {
         })
     }
 
-    /// Answers every request 204 with no body.
     fn no_content() -> Arc<Fake> {
         Fake::new(|_, exchange| {
             feed(exchange, &["HTTP/1.1 204 No Content", ""]);
@@ -99,7 +93,6 @@ fn feed(exchange: &mut Exchange<'_>, lines: &[&str]) {
     }
 }
 
-/// A half allowing `hosts` over `fake`, with `SSLKEYLOGFILE` unset.
 fn half_over(fake: &Arc<Fake>, hosts: &[&str]) -> Arc<HttpsHalf> {
     let stack = Stack::Ready(Arc::clone(fake) as Arc<dyn Transfer>);
     half_on(stack, hosts, || false)
@@ -119,17 +112,14 @@ fn half_on(
     Arc::new(half.expect("the test's hosts pass the grammar"))
 }
 
-/// A driver of a half allowing the vectors' hosts over `fake`.
 fn driver_over(fake: &Arc<Fake>) -> HalfDriver {
     HalfDriver::new(half_over(fake, &VECTOR_HOSTS))
 }
 
-/// The answer to SEND `payload` through a half over `fake`.
 fn answer_to(fake: &Arc<Fake>, payload: Vec<u8>) -> Result<Vec<u8>, PluginError> {
     driver_over(fake).call(SEND, payload).answer()
 }
 
-/// The error code of a call's answer.
 fn code(ticket: &CallTicket) -> i32 {
     code_of(ticket.answer())
 }
@@ -141,13 +131,11 @@ fn code_of(answer: Result<Vec<u8>, PluginError>) -> i32 {
     }
 }
 
-/// The text of `plugins/https/wire-vectors.txt`.
 fn vectors() -> String {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire-vectors.txt");
     fs::read_to_string(&file).expect("the wire vectors are beside the crate")
 }
 
-/// The name and the bytes of every vector line whose name starts with `prefix`, in order.
 fn vectors_of(prefix: &str) -> Vec<(String, Vec<u8>)> {
     vectors()
         .lines()
@@ -164,8 +152,8 @@ fn vector(name: &str) -> Vec<u8> {
     found.remove(0).1
 }
 
-/// The fields of a SEND request in the order of the wire, written as they are, with no check:
-/// what any crate of an app can put on the channel.
+/// The fields of a SEND request, written with no check: what any crate of an app can put on the
+/// channel.
 #[derive(Clone)]
 pub(crate) struct Wire {
     version: u8,
@@ -181,7 +169,6 @@ pub(crate) struct Wire {
     pub(crate) body: Option<Vec<u8>>,
 }
 
-/// The method bytes of the wire.
 pub(crate) const GET: u8 = 0;
 pub(crate) const POST: u8 = 1;
 const PUT: u8 = 2;
@@ -189,8 +176,6 @@ const PATCH: u8 = 3;
 pub(crate) const DELETE: u8 = 4;
 
 impl Wire {
-    /// A `method` request to `api.example.com` on port 443 for `/a`, with the vectors' default
-    /// limits and nothing else.
     pub(crate) fn new(method: u8) -> Wire {
         Wire {
             version: 1,
@@ -248,7 +233,6 @@ impl Wire {
     }
 }
 
-/// The task of `wire`, as the engine hands it to a transfer.
 pub(crate) fn task_of(wire: &Wire) -> TaskSpec {
     let hosts = AllowedHosts::new(&VECTOR_HOSTS).expect("the vectors' hosts");
     let accepted = accept(wire.encode().into(), &hosts);

@@ -15,7 +15,7 @@ use super::fixture::{
 };
 use super::*;
 
-/// The threads of the half and its engine. Linux keeps 15 bytes of a name.
+/// Linux keeps 15 bytes of a name.
 fn half_threads() -> usize {
     let names = thread_names().into_iter();
     names
@@ -23,7 +23,7 @@ fn half_threads() -> usize {
         .count()
 }
 
-/// Waits until the half has `count` threads: the engine's end by themselves.
+/// The engine's threads end by themselves.
 fn wait_for_threads(count: usize) {
     let begun = Instant::now();
     while half_threads() != count {
@@ -32,7 +32,6 @@ fn wait_for_threads(count: usize) {
     }
 }
 
-/// Waits until this process has `count` sockets.
 fn wait_for_sockets(count: usize) {
     let begun = Instant::now();
     while open_sockets() != count {
@@ -247,7 +246,6 @@ fn a_bus_that_stays_away_is_looked_for_at_the_next_post() {
     wait_until_told(&driver);
 }
 
-/// A stop ends the thread wherever it waits.
 #[test]
 fn a_stop_ends_a_wait_for_a_silent_bus() {
     let bus = SilentBus::new();
@@ -375,8 +373,8 @@ fn few_messages_wait_for_the_thread() {
     bounded(framebind_portal::end_connection(connection));
 }
 
-/// `dbus-daemon` ends a program that it started and that has not taken its name in time, so the name
-/// comes before the listener. It stays when the listener goes, and ends with the half.
+/// `dbus-daemon` ends a program that it started and that has not taken its name in time, so the
+/// name comes before the listener. It stays when the listener goes, and ends with the half.
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn an_app_that_the_bus_started_holds_its_name() {

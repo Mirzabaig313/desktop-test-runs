@@ -17,10 +17,9 @@ use super::{ShownAnswer, after, guarded};
 use crate::outcome::PickAnswer;
 use crate::presenter::{Place, Stage};
 
-/// What this system shows for a pick.
 type Picker = UIDocumentPickerViewController;
 
-/// `UISceneActivationStateForegroundActive`, of an `NSInteger` enum (`UISceneDefinitions.h:12-17`).
+/// `UISceneActivationStateForegroundActive`, of an `NSInteger` enum.
 const FOREGROUND_ACTIVE: isize = 0;
 /// `UISceneActivationStateForegroundInactive`.
 const FOREGROUND_INACTIVE: isize = 1;
@@ -28,26 +27,25 @@ const FOREGROUND_INACTIVE: isize = 1;
 /// The key of the delegate a picker owns: its address.
 static DELEGATE_KEY: u8 = 0;
 
-/// The block of a view controller's presentation and dismissal.
 type Completion = DynBlock<dyn Fn()>;
 
 define_class!(
-    // SAFETY: `NSObject` asks nothing of a subclass. `Delegate` does not implement `Drop`; its
-    // ivar drops in `dealloc`, before the superclass's, and no method runs then.
+    // SAFETY: `NSObject` asks nothing of a subclass. `Delegate` does not implement `Drop`. Its ivar
+    // drops in `dealloc`, before the superclass's, and no method runs then.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "FramebindFilePickerDelegate"]
     #[ivars = ShownAnswer]
-    /// Tells the end of one picker, which owns it: the picker holds its delegate weakly
-    /// (`UIDocumentPickerViewController.h:65`), so it is tied to the picker as an associated
-    /// object. The system may call more than one method for one end; the first counts.
+    /// Tells the end of one picker. The picker holds its delegate weakly, so this object is tied to
+    /// it as an associated object. The system may call more than one method for one end, and the
+    /// first counts.
     pub(super) struct Delegate;
 
     // SAFETY: `NSObjectProtocol` asks nothing more of a subclass of `NSObject`.
     unsafe impl NSObjectProtocol for Delegate {}
 
-    // SAFETY: both methods are optional, and each selector's arguments are the ones
-    // `UIDocumentPickerViewController.h:22-25` declares for it.
+    // SAFETY: both methods are optional, and the arguments of each selector are the ones that
+    // `UIDocumentPickerViewController.h` declares for it.
     unsafe impl UIDocumentPickerDelegate for Delegate {
         #[unsafe(method(documentPicker:didPickDocumentsAtURLs:))]
         fn picked(&self, _picker: &AnyObject, urls: &NSArray<NSURL>) {
@@ -62,7 +60,6 @@ define_class!(
 
     /// `UIAdaptivePresentationControllerDelegate`, whose methods are all optional.
     impl Delegate {
-        /// The user swiped the sheet away (`UIPresentationController.h:54-56`).
         #[unsafe(method(presentationControllerDidDismiss:))]
         fn dismissed(&self, _presentation: &AnyObject) {
             guarded(|| self.ivars().closed());
@@ -78,7 +75,6 @@ impl Delegate {
     }
 }
 
-/// UIKit's document pickers.
 #[derive(Clone, Copy)]
 pub(super) struct SystemStage;
 
@@ -106,27 +102,24 @@ impl Stage for SystemStage {
             return;
         };
         let completion: Option<&Completion> = None;
-        // SAFETY: `UIViewController.h:264`: a controller that shows nowhere yet, a `BOOL` and a nil
-        // completion, on the main thread, where the picker lives.
+        // SAFETY: the method takes a controller that shows nowhere yet, a `BOOL` and a nullable
+        // completion (`UIViewController.h`), on the main thread, where the picker lives.
         unsafe {
             msg_send![&top, presentViewController: &**picker, animated: true, completion: completion]
         }
     }
 
-    /// UIKit refuses a presentation with a line in its log and no call: the picker then has no
-    /// presenter. One whose end was told may have none either, and its pick has ended.
+    /// UIKit refuses a presentation with a line in its log and no call. The picker then has no
+    /// presenter. One whose end was told may have none either, but its pick has ended.
     fn is_refused(&self, picker: &Retained<Picker>) -> bool {
         picker.presentingViewController().is_none()
     }
 
-    /// Makes the delegate the sheet's too, for the swipe. Only now: a probe on macOS 27.3 found
-    /// pickers that UIKit never let go of once their `presentationController` was read before they
-    /// showed. This crate's test does not show it, and the later read costs nothing.
+    /// Makes the delegate the sheet's too, for the swipe. This waits until the picker shows: on
+    /// macOS 27.3 UIKit never released some pickers whose `presentationController` was read before.
     fn settle(&self, picker: &Retained<Picker>) {
-        // SAFETY: the getters of `UIDocumentPickerViewController.h:65` and
-        // `UIViewController.h:618`, both nullable, and the setter of the sheet's weak delegate
-        // (`UIPresentationController.h:76`), whose protocol has only optional methods; `Delegate`
-        // has one of them.
+        // SAFETY: two nullable getters, and the setter of the sheet's weak delegate, whose protocol
+        // has only optional methods (`UIPresentationController.h`). `Delegate` has one of them.
         unsafe {
             let delegate: Option<Retained<AnyObject>> = msg_send![picker, delegate];
             let sheet: Option<Retained<AnyObject>> = msg_send![picker, presentationController];
@@ -145,13 +138,13 @@ impl Stage for SystemStage {
     }
 
     fn close(&self, picker: &Retained<Picker>) {
-        // From the presenter: sent to the picker it would close only what the picker shows.
+        // Sent to the presenter. Sent to the picker it would close only what the picker shows.
         let Some(presenter) = picker.presentingViewController() else {
             return;
         };
         let completion: Option<&Completion> = None;
-        // SAFETY: `UIViewController.h:266`: a `BOOL` and a nil completion, on the main thread,
-        // where every view controller lives.
+        // SAFETY: the method takes a `BOOL` and a nullable completion (`UIViewController.h`), on
+        // the main thread, where every view controller lives.
         unsafe {
             msg_send![&presenter, dismissViewControllerAnimated: true, completion: completion]
         }
@@ -179,8 +172,9 @@ pub(super) fn picker_of(mtm: MainThreadMarker, types: &[String]) -> Retained<Pic
         types.push(UTType::item());
     }
     let types = NSArray::from_retained_slice(&types);
-    // SAFETY: the initializer of `UIDocumentPickerViewController.h:45`: an array of `UTType`s and
-    // a `BOOL`. `NO`: the original is read, and no copy is left in the app's folder.
+    // SAFETY: the initializer takes an array of `UTType`s and a `BOOL`
+    // (`UIDocumentPickerViewController.h`). With `asCopy: false` the original is read, and no copy
+    // is left in the app's folder.
     let picker: Retained<Picker> = unsafe {
         msg_send![Picker::alloc(mtm), initForOpeningContentTypes: &*types, asCopy: false]
     };
@@ -188,11 +182,10 @@ pub(super) fn picker_of(mtm: MainThreadMarker, types: &[String]) -> Retained<Pic
     picker
 }
 
-/// Makes `delegate` the picker's, owned by the picker.
 pub(super) fn attach(picker: &Retained<Picker>, delegate: &Retained<Delegate>) {
     picker.setDelegate(Some(ProtocolObject::from_ref(&**delegate)));
     // SAFETY: two live objects, and a key that is the address of a static. The picker retains the
-    // delegate until it is itself let go.
+    // delegate until it is released itself.
     unsafe {
         ffi::objc_setAssociatedObject(
             Retained::as_ptr(picker).cast_mut().cast::<AnyObject>(),
@@ -221,7 +214,7 @@ fn foreground_scene(mtm: MainThreadMarker) -> Option<Retained<UIWindowScene>> {
         scenes
             .iter()
             .filter(|scene| {
-                // SAFETY: the getter of `UIScene.h:38`, on the main thread, where the scene lives.
+                // SAFETY: a getter of `UIScene`, on the main thread, where the scene lives.
                 let current: isize = unsafe { msg_send![&**scene, activationState] };
                 current == state
             })

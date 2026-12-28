@@ -1,5 +1,3 @@
-// Tests of scripts/lab-energy-cpu.ts and scripts/lab-energy-cpu-report.ts on traces and snapshot
-// files built here with known numbers. Run: bun test scripts/lab-energy-cpu.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +23,8 @@ const processes: Array<[number, string]> = [[100, "dev.framebind.gallery"], [200
 const threads: Array<[number, number, string]> = [[101, 100, "RenderThread"], [300, 100, "late"]];
 
 // cpu 0 (little): thread 100 from 1.0 s to 1.6 s, 500 MHz until 1.3 s, then 1000 MHz.
-// cpu 4 (mid): thread 101 from 1.1 s to 1.5 s at 2000 MHz. cpu 8 (big): thread 200 from 1.2 s to 1.3 s, frequency unknown.
+// cpu 4 (mid): thread 101 from 1.1 s to 1.5 s at 2000 MHz.
+// cpu 8 (big): thread 200 from 1.2 s to 1.3 s, frequency unknown.
 // cpu 1 (little): thread 300 from 1.2 s on, never switched out.
 const events: SchedSpec[] = [
   { kind: "freq", ts: 0.9 * S, cpu: 0, khz: 500_000 },
@@ -49,7 +48,7 @@ describe("the sched trace", () => {
     expect(trace.events.length).toBe(events.length);
     expect(trace.events.map((e) => e.ts)).toEqual([...trace.events.map((e) => e.ts)].sort((a, b) => a - b));
     expect(trace.tgidOf.get(101)).toBe(100);
-    // A main thread is attributed from the process entry: its tid is the pid.
+    // A main thread comes from the process entry: its tid is the pid.
     expect(trace.tgidOf.get(100)).toBe(100);
     expect(trace.tgidOf.get(200)).toBe(200);
     expect(trace.processName.get(200)).toBe("/system/bin/surfaceflinger");
@@ -203,7 +202,7 @@ describe("the report of a run on disk", () => {
       "arm_ms=60000", "events_accepted=10", "events_total=10", "thermal_before=0", "first_row_before_text=Row 1",
       `first_row_after_text=${kind === "fling" ? "Row 200" : "Row 1"}`, ...extra].join("\n");
   const arms: Array<[number, string, string, number]> = [[1, "floor", "floor", 1], [2, "G", "fling", 2], [3, "GF", "feed", 3], [4, "GF0", "feed", 4], [5, "rest", "rest", 1.5]];
-  // Probe 5 and 6 arms: a sheets arm that ended with its dialog open, one that ended right, and S6.
+  // A sheets arm that ended with its dialog open, one that ended right, and a resting screen.
   const extraArms: Array<[number, string, string, number, string[]]> = [
     [6, "Gsheets", "sheets", 2, ["end_state_ok=0", "end_state_details=end_card1=1 end_done=0 end_close=1"]],
     [7, "Csheets", "sheets", 3, ["end_state_ok=1", "end_state_details=end_card1=1 end_done=1 end_close=0"]],
@@ -223,7 +222,7 @@ describe("the report of a run on disk", () => {
     writeFileSync(`${prefix}cpu-before.txt`, before);
     writeFileSync(`${prefix}cpu-after.txt`, after);
   }
-  // The window of the sched trace is 2 s to 62 s, so the events fall outside it: a trace with no time in the window.
+  // The window is 2 s to 62 s, so these events fall outside it.
   writeFileSync(join(folder, "arm-02-sched.perfetto-trace"), buildSchedTrace([
     { kind: "freq", ts: 1.9e9, cpu: 0, khz: 1_000_000 },
     { kind: "switch", ts: 2.0e9, cpu: 0, nextTid: 100, nextComm: "gallery-ui" },
@@ -241,7 +240,7 @@ describe("the report of a run on disk", () => {
 
   test("prints the floor and the CPU rails over it", () => {
     expect(report).toContain("Floor: the lab app's empty activity in front, no input (1 arms)");
-    // CPU rails are 360 mW at scale 1 and 720 at scale 2: 360 over the floor.
+    // The CPU rails are 360 mW at scale 1 and 720 at scale 2: 360 over the floor.
     expect(report).toMatch(/G {5}n=1 {2}360\.0/);
     expect(report).toMatch(/rest {2}n=1 {2}180\.0/);
   });
@@ -266,7 +265,7 @@ describe("the report of a run on disk", () => {
 
   test("prints the sched trace's threads by cluster when there is a trace", () => {
     const row = report.split("\n").find((line) => line.includes("gallery-ui") && line.includes("MHz") && line.includes("app"));
-    // Arm 2's window is 2 s to 62 s; the thread ran 0.5 s on a little core at 1000 MHz.
+    // The thread ran 0.5 s of the window on a little core at 1000 MHz.
     expect(row).toMatch(/gallery-ui +500 +0 +0 ms +1000 MHz/);
   });
 

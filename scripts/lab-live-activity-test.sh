@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# Tests lab-live-activity.sh with no Xcode, no signing and no device. The script is copied into a
-# temporary tree laid out as the repository is, with the probe's real sources and plists. One stub,
-# linked under the names xcrun, codesign, ditto, zip and gcloud, logs each call; as xcrun it answers
-# the SDK's paths and plays swiftc and lipo (it writes the output file); ditto and zip then run the real tool,
-# so the folder and the zip are read for real. The stub gcloud prints
-# fixtures/lab-live-activity/gcloud-output.txt, lines in the shape of the real tool's with made-up
-# names: the script must pass on none of them.
+# Tests lab-live-activity.sh in a temporary copy of the repository's layout. One stub plays xcrun,
+# codesign and gcloud and logs each call; ditto and zip then run the real tool. gcloud's output
+# (fixtures/lab-live-activity/gcloud-output.txt) holds made-up names that must not come through. No
+# Xcode and no device.
 # Usage: scripts/lab-live-activity-test.sh (exits non-zero when a case fails)
-# The stub's text is single-quoted on purpose: its variables expand when it runs, not here.
+#
+# The stub is single-quoted: its variables expand when it runs.
 # shellcheck disable=SC2016
 set -euo pipefail
 
@@ -130,8 +128,7 @@ check "the extension's id is under the app's" "$(plist "$extension_plist" CFBund
 check "the extension's point" "$(plist "$extension_plist" NSExtension.NSExtensionPointIdentifier)" \
   "com.apple.widgetkit-extension"
 
-# Signed from the inside out: the extension before its app, the test bundle before the runner;
-# every signature ad hoc.
+# The extension before its app, the test bundle before the runner.
 signed="$(grep '^codesign|--force' "$STUB_LOG" | sed 's|.*/||' || true)"
 check "the first two signatures" "$(printf '%s\n' "$signed" | head -n 2 | tr '\n' ' ')" \
   "LiveActivityProbeWidget.appex LiveActivityProbe.app "
@@ -193,7 +190,6 @@ check "a refused signature stops the build" "$(STUB_CODESIGN_FAILS=1 run_script)
 check "a path of this Mac in a bundle stops the build" "$(STUB_BINARY="$HOME/x.swift" run_script)" "1"
 check "that refusal prints no command" "$(grep -c '^gcloud' "$work/out" || true)" "0"
 
-# The plugin's app, with its real build steps, and the probe's app beside it.
 check "--app plugin builds" "$(run_script --app plugin)" "0"
 plugin_app="$products/LiveUpdateLab.app"
 for path in "$plugin_app/LiveUpdateLab" "$plugin_app/PlugIns/FramebindLiveUpdate.appex/FramebindLiveUpdate" \

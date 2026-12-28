@@ -6,26 +6,20 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * A protection that is on by default and that an app turns off in its Rust code. The code that
- * turns it off also exports a marker function from the app's library; the manifest must then
- * acknowledge it with {@code security.off.<name> = <reason>}, and may carry that key only when
- * the marker is there. Every protection of this kind is one entry of {@link #ALL}, so each one
- * is checked the same way by {@link CheckNativeLibraryTask} and {@link ManifestValidator}.
+ * A protection that an app can turn off in its Rust code, which then exports a marker function. The
+ * manifest has to have {@code security.off.<name> = <reason>} exactly when the marker is there.
  *
- * <p>A second kind of {@code security.off.*} key is a manifest-only switch, with no Rust marker,
- * read by a check of the app's resources: {@link NetworkConfigRules#USER_CA_IN_DEBUG}. It is not
- * an entry of {@link #ALL}.
+ * <p>{@link NetworkConfigRules#USER_CA_IN_DEBUG} is a {@code security.off.*} key without a marker
+ * and not listed here.
  *
  * @param name the part of the key after {@code security.off.}
- * @param marker the function the library exports when the protection is off
- * @param turnedOffBy the Rust form that turns it off, for the failure message
- * @param lost what the app gives up, for the failure message
+ * @param marker the function that the library exports when the protection is off
+ * @param turnedOffBy the Rust code that turns it off, for the message
+ * @param lost what the app gives up, for the message
  */
 record SecurityOptOut(String name, String marker, String turnedOffBy, String lost) {
-    /** The prefix of the keys that acknowledge a protection turned off. */
     static final String KEY_PREFIX = "security.off.";
 
-    /** Every protection of this kind. */
     static final List<SecurityOptOut> ALL =
             List.of(
                     new SecurityOptOut(
@@ -34,34 +28,23 @@ record SecurityOptOut(String name, String marker, String turnedOffBy, String los
                             "framebind_android::app!(.., zero_on_free = off)",
                             "freed memory is not zeroed"));
 
-    /**
-     * The manifest key that acknowledges this protection turned off.
-     *
-     * @return {@code security.off.<name>}
-     */
+    /** The manifest's key for this protection. */
     String key() {
         return KEY_PREFIX + name;
     }
 
-    /**
-     * Whether {@code key} acknowledges one of {@link #ALL}.
-     *
-     * @param key a manifest key
-     * @return whether it is a known {@code security.off.*} key
-     */
     static boolean isKnownKey(String key) {
         return ALL.stream().anyMatch(optOut -> optOut.key().equals(key));
     }
 
     /**
-     * One failure per protection whose marker and key disagree for one library: the marker
-     * without the key, or the key without the marker. Each names the key, never its value.
+     * One message for each protection where the library and the manifest disagree. It names the
+     * key, never its value.
      *
      * @param manifest the app's manifest, named in each message
      * @param shownLibrary the library's path, already printable
-     * @param nmOutput the output of {@code llvm-nm -D --defined-only} for the library
-     * @param acknowledged the {@code security.off.*} keys the manifest carries
-     * @return the messages, empty when every marker and key agree
+     * @param nmOutput what {@code llvm-nm -D --defined-only} printed for the library
+     * @param acknowledged the {@code security.off.*} keys in the manifest
      */
     static List<String> problems(
             File manifest, String shownLibrary, String nmOutput, Set<String> acknowledged) {

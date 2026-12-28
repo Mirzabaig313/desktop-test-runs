@@ -18,10 +18,6 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * The Kotlin the plugin generates from the manifest's plugin entries and the plugin crates'
- * metadata, as a pure function: its text, and the failures before it is written.
- */
 public class PluginMetadataSourceTest {
     private static final File MANIFEST = new File("app/framebind-app.properties");
     private static final File LIST = new File("app/build/framebind/plugins.txt");
@@ -106,8 +102,7 @@ public class PluginMetadataSourceTest {
 
     @Test
     public void noPluginGivesNoSource() {
-        // A unit-test source set with a file and no test makes Gradle 9's test task fail, so a
-        // module without a plugin entry gets no file at all.
+        // Gradle 9 fails a test task that has sources but no test.
         assertNull(PluginMetadataSource.metadataSource("dev.framebind.example", List.of()));
         assertNull(PluginMetadataSource.testSource("dev.framebind.example", List.of()));
         assertNull(PluginMetadataSource.checkSource("dev.framebind.example", List.of()));
@@ -125,7 +120,7 @@ public class PluginMetadataSourceTest {
                         1);
         String source = PluginMetadataSource.metadataSource("dev.example", List.of(nested));
         assertTrue(source, source.contains("\"dev.example.Outer\\$ClockPlugin\""));
-        // A dollar is not a Kotlin identifier character, so the name is quoted.
+        // Kotlin needs quotes for a name with a dollar sign.
         assertTrue(source, source.contains("object `Outer$ClockPlugin` {"));
         String test = PluginMetadataSource.testSource("dev.example", List.of(nested));
         assertTrue(test, test.contains("fun `Outer$ClockPluginMatchesItsCrateMetadata`()"));
@@ -159,8 +154,7 @@ public class PluginMetadataSourceTest {
 
     @Test
     public void noPluginClassIsBuiltOrSkipped() {
-        // The check reads constants off the class, so a constructor with parameters is no reason
-        // to skip a plugin and no plugin is instantiated.
+        // The check creates no plugin, so the constructor does not matter.
         for (String source :
                 List.of(
                         PluginMetadataSource.testSource("dev.framebind.example", List.of(CLOCK)),

@@ -7,11 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The host actions' plain decisions: which links open, which haptic constant a kind plays on
- * an API level, which requests wait for a started activity, and what a refused start does.
- * The platform calls themselves (the intents, `performHapticFeedback`) run on a phone only.
- */
 class PlatformActionsTest {
     @Test
     fun onlyTheFourSchemesOpen() {
@@ -30,7 +25,7 @@ class PlatformActionsTest {
         }
     }
 
-    /** Core queues the scheme in lower case, so the host's check takes no other case. */
+    /** Core gives the scheme in lower case. */
     @Test
     fun anUpperCaseSchemeDoesNotOpen() {
         assertFalse(PlatformActions.opens("HTTPS://example.com"))
@@ -44,7 +39,6 @@ class PlatformActionsTest {
         assertTrue(PlatformActions.shares("a text"))
     }
 
-    /** The Kotlin list is the twin of core's `URL_SCHEMES`, as written in the Rust source. */
     @Test
     fun schemesMatchTheRustList() {
         val source = RepositoryFile("crates/framebind-core/src/host_actions/mod.rs").text
@@ -56,7 +50,6 @@ class PlatformActionsTest {
         assertEquals(rust, PlatformActions.URL_SCHEMES)
     }
 
-    /** `openUrl` checks the scheme before it builds the intent (the call needs Android). */
     @Test
     fun openUrlChecksTheSchemeBeforeItStarts() {
         val source = RepositoryFile(
@@ -71,7 +64,7 @@ class PlatformActionsTest {
 
     @Test
     fun eachHapticKindHasAConstant() {
-        // The values of `HapticFeedbackConstants` (android-36 sources), on API 36.
+        // The values of `HapticFeedbackConstants`.
         val want = mapOf(
             HostActivity.HAPTIC_TAP to 1, // VIRTUAL_KEY
             HostActivity.HAPTIC_LONG_PRESS to 0, // LONG_PRESS
@@ -96,8 +89,7 @@ class PlatformActionsTest {
 
     @Test
     fun newerConstantsFallBackBelowTheirLevel() {
-        // SEGMENT_TICK, TOGGLE_ON, TOGGLE_OFF and GESTURE_THRESHOLD_ACTIVATE are API 34;
-        // CONFIRM and REJECT are API 30, the module's minimum (api-versions.xml, android-36).
+        // SEGMENT_TICK, TOGGLE_ON, TOGGLE_OFF and GESTURE_THRESHOLD_ACTIVATE are new in API 34.
         val below = mapOf(
             HostActivity.HAPTIC_SELECTION to 4, // CLOCK_TICK
             HostActivity.HAPTIC_TOGGLE_ON to 1, // VIRTUAL_KEY
@@ -124,7 +116,6 @@ class PlatformActionsTest {
             assertFalse("kind $kind", PlatformActions.runs(kind, started = false))
             assertTrue("kind $kind", PlatformActions.runs(kind, started = true))
         }
-        // A haptic starts nothing; every other request keeps its own rules.
         for (kind in listOf(
             HostActivity.REQUEST_HAPTIC, HostActivity.REQUEST_COPY, HostActivity.REQUEST_PASTE,
             HostActivity.REQUEST_FLING_STOP,
@@ -133,7 +124,6 @@ class PlatformActionsTest {
         }
     }
 
-    /** A start that no app takes (or that the system refuses) plays the refusal instead. */
     @Test
     fun aRefusedStartPlaysTheRefusal() {
         var refused = 0

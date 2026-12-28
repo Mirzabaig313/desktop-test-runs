@@ -1,5 +1,3 @@
-//! The process's app id, and a new class id.
-
 use windows::Win32::System::Com::{CoCreateGuid, CoTaskMemFree};
 use windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID;
 
@@ -13,11 +11,11 @@ pub(super) fn app_id() -> Option<String> {
     if id.is_null() {
         return None;
     }
-    // SAFETY: a call that succeeded gives a text that ends in a NUL and is the caller's alone; it is
-    // read before it is freed.
+    // SAFETY: a call that succeeded gives a text that ends in a NUL and is the caller's alone; it
+    // is read before it is freed.
     let text = unsafe { id.to_string() }.ok();
-    // SAFETY: the page has the caller free this text with `CoTaskMemFree`, once, and nothing uses it
-    // afterwards.
+    // SAFETY: the page has the caller free this text with `CoTaskMemFree`, once, and nothing uses
+    // it afterwards.
     unsafe { CoTaskMemFree(Some(id.0.cast_const().cast())) };
     text
 }

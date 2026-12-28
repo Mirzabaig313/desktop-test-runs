@@ -12,9 +12,7 @@ use crate::tests::notes::note;
 const ROLE: &str = "FRAMEBIND_STORE_TEST_ROLE";
 /// Set for a child: the folder that the app's own lies in.
 const BASE: &str = "FRAMEBIND_STORE_TEST_BASE";
-/// The exit code of a child that ended itself where it was told to.
 const ENDED_AT_THE_STEP: i32 = 77;
-/// The exit code of a child that did not come to its end.
 const HUNG: i32 = 78;
 /// Only a hang ends a child after this time.
 const HANG: Duration = Duration::from_secs(120);
@@ -28,7 +26,6 @@ const STEPS: [Step; 6] = [
     Step::Renamed,
 ];
 
-/// A child that runs the test `name` of this module in `role`.
 fn child(name: &str, role: &str, base: &Path) -> Command {
     let mut command = Command::new(env::current_exe().expect("the test binary"));
     command
@@ -39,7 +36,6 @@ fn child(name: &str, role: &str, base: &Path) -> Command {
     command
 }
 
-/// The role and the folder, in a child.
 fn child_role() -> Option<(String, PathBuf)> {
     let role = env::var(ROLE).ok()?;
     thread::spawn(|| {
@@ -106,7 +102,6 @@ fn a_killed_put_keeps_one_value() {
     }
 }
 
-/// How often each of the two processes puts.
 const PUTS: usize = 100;
 
 /// A file that names its writer in each byte.
@@ -116,12 +111,10 @@ fn written_by(writer: u8) -> Vec<u8> {
     file
 }
 
-/// Whether `file` is all of one writer's.
 fn is_whole(file: &[u8]) -> bool {
     b"ab".iter().any(|writer| written_by(*writer) == file)
 }
 
-/// Waits until the file `path` is there.
 fn wait_for(path: &Path) {
     let begun = Instant::now();
     while !path.exists() {
@@ -133,9 +126,9 @@ fn wait_for(path: &Path) {
 /// The file whose presence lets both children go.
 const GO: &str = "go";
 
-/// The child's part: says that it is there and waits for the other, then puts [`PUTS`] times and
-/// reads after each. A new store each time is one more first call, which sweeps while the other
-/// process writes. It leaves how many of its puts were refused in the file `refused-<writer>`.
+/// The child's part: waits for the other, then puts [`PUTS`] times and reads after each. A new
+/// store each time is one more first call, which sweeps while the other process writes. It leaves
+/// how many of its puts were refused in the file `refused-<writer>`.
 fn put_again_and_again(base: &Path, writer: &str) {
     fs::write(base.join(format!("ready-{writer}")), b"").expect("written");
     wait_for(&base.join(GO));
@@ -164,7 +157,6 @@ fn two_processes_leave_a_whole_file() {
     let base = TemporaryFolder::new();
     let first = files(&base).replace("token", &written_by(b'a'));
     assert_eq!(first, Ok(()));
-    // What a child prints is kept apart from this test's own.
     let run = |writer| child("two_processes_leave_a_whole_file", writer, &base).output();
     thread::scope(|scope| {
         let children = ["a", "b"].map(|writer| scope.spawn(move || run(writer)));
@@ -187,7 +179,7 @@ fn two_processes_leave_a_whole_file() {
     assert_eq!(names_in(&made(&base)), ["s-token.blob"]);
 }
 
-/// How often the one process puts while the other sweeps, and how long at most.
+/// How often the one process puts while the other sweeps.
 const PUTS_BESIDE_SWEEPS: u32 = if cfg!(windows) { 5_000 } else { 300 };
 const MAX_BESIDE_SWEEPS: Duration = Duration::from_secs(90);
 
@@ -195,7 +187,7 @@ const MAX_BESIDE_SWEEPS: Duration = Duration::from_secs(90);
 const SWEEPS: &str = "sweeps";
 const STOP: &str = "stop";
 
-/// The child's part: sweeps the folder until it is told to stop.
+/// The child's part.
 fn sweep_until_stopped(base: &Path) {
     let folder = made(base);
     fs::write(base.join(SWEEPS), b"").expect("written");
@@ -204,7 +196,6 @@ fn sweep_until_stopped(base: &Path) {
     }
 }
 
-/// A file that no other put wrote.
 fn numbered(number: u32) -> Vec<u8> {
     [&[1, 1], number.to_le_bytes().as_slice()].concat()
 }

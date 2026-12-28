@@ -4,7 +4,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** When a start (`REQUEST_START_INPUT`) or restart (`REQUEST_RESTART_INPUT`) shows the keyboard. */
 class InputStartTest {
     @Test
     fun focusMovedToAFieldShowsAHiddenKeyboard() {

@@ -1,5 +1,5 @@
 //! Random orders of an app's calls over three kinds of Windows, each of which refuses, hangs, turns
-//! notifications off and ignores removals. The checks are those of every half's.
+//! notifications off and ignores removals.
 
 use std::sync::Arc;
 
@@ -8,10 +8,8 @@ use framebind_plugin_notifications::platform::testing::{TestSystem, check_random
 use super::fake::State;
 use super::*;
 
-/// How many orders each kind gets.
 const ORDERS: u32 = 700;
 
-/// How a toast reaches the notification center.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// It is there as the call returns.

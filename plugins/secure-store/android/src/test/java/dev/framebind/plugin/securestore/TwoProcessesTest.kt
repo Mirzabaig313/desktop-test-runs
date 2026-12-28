@@ -15,14 +15,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/**
- * The lock between two processes of an app, with a second JVM as the other process: a lock file
- * says nothing between two threads of one.
- */
+/** The other process is a second JVM, since a file lock does nothing between threads. */
 class TwoProcessesTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    /** A JVM that runs [OtherProcess] over [folder]. */
     private fun otherProcess(folder: File, order: String): Process {
         val classes = listOf(
             OtherProcess::class.java, BlobFiles::class.java, Unit::class.java,
@@ -53,14 +49,12 @@ class TwoProcessesTest {
             files.open(makesFolder = true).use { seen.set(marker.exists()) }
         }
         assertTrue(begins.await(HANG_S, TimeUnit.SECONDS))
-        // Only now does the other process write its mark and end.
         other.outputStream.use { it.write('\n'.code) }
         waiting.join(TimeUnit.SECONDS.toMillis(HANG_S))
         assertTrue(other.waitFor(HANG_S, TimeUnit.SECONDS))
         assertEquals("the lock came after the other let go", true, seen.get())
     }
 
-    /** The system frees the lock of a process that died. */
     @Test
     fun aDeadProcessLeavesNoLock() {
         val other = otherProcess(temporary.root, "die")
@@ -74,7 +68,6 @@ class TwoProcessesTest {
     }
 }
 
-/** The other process of the app. */
 internal object OtherProcess {
     const val MARKER = "marker"
     const val DIED = 9

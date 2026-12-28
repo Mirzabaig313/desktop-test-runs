@@ -1,5 +1,4 @@
-//! The `NSMutableURLRequest` of a checked task: the URL read back from the
-//! platform's parse, the method, the headers, the idle bound and the body lent with no copy.
+//! The `NSMutableURLRequest` of a checked task.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -14,26 +13,24 @@ use objc2_foundation::{NSData, NSMutableURLRequest, NSString, NSURL, NSURLCompon
 use super::{lock, text_is};
 use crate::engine::StartError;
 
-/// The scheme of every URL the half sends.
 const SCHEME: &str = "https";
 
-/// The bodies the data's deallocator dropped, for the test that it runs.
+/// Counts the bodies the data's deallocator dropped, for a test.
 #[cfg(test)]
 pub(super) static BODIES_DROPPED: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// The port of a URL that names none.
 const HTTPS_PORT: u16 = 443;
 
-/// The request of `task`. The URL's string, the header names and values and the method become
-/// Foundation strings, which cannot be wiped; the body is lent as the payload's own bytes.
+/// The URL, the headers and the method become Foundation strings, which cannot be wiped. The body
+/// is lent as the payload's own bytes.
 ///
 /// # Errors
 ///
-/// [`StartError::UrlMismatch`] when the platform does not parse the URL or reads it back as
-/// another scheme, host, port, path or query, or with a user, a password or a fragment; and
+/// [`StartError::UrlMismatch`] when the platform does not parse the URL or reads it back as another
+/// scheme, host, port, path or query, or with a user, a password or a fragment.
 /// [`StartError::Failed`] for a method or a header value that is not text, which the check before
-/// already refuses. `task` is dropped then, which wipes its copies and its body.
+/// already refuses.
 pub(super) fn build(task: TaskSpec) -> Result<Retained<NSMutableURLRequest>, StartError> {
     let TaskSpec {
         method,
@@ -41,10 +38,9 @@ pub(super) fn build(task: TaskSpec) -> Result<Retained<NSMutableURLRequest>, Sta
         headers,
         deadline_ms,
         body,
-        // Left out: `host` and `port`, which the URL names, and `connect_timeout_ms`, since no
-        // event of the platform marks the end of the connect step, so the deadline bounds that
-        // step too. The type may grow, so the compiler does not ask for a field added later: map
-        // it here or name it in this list.
+        // `host` and `port` are part of the URL. `connect_timeout_ms` is not used, as no event of
+        // the platform marks the end of the connect step. The deadline bounds that step too. The
+        // compiler does not ask for a field added to `TaskSpec` later.
         ..
     } = task;
     let parsed = NSURL::URLWithString(&NSString::from_str(&url)).ok_or(StartError::UrlMismatch)?;
@@ -61,7 +57,7 @@ pub(super) fn build(task: TaskSpec) -> Result<Retained<NSMutableURLRequest>, Sta
             &NSString::from_str(name),
         );
     }
-    // An idle bound, reset whenever data arrives; it bounds the connect step too.
+    // An idle bound, reset whenever data arrives.
     request.setTimeoutInterval(f64::from(deadline_ms) / 1_000.0);
     if let Some(body) = body {
         request.setHTTPBody(Some(&lent(body)));
@@ -69,11 +65,9 @@ pub(super) fn build(task: TaskSpec) -> Result<Retained<NSMutableURLRequest>, Sta
     Ok(request)
 }
 
-/// Whether the platform's parse of `sent` gives it back as sent: `https`, the host and port of
-/// the URL (443 when it names none), its path and query as written, no user, no password and no
-/// fragment, and the whole string unchanged, so a parse that rewrote a byte is refused. The
-/// twin of the Kotlin half's `urlMatches`. Each part is compared as a Foundation string, so no
-/// Rust copy of the URL, which can hold a token in its query, is made and freed unwiped.
+/// Whether the platform's parse of `sent` gives it back as sent, with no user, password or fragment
+/// and with every byte unchanged. Each part is compared as a Foundation string, so no Rust copy of
+/// the URL, which can hold a token, is freed unwiped.
 pub(super) fn reads_back(url: &NSURL, sent: &str) -> bool {
     let Some((host, port, path)) = parts(sent) else {
         return false;
@@ -100,7 +94,6 @@ pub(super) fn reads_back(url: &NSURL, sent: &str) -> bool {
         && same(components.percentEncodedQuery(), query)
 }
 
-/// Whether a Foundation string read back is `expected`: both absent, or the same text.
 fn same(read: Option<Retained<NSString>>, expected: Option<&str>) -> bool {
     match (read, expected) {
         (None, None) => true,
@@ -109,22 +102,20 @@ fn same(read: Option<Retained<NSString>>, expected: Option<&str>) -> bool {
     }
 }
 
-/// The host, port and path with its query of a URL in the form `WireRequest::url` writes:
-/// `https://`, the host, `:` and the port unless it is 443, then the path from its `/`.
+/// The host, port and path with its query of a URL in the form that `WireRequest::url` writes.
 fn parts(url: &str) -> Option<(&str, u16, &str)> {
     let rest = url.strip_prefix("https://")?;
     let slash = rest.find('/')?;
     let (authority, path) = rest.split_at(slash);
     match authority.split_once(':') {
-        // The form names no port 443, so a URL that does is not one it wrote.
+        // `WireRequest::url` never names port 443, so a URL that does is not one it wrote.
         Some((host, port)) => Some((host, port.parse().ok().filter(|&p| p != HTTPS_PORT)?, path)),
         None => Some((authority, HTTPS_PORT, path)),
     }
 }
 
-/// The body as data that reads the payload's own bytes, with no copy. The data owns the body
-/// through its deallocator, which drops it, wiping every byte, when the platform lets go of the
-/// data. An empty body is empty data, and the body drops at once.
+/// The body as data that reads the payload's own bytes. The data owns the body through its
+/// deallocator, which drops and so wipes it when the platform releases the data.
 fn lent(body: RequestBody) -> Retained<NSData> {
     let len = body.bytes().len();
     if len == 0 {
@@ -141,10 +132,9 @@ fn lent(body: RequestBody) -> Retained<NSData> {
         }
         drop(body);
     });
-    // SAFETY: `bytes` points at the `len` bytes of the body's buffer, which the deallocator
-    // block owns: they stay allocated and unchanged until the data calls the block, which drops
-    // the body, and the data reads them only before that call (`initWithBytesNoCopy:` keeps the
-    // pointer and calls the deallocator once, when the data is freed).
+    // SAFETY: `bytes` points at the `len` bytes of the body's buffer, which the deallocator block
+    // owns. They stay allocated and unchanged until the data calls the block, once, when it is
+    // freed. The data reads them only before that.
     unsafe {
         NSData::initWithBytesNoCopy_length_deallocator(
             NSData::alloc(),

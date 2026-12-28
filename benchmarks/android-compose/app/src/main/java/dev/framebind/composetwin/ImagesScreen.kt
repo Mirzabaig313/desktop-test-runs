@@ -78,16 +78,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * The Images page (`--es open images`): the gallery's Images page as a Compose page, for rule
- * 17's comparison. One `LazyColumn` of the hero, the 36 photos in rows of three, and the cards: two
- * pictures (the gallery bundles them in its library, the twin reads them from its assets), the
- * puppy's transparent edges over colour, avatars in `CircleShape` clips, illustrations of
- * stacked `Path`s on a `Canvas`, three photos painted by one `Canvas` with `drawImage`, the
- * network picture, and the system's photo picker and camera app. The photos are the gallery's
- * files in the twin's own assets ([ImagesLoader]). The gallery's hostile card (refused files made
- * in code) is not built: it checks the framework's own refusals.
- */
+/** The gallery's Images page. */
 @Composable
 fun ImagesScreen() {
     val context = LocalContext.current
@@ -118,7 +109,6 @@ fun ImagesScreen() {
     }
 }
 
-/** A list row, 16 dp from the sides with 4 dp above and below, as the gallery's `part`. */
 @Composable
 private fun Part(content: @Composable () -> Unit) {
     Box(Modifier.padding(horizontal = Tokens.space.l.dp, vertical = Tokens.space.xs.dp)) {
@@ -126,34 +116,26 @@ private fun Part(content: @Composable () -> Unit) {
     }
 }
 
-/** Where the page's pictures come from: the app's assets, the measure server, a content URI. */
 private class Pictures(val loader: ImagesLoader, val context: Context) {
     fun asset(file: String): PictureSource = file("asset:$file", file)
 
-    /**
-     * A file the gallery bundles in its library: a source of its own there, beside the same
-     * photo's asset, and so here.
-     */
     fun bundled(file: String): PictureSource = file("library:$file", file)
 
     fun photo(label: String): PictureSource =
         asset(ImagesModel.PHOTOS.first { it.label == label }.file)
 
-    /** A picked or taken photo, which the decoder reads itself: its time includes the read. */
     fun content(uri: Uri): PictureSource = PictureSource("content:$uri") {
         ImageDecoder.createSource(context.contentResolver, uri)
     }
 
     private fun file(key: String, file: String) = PictureSource(key) {
         val bytes = context.assets.open(ImagesModel.path(file)).use {
-            // An asset stream's `available` is all that is left of the file.
             readExactly(it, it.available().toLong())
         }
         ImageDecoder.createSource(ByteBuffer.wrap(bytes))
     }
 }
 
-/** The [length] bytes of [stream] in one array; fails past the image cache's bound or short. */
 private fun readExactly(stream: InputStream, length: Long): ByteArray {
     if (length !in 0..ImagesModel.MAX_ENCODED_IMAGE_BYTES) throw IOException("length")
     val bytes = ByteArray(length.toInt())
@@ -169,10 +151,6 @@ private fun readExactly(stream: InputStream, length: Long): ByteArray {
     return bytes
 }
 
-/**
- * Calls [measured] with this node's size each time it is measured. A picture not in the cache
- * asks for its decode here: its size is known, and nothing starts from the composition.
- */
 private fun Modifier.onMeasured(measured: (IntSize) -> Unit): Modifier =
     layout { measurable, constraints ->
         val placeable = measurable.measure(constraints)
@@ -183,12 +161,6 @@ private fun Modifier.onMeasured(measured: (IntSize) -> Unit): Modifier =
 private fun askFor(width: Float, height: Float, cover: Boolean) =
     PictureAsk(ImagesModel.askSide(width), ImagesModel.askSide(height), cover)
 
-/**
- * [source] drawn to fill its box with [scale], clipped by [shape], labelled [label] as an image.
- * A picture in the cache shows in the first composition; one that is not leaves the box empty
- * until its decode, asked for once the box is measured, ends. [onState] gets the gallery's state
- * words.
- */
 @Composable
 private fun Picture(
     loader: ImagesLoader,
@@ -281,7 +253,6 @@ private fun BundledCard(pictures: Pictures) {
 @Composable
 private fun TransparentEdgesCard(pictures: Pictures) {
     val c = AppTheme.colors
-    // The gallery's second tile is `ColorRole::Fill`, which `surfacePressed` equals (ThemeTest).
     AppCard {
         CardHeader("Transparent edges", "over colour")
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.space.s.dp)) {
@@ -372,11 +343,6 @@ private fun IllustrationsCard() {
     }
 }
 
-/**
- * Three photos painted by one `Canvas`, each a third of its width with rounded corners: the
- * twin of the gallery's `Painter::image` card. A photo not in the cache decodes at its third's
- * size, asked for once the canvas is measured.
- */
 @Composable
 private fun CanvasCard(pictures: Pictures) {
     val sources = remember { ImagesModel.CANVAS_PHOTOS.map(pictures::photo) }
@@ -418,7 +384,6 @@ private fun CanvasCard(pictures: Pictures) {
     }
 }
 
-/** [bitmap] drawn to cover the box at [x] of [w] by [h], centred, as `ImageFit::Cover`. */
 private fun DrawScope.drawCover(
     bitmap: ImageBitmap,
     x: Float,
@@ -437,11 +402,6 @@ private fun DrawScope.drawCover(
     )
 }
 
-/**
- * The picture [ImagesModel.NETWORK_PATH] from the measure server through a direct
- * `HttpsURLConnection` into a `ByteArray`, then `ImageDecoder`, in a build made with
- * `-Pframebind.labHttpsCa=<pem>`; any other build has no host and connects to nothing.
- */
 @Composable
 private fun NetworkCard(pictures: Pictures) {
     val host = BuildConfig.LAB_HTTPS_HOST
@@ -465,7 +425,6 @@ private fun NetworkCard(pictures: Pictures) {
     }
 }
 
-/** The network picture's source: its bytes fetched on the pool thread, zero-filled after. */
 private fun networkSource(host: String): PictureSource {
     var body = ByteArray(0)
     return PictureSource("network:${ImagesModel.NETWORK_PATH}", release = { body.fill(0) }) {
@@ -474,10 +433,6 @@ private fun networkSource(host: String): PictureSource {
     }
 }
 
-/**
- * One `GET` of [url] into one `ByteArray` of its `Content-Length`, within the image cache's bound
- * ([readExactly]); no cache, no redirects.
- */
 private fun fetch(url: String): ByteArray {
     val connection = URL(url).openConnection() as HttpsURLConnection
     connection.useCaches = false
@@ -492,13 +447,6 @@ private fun fetch(url: String): ByteArray {
     }
 }
 
-/**
- * The system's photo picker (`PickVisualMedia`, no permission) and camera app
- * (`ACTION_IMAGE_CAPTURE` and `ACTION_VIDEO_CAPTURE` into a new MediaStore item, which stays in
- * the user's shared library), called directly. A picked or taken photo shows below; a video
- * shows its line only. A cancelled capture, or a phone with no camera app, deletes the empty
- * item; the item's address outlives the activity, which the system may end behind the camera.
- */
 @Composable
 private fun CaptureCard(pictures: Pictures) {
     val context = LocalContext.current
@@ -554,7 +502,6 @@ private fun CaptureCard(pictures: Pictures) {
     }
 }
 
-/** Launches with [input]; false when no app on the phone takes it. */
 private fun <I> ActivityResultLauncher<I>.starts(input: I): Boolean = try {
     launch(input)
     true
@@ -562,14 +509,12 @@ private fun <I> ActivityResultLauncher<I>.starts(input: I): Boolean = try {
     false
 }
 
-/** Deletes [item], even when the page closes meanwhile. */
 private suspend fun deleteItem(context: Context, item: Uri) {
     withContext(Dispatchers.IO + NonCancellable) {
         context.contentResolver.delete(item, null, null)
     }
 }
 
-/** A new item in the shared library for the camera app to write, or null if none is made. */
 private suspend fun newItem(context: Context, video: Boolean): Uri? = withContext(Dispatchers.IO) {
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, "twin-${System.currentTimeMillis()}")
@@ -583,10 +528,7 @@ private suspend fun newItem(context: Context, video: Boolean): Uri? = withContex
     context.contentResolver.insert(collection, values)
 }
 
-/** An avatar's side, in dp: Soft's `avatar_size` in Touch (`ListStyle`). */
 private const val AVATAR_DP = 40
 private const val HTTP_OK = 200
-/** The HTTPS plugin's default connect bound (`DEFAULT_CONNECT_TIMEOUT_MS`). */
 private const val CONNECT_TIMEOUT_MS = 10_000
-/** The HTTPS plugin's default deadline (`DEFAULT_DEADLINE_MS`), as a read bound. */
 private const val READ_TIMEOUT_MS = 30_000

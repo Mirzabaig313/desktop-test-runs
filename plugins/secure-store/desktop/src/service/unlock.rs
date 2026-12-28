@@ -1,5 +1,3 @@
-//! The one call that is made to show the service's windows.
-
 use std::collections::HashMap;
 
 use zbus::{OwnedObjectPath, Variant};
@@ -9,14 +7,13 @@ use super::line::{Failure, read};
 use super::prompt::Patience;
 use super::stop::Stop;
 
-/// The name of the collection that is made when there is none, which the user sees.
+/// The user sees this name.
 const NEW_COLLECTION_LABEL: &str = "Default keyring";
 
 impl Keyring {
     /// Opens every locked collection and every locked item of the app's, and makes the default
     /// collection where there is none. Each can show a window, one after the other, and one `stop`
-    /// ends them all. It is
-    /// [`Failure::Locked`] when something is locked all the same.
+    /// ends them all. It is [`Failure::Locked`] when something is still locked after that.
     ///
     /// After its first window it does not begin again by itself: a service that is lost then is
     /// [`Failure::Unavailable`].

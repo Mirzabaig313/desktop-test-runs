@@ -1,6 +1,5 @@
-//! The Fields page driven through the app: typing, the keyboard's Enter actions, the secret
-//! field, the note under the keyboard, Continue and the email's error, and the form states
-//! card (the one-time code and the nickname that a button disables).
+//! The Fields page driven through the app: typing, the keyboard's keys, the secret fields, the
+//! error, the field states and the Keys card.
 
 use accesskit::{
     Action, ActionData, ActionRequest, Invalid, Node, NodeId, Role, Toggled, TreeId, TreeUpdate,
@@ -20,13 +19,13 @@ use crate::build_counts::{Tree, count};
 use crate::fields::{self, EMAIL_ERROR, FieldsState};
 use crate::probe;
 
-/// The Fields page's button on the home screen.
+/// The page's index among the pages.
 const FIELDS_PAGE: usize = 5;
 
-/// The keyboard's height on a phone in portrait, in dp.
+/// A phone keyboard's height in portrait, in dp.
 const KEYBOARD: f32 = 300.0;
 
-/// The border widths of the field boxes that show, in dp and paint order: 2 on the focused one.
+/// The border widths of the visible field boxes in dp. The focused one has 2.
 fn border_widths(scene: &Scene) -> Vec<f32> {
     testing::instances(scene)
         .quads
@@ -36,7 +35,7 @@ fn border_widths(scene: &Scene) -> Vec<f32> {
         .collect()
 }
 
-/// The configs the keyboard was (re)started with.
+/// The configs that the keyboard was started or restarted with.
 fn started(requests: &[PlatformRequest]) -> Vec<InputConfig> {
     requests
         .iter()
@@ -48,16 +47,13 @@ fn started(requests: &[PlatformRequest]) -> Vec<InputConfig> {
 }
 
 impl Phone {
-    /// Opens the Fields page; its state and the page as drawn.
     pub(super) fn open_fields(&mut self) -> (FieldsState, Scene) {
         let scene = self.open(FIELDS_PAGE);
         let state = fields::probe().expect("the Fields page is built");
-        // What opening the page queued (nothing for the keyboard: no field has focus).
         assert_eq!(started(&self.app.take_requests()), []);
         (state, scene)
     }
 
-    /// One keyboard call to the focused field.
     fn ime(&mut self, edit: ImeEdit) {
         assert!(self.app.ime_edit(edit), "a field has the focus");
     }
@@ -81,8 +77,7 @@ impl Phone {
     }
 }
 
-/// A phone on its side, as the test phone showed it on 2026-12-26: 390 dp high, 272 of them under
-/// the keyboard. The page's title stood fixed and left 4 px for the field being typed in.
+/// A phone on its side: 390 dp high, with 272 of them under the keyboard.
 #[test]
 fn a_short_window_gives_the_titles_room_to_the_field() {
     let mut p = phone();
@@ -112,7 +107,6 @@ fn a_short_window_gives_the_titles_room_to_the_field() {
     assert!(shows_title(&mut p), "the keyboard went: the title is back");
 }
 
-/// Whether the page's title is in the accessibility tree: the heading "Fields".
 fn shows_title(p: &mut Phone) -> bool {
     let update = accessibility::tree(&mut p.app);
     update
@@ -123,18 +117,15 @@ fn shows_title(p: &mut Phone) -> bool {
 
 #[test]
 fn fields_page_types_through_the_app() {
-    // The layout checked next holds for `phone()`'s size, system bars and font only.
     let mut p = phone();
     let (s, scene) = p.open_fields();
     assert_eq!(p.echo(s), "name 0 · email 0 <> · note 0");
     let boxes = field_boxes(&scene);
-    // Three boxes show: the note lies under the tab bar, which ends the page.
+    // The note lies under the tab bar.
     assert_eq!(boxes.len(), 3, "{boxes:?}");
 
-    // A tap on Name starts the keyboard: words capitalised, Next on its Enter key.
     p.tap(boxes[0]);
-    // The host sends the keyboard's height: the tab bar goes and the page ends at the keyboard's
-    // top. The three fields show above it, and the note lies under it.
+    // The tab bar goes, and the page ends at the keyboard's top.
     p.keyboard(KEYBOARD);
     let shown = field_boxes(&p.settle());
     let keyboard_top = H as f32 - KEYBOARD * SCALE;
@@ -154,8 +145,8 @@ fn fields_page_types_through_the_app() {
         )]
     );
 
-    // Gboard composes a word in a batch per key, then commits it and a space; the echo follows
-    // each step. "ë" as e + U+0308 and 👍🏽 are one grapheme each.
+    // A keyboard composes a word in a batch per key, then commits it with a space. "ë" as e +
+    // U+0308 and the emoji are one grapheme each.
     for word in ["Z", "Zo", "Zoe", "Zoe\u{308}"] {
         p.ime(ImeEdit::BeginBatch);
         p.compose(word);
@@ -175,14 +166,12 @@ fn fields_page_types_through_the_app() {
     the_note_counts_each_line(&mut p, s);
 }
 
-/// The kinds of keyboard started since the last look.
 fn started_kinds(p: &mut Phone) -> Vec<InputKind> {
     let requests = p.app.take_requests();
     started(&requests).iter().map(|c| c.kind).collect()
 }
 
-/// [`fields_page_types_through_the_app`] after the name: Next goes to Email, whose text the
-/// echo shows, and typing never restarted the keyboard.
+/// Typing must not restart the keyboard.
 fn email_after_next(p: &mut Phone, s: FieldsState) {
     p.ime(ImeEdit::Action(EnterAction::Next));
     assert_eq!(started_kinds(p), [InputKind::Email]);
@@ -190,7 +179,6 @@ fn email_after_next(p: &mut Phone, s: FieldsState) {
     p.commit("ana");
     p.commit("@example.com");
     assert_eq!(p.echo(s), "name 5 · email 15 <ana@example.com> · note 0");
-    // A backspace from the keyboard.
     p.ime(ImeEdit::DeleteSurrounding {
         before: 4,
         after: 0,
@@ -198,11 +186,8 @@ fn email_after_next(p: &mut Phone, s: FieldsState) {
     assert_eq!(p.echo(s), "name 5 · email 11 <ana@example> · note 0");
 }
 
-/// [`fields_page_types_through_the_app`] at the page's end: the note takes several lines,
-/// each counted, and keeps its newline.
 fn the_note_counts_each_line(p: &mut Phone, s: FieldsState) {
-    // The user closes the keyboard (Back), the email keeps the focus and the bar is back; then
-    // the drag brings the note up.
+    // Back closes the keyboard, and the email keeps the focus.
     p.keyboard(0.0);
     p.settle();
     let x = W as f32 / 2.0;
@@ -239,7 +224,6 @@ fn next_moves_focus_done_hides_keyboard() {
         "the keyboard restarts for Email"
     );
     assert_eq!(p.app.input_config().map(|c| c.kind), Some(InputKind::Email));
-    // Email's box takes the focus border, 2 dp.
     let widths = border_widths(&p.settle());
     assert_eq!(widths[..3], [1.0, 2.0, 1.0]);
     assert_eq!(
@@ -248,8 +232,6 @@ fn next_moves_focus_done_hides_keyboard() {
         "Email's Enter key is Next too"
     );
 
-    // Next on Email goes on to the password; Done there closes the keyboard and gives the
-    // focus up.
     p.ime(ImeEdit::Action(EnterAction::Next));
     let configs = started(&p.app.take_requests());
     assert_eq!(
@@ -312,10 +294,8 @@ fn password_never_reaches_the_echo_line() {
     p.commit("!");
     assert_eq!(p.echo(s), before);
     p.settle();
-    // Nor does it reach the echo line's node, which reads as the line does; only the revealed
-    // field holds the text (password_in_the_tree_only_while_revealed checks which nodes). No
-    // keyboard is up, so the bar ends the page and the echo line lies under it: a drag brings
-    // the line up.
+    // `password_in_the_tree_only_while_revealed` checks which nodes hold it. Here the echo line,
+    // below the tab bar, must not.
     let x = W as f32 / 2.0;
     p.drag((x, H as f32 * 0.8), (x, H as f32 * 0.2), 20, 30);
     p.settle();
@@ -331,11 +311,8 @@ fn password_never_reaches_the_echo_line() {
     );
 }
 
-/// The Fields page's password buffer is secret after a typed character, and its email buffer
-/// is not. The page makes the password buffer with `EditBuffer::new_secret`, so this pins
-/// that and that nothing turns the other fields' buffers secret; that a field turns a plain
-/// buffer secret itself is tested in `framebind-core` (`text_input::tests::secret_buffer`) and
-/// in `framebind-widgets` (`tests/secret_collapse.rs`).
+/// The page makes this buffer with `EditBuffer::new_secret`. That a field turns a plain buffer
+/// secret is tested in `framebind-core` and `framebind-widgets`.
 #[test]
 fn the_password_buffer_stays_secret_once_typed() {
     let mut p = phone();
@@ -358,20 +335,18 @@ fn note_stays_above_the_keyboard() {
     p.tap(note);
     p.settle();
 
-    // The keyboard opens: the host adds its height to the bottom inset (the IME inset, which
-    // covers the gesture bar too) and sends it alone, and the page scrolls the note's caret back
-    // into view, with room to spare.
+    // The host adds the keyboard's height to the bottom inset. The page then scrolls the note's
+    // caret into view.
     p.keyboard(KEYBOARD);
     let shrunk = p.settle();
-    // The focused box (its border is 2 dp) is the note.
+    // The focused box has a border of 2 dp.
     let note = testing::instances(&shrunk)
         .quads
         .iter()
         .filter(|q| (q.border_width - 2.0 * SCALE).abs() < 0.01)
         .find_map(|q| visible(q.bounds, q.clip))
         .expect("the note still shows");
-    // Its padding, its first line and the 16 dp the reveal keeps free show, above the
-    // keyboard.
+    // The box's padding, its first line and the 16 dp that the reveal keeps free.
     let keyboard_top = H as f32 - KEYBOARD * SCALE;
     assert!(
         note[3] >= 48.0 * SCALE && note[1] + note[3] <= keyboard_top,
@@ -394,7 +369,7 @@ fn echo_line_shows_while_typing_in_the_note() {
     p.keyboard(KEYBOARD);
     p.settle();
 
-    // Each line typed, the echo line shows whole, between the status bar and the keyboard.
+    // The echo line stays whole between the status bar and the keyboard.
     let line_height = default_theme(false).type_scale.caption.line_height;
     let keyboard_top = H as f32 / SCALE - KEYBOARD;
     for (typed, count) in [("one", 3), ("\ntwo", 7), ("\nthree", 13)] {
@@ -415,22 +390,18 @@ fn echo_line_shows_while_typing_in_the_note() {
     }
 }
 
-// ---- Continue, the email's error, the code and the nickname ----
-
-/// The one node of `role` named `name` in `u`.
 fn node<'u>(u: &'u TreeUpdate, role: Role, name: &str) -> (NodeId, &'u Node) {
     let id = accessibility::one(u, role, name);
     let (_, n) = u.nodes.iter().find(|(i, _)| *i == id).expect("in the tree");
     (id, n)
 }
 
-/// `n`'s bounds as `[x, y, w, h]` px, as `Phone::tap` takes them.
+/// `n`'s bounds as `[x, y, w, h]` px.
 fn px(n: &Node) -> [f32; 4] {
     let b = n.bounds().expect("bounds");
     [b.x0, b.y0, b.width(), b.height()].map(|v| v as f32 * SCALE)
 }
 
-/// The menu's buttons in `u`, in tree order.
 fn menu_buttons(u: &TreeUpdate) -> Vec<&str> {
     u.nodes
         .iter()
@@ -440,7 +411,7 @@ fn menu_buttons(u: &TreeUpdate) -> Vec<&str> {
         .collect()
 }
 
-/// The glyphs drawn in `Danger` that show, `[x, y, w, h]` px.
+/// The visible glyphs in `Danger`, as `[x, y, w, h]` px.
 fn danger_glyphs(scene: &Scene) -> Vec<[f32; 4]> {
     let danger = to_linear_premul(default_theme(false).colors.danger);
     testing::instances(scene)
@@ -452,7 +423,6 @@ fn danger_glyphs(scene: &Scene) -> Vec<[f32; 4]> {
 }
 
 impl Phone {
-    /// `key` from a hardware keyboard, with Ctrl held when `ctrl`.
     fn key(&mut self, key: Key, ctrl: bool) -> bool {
         let held = Modifiers {
             ctrl,
@@ -461,20 +431,17 @@ impl Phone {
         self.app.key_event(KeyEvent::new(key, held))
     }
 
-    /// The Note field's box, `[x, y, w, h]` px, found by its role and name in the settled
-    /// tree: the page's one multiline field.
+    /// The page's one multiline field, as `[x, y, w, h]` px.
     fn note_box(&mut self) -> [f32; 4] {
         let u = self.tree();
         px(node(&u, Role::MultilineTextInput, "Note").1)
     }
 
-    /// The settled tree, checked as an adapter takes it.
     fn tree(&mut self) -> TreeUpdate {
         self.settle();
         accessibility::tree(&mut self.app)
     }
 
-    /// Taps the one node of `role` named `name` in the settled tree.
     fn tap_named(&mut self, role: Role, name: &str) {
         let u = self.tree();
         let at = px(node(&u, role, name).1);
@@ -482,12 +449,11 @@ impl Phone {
         self.settle();
     }
 
-    /// The email's error.
     fn error(&mut self, s: FieldsState) -> Option<&'static str> {
         self.app.update(|| s.email_error.get())
     }
 
-    /// Types "ana" (no `@`) in the email and "pw" in the password.
+    /// Types "ana", without an `@`, and "pw".
     fn fill_in(&mut self, boxes: &[[f32; 4]]) {
         self.tap(boxes[1]);
         self.commit("ana");
@@ -496,7 +462,6 @@ impl Phone {
         self.settle();
     }
 
-    /// Drags the page up until its end shows.
     fn scroll_to_end(&mut self) {
         let x = W as f32 / 2.0;
         for _ in 0..3 {
@@ -515,7 +480,7 @@ fn continue_is_disabled_until_both_fields_are_filled() {
         node(&p.tree(), Role::Button, "Continue").1.is_disabled(),
         "both empty"
     );
-    // An email without `@`: Continue, had it run, would show the error.
+    // Continue would show the error if it ran.
     p.tap(boxes[1]);
     p.commit("ana");
     let u = p.tree();
@@ -534,7 +499,7 @@ fn continue_is_disabled_until_both_fields_are_filled() {
     assert_eq!(started(&p.app.take_requests()), [], "nor moved the focus");
     assert_eq!(p.app.input_config().map(|c| c.kind), Some(InputKind::Email));
 
-    // Both filled in: enabled, and Tab from the password reaches it past the eye.
+    // Tab from the password reaches Continue past the eye.
     p.tap(boxes[2]);
     p.commit("pw");
     let u = p.tree();
@@ -554,14 +519,13 @@ fn continue_is_disabled_until_both_fields_are_filled() {
     }
     assert_eq!(p.tree().focus, id, "Tab reaches Continue");
 
-    // The password emptied while Continue has the focus: disabled, Enter goes to the system.
+    // Emptied while Continue has the focus: Enter goes to the system.
     p.app.update(|| s.password.update(|b| b.set_text("")));
     assert!(node(&p.tree(), Role::Button, "Continue").1.is_disabled());
     assert!(!p.key(Key::Enter, false), "Enter goes to the system");
     p.settle();
     assert_eq!(p.error(s), None, "Enter ran nothing");
 
-    // Filled in again, Enter runs it.
     p.app.update(|| s.password.update(|b| b.set_text("pw")));
     p.settle();
     assert!(p.key(Key::Enter, false));
@@ -596,8 +560,7 @@ fn continue_with_bad_email_focuses_and_shows_error() {
     );
     assert_eq!(p.error(s), Some(EMAIL_ERROR));
 
-    // The email has the focus border, and the message shows in `Danger` between its box and
-    // the password's.
+    // The message shows between the email's box and the password's.
     let scene = p.settle();
     assert_eq!(border_widths(&scene)[..3], [1.0, 2.0, 1.0]);
     let boxes = field_boxes(&scene);
@@ -611,7 +574,7 @@ fn continue_with_bad_email_focuses_and_shows_error() {
         );
     }
 
-    // To a screen reader it is the email's error, said once.
+    // A screen reader hears it once, as the email's error.
     let u = accessibility::tree(&mut p.app);
     let (_, email) = node(&u, Role::EmailInput, "Email");
     assert_eq!(email.description(), Some(EMAIL_ERROR));
@@ -631,7 +594,6 @@ fn a_good_email_clears_the_error() {
     p.tap_named(Role::Button, "Continue");
     assert_eq!(p.error(s), Some(EMAIL_ERROR));
 
-    // The email has the focus: the rest of the address goes in, and Continue accepts it.
     p.commit("@example.com");
     let u = p.tree();
     let at = px(node(&u, Role::Button, "Continue").1);
@@ -676,8 +638,7 @@ fn the_nickname_field_is_disabled_by_its_switch() {
     );
     assert_eq!(p.app.input_config(), None);
 
-    // Tab from the code goes past its eye and the digits field to the switch, skipping the
-    // nickname.
+    // Tab from the code passes its eye and the digits field, and skips the disabled nickname.
     p.tap_named(Role::PasswordInput, "Code");
     assert!(p.app.input_config().is_some(), "the code has the focus");
     for _ in 0..3 {
@@ -686,7 +647,6 @@ fn the_nickname_field_is_disabled_by_its_switch() {
     }
     assert_eq!(p.tree().focus, switch, "Tab skips the nickname");
 
-    // Enabled again, with no rebuild: a tap focuses it.
     p.tap_named(Role::Button, "Enable");
     assert!(p.app.update(|| s.nickname_on.get()));
     let u = p.tree();
@@ -706,7 +666,6 @@ fn the_nickname_field_is_disabled_by_its_switch() {
 fn code_field_eye_says_show_code_never_copies() {
     let mut p = phone();
     let (s, _) = p.open_fields();
-    // The password's eye keeps its own name.
     node(&p.tree(), Role::Button, "Show password");
     p.scroll_to_end();
     let u = p.tree();
@@ -714,7 +673,6 @@ fn code_field_eye_says_show_code_never_copies() {
     p.tap_named(Role::PasswordInput, "Code");
     p.commit("123456");
 
-    // Revealed by its eye, the code shows to a screen reader.
     assert!(accessibility::act(&mut p.app, eye, Action::Click));
     let u = p.tree();
     assert_eq!(
@@ -724,7 +682,7 @@ fn code_field_eye_says_show_code_never_copies() {
     let code = px(node(&u, Role::TextInput, "Code").1);
     assert_eq!(node(&u, Role::TextInput, "Code").1.value(), Some("123456"));
 
-    // A long press on the code selects it; the menu offers no Copy.
+    // A long press selects the code, and the menu offers no Copy.
     p.long_press(code[0] + 26.0 * SCALE, code[1] + code[3] / 2.0);
     let u = p.tree();
     let menu = menu_buttons(&u);
@@ -734,7 +692,6 @@ fn code_field_eye_says_show_code_never_copies() {
         "{menu:?}"
     );
 
-    // Nor do Ctrl+C or the keyboard's Copy queue a copy.
     p.app.take_requests();
     p.key(Key::Char('a'), true);
     p.key(Key::Char('c'), true);
@@ -782,17 +739,14 @@ fn a_focused_nickname_gives_up_the_focus_when_disabled() {
     assert!(node(&u, Role::TextInput, "Nickname").1.is_disabled());
 }
 
-// ---- The sections, and the States card's four more fields ----
-
-/// The sections' names and their hints, as the page shows them.
+/// The sections' names and hints.
 const SECTIONS: [(&str, &str); 3] = [
     ("Account", "Next, Next, Done; Continue checks the email"),
     ("Note", "the keyboard opens over it"),
     ("States", "a code, and a field in each state"),
 ];
 
-/// The tree at the top of the page and after each of three drags up, which together show every
-/// section: a node below the fold is not in the tree.
+/// The trees at the top and after each of three drags, which together show every section.
 fn scrolled_trees(p: &mut Phone) -> Vec<TreeUpdate> {
     let x = W as f32 / 2.0;
     let mut trees = vec![p.tree()];
@@ -803,8 +757,7 @@ fn scrolled_trees(p: &mut Phone) -> Vec<TreeUpdate> {
     trees
 }
 
-/// How many nodes of `u` are a group named `name` (core's `Role::Group` is a generic container
-/// to an adapter).
+/// AccessKit has no group role, so a section is a generic container.
 fn groups_named(u: &TreeUpdate, name: &str) -> usize {
     u.nodes
         .iter()
@@ -812,7 +765,6 @@ fn groups_named(u: &TreeUpdate, name: &str) -> usize {
         .count()
 }
 
-/// Whether the tree has the tab bar, which the page keeps while no keyboard is up.
 fn has_tab_bar(u: &TreeUpdate) -> bool {
     u.nodes.iter().any(|(_, n)| n.label() == Some("Tabs"))
 }
@@ -840,12 +792,10 @@ fn fields_page_reads_as_its_sections() {
             assert_eq!(accessibility::holding(u, hint), [], "{name}'s hint");
         }
     }
-    // The Keys card is a group with no hint.
     assert!(
         trees.iter().any(|u| groups_named(u, "Keys") == 1),
         "a group named Keys"
     );
-    // The title is the page's one heading.
     accessibility::one(&trees[0], Role::Heading, "Fields");
 }
 
@@ -898,7 +848,7 @@ fn read_only_field_takes_no_edit() {
     let at = px(n);
     p.app.take_requests();
 
-    // A tap focuses it for copying, and no keyboard opens.
+    // The focus lets the user copy, and no keyboard opens.
     p.tap(at);
     p.settle();
     assert_eq!(started(&p.app.take_requests()), [], "no keyboard");
@@ -945,7 +895,7 @@ fn the_error_field_shows_its_message_once() {
     assert!(!message.is_empty());
     let drawn = danger_glyphs(&p.settle());
     assert!(!drawn.is_empty(), "the message is drawn in Danger");
-    // The error says nothing of the text: it is the app's own fixed line.
+    // The error is the app's fixed line and holds none of the text.
     assert_eq!(accessibility::holding(&u, message).len(), 1, "said once");
 }
 
@@ -974,7 +924,6 @@ fn search_field_clears_and_hides_the_bar() {
     assert_eq!(node(&u, Role::TextInput, "Search").1.value(), Some(""));
 }
 
-/// The height of the one heading named `title`, in dp.
 fn heading_height(u: &TreeUpdate, title: &str) -> f64 {
     let (_, n) = node(u, Role::Heading, title);
     n.bounds().expect("the title has bounds").height()
@@ -995,7 +944,7 @@ fn tab_roots_have_a_large_title_and_no_back() {
         );
         large.push((title, heading_height(&u, title)));
     }
-    // The same pages pushed from a row: the standard bar, a smaller title, and Back.
+    // Pushed from a row, the pages have the standard bar with Back.
     let mut p = phone();
     p.open_fields();
     let u = p.tree();
@@ -1033,20 +982,16 @@ fn focusing_the_read_only_field_keeps_the_bar() {
     let at = px(node(&u, Role::TextInput, "Read only").1);
     p.tap(at);
     let u = p.tree();
-    // The field has the focus, and no keyboard opens, so nothing takes the bar's place.
+    // No keyboard opens, so the tab bar stays.
     let (focused, _) = node(&u, Role::TextInput, "Read only");
     assert_eq!(u.focus, focused, "the field has the focus");
     assert!(has_tab_bar(&u), "no keyboard is up: the bar stays");
 }
 
-// ---- The code's and the nickname's options, and the Keys card ----
-
-/// The code's text.
 fn code_text(p: &mut Phone, s: FieldsState) -> String {
     p.app.update(|| s.code.with(|b| b.text().to_owned()))
 }
 
-/// The nickname's text.
 fn nickname_text(p: &mut Phone, s: FieldsState) -> String {
     p.app.update(|| s.nickname.with(|b| b.text().to_owned()))
 }
@@ -1061,7 +1006,7 @@ fn the_code_field_takes_six_digits() {
     assert_eq!(code_text(&mut p, s), "123456", "digits only, at most six");
     assert!(p.app.paste("99x"));
     assert_eq!(code_text(&mut p, s), "123456", "a full code takes no more");
-    // A secret field still: the keyboard reads bullets.
+    // The keyboard reads bullets.
     assert_eq!(
         p.app.ime_text(framebind_core::ImeText::Before(32)),
         Some("••••••".into())
@@ -1082,8 +1027,8 @@ fn the_nickname_stops_at_twenty_and_counts() {
     p.settle();
     assert_eq!(nickname_text(&mut p, s), "Nickname dev01234567");
     assert_eq!(accessibility::holding(&p.tree(), "20 / 20").len(), 1);
-    // The counter counts what a person sees: an accent on its own letter (two scalars), a family
-    // of three joined people (five scalars) and a letter are three, not eight characters.
+    // An accented letter, a family of three joined people and a letter: three graphemes in eight
+    // scalars.
     let seen = "e\u{301}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x";
     assert_eq!(seen.chars().count(), 8);
     p.app.update(|| s.nickname.update(|b| b.set_text(seen)));
@@ -1091,13 +1036,11 @@ fn the_nickname_stops_at_twenty_and_counts() {
     assert_eq!(accessibility::holding(&p.tree(), "3 / 20").len(), 1);
 }
 
-/// The Keys card's number.
 fn number(p: &mut Phone, s: FieldsState) -> i32 {
     p.app.update(|| s.number.get())
 }
 
-/// Taps the Search field and presses Tab: the way into the Keys box, as its hint says. Returns the
-/// box's node, which has the focus.
+/// Taps the Search field and presses Tab. Returns the Keys box, which then has the focus.
 fn tab_to_the_number(p: &mut Phone) -> NodeId {
     p.tap_named(Role::TextInput, "Search");
     assert!(p.key(Key::Tab, false), "Tab moves the focus");
@@ -1107,14 +1050,13 @@ fn tab_to_the_number(p: &mut Phone) -> NodeId {
     id
 }
 
-/// What a password manager does with no autofill service, on Windows and on Linux: it types the
-/// user name, Tab, and the password.
+/// A password manager without an autofill service types the user name, Tab and the password.
 #[test]
 fn tab_goes_from_the_email_to_the_password() {
     for density in [Density::Touch, Density::Compact] {
         let mut p = phone();
         if density == Density::Compact {
-            // The home screen's compact rows all show at once.
+            // At `Density::Compact` the home screen's rows all show at once.
             p.app.set_density(density);
             p.settle();
             p.tap_named(Role::ListItem, "Fields");
@@ -1126,7 +1068,7 @@ fn tab_goes_from_the_email_to_the_password() {
         for c in "ana@example.org".chars() {
             assert!(p.key(Key::Char(c), false));
         }
-        // With no frame between, as a program types.
+        // No frame in between, since a program types that fast.
         assert!(p.key(Key::Tab, false));
         for c in "pw-7".chars() {
             assert!(p.key(Key::Char(c), false));
@@ -1159,7 +1101,7 @@ fn the_keys_card_takes_the_arrows() {
     }
     assert!(!p.key(Key::Char('a'), false), "other keys are not taken");
     assert_eq!(number(&mut p, s), fields::NUMBER_START);
-    // The ends hold the number, and the box still takes the key.
+    // At an end of the range the box still takes the key.
     for _ in 0..2 * fields::MAX_NUMBER {
         assert!(p.key(Key::Up, false));
     }
@@ -1168,17 +1110,15 @@ fn the_keys_card_takes_the_arrows() {
         assert!(p.key(Key::Down, false));
     }
     assert_eq!(number(&mut p, s), fields::MIN_NUMBER);
-    // The box shows the number it holds.
     p.settle();
     let u = p.tree();
     assert_eq!(node(&u, Role::Slider, "Number").1.value(), Some("0"));
-    // Tab is never claimed: it leaves the box.
+    // Tab is never claimed.
     assert!(p.key(Key::Tab, false));
     p.settle();
     assert_ne!(p.tree().focus, id, "Tab leaves the box");
 }
 
-/// `action` with `data` on `id`, as a service does.
 fn act_with(p: &mut Phone, id: NodeId, action: Action, data: ActionData) -> bool {
     p.app.accessibility_action(ActionRequest {
         action,
@@ -1299,15 +1239,15 @@ fn the_digits_field_keeps_digits_only() {
     );
 }
 
-/// The hints of the fields the app would give a password manager now.
+/// The hints that a password manager would get.
 fn hints(p: &mut Phone) -> Vec<AutofillHint> {
     let mut fields = Vec::new();
     p.app.autofill_fields(&mut fields);
     fields.iter().map(|field| field.hint).collect()
 }
 
-/// The email, the password and the code, and no other field of the page. This is the test an app
-/// with secrets keeps for its own screens, with an empty list.
+/// An app can keep the same test for its own screens, with an empty list where nothing may be
+/// filled.
 #[test]
 fn only_the_sign_in_fields_can_be_filled() {
     let mut p = phone();
@@ -1334,6 +1274,6 @@ fn only_the_sign_in_fields_can_be_filled() {
         .app
         .update(|| [s.email, s.password, s.code].map(|b| b.with(|b| b.text().to_owned())));
     assert_eq!(filled, ["ann@example.org", "hunter2", "123456"]);
-    // The echo line hears of the email, as after typing, and of nothing else.
+    // The echo line hears of the filled email, and of nothing else.
     assert_eq!(p.echo(s), "name 0 · email 15 <ann@example.org> · note 0");
 }

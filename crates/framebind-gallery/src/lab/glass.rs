@@ -1,13 +1,4 @@
-//! The Lab page, the Glass tree: the large title in the content (a tab root) or the standard bar
-//! with Back (pushed from a row), the caption under the title, then inset groups: "Look" (the
-//! segmented control), "Frame" (the report's numbers as rows with values) with the host's
-//! statistics line under it, one group for each scene with its frames as rows, the calibration
-//! scenes in one group, and "Runs" (the two run buttons, the run's counter, the last run's line
-//! and the last S6 sequence's line).
-//!
-//! It is a view only: the groups, rows and lines are the Soft tree's parts in `page.rs` and the
-//! texts and handlers of `lab/mod.rs`, over the one run the page's root makes and the gallery's
-//! [`LabState`](super::LabState), so a run's result shows in both trees.
+//! The Lab page in the Glass layout: inset groups over the parts and texts of `page.rs`.
 
 use framebind_core::{BuildCx, ElementId, View};
 use framebind_widgets::{SPACE, caption, column, list_section, top_bar};
@@ -19,7 +10,6 @@ use super::{CAPTION, Run, look, stats_line};
 use crate::Gallery;
 use crate::layout::{fixed_bar_page, page_bar, scrolling_title_page};
 
-/// The Glass Lab page over `run`: a tab's root, or pushed from a row when `pushed`.
 pub(super) fn tree(g: Gallery, run: Run, pushed: bool) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         #[cfg(test)]
@@ -33,10 +23,9 @@ pub(super) fn tree(g: Gallery, run: Run, pushed: bool) -> impl View {
     }
 }
 
-/// What the scroll view holds under the title, top to bottom.
 fn groups(g: Gallery, run: Run) -> Vec<Box<dyn View>> {
     let mut parts: Vec<Box<dyn View>> = vec![
-        // In line with the title, which sits 4 dp further in than the groups.
+        // Lines up with the title, which sits 4 dp further in than the groups.
         Box::new(column((caption(CAPTION),)).padding_xy(SPACE.xs, 0.0)),
         Box::new(list_section(
             "Look",
@@ -49,8 +38,6 @@ fn groups(g: Gallery, run: Run) -> Vec<Box<dyn View>> {
     parts
 }
 
-/// The runs: the two buttons, the 20-frame run's counter, the last run on the whole surface and
-/// the last S6 sequence.
 fn runs_group(g: Gallery, run: Run) -> impl View {
     list_section(
         "Runs",

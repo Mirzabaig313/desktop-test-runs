@@ -11,10 +11,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The reply buffer alone: the prefix, the body read into the same array, the cap counted on the
- * bytes read, the growth and the trim, and every array it outgrows zero-filled.
- */
 class ReplyBufferTest {
     private val allocated = ArrayList<ByteArray>()
     private val record: (Int) -> ByteArray = { size -> ByteArray(size).also { allocated += it } }
@@ -26,7 +22,6 @@ class ReplyBufferTest {
         kept: List<String?> = emptyList(),
     ) = ReplyBuffer(status, kept, contentLength, cap, record)
 
-    /** A stream of [bytes] that returns at most [chunk] bytes a read. */
     private class Chunked(bytes: ByteArray, private val chunk: Int) : InputStream() {
         private val source = ByteArrayInputStream(bytes)
         val targets = ArrayList<ByteArray>()
@@ -52,7 +47,7 @@ class ReplyBufferTest {
     @Test
     fun aContentLengthPresizesTheArray() {
         buffer(contentLength = 40_000).wipe()
-        // Version, status, an empty kept list and the body's length come before the body.
+        // Version, status, empty kept list and body length precede the body.
         assertEquals(13 + 40_000, allocated.single().size)
         buffer(contentLength = 1L shl 40, cap = 40_000).wipe()
         assertEquals("at most the cap", 13 + 40_000, allocated[1].size)
@@ -161,8 +156,7 @@ class ReplyBufferTest {
 
     @Test
     fun aFailedPrefixWriteLeavesTheArrayZeroFilled() {
-        // A kept value of chars above one byte never passes isKeptValue; written anyway, the
-        // prefix write throws after the version and status are in the array.
+        // Such a value never passes [isKeptValue]. Written anyway, the prefix write throws partway.
         assertThrows(IllegalArgumentException::class.java) {
             buffer(status = 200, kept = listOf("a\u0100"))
         }

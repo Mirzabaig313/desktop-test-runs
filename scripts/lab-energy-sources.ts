@@ -1,27 +1,23 @@
-// Reader for probe 10 of scripts/lab-energy.sh, the source probe of the Live Updates measure
-// (design 2026-12-03-live-updates-plugin.md section 12): which of three Perfetto sources reach a
-// trace recorded from the test on a Test Lab Pixel 8's user build while a live update is started
-// and advanced. For each source it counts the events that the measure would use, and reports a
-// source with no such event as missing, never as 0.
+// Reads which of three Perfetto sources reach a trace on a user build while a live update is
+// started and advanced: input events, binder transactions and AIDL slices. A source without a
+// matching event is reported as missing, never as 0.
 //
-// Perfetto field numbers, read from the published protos (github.com/google/perfetto, main and tags
-// v45.0 and v48.1) on 2026-12-05:
-//   Trace.packet = 1. TracePacket: ftrace_events = 1, process_tree = 2, trace_config = 33,
-//     android_input_event = 106 (v45; reserved since v48), winscope_extensions = 112 (v48 and
-//     later), where WinscopeExtensions.android_input_event = 5.
+// Field numbers from github.com/google/perfetto, protos/perfetto (main and the tags v45.0 and
+// v48.1):
+//   Trace: packet = 1
+//   TracePacket: ftrace_events = 1, process_tree = 2, trace_config = 33, android_input_event = 106
+//     (v45; reserved since v48), winscope_extensions = 112 (v48 and later; android_input_event = 5)
 //   AndroidInputEvent (one of): dispatcher_motion_event = 1, ..._redacted = 2, dispatcher_key_event
-//     = 3, ..._redacted = 4, dispatcher_window_dispatch_event = 5, ..._redacted = 6.
+//     = 3, ..._redacted = 4, dispatcher_window_dispatch_event = 5, ..._redacted = 6
 //   TraceConfig: data_sources = 2 (DataSource.config = 1; DataSourceConfig: name = 1, ftrace_config
-//     = 100). FtraceConfig: ftrace_events = 1, atrace_categories = 2.
-//   FtraceEventBundle: cpu = 1, event = 2. FtraceEvent: timestamp = 1, pid = 2 (the thread that
-//     wrote the event), print = 3 (PrintFtraceEvent: buf = 2), binder_transaction = 50
-//     (BinderTransactionFtraceEvent: to_proc = 3, reply = 5), task_newtask = 235
-//     (TaskNewtaskFtraceEvent: pid = 1, comm = 2, clone_flags = 3; the event's own pid is the thread
-//     that made the new one).
-// An atrace slice is a `print` event whose buf is `B|<tgid>|<slice name>`; a Java AIDL call writes
-// `AIDL::java::<interface>::<method>::client` in the caller and `...::server` in the callee.
-// The input event's packet layout is the one of the two protos above; whether the Pixel's own
-// Perfetto uses the 106 or the 112 form is not known here, so both are read.
+//     = 100); FtraceConfig: ftrace_events = 1, atrace_categories = 2
+//   FtraceEventBundle: cpu = 1, event = 2
+//   FtraceEvent: timestamp = 1, pid = 2 (the thread that wrote the event), print = 3 (buf = 2),
+//     binder_transaction = 50 (to_proc = 3, reply = 5), task_newtask = 235 (pid = 1, comm = 2,
+//     clone_flags = 3)
+// An atrace slice is a `print` event whose buf is `B|<tgid>|<slice name>`. A Java AIDL call writes
+// `AIDL::java::<interface>::<method>::client` in the caller and `...::server` in the callee. Which
+// of the two input layouts a phone uses is not known, so both are read.
 import { firstNumber, firstText, readFields } from "./lab-energy-report.ts";
 import { parseSched, pidsNamed, type SchedTrace } from "./lab-energy-cpu.ts";
 
@@ -32,19 +28,22 @@ export type SourceState = "found" | "missing" | "not-in-config";
 
 export type Reading = {
   state: SourceState;
-  /** Events the measure would use: dispatcher input events, binder transactions to system_server, or slices that name the method. */
+  /**
+   * Dispatcher input events, binder transactions to system_server, or slices that name the
+   * method.
+   */
   matched: number;
-  /** Events of the source in the trace at all, matching or not. */
+  /** Events of the source at all, matching or not. */
   seen: number;
-  /** Of the matched events, those written by the app's process; null when no app was named. */
+  /** The matched events that the app's process wrote; null when no app was named. */
   fromApp: number | null;
-  /** Binder only: replies from system_server to the app's process, whoever sent the call; null when no app was named. */
+  /** Binder only: replies from system_server to the app's process; null when no app was named. */
   repliesToApp: number | null;
-  /** Of the matched events, those written by system_server (aidl only); null elsewhere. */
+  /** AIDL only: the matched events that system_server wrote. */
   fromService: number | null;
-  /** Whether the config embedded in the trace asked for the source; null when the trace holds no config. */
+  /** Whether the config in the trace asked for the source; null when the trace holds no config. */
   asked: boolean | null;
-  /** Whether system_server is in the trace's process list (binder only). */
+  /** Binder only: whether system_server is in the trace's process list. */
   serviceKnown: boolean;
 };
 
@@ -55,9 +54,9 @@ const BINDER_EVENT = "binder/binder_transaction";
 const AIDL_CATEGORY = "aidl";
 const NOTIFICATION_METHOD = "enqueueNotificationWithTag";
 const NOTIFICATION_SERVICE = "system_server";
-/** clone() flag: the new task shares its creator's process (it is a thread, not a new process). */
+/** clone() flag: the new task is a thread of its creator's process. */
 const CLONE_THREAD = 0x10000;
-/** AndroidInputEvent fields 1 to 4: what InputDispatcher received (the window dispatches are 5 and 6). */
+/** AndroidInputEvent fields for what InputDispatcher received. 5 and 6 are the window dispatches. */
 const DISPATCHER_EVENT_FIELDS = [1, 2, 3, 4];
 
 function bytesOf(fields: Fields, field: number): Uint8Array | null {
@@ -88,7 +87,7 @@ function readConfig(bytes: Uint8Array): Config {
   return config;
 }
 
-/** The AndroidInputEvent of a packet, from either layout, or null. */
+/** The AndroidInputEvent of a packet, in either layout. */
 function inputEventOf(packet: Fields): Fields | null {
   const direct = bytesOf(packet, 106);
   if (direct) return readFields(direct);
@@ -103,10 +102,10 @@ const emptyTally = (): Tally => ({ matched: 0, seen: 0, fromApp: 0, fromService:
 type Context = { appPids: Set<number>; servicePids: Set<number> };
 type BinderEvent = { tid: number; toProc: number; reply: boolean };
 export type NewTask = { ts: number; creator: number; tid: number; flags: number };
-/** What the ftrace events hold that needs the whole trace before it can be tallied. */
+/** What can be tallied only after the whole trace is read. */
 type Collected = { tallies: { binder: Tally; aidl: Tally }; binder: BinderEvent[]; newTasks: NewTask[] };
 
-/** `B|<tgid>|<name>` slices only; the name is everything after the second bar. */
+/** Only `B|<tgid>|<name>` slices. The name is everything after the second bar. */
 function tallySlice(buf: string, context: Context, tally: Tally): void {
   const parts = buf.trim().split("|");
   if (parts[0] !== "B") return;
@@ -137,9 +136,9 @@ function collectFtraceEvent(event: Fields, context: Context, collected: Collecte
 }
 
 /**
- * The process of each thread: the start scan's, then the threads made in the trace, in the order
- * they were made (a thread can be made by one that was itself made in the trace). The events of a
- * trace are not in time order across CPUs, so this runs after the whole trace is read.
+ * The process of each thread: the start scan's, then the threads made in the trace, in order,
+ * since a new thread can make another. Events are not in time order across CPUs, so this runs
+ * last.
  */
 export function tgidsWithNewTasks(scanned: Map<number, number>, newTasks: NewTask[]): Map<number, number> {
   const tgidOf = new Map(scanned);
@@ -178,9 +177,8 @@ function stateOf(asked: boolean | null, tally: Tally): SourceState {
 }
 
 /**
- * The three sources of a trace. [appName] is the package the probe started (its process is found
- * by its command line in the process list); [appPids] are pids the probe recorded for it (the
- * list can miss the app); without either the readings carry no split by app.
+ * [appName] is the app's package, looked up in the process list. [appPids] are pids the probe
+ * recorded, since the list can miss the app. Without either there is no split by app.
  */
 export function readSources(trace: Uint8Array, appName?: string, appPids: number[] = []): SourceReadings {
   const tree = parseSched(trace);
@@ -242,7 +240,7 @@ function whyMissing(name: SourceName, r: Reading): string {
   return r.seen === 0 ? "no AIDL slice in the trace" : `${count(r.seen, "AIDL slice")} in the trace, none name ${NOTIFICATION_METHOD}`;
 }
 
-/** One reading in words: its count and split, or "missing" with why, or "not in the config". */
+/** One reading in words. */
 export function describeSource(name: SourceName, r: Reading): string {
   if (r.state === "not-in-config") return "not in the config";
   if (r.state === "missing") {

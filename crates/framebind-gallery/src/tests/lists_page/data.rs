@@ -1,7 +1,5 @@
-//! The Lists page's fixtures (`lists/data.rs`): a note, a tile and the flat index of the rows
-//! grouped by the hour of their time. The numbers here come from a separate derivation (a script
-//! that walks the 10,000 rows of `list_data.rs`'s clock and groups them by hour), not from the
-//! functions under test; the Compose twin reads this file for its own shared vectors.
+//! The fixtures of the Lists page's screens. The expected numbers were worked out by a separate
+//! script and not by the functions under test.
 
 use framebind_widgets::ColorRole;
 
@@ -17,7 +15,7 @@ fn note_fixture_sentences_cycle_by_four() {
     assert_eq!(NOTES, 10_000);
     assert_eq!(note_title(1), "Note 1");
     assert_eq!(note_title(10_000), "Note 10000");
-    // A note has as many of the sentences as its number leaves over by 4, in their order.
+    // Note `n` has `n % 4` sentences.
     let [first, second, third] = NOTE_SENTENCES;
     assert!(
         NOTE_SENTENCES
@@ -38,7 +36,6 @@ fn note_fixture_sentences_cycle_by_four() {
     ] {
         assert_eq!(note_sentences(n), want, "note {n}");
     }
-    // The body is the sentences with one space between, and empty when there are none.
     assert_eq!(note_body(4), "");
     assert_eq!(note_body(1), first);
     assert_eq!(note_body(3), format!("{first} {second} {third}"));
@@ -59,7 +56,7 @@ fn tile_fixture_picks_four_roles() {
             ColorRole::TileIndigo,
         ]
     );
-    // The role is the tile's number modulo 4: 0 is the first of the four.
+    // The fill goes by the tile's number modulo 4.
     for (n, want) in [
         (1, ColorRole::TileOrange),
         (2, ColorRole::TilePurple),
@@ -83,7 +80,7 @@ fn section_index_maps_headers_and_rows() {
     assert_eq!(section_count(), 1_167);
     assert_eq!(section_entry_count(), ITEMS + 1_167);
     assert_eq!(section_entry_count(), 11_167);
-    // The first day starts at 09:41: row 1 to 6 are in the hour of 09:00, row 7 starts 08:00.
+    // The first row's time is 09:41, so rows 1 to 6 are in the hour of 09:00.
     for (index, want) in [
         (0, header(0, 9)),
         (1, SectionEntry::Row(1)),
@@ -105,7 +102,6 @@ fn section_index_maps_headers_and_rows() {
     }
     assert_eq!(section_entry(11_167), None);
     assert_eq!(section_entry(u32::MAX), None);
-    // A row's place is the entry that holds it.
     for (row, index) in [(1, 1), (6, 6), (7, 8), (76, 85), (85, 95), (10_000, 11_166)] {
         assert_eq!(section_entry_index(row), index, "row {row}");
     }
@@ -116,8 +112,7 @@ fn section_index_maps_headers_and_rows() {
     assert_eq!(section_header_text(49, 19), "49 days ago, 19:00");
 }
 
-/// The whole index, entry by entry: the rows come in order with none missing, and each header
-/// stands before the first row of its hour, names that hour, and is not repeated.
+/// Every row comes once and in order, and each header comes once, before the first row of its hour.
 #[test]
 fn section_index_walks_every_row_once() {
     let mut next_row = 1;

@@ -7,10 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Reads the Android code that builds the notification, which the JVM tests cannot run, and checks
- * that the launch intent and its `PendingIntent` are made once and kept: a show builds a
- * notification each time and must not make the package-manager and activity-manager binder calls
- * for each.
+ * Reads the source, since the JVM tests cannot build a notification. Each lookup costs binder
+ * calls, so it may happen only once.
  */
 class LaunchIntentSourceTest {
     private val code: String

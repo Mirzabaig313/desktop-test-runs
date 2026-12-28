@@ -1,8 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// The native twin of the gallery: Kotlin and the platform's own views, no library in the APK.
-// Same SDK levels, JVM target and release setup as the gallery's :app, so release is compared
-// with release (spec 2026-11-16-native-twin-benchmarks §2).
 plugins {
     id("com.android.application")
 }
@@ -19,8 +16,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-        // FLAG_SECURE as the gallery's builds, unless a local test build opts in with
-        // `-Pframebind.allowScreenshots=true` (the property the gallery reads).
         buildConfigField("boolean", "ALLOW_SCREENSHOTS", allowScreenshots.toString())
         if (allowScreenshots) {
             versionNameSuffix = "-screenshots"
@@ -33,7 +28,6 @@ android {
 
     buildTypes {
         release {
-            // Debug-signed so it installs locally for measuring, as the gallery's release.
             signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
@@ -56,9 +50,6 @@ kotlin {
     }
 }
 
-// ThemeTest and FieldsSourceTest read these gallery and framework sources at test time
-// (RepoSource). Declared as inputs so an edit to one of them alone reruns the unit tests;
-// otherwise Gradle sees no change and reports the test task up to date.
 tasks.withType<Test>().configureEach {
     inputs.files(
         rootProject.file("../../crates/framebind-widgets/src/theme.rs"),
@@ -70,6 +61,5 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    // JVM unit tests of the twin's plain-Kotlin logic; never in the APK. The version :host uses.
     testImplementation("junit:junit:4.13.2")
 }

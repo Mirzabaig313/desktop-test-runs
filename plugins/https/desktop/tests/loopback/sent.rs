@@ -1,6 +1,3 @@
-//! What the server receives: the headers of each method, a large body with no wait, and each
-//! request once.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,11 +13,10 @@ const POST: u8 = 1;
 const DELETE: u8 = 4;
 const REFUSED: i32 = 6;
 
-/// The names of the headers the server got for `wire`, in alphabetical order.
 fn names_sent(half: &Arc<HttpsHalf>, wire: &Wire) -> Vec<String> {
     let reply = Running::send(half, 1, wire).reply();
     let text = String::from_utf8(reply.body).expect("JSON");
-    // [["name","value"],...]: the first text of each pair.
+    // `[["name","value"],...]`: the first text of each pair.
     let mut names: Vec<String> = text
         .trim_matches(|c| "[]".contains(c))
         .split("],[")
@@ -112,7 +108,7 @@ fn a_417_is_the_answer_and_the_request_is_not_sent_again() {
 #[ignore = "needs a TLS server on this machine's loopback (bun and openssl)"]
 fn a_certificate_for_another_name_answers_tls() {
     let server = Server::start();
-    // libcurl takes every name under `localhost` as the loopback; the certificate names
+    // libcurl takes every name under `localhost` as the loopback, but the certificate names
     // `localhost` alone.
     let entry = format!("other.localhost:{}", server.port);
     let half = HttpsHalf::new(&[&entry], 1)

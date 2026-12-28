@@ -1,10 +1,5 @@
 package dev.framebind.composetwin
 
-/**
- * The text page's fixture, copied from crates/framebind-gallery/src/scene_set/text_page.rs
- * (scene S4, the page scene S7 pushes): three paragraphs repeated six times. Plain Kotlin, so the
- * JVM tests can read it.
- */
 object TextPageModel {
     val PARAGRAPHS = listOf(
         "The first paragraph of the fixture page holds plain sentences of ordinary length. " +

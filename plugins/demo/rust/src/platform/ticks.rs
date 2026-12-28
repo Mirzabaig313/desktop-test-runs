@@ -1,8 +1,8 @@
-//! The tick thread, `framebind-demo-tick`: one event each second while the app listens.
+//! The tick thread: one event each second while the app listens.
 //!
-//! The thread leaves, and a listen looks for it, under the same lock, so a listen either finds a
-//! thread that serves it or starts one, and there is one at most. Each listen has a number, by
-//! which the thread sees that its listener is another one and starts the count over.
+//! The thread gives itself up, and `start_ticks` looks for it, under the same lock. So there is at
+//! most one, and every listener is served. Each listen has a number, which tells the thread to
+//! count from 0 for a new listener.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, MutexGuard, PoisonError};
@@ -18,13 +18,12 @@ const TICK_THREAD: &str = "framebind-demo-tick";
 
 #[derive(Default)]
 pub(super) struct Ticks {
-    /// The current listen's sender; `None` while the app does not listen.
+    /// `None` while the app does not listen.
     events: Option<HalfEvents>,
-    /// The number of the newest listen.
     listen: u64,
     /// The tick thread runs, or is about to.
     has_thread: bool,
-    /// The thread is sending a tick, with the lock free.
+    /// A tick is being sent, with the lock free.
     is_sending: bool,
 }
 
@@ -39,7 +38,7 @@ impl Ticks {
 }
 
 impl Shared {
-    /// Sends ticks on `events` from now on, counted from 0, in place of any before.
+    /// Sends ticks on `events`, counted from 0. They replace any earlier listener's.
     pub(super) fn start_ticks(self: &Arc<Shared>, events: HalfEvents) {
         let mut state = self.wait_until_sent();
         state.ticks.listen += 1;
@@ -56,26 +55,27 @@ impl Shared {
             .name(TICK_THREAD.to_owned())
             .spawn(move || shared.run_tick_thread());
         if started.is_err() {
-            // The OS refused the thread: this listen gets no tick, and the next one tries again.
+            // This listen gets no tick. The next one tries again.
             self.lock().ticks.has_thread = false;
         }
     }
 
-    /// Ends the ticks and wakes the thread to its end. No tick goes out after this returns.
+    /// Ends the ticks and the thread. No tick goes out after this returns.
     pub(super) fn end_ticks(&self) {
         let ended = self.wait_until_sent().ticks.events.take();
         drop(ended);
         self.changed.notify_all();
     }
 
-    /// Ends the ticks as `end_ticks` does, but waits for none that is being sent.
+    /// Like [`end_ticks`](Shared::end_ticks), but does not wait for a tick being sent.
     pub(super) fn abandon_ticks(&self) {
         let ended = self.lock().ticks.events.take();
         drop(ended);
         self.changed.notify_all();
     }
 
-    /// The lock, once no tick is being sent: that send is a push to the host's queue.
+    /// The lock, once no tick is being sent. Sending only pushes to the host's queue, so the wait
+    /// is short.
     fn wait_until_sent(&self) -> MutexGuard<'_, State> {
         let state = self.lock();
         #[cfg(test)]
@@ -85,7 +85,7 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The thread's life. A panic in the host's end of an event starts the count over.
+    /// A panic while an event is sent starts the count over.
     fn run_tick_thread(&self) {
         #[cfg(test)]
         self.note_tick_thread(true);
@@ -96,7 +96,6 @@ impl Shared {
         self.note_tick_thread(false);
     }
 
-    /// Ticks for one listener after the other, until there is none.
     fn tick_until_unheard(&self) {
         while let Some((listen, events)) = self.current_listener() {
             let mut seconds = 0;
@@ -118,8 +117,8 @@ impl Shared {
         events.map(|events| (state.ticks.listen, events))
     }
 
-    /// Waits for the next tick of listen number `listen`, which then counts as being sent. False
-    /// once that listen ended.
+    /// Waits for the next tick of `listen` and marks it as being sent. False once that listen
+    /// ended.
     fn wait_for_tick(&self, listen: u64) -> bool {
         let state = self.lock();
         let (mut state, is_due) = self.wait_millis(state, TICK_INTERVAL_MS, |state| {
@@ -130,7 +129,7 @@ impl Shared {
     }
 }
 
-/// Marks the tick sent when it drops, by a panic in the host's end too.
+/// Marks the tick as sent when it drops, also after a panic.
 struct Sending<'a>(&'a Shared);
 
 impl Drop for Sending<'_> {

@@ -1,5 +1,3 @@
-//! The server, the path and the headers WinHTTP is given, and the URL it gives back.
-
 use framebind_plugin_https::platform::{ErrorCode, TaskSpec};
 use zeroize::Zeroizing;
 
@@ -79,7 +77,7 @@ fn the_url_winhttp_made_must_be_the_checked_one() {
     for same in [
         "https://api.example.com/a%2F?b=|",
         "https://api.example.com/a%2F?b=|\0\0",
-        // Microsoft's page allows WinHTTP to leave the query out here.
+        // WinHTTP is documented to leave the query out here.
         "https://api.example.com/a%2F",
         "https://api.example.com:443/a%2F\0",
         "https://api.example.com:443/a%2F?b=|\0",

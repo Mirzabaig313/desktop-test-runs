@@ -31,21 +31,14 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.api.tasks.UntrackedTask;
 
 /**
- * {@code checkNativeLibrary<Variant>}: for each processor type, the library
- * {@code buildRustLibrary<Variant>} built, {@code lib<name>.so} with {@code <name>} the
- * {@code cdylib} target of {@code app.rust.crate} in {@code cargo metadata}, must exist and export
- * {@code Java_dev_framebind_host_RustBridge_nativeCreate} (the NDK's
- * {@code llvm-nm -D --defined-only}). A crate without {@code framebind_android::app!} builds a
- * library that loads and then fails at its first native call. Each library's {@code LOAD}
- * segments must also be aligned to 16 KB or more (the NDK's {@code llvm-readelf -lW}), so it loads
- * on phones with 16 KB memory pages; {@code scripts/build-android.sh} checks the APK's own 16 KB
- * zip alignment with {@code zipalign -c -P 16}. A library that exports the marker of a
- * protection the app turned off ({@link SecurityOptOut}) needs that protection's
- * {@code security.off.*} key in the manifest, and the key needs the marker.
+ * {@code checkNativeLibrary<Variant>}: checks the library that {@code buildRustLibrary<Variant>}
+ * built. It has to
+ * - export the host's entry point, without which it loads and then fails at its first call;
+ * - be aligned for phones with 16 KB memory pages;
+ * - agree with the manifest about every protection that is turned off ({@link SecurityOptOut}).
  *
- * <p>Its output is an empty folder that the plugin adds to the variant's jniLibs, so the jniLibs
- * merge, and every task that packages the libraries, runs after this check, whatever AGP names
- * those tasks.
+ * <p>Its output is an empty folder that belongs to the variant's jniLibs, so that every task that
+ * packages the libraries runs after it.
  */
 @UntrackedTask(
         because =
@@ -53,95 +46,55 @@ import org.gradle.api.tasks.UntrackedTask;
                         + " run")
 public abstract class CheckNativeLibraryTask extends DefaultTask
         implements FailureOutput.Keeper {
-    /** The host's entry point that {@code framebind_android::app!} exports. */
+    /** The function that {@code framebind_android::app!} exports. */
     static final String ENTRY_POINT = "Java_dev_framebind_host_RustBridge_nativeCreate";
 
-    /** How long one {@code llvm-nm} or {@code llvm-readelf} run may take: 300 seconds. */
     static final Duration TOOL_TIMEOUT = Duration.ofSeconds(300);
 
-    /**
-     * The bounds of one {@code llvm-nm} or {@code llvm-readelf} run: {@link #TOOL_TIMEOUT}, the
-     * output cap of {@code cargo metadata}, and {@link BoundedProcess#MAX_ERROR_BYTES} of error
-     * output.
-     */
     static final BoundedProcess.Limits TOOL_LIMITS =
             new BoundedProcess.Limits(
                     TOOL_TIMEOUT, CargoRun.MAX_OUTPUT_BYTES, BoundedProcess.MAX_ERROR_BYTES);
 
-    /**
-     * The smallest alignment of a {@code LOAD} segment: 16 KB, so the library loads on phones
-     * with 16 KB memory pages. Google Play requires 16 KB support for app updates from
-     * 2027-02-01.
-     */
+    /** 16 KB. Google Play requires it. */
     static final long MIN_LOAD_ALIGNMENT = 0x4000;
 
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public CheckNativeLibraryTask() {}
 
-    /**
-     * Empties the gate folder.
-     *
-     * @return Gradle's file operations
-     */
+    /** {@return Gradle's file operations} */
     @Inject
     protected abstract FileSystemOperations getFileSystemOperations();
 
     /**
-     * The app's manifest. Absolute paths matter: the failures name the file.
-     *
-     * @return the manifest
+     * {@return the app's manifest} Failures name its path, so the absolute path is part of the
+     * input.
      */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getManifest();
 
-    /**
-     * The libraries the Cargo task built, {@code <abi>/lib<name>.so}.
-     *
-     * @return the folder
-     */
+    /** {@return the folder with the built libraries, {@code <abi>/lib<name>.so}} */
     @InputDirectory
     @PathSensitive(PathSensitivity.RELATIVE)
     public abstract DirectoryProperty getLibraries();
 
-    /**
-     * The processor types built, from {@code framebind.abis}.
-     *
-     * @return the ABIs
-     */
+    /** {@return the processor types that were built} */
     @Input
     public abstract ListProperty<String> getAbis();
 
-    /**
-     * The NDK of the module's {@code ndkVersion}, from AGP, which holds {@code llvm-nm} and
-     * {@code llvm-readelf}.
-     *
-     * @return the NDK's folder
-     */
+    /** {@return the folder of the NDK that the module names} */
     @Internal
     public abstract DirectoryProperty getNdkDirectory();
 
-    /**
-     * The module's build file, named with {@code ndkVersion} when the NDK lacks a tool. Only its
-     * path is used.
-     *
-     * @return the build file
-     */
+    /** {@return the module's build file} Failures name it. */
     @Internal
     public abstract RegularFileProperty getBuildFile();
 
-    /**
-     * An empty folder, added to the variant's jniLibs so that their merge runs after the check.
-     *
-     * @return the folder
-     */
+    /** {@return an empty folder, part of the variant's jniLibs} */
     @OutputDirectory
     public abstract DirectoryProperty getGate();
 
-    /**
-     * Checks each processor type's library: the entry point, the alignment for 16 KB memory pages
-     * and the security opt-out markers against the manifest's {@code security.off.*} keys.
-     */
+    /** Checks the library of each processor type. */
     @TaskAction
     public void check() {
         File gate = getGate().get().getAsFile();
@@ -176,33 +129,19 @@ public abstract class CheckNativeLibraryTask extends DefaultTask
         TaskFiles.makeFolder(gate, "gate");
     }
 
-    /**
-     * The libraries to check: {@code <folder>/<abi>/lib<name>.so} for each ABI.
-     *
-     * @param folder the Cargo task's output folder
-     * @param name the library's name, from {@code cargo metadata}
-     * @param abis the processor types built
-     */
+    /** The libraries {@code <folder>/<abi>/lib<name>.so}. */
     record LibrarySet(File folder, String name, List<String> abis) {}
 
-    /**
-     * The NDK tools the check runs.
-     *
-     * @param nm {@code llvm-nm}, for the entry point
-     * @param readelf {@code llvm-readelf}, for the {@code LOAD} segments' alignment
-     */
     record NdkTools(File nm, File readelf) {}
 
     /**
-     * One failure per library that is missing, lacks the entry point, or is not aligned for 16 KB
-     * memory pages, and one per protection whose marker and {@code security.off.*} key disagree.
+     * One message for each problem, empty when every library passes.
      *
      * @param manifest the app's manifest, named in each message
      * @param libraries the libraries to check
-     * @param tools the NDK's {@code llvm-nm} and {@code llvm-readelf}
+     * @param tools the tools to check them with
      * @param acknowledged the manifest's {@code security.off.*} keys
      * @param failures where a failed tool's output is kept
-     * @return the messages, empty when every library passes
      */
     static List<String> libraryProblems(
             File manifest,
@@ -259,12 +198,7 @@ public abstract class CheckNativeLibraryTask extends DefaultTask
         return problems;
     }
 
-    /**
-     * One failure per file in the Cargo build's output folder other than
-     * {@code <abi>/lib<name>.so} for a requested ABI. {@code cargo ndk -o} copies the crate's
-     * {@code cdylib} only; it adds {@code libc++_shared.so} only when asked to with
-     * {@code --link-libcxx-shared}, which the plugin never passes, so no other file is allowed.
-     */
+    /** Nothing but the checked libraries may be in the folder, since all of it is packaged. */
     private static List<String> filesBesideTheLibraries(
             File manifest, LibrarySet libraries) {
         List<String> problems = new ArrayList<>();
@@ -307,12 +241,8 @@ public abstract class CheckNativeLibraryTask extends DefaultTask
     }
 
     /**
-     * Whether {@code llvm-readelf -lW}'s program headers hold at least one {@code LOAD} segment
-     * and every one is aligned to {@link #MIN_LOAD_ALIGNMENT} or more. It fails closed: an
-     * alignment that is not a {@code 0x} hexadecimal number counts as too small.
-     *
-     * @param readelfOutput the output of {@code llvm-readelf -lW}
-     * @return whether the library loads on phones with 16 KB memory pages
+     * Whether every {@code LOAD} segment has an alignment of {@link #MIN_LOAD_ALIGNMENT} or more.
+     * False when there is none, or when an alignment cannot be read.
      */
     static boolean alignedFor16KbPages(String readelfOutput) {
         int loads = 0;
@@ -331,25 +261,13 @@ public abstract class CheckNativeLibraryTask extends DefaultTask
         return loads > 0;
     }
 
-    /**
-     * Whether {@code llvm-nm}'s output lists the entry point as a whole symbol, the last field of
-     * a line, of type {@code T} or {@code t}: code in the text section. A data symbol of that name
-     * ({@code D}, {@code B}, {@code R}) is not a function the host can call.
-     *
-     * @param nmOutput the output of {@code llvm-nm -D --defined-only}
-     * @return whether the entry point is defined
-     */
     static boolean exportsEntryPoint(String nmOutput) {
         return exportsFunction(nmOutput, ENTRY_POINT);
     }
 
     /**
-     * Whether {@code llvm-nm}'s output lists {@code name} as a whole symbol, the last field of a
-     * line, of type {@code T} or {@code t}.
-     *
-     * @param nmOutput the output of {@code llvm-nm -D --defined-only}
-     * @param name the function's symbol
-     * @return whether the function is defined
+     * Whether {@code llvm-nm} lists {@code name} as a function (type {@code T} or {@code t}). Data
+     * of that name cannot be called.
      */
     static boolean exportsFunction(String nmOutput, String name) {
         for (String line : nmOutput.split("\r\n|\r|\n")) {
@@ -365,11 +283,8 @@ public abstract class CheckNativeLibraryTask extends DefaultTask
     }
 
     /**
-     * The output of the NDK tool {@code tool} run as {@code <tool> <arguments> <library>}, read
-     * while it runs within {@code limits} ({@link BoundedProcess}). A failure names the blamed
-     * file and key; when the tool exits with an error, the message says where {@code failures}
-     * keeps its output, and the first line of its error output, cut and escaped as
-     * {@link CargoRun} does cargo's, is the cause (rule 76: no message repeats a tool's output).
+     * What {@code <tool> <arguments> <library>} prints. A failure names the file and key of {@code
+     * blame} and does not quote the tool. {@code failures} keeps the output.
      */
     static String toolOutput(
             Blame blame,
@@ -394,8 +309,6 @@ public abstract class CheckNativeLibraryTask extends DefaultTask
         try {
             result = BoundedProcess.run(process, limits);
         } catch (IOException e) {
-            // No test reaches this: reading a pipe the JVM opened fails only on a broken system;
-            // BoundedProcessTest covers that run() then throws and kills the tool.
             throw blame.failure("the output of " + name + " could not be read", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -421,12 +334,7 @@ public abstract class CheckNativeLibraryTask extends DefaultTask
         }
     }
 
-    /**
-     * The file and key a tool's failure names.
-     *
-     * @param file the file at fault
-     * @param key the key at fault
-     */
+    /** The file and key that a tool's failure names. */
     record Blame(File file, String key) {
         GradleException failure(String what, Exception cause) {
             return new GradleException(FailureMessage.of(file, key, what), cause);

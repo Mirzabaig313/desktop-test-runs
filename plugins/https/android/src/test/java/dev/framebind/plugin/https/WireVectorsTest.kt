@@ -9,16 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Every line of `plugins/https/wire-vectors.txt`, the file the Rust half's tests read too (read
- * through `:host`'s [WireVectors], from the path `android/gradle/wire-vectors.gradle.kts`
- * gives). Each request the line's comment states is written by the reference [TestRequest] and
- * must give the line's hex, which anchors the encoder the refusal tests use; then the plugin
- * reads the line's bytes, accepts them under the line's configuration, and hands the connector
- * those fields. Each `reply-` line's reply, as its comment states it, is written by this half's
- * [ReplyBuffer] and must give the line's bytes. Each `unsent-` line's request is written by
- * [TestRequest] and must give the line's hex; the plugin reads the line's bytes and answers code
- * 6 before any connection. The `refused-` lines are replies a reader refuses; this half never
- * reads a reply, so they are counted here and skipped.
+ * The vectors the Rust tests read too. Request lines also check the test's own encoder. Kotlin
+ * never reads a reply, so `refused-` lines are only counted.
  */
 class WireVectorsTest {
     private val all: List<Pair<String, String>> by lazy {
@@ -115,7 +107,6 @@ class WireVectorsTest {
             val outcome = send(vector.request, vector.hosts)
             assertEquals(name, 1, outcome.connector.asked)
             assertEquals(name, vector.fields, outcome.connector.seen)
-            // The same bytes from the file, not from the encoder.
             val connector = FakeConnector()
             val plugin = HttpsPlugin(vector.hosts, connector)
             assertEquals(name, TAKEN, answerOf(plugin, hexBytes(hex)))
@@ -135,10 +126,8 @@ class WireVectorsTest {
         )
     }
 
-    /** One line: the request its comment states, its configuration, and the fields read. */
     private class Vector(val request: TestRequest, val hosts: Set<String>, val fields: SeenRequest)
 
-    /** One reply line: the reply its comment states, under its request's body cap. */
     private class Reply(
         val status: Int,
         val kept: List<String?> = emptyList(),
@@ -151,7 +140,6 @@ class WireVectorsTest {
         const val REPLY_PREFIX = "reply-"
         const val UNSENT_PREFIX = "unsent-"
 
-        /** Every `unsent-` line's request: a GET under the default configuration. */
         val UNSENT: Map<String, TestRequest> = mapOf(
             "unsent-dot-dot" to TestRequest(path = "/v1/../admin"),
             "unsent-dot" to TestRequest(path = "/v1/./items"),
@@ -163,11 +151,10 @@ class WireVectorsTest {
                 TestRequest(path = "/a", headers = listOf("Expect" to "100-continue")),
         )
 
-        /** A `-filled` line's hex stops after the body's length; the body is this byte. */
+        /** The hex stops after the body's length. */
         const val FILLED_SUFFIX = "-filled"
         const val FILL = 0x61.toByte()
 
-        /** Every `reply-` line, as its comment states it. */
         val REPLIES: Map<String, Reply> = mapOf(
             "reply-ok-json" to Reply(200, body = "{\"ok\":true}".toByteArray()),
             "reply-kept-headers" to Reply(429, listOf("120", null)),
@@ -241,7 +228,6 @@ class WireVectorsTest {
                 ),
                 seen(HttpsMethod.POST, "/v1/ping", headers = TEXT_HEADER, body = ByteArray(0)),
             ),
-            // The Rust half writes the host in lower case; the line holds it so.
             "request-upper-case-host" to vector(
                 TestRequest(path = "/a"),
                 seen(HttpsMethod.GET, "/a"),

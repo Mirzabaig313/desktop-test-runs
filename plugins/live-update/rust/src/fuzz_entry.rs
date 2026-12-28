@@ -1,7 +1,4 @@
-//! The entry for the `live_update_show` fuzz target in `fuzz/`: a thin function that takes bytes
-//! and runs the crate-private reader of a show, what a platform half written in Rust runs on each
-//! one. The module exists only when cargo-fuzz builds with `--cfg fuzzing`, so the stable build
-//! never sees it.
+//! Entry point of the `live_update_show` fuzz target in `fuzz/`. Built only with `--cfg fuzzing`.
 
 use crate::platform::decode::decode_show;
 use crate::platform::{PostedContent, PostedLockScreen};
@@ -10,11 +7,9 @@ use crate::{
     MAX_STALE_AFTER_MS, MAX_TEXT_BYTES, MAX_TITLE_BYTES, MIN_STALE_AFTER_MS, Progress, wire,
 };
 
-/// Reads `bytes` as a `SHOW` request. `fuzz/seed-live-update-vectors.sh` writes the seeds from the
-/// `show` lines of `plugins/live-update/wire-vectors.txt`.
-///
-/// A request that decodes is the bytes the app's half writes for the same content. One whose
-/// content also passes the rules is within every limit.
+/// Reads `bytes` as a `SHOW` request. A request that decodes has to be the bytes that the app's
+/// half writes for the same content. One whose content also passes the rules is within every limit.
+/// `fuzz/seed-live-update-vectors.sh` writes the seeds.
 pub fn live_update_show(bytes: &[u8]) {
     let Ok((id, content)) = decode_show(bytes) else {
         return;
@@ -25,7 +20,7 @@ pub fn live_update_show(bytes: &[u8]) {
     }
 }
 
-/// Written here on its own, not with the rules' own functions, so a fault in them shows.
+/// Does not use the rules' own functions, so a fault in them shows.
 fn assert_within_limits(content: &PostedContent<'_>) {
     let public_title = match content.lock_screen {
         PostedLockScreen::ShownUnlessUserHidesContent { public_title } => public_title,

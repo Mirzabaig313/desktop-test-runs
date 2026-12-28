@@ -13,9 +13,8 @@ import java.util.TreeSet;
 import org.junit.Test;
 
 /**
- * What this build publishes to Maven Central and the Plugin Portal: the plugin's POM, its marker's
- * POM, the files both write to a Maven repository, and the portal's metadata (display name,
- * description, tags, website, VCS URL), read from the files the build writes before the tests run.
+ * Checks what the build publishes to Maven Central and the Plugin Portal, in the files that it
+ * writes before the tests run.
  */
 public class PluginPublicationTest {
     private static final String REPOSITORY = "https://github.com/Framebind/Framebind";
@@ -36,7 +35,6 @@ public class PluginPublicationTest {
         return System.getProperty("framebind.test.version");
     }
 
-    /** The {@code version} of {@code [workspace.package]}, read from its fixed path. */
     private static String workspaceVersion() throws IOException {
         String manifest = Files.readString(new File("../../Cargo.toml").toPath());
         String section = manifest.substring(manifest.indexOf("[workspace.package]"));
@@ -45,7 +43,7 @@ public class PluginPublicationTest {
         return line.substring(line.indexOf('"') + 1, line.lastIndexOf('"'));
     }
 
-    /** The fields Maven Central asks for in every POM, a marker's included. */
+    /** The fields that Maven Central asks for in every POM. */
     private static void assertCentralFields(String pom) {
         for (String field : List.of(
                 "<name>Framebind app plugin</name>",
@@ -63,8 +61,8 @@ public class PluginPublicationTest {
     }
 
     /**
-     * Asserts that a module's folder in the unit tests' repository holds {@code files}, each with
-     * Gradle's four checksums, and no other: no signature, as no test build passes the switch.
+     * The folder holds {@code files} with their checksums and nothing else. Test builds do not
+     * sign.
      */
     private static void assertPublished(String module, List<String> files) {
         String path = System.getProperty("framebind.test.unitTestRepository");
@@ -126,7 +124,7 @@ public class PluginPublicationTest {
         assertCentralFields(read("framebind.test.markerPom"));
     }
 
-    /** Central asks for no JAR beside a POM with this packaging. */
+    /** Maven Central asks for no JAR with this packaging. */
     @Test
     public void theMarkerIsAPomWithOneDependency() throws IOException {
         String pom = read("framebind.test.markerPom");

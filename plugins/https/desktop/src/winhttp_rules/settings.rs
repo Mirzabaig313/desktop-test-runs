@@ -1,15 +1,14 @@
-//! Every option WinHTTP is given, as data, each on the handle its page names (Microsoft's "Option
-//! flags"). Each is marked as one that protects, whose refusal by the system stops the call, or as
-//! one that only improves something, whose refusal does not ([`Role`]).
+//! Every option WinHTTP is given, as data. The refusal of an option that protects stops the call,
+//! and that of one that only improves something does not ([`Role`]).
 //!
-//! None is `WINHTTP_OPTION_SECURITY_FLAGS`, whose flags turn certificate checks off: WinHTTP checks
-//! the certificate and its name by default and ends the request when a check fails.
+//! `WINHTTP_OPTION_SECURITY_FLAGS`, whose flags turn certificate checks off, is never set: WinHTTP
+//! checks the certificate and its name by default and ends the request when a check fails.
 
 use framebind_plugin_https::platform::{ErrorCode, TaskSpec};
 
 use crate::engine::MAX_RESPONSE_HEADER_BYTES;
 
-/// The options' numbers, `WINHTTP_OPTION_*` of `winhttp.h`.
+/// `WINHTTP_OPTION_*` of `winhttp.h`.
 pub(crate) mod option {
     pub(crate) const RECEIVE_RESPONSE_TIMEOUT: u32 = 7;
     pub(crate) const CLIENT_CERT_CONTEXT: u32 = 47;
@@ -46,20 +45,19 @@ pub(crate) const AUTOLOGON_HIGH: u32 = 2;
 pub(crate) const GZIP_AND_DEFLATE: u32 = 0x3;
 /// `ENABLE_HTTP_PROTOCOL` with no flag: HTTP/1.1, never HTTP/2 or HTTP/3.
 const HTTP_1_1: u32 = 0;
-/// `WINHTTP_MATCH_CONNECTION_GUID_FLAG_REQUIRE_MARKED_CONNECTION`: "if no matching marked
-/// connection is found, then a new connection is created" (the structure's page).
+/// `WINHTTP_MATCH_CONNECTION_GUID_FLAG_REQUIRE_MARKED_CONNECTION`: with no matching marked
+/// connection WinHTTP makes a new one.
 pub(crate) const REQUIRE_MARK: u64 = 1;
-/// The first half of every mark, so none is a GUID that means something else.
+/// The first half of every mark, so that none is a GUID that means something else.
 const MARK_PREFIX: u64 = 0x4672_616D_6542_696E;
 const TRUE: u32 = 1;
 const FALSE: u32 = 0;
 
-/// The bytes of an option: none, one `DWORD` or two, kept aligned as WinHTTP reads them.
+/// The bytes of an option, aligned as WinHTTP reads them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Value {
-    /// A null pointer: for `CLIENT_CERT_CONTEXT`, `WINHTTP_NO_CLIENT_CERT_CONTEXT`.
+    /// A null pointer. For `CLIENT_CERT_CONTEXT` this is `WINHTTP_NO_CLIENT_CERT_CONTEXT`.
     Nothing,
-    /// A `DWORD` or a `BOOL`.
     One([u32; 1]),
     /// `WINHTTP_FAILED_CONNECTION_RETRIES`: the most retries, and when.
     Two([u32; 2]),
@@ -70,15 +68,13 @@ pub(crate) enum Value {
 /// What the system's refusal of an option means for the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
-    /// The call is refused, with nothing sent: without the option the request could reach another
-    /// server, tell more than it may, go out twice or come back as something it is not.
+    /// The call is refused, with nothing sent. Without the option the request could reach another
+    /// server, reveal too much or go out twice, or the answer could be misread.
     Protects,
-    /// The call goes on, whatever the error: the option makes something better that the half does
-    /// not depend on.
+    /// The call goes on: the half does not depend on the option.
     Improves,
 }
 
-/// One option of a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Setting {
     pub(crate) option: u32,
@@ -102,36 +98,34 @@ const fn improves(option: u32, value: Value) -> Setting {
     }
 }
 
-/// The TLS versions of a session that WinHTTP does not bound itself. 1.2 alone: a Windows that does
-/// not know `WINHTTP_FLAG_SECURE_DEFAULTS` is an older one, and "enabling TLS 1.3 on earlier
-/// versions of Windows is not a safe system configuration" (Microsoft's page of the Schannel
-/// protocols, which names Windows 11 and Server 2022 as the first).
+/// The TLS versions of a session that WinHTTP does not bound itself. That is an older Windows, on
+/// which Microsoft calls TLS 1.3 unsafe to enable, so 1.2 alone.
 const TLS_BOUND: [Setting; 3] = [
     protects(option::SECURE_PROTOCOLS, TLS_1_2),
-    // With one version allowed there is no lower one to fall back to; these say it once more.
+    // With one version allowed there is no lower one to fall back to. These say it once more.
     improves(option::DISABLE_SECURE_PROTOCOL_FALLBACK, Value::One([TRUE])),
     improves(option::TLS_PROTOCOL_INSECURE_FALLBACK, Value::One([FALSE])),
 ];
 
-/// The options of every session.
 const SESSION: [Setting; 2] = [
-    // WinHTTP sends nothing again by itself: not on a dead kept connection, not after a 408. A
-    // Windows that refuses this (Server 2019 does) can: it never has a write's body to send again,
-    // but a write with no body it has whole. The half closes that in WinHTTP's report of it
+    // Keeps WinHTTP from sending anything again by itself, on a dead kept connection or after a
+    // 408. Server 2019 refuses this. It never has a write's body to send again there, but it has
+    // the whole of a write with no body. The half closes that in WinHTTP's report of it
     // (`Progress::send_once`).
     improves(option::FAILED_CONNECTION_RETRIES, Value::Two([0, 0])),
     // A first IPv6 address that does not answer costs 300 ms, not its whole bound.
     improves(option::IPV6_FAST_FALLBACK, Value::One([TRUE])),
 ];
 
-/// Sets a new session's options with `set`, which answers a Win32 error. `is_bounded` says that
+/// Sets a new session's options with `set`, which returns a Win32 error. `is_bounded` says that
 /// WinHTTP itself allows no TLS before 1.2 in the session (`WINHTTP_FLAG_SECURE_DEFAULTS`).
-/// Whether the session has a pool of connections of its own: without one, WinHTTP can hand a
-/// request a connection that another session of the process left open.
+///
+/// Returns whether the session has a pool of connections of its own. Without one, WinHTTP can give
+/// a request a connection that another session of the process left open.
 ///
 /// # Errors
 ///
-/// [`ErrorCode::Io`] when an option that protects is refused: the session is not used then.
+/// [`ErrorCode::Io`] when an option that protects is refused. The session must not be used then.
 pub(crate) fn set_session(
     is_bounded: bool,
     mut set: impl FnMut(&Setting) -> Result<(), u32>,
@@ -146,11 +140,11 @@ pub(crate) fn set_session(
     Ok(set(&own_pool).is_ok())
 }
 
-/// Sets each of `table` with `set`, which answers a Win32 error.
+/// Sets each of `table` with `set`, which returns a Win32 error.
 ///
 /// # Errors
 ///
-/// [`ErrorCode::Io`] at the first option that protects and is refused. The caller sends nothing
+/// [`ErrorCode::Io`] at the first option that protects and is refused. The caller must send nothing
 /// then.
 pub(crate) fn set_all(
     table: &[Setting],
@@ -164,10 +158,10 @@ pub(crate) fn set_all(
     Ok(())
 }
 
-/// The options of the request of `task`, set after the request handle is made and before it is
-/// sent. `keeps_connection` says whether its connection stays open for a later request. `mark` is a
-/// number no other request of the process has, where WinHTTP knows marks: with it, a request whose
-/// connection is not kept takes none that is.
+/// The options of the request of `task`, set before it is sent. `keeps_connection` says whether its
+/// connection stays open for a later request. `mark` is a number no other request of the process
+/// has, where WinHTTP knows marks. With it, a request whose connection is not kept never takes a
+/// kept one.
 pub(crate) fn request_settings(
     task: &TaskSpec,
     keeps_connection: bool,
@@ -199,14 +193,14 @@ pub(crate) fn request_settings(
         table.push(new_connection(mark));
     }
     if decodes(task) {
-        // Refused, a body the app cannot read could pass for the answer.
+        // Protects, as a body the app cannot read could pass for the answer.
         table.push(protects(option::DECOMPRESSION, GZIP_AND_DEFLATE));
     }
     table
 }
 
-/// Puts a request on a connection that carries `mark`. The half marks no connection, so there is
-/// none, and WinHTTP makes a new one, whatever its pool holds.
+/// Puts a request on a connection that carries `mark`. The half marks no connection, so WinHTTP
+/// makes a new one, whatever its pool holds.
 pub(crate) const fn new_connection(mark: u64) -> Setting {
     Setting {
         option: option::MATCH_CONNECTION_GUID,
@@ -215,8 +209,8 @@ pub(crate) const fn new_connection(mark: u64) -> Setting {
     }
 }
 
-/// Whether WinHTTP undoes the body's encoding: only for a request that names none, since it puts
-/// its own `Accept-Encoding` in place of the request's.
+/// Whether WinHTTP undoes the body's encoding. Only for a request that names none, as WinHTTP would
+/// replace the request's `Accept-Encoding` with its own.
 pub(crate) fn decodes(task: &TaskSpec) -> bool {
     !task
         .headers
@@ -231,35 +225,32 @@ pub(crate) struct Connections {
     pub(crate) has_own_pools: bool,
     /// A request can ask for a connection by its mark ([`new_connection`]).
     pub(crate) has_marks: bool,
-    /// The number of this Windows' build, 0 when it is not known.
+    /// This Windows' build number, 0 when it is not known.
     pub(crate) build: u32,
 }
 
-/// The oldest Windows build on which a write was measured to take no connection of another session:
-/// Windows 10 2004's. Before it sessions share their connections: on 17763 (Windows 10 1809 and
-/// Windows Server 2019) and 18363 (Windows 10 1909) each of 104 writes after another session's read
-/// was on that read's connection. On 19041, 19042 and 20348 (Windows Server 2022) none was. The
-/// build is asked and not an option, since none is known to come with the change.
+/// Windows 10 2004, the oldest build on which a write was measured to take no connection of another
+/// session. Builds 17763 and 18363 shared them on every try, and 19041, 19042 and 20348 on none. No
+/// option is known to come with the change, so the build is asked.
 pub(crate) const FIRST_MEASURED_BUILD: u32 = 19_041;
 
-/// What keeps a write off a connection that a `GET` left open. The writes have a session of their
+/// What keeps a write off a connection that a `GET` left open. The writes have sessions of their
 /// own on every Windows, none of whose requests leaves a connection open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Apart {
-    /// One of the two options, whose pages say so. A write's reports are not looked at: two of them
-    /// are deprecated, and a Windows that stopped giving them would fail every write.
+    /// One of the two options, which are documented to do so. A write's reports are not looked at
+    /// then: two of them are deprecated, and a Windows that stopped giving them would fail every
+    /// write.
     ByOption,
-    /// The two sessions alone. Microsoft's "About WinHTTP" page says that WinHTTP shares anonymous
-    /// connections "across sessions"; from [`FIRST_MEASURED_BUILD`] on it did not: none of 200
-    /// writes beside four readers was on a kept connection. A page that says otherwise is no ground for a
-    /// promise, so each write's reports are looked at too ([`looks_for_a_new_connection`]).
+    /// The separate sessions alone. Microsoft documents that WinHTTP shares anonymous connections
+    /// across sessions, but from [`FIRST_MEASURED_BUILD`] on it did not in tests. So each write's
+    /// reports are looked at too ([`looks_for_a_new_connection`]).
     BySession,
-    /// Nothing: the half keeps no connection, and one that another user of WinHTTP in the process
-    /// left open can be given to a write. The same look finds that.
+    /// Nothing. The half keeps no connection, but a write can be given one that another user of
+    /// WinHTTP in the process left open. The same look finds that.
     Nothing,
 }
 
-/// What keeps a write off a kept connection on a Windows with these `ways`.
 pub(crate) fn kept_apart(ways: Connections) -> Apart {
     if ways.has_own_pools || ways.has_marks {
         Apart::ByOption
@@ -270,46 +261,44 @@ pub(crate) fn kept_apart(ways: Connections) -> Apart {
     }
 }
 
-/// Whether the connection of `task` stays open for a later request: a `GET`'s only, and only
-/// where something keeps a write off it. So WinHTTP never finds a dead kept connection under a
-/// write, and never sends it again for that.
+/// Whether the connection of `task` stays open for a later request: only a `GET`'s, and only where
+/// something keeps a write off it. So WinHTTP never finds a dead kept connection under a write, and
+/// never sends it again for that.
 pub(crate) fn keeps_connection(task: &TaskSpec, ways: Connections) -> bool {
     is_get(task) && kept_apart(ways) != Apart::Nothing
 }
 
-/// The Windows builds under [`FIRST_MEASURED_BUILD`] whose WinHTTP is known to report each new
-/// connection: Windows 10 1809, which is Windows Server 2019 too, and Windows 10 1903 and 1909.
+/// The builds under [`FIRST_MEASURED_BUILD`] whose WinHTTP is known to report each new connection:
+/// Windows 10 1809 (also Windows Server 2019), 1903 and 1909.
 ///
-/// 17763 and 18363 were measured. 1903 and 1909 "share a common core operating system with an
-/// identical set of system files" (Microsoft's KB4517245). So do Windows 10 2004 to 22H2, builds
-/// 19041 to 19045 (KB5015684), of which 19041 and 19042 were measured.
+/// 17763 and 18363 were measured. 1903 has the same system files as 1909 (Microsoft's KB4517245).
 pub(crate) const REPORTING_BUILDS: [u32; 3] = [17_763, 18_362, 18_363];
 
 /// Whether `task` is given up unless WinHTTP reports a new connection for it before it goes out: a
 /// write that no option keeps off a kept connection
 /// ([`Progress::needs_a_new_connection`](super::progress::Progress::needs_a_new_connection)).
 ///
-/// Only on a build whose reports are known: Microsoft calls them deprecated, and on one that gave
-/// none every write would fail. That is every released Windows from 10 1809 on; a build between, or
-/// one that Windows does not name, goes without the look.
+/// Only on a build whose reports are known. Microsoft calls them deprecated, and on a build that
+/// gave none every write would fail. That covers every released Windows from 10 1809 on. Any other
+/// build goes without the look.
 pub(crate) fn looks_for_a_new_connection(task: &TaskSpec, ways: Connections) -> bool {
     let has_reports = ways.build >= FIRST_MEASURED_BUILD || REPORTING_BUILDS.contains(&ways.build);
     !is_get(task) && has_reports && kept_apart(ways) != Apart::ByOption
 }
 
-/// Whether `task` is a `GET`, the one method that can be sent twice with no harm.
+/// `GET` is the one method that can be sent twice with no harm.
 pub(crate) fn is_get(task: &TaskSpec) -> bool {
     task.method == c"GET"
 }
 
-/// How many addresses that do not answer the connect bound has room for: WinHTTP gives each address
-/// of a server a bound of its own, so with the whole bound for the first, a second would never be
-/// tried. Two, for the common case of a server with an IPv6 and an IPv4 address.
+/// How many addresses that do not answer fit in the connect bound. WinHTTP gives each address of a
+/// server a bound of its own, so with the whole bound for the first, a second would never be tried.
+/// Two, for a server with an IPv6 and an IPv4 address.
 const ADDRESSES_IN_THE_CONNECT_BOUND: u32 = 2;
 
 /// The four arguments of `WinHttpSetTimeouts`, in ms: the name lookup, the connect to one address,
-/// the send and the receive. They improve only: the half keeps its own bounds over the whole
-/// connect and the whole request (`progress`). None is 0, which would mean no bound.
+/// the send and the receive. The half keeps its own bounds over the whole connect and the whole
+/// request (`progress`). None is 0, which would mean no bound.
 pub(crate) fn timeouts(task: &TaskSpec) -> [i32; 4] {
     let ms = |ms: u32| i32::try_from(ms.max(1)).unwrap_or(i32::MAX);
     let (connect, deadline) = (task.connect_timeout_ms, ms(task.deadline_ms));

@@ -6,15 +6,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The tokens against the framework's own (soft.rs for the colours and the type scale, theme.rs
- * for the spacing and the radii), so a token change there fails here.
- */
 class ThemeTest {
     private val theme: String by lazy { read("crates/framebind-widgets/src/theme.rs") }
     private val soft: String by lazy { read("crates/framebind-widgets/src/soft.rs") }
 
-    /** [path] (relative to the repository's root), found by walking up from the test's working folder. */
     private fun read(path: String): String {
         var dir: File? = File("").absoluteFile
         while (dir != null) {
@@ -25,7 +20,6 @@ class ThemeTest {
         error("$path not found above the test's working directory")
     }
 
-    /** The body of `const|pub const NAME: Type = Type { ... };` in [source]. */
     private fun block(source: String, name: String): String {
         val start = Regex("""const $name: \w+ = \w+ \{""").find(source)
             ?: error("no const $name")
@@ -33,7 +27,6 @@ class ThemeTest {
         return source.substring(start.range.last + 1, end)
     }
 
-    /** soft.rs's named colours: `const ZINC_50: Rgba = Rgba(250, 250, 250, 255);`. */
     private val named: Map<String, Int> by lazy {
         Regex("""const (\w+): Rgba = Rgba\((\d+), (\d+), (\d+), (\d+)\);""")
             .findAll(soft)
@@ -43,7 +36,6 @@ class ThemeTest {
             }
     }
 
-    /** The colours of soft.rs's `LIGHT` or `DARK`, by field: a named constant or a literal. */
     private fun colors(name: String): Map<String, Int> =
         Regex("""(\w+): (?:([A-Z][A-Z0-9_]*)|Rgba\((\d+), (\d+), (\d+), (\d+)\)),""")
             .findAll(block(soft, name))
@@ -78,7 +70,6 @@ class ThemeTest {
         "segment_track" to c.segmentTrack,
         "segment_thumb" to c.segmentThumb,
         "on_segment_track" to c.onSegmentTrack,
-        // The roles of the redesign's controls.
         "field_border" to c.fieldBorder,
         "control_accent" to c.controlAccent,
         "switch_on" to c.switchOn,
@@ -99,7 +90,6 @@ class ThemeTest {
         "fill_pressed" to c.fillPressed,
     )
 
-    /** What the twin copies of a theme's [colors]: the roles it uses, no others. */
     private fun copied(name: String): Map<String, Int> {
         val all = colors(name)
         return ours(Tokens.light).keys.associateWith { all[it] ?: error("no field $it in $name") }
@@ -113,8 +103,6 @@ class ThemeTest {
 
     @Test
     fun the_tonal_fill_is_surface_in_light_and_the_quiet_fill_in_dark() {
-        // `soft_theme` sets `Controls::tonal_fill` to `Surface` in light and `Fill` in dark; the
-        // twin's `surfacePressed` is the framework's `surface_pressed`, which equals `fill`.
         assertEquals(Tokens.light.surface, Tokens.light.tonalFill)
         assertEquals(Tokens.dark.surfacePressed, Tokens.dark.tonalFill)
         assertEquals(colors("LIGHT")["fill"], Tokens.light.surfacePressed)
@@ -123,7 +111,6 @@ class ThemeTest {
 
     @Test
     fun type_space_and_radius_match_the_framework() {
-        // soft.rs's `TYPE_TOUCH`: five `style(size, line dp, weight)` calls, title first.
         val start = soft.indexOf("const TYPE_TOUCH: TypeScale")
         assertTrue("TYPE_TOUCH in soft.rs", start >= 0)
         val scale = Regex("""style\(([\d.]+), ([\d.]+), (\d+)\)""")
@@ -149,7 +136,6 @@ class ThemeTest {
 
     @Test
     fun display_and_number_types_match_soft_rs() {
-        // `const DISPLAY_TOUCH: TypeStyle = style(28.0, 34.0, 600);`, and the same for NUMBER.
         fun touch(name: String, ours: TypeStyle) {
             val m = Regex("""const $name: TypeStyle = style\(([\d.]+), ([\d.]+), (\d+)\);""")
                 .find(soft) ?: error("no const $name")
@@ -165,8 +151,6 @@ class ThemeTest {
 
     @Test
     fun overlay_level_matches_soft_rs() {
-        // soft.rs's `levels`: the dialog's radius is the third of the touch sizes, and its shadow
-        // is `shadow_of(dy, sigma, dark, light alpha, dark alpha)`.
         val levels = soft.substring(soft.indexOf("const fn levels("))
         val sizes = Regex("""\} else \{\s*\(([\d.]+), ([\d.]+), ([\d.]+)\)""").find(levels)
             ?: error("no touch sizes in levels")
@@ -179,8 +163,6 @@ class ThemeTest {
         assertEquals(sigma.toFloat(), Overlay.SHADOW_SIGMA_DP, 0f)
         assertEquals(argb(0, 0, 0, lightAlpha.toInt()), Tokens.light.overlayShadow)
         assertEquals(argb(0, 0, 0, darkAlpha.toInt()), Tokens.dark.overlayShadow)
-        // The line is 1 dp, `Separator` in light and `Outline` in dark; the fill is the sheet
-        // material, `Surface` in light and `Fill` in dark.
         assertTrue(dialog.contains("with_line(1.0, raised_line)"))
         assertTrue(
             Regex("""if dark \{\s*ColorRole::Outline\s*\} else \{\s*ColorRole::Separator""")

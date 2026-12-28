@@ -2,27 +2,16 @@ package dev.framebind.host
 
 import android.view.MotionEvent
 
-/**
- * What [FrameScheduling] needs to post and remove frame callbacks: Rust's vsync callback
- * (`RustBridge.nativePostVsync`, `nativeCancelVsync`) and Java's `Choreographer`.
- */
 internal interface FramePoster {
-    /**
-     * Posts Rust's vsync callback for the next frame. True when one is posted or already waiting;
-     * false when Rust cannot post, and the caller posts through Java.
-     */
+    /** False when Rust cannot post and the caller has to use Java. */
     fun postRust(): Boolean
 
-    /** The posted Rust vsync callback no longer counts: it still arrives, and does nothing. */
+    /** Rust's callback cannot be removed. It still arrives, and does nothing. */
     fun cancelRust()
 
-    /**
-     * Java's `Choreographer`: the next vsync, or this one when it is posted while the vsync's
-     * input is delivered.
-     */
+    /** Runs at the next vsync, or at this one when called while its input is delivered. */
     fun postJava()
 
-    /** `Choreographer.postFrameCallbackDelayed`: a frame [delayMs] from now. */
     fun postJavaDelayed(delayMs: Long)
 
     /** Removes what [postJava] or [postJavaDelayed] posted. */
@@ -30,51 +19,34 @@ internal interface FramePoster {
 }
 
 /**
- * Which frame callback is posted, and the decisions that post, replace and remove it. Pure: the
- * callbacks go through [FramePoster], so the JVM tests run every branch. UI thread only.
+ * Decides which frame callback is posted, replaced and removed. UI thread only.
  *
- * With [rustVsync] (API 33 and later, once Rust's vsync callback started) a frame for the next
- * vsync is posted through Rust, which keeps the wanted present time of the frame; a delayed
- * deadline callback stays on Java's choreographer, and its frame asks for no time. Rust cannot
- * remove a posted callback, so it cancels it ([FramePoster.cancelRust]) and the callback arrives
- * and does nothing.
+ * The next vsync's frame goes through Rust, where that works, because Rust keeps the frame's
+ * present time. Delayed callbacks go through Java.
  *
- * While a finger is down ([fingerDown]) every frame is Java's. Android delivers a finger's moves
- * in Java's `Choreographer`, at the start of its vsync, before the callbacks it runs for frames.
- * Rust's callback is another choreographer's, with no fixed order between the two: a move that
- * came after Rust's callback, or with none posted, was drawn one vsync late, and one drawn in
- * time followed by a late one left three refreshes between two frames (D-PERF-11, update of
- * 2026-12-27).
+ * While a finger is down every frame is Java's. Android delivers a finger's moves in Java's
+ * `Choreographer`, before its frame callbacks. Rust's callback belongs to another choreographer and
+ * may run before the move, which is then drawn one vsync late.
  */
 internal class FrameScheduling(private val poster: FramePoster) {
-    /**
-     * Rust runs the vsync callbacks of this host: set once `nativeVsyncStart` succeeded, never
-     * below API 33.
-     */
+    /** Set once `nativeVsyncStart` succeeded, never below API 33. */
     var rustVsync = false
 
-    /**
-     * A finger is on the screen: from the first pointer's down to the last one's up or a cancel
-     * ([onTouch]). A callback of Rust's that already waits stays posted; the frame it runs asks
-     * Java for the next.
-     */
+    /** From the first pointer's down to the last one's up, or a cancel. */
     private var fingerDown = false
 
-    /** The time of the last frame that ran, on the frame clock. */
+    /** On the frame clock. */
     private var lastFrameNanos = Long.MIN_VALUE
 
     private var frameScheduled = false
 
-    /** The posted frame callback waits for a timer deadline rather than the next vsync. */
+    /** The posted callback waits for a timer and not for the next vsync. */
     private var frameDelayed = false
 
-    /** The posted frame callback is Rust's (a vsync post), not Java's. */
     private var rustPosted = false
 
     /**
-     * Follows the finger from a touch event's masked action. A second finger's down and up
-     * (`ACTION_POINTER_DOWN`, `ACTION_POINTER_UP`) change nothing: one is still down. Called
-     * before the event goes to Rust, so the frame it asks for takes the right callback.
+     * Call before the event goes to Rust, so that the frame it asks for takes the right callback.
      */
     fun onTouch(action: Int) {
         when (action) {
@@ -84,10 +56,8 @@ internal class FrameScheduling(private val poster: FramePoster) {
     }
 
     /**
-     * Posts one frame callback for the next vsync, through Rust where [rustVsync] says so, no
-     * finger is down and Rust can post, else through Java. A callback still pending here is a
-     * delayed Java one: it is replaced. Nothing without a surface, or while a vsync callback
-     * already waits.
+     * Posts one callback for the next vsync, in place of a delayed one. Does nothing without a
+     * surface or when one already waits.
      */
     fun requestFrame(hasSurface: Boolean) {
         if (!hasSurface || (frameScheduled && !frameDelayed)) return
@@ -102,10 +72,9 @@ internal class FrameScheduling(private val poster: FramePoster) {
     }
 
     /**
-     * Posts (or moves) one frame callback, through Java, for the next timer deadline, or removes
-     * it. [delayMs] is called only when a post is possible and gives the delay in whole
-     * milliseconds, or null when the UI has no deadline. A vsync callback that already waits
-     * (Rust's or Java's) is left alone: its frame asks again.
+     * Posts or moves the delayed callback for the UI's next timer. [delayMs] gives null when there
+     * is none, which removes it. A vsync callback that already waits stays, since its frame asks
+     * again.
      */
     fun requestDeadlineFrame(hasHost: Boolean, hasSurface: Boolean, delayMs: () -> Long?) {
         if (!hasHost || !hasSurface || (frameScheduled && !frameDelayed)) return
@@ -121,9 +90,9 @@ internal class FrameScheduling(private val poster: FramePoster) {
     }
 
     /**
-     * A frame callback ran for the vsync at [frameTimeNanos]: nothing is posted any more. False
-     * when that vsync already had its frame, which can happen where a finger's frames change
-     * from Rust's callback to Java's: the caller draws nothing and asks for the next vsync.
+     * Call when a callback ran. False when this vsync already had its frame, which can happen when
+     * a finger goes down and the frames change from Rust to Java. Draw nothing then, and ask for
+     * the next one.
      */
     fun onFrame(frameTimeNanos: Long): Boolean {
         frameScheduled = false
@@ -134,7 +103,7 @@ internal class FrameScheduling(private val poster: FramePoster) {
         return true
     }
 
-    /** Stops every posted callback (no surface, or the host stops drawing). */
+    /** Stops every posted callback. */
     fun stop() {
         if (rustPosted) {
             poster.cancelRust()

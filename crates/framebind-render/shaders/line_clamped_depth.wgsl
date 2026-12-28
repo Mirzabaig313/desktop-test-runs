@@ -1,6 +1,5 @@
-// Pass B's clamped line (stage 2): `line_clamped.wgsl` with the depth of the instance's
-// paint-order number, composed by build.rs as `quad_depth.wgsl` describes. Its fragment stage is
-// the base's: no clip test, no `discard`.
+// `line_clamped.wgsl` with the depth of the instance's paint-order number, composed as
+// `quad_depth.wgsl` describes. The fragment stage is the base's: no clip test, no `discard`.
 
 @vertex
 fn vs_main(

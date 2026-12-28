@@ -3,17 +3,11 @@ package dev.framebind.gradle;
 import java.io.File;
 
 /**
- * The one form of every failure the plugin reports: {@code framebind-app: <file>: <key>: <what>}.
+ * The form of every failure that the plugin reports: {@code framebind-app: <file>: <key>: <what>}.
  *
- * <p>A message names the file and the key, never the key's value: the manifest holds build
- * values ({@code app.env.*}) that a build log has no reason to repeat. The file and the key come
- * from the manifest's author or, for a component's {@code android:name}, from a library's merged
- * manifest, so each character that could forge a line or reorder the text around it is written as
- * a {@code \\u} escape: a control character, U+2028 and U+2029, every format character
- * (Unicode's {@code Cf} class, which holds the bidirectional overrides and isolates), and a
- * surrogate without its other half. A backslash is doubled, so a name that holds the text
- * {@code \\u000a} does not print as an escaped line feed. A key cannot then start a line of its
- * own in the build log or make one read as something else.
+ * <p>A message never holds the key's value. File names and keys can come from a library's manifest,
+ * so control, format and separator characters in them are escaped, and backslashes doubled. They
+ * cannot forge a line in the build log or reorder it.
  */
 public final class FailureMessage {
     private FailureMessage() {}
@@ -21,7 +15,7 @@ public final class FailureMessage {
     /**
      * Builds a failure message.
      *
-     * @param file the file at fault (a manifest or a build file)
+     * @param file the file at fault, a manifest or a build file
      * @param key the key or setting at fault
      * @param what what is wrong, without the key's value
      * @return the message
@@ -30,11 +24,7 @@ public final class FailureMessage {
         return "framebind-app: " + printable(file.getPath()) + ": " + printable(key) + ": " + what;
     }
 
-    /**
-     * {@code text} with each control, line separator, paragraph separator and format character
-     * and each lone surrogate written as a {@code \\u} escape, and each backslash doubled; a
-     * character above U+FFFF is written as its two UTF-16 halves.
-     */
+    /** {@code text} with the characters escaped that {@link #canForgeALine} names. */
     static String printable(String text) {
         StringBuilder out = new StringBuilder(text.length());
         int index = 0;
@@ -56,13 +46,8 @@ public final class FailureMessage {
     }
 
     /**
-     * The first {@code max} UTF-16 units of {@code text}, one fewer when the cut would fall
-     * between the two halves of a character above U+FFFF; cut before {@link #printable}, so an
-     * escape is never cut either.
-     *
-     * @param text the text
-     * @param max the most units to keep, at least 1
-     * @return {@code text} when it is no longer than {@code max}, else its start
+     * At most {@code max} UTF-16 units of {@code text}, without cutting a character in half. Cut
+     * before {@link #printable}, so that no escape is cut.
      */
     static String cut(String text, int max) {
         if (text.length() <= max) {
@@ -76,10 +61,7 @@ public final class FailureMessage {
         return text.substring(0, end);
     }
 
-    /**
-     * Whether a terminal or a log viewer may start a line at {@code codePoint} or let it reorder
-     * the text around it.
-     */
+    /** Whether a log viewer may start a line at the character or reorder the text around it. */
     private static boolean canForgeALine(int codePoint) {
         int type = Character.getType(codePoint);
         return Character.isISOControl(codePoint)

@@ -12,7 +12,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** A call that waited as the host closed is handed to its plugin's `onUnrun`, once. */
 class PluginUnrunTest {
     private val h = QueueHarness()
     private val native = h.native
@@ -20,7 +19,6 @@ class PluginUnrunTest {
     @After
     fun tearDown() = h.tearDown()
 
-    /** One call handed over: its id and what its payload held then. */
     private class Unrun(val call: PluginCall, val payload: List<Byte>)
 
     private inner class Unrunner(
@@ -41,8 +39,8 @@ class PluginUnrunTest {
     }
 
     /**
-     * Starts [plugin] and others, parks its first call and queues the calls 2 and 3 behind it. The
-     * first call ends once the gate is shut.
+     * Starts [plugin] and [others], keeps the first call running and queues calls 2 and 3 behind
+     * it. The first call ends once the gate is shut.
      */
     private fun parked(plugin: Unrunner, vararg others: Plugin): PluginBridge {
         val release = h.latch()
@@ -196,7 +194,7 @@ class PluginUnrunTest {
     }
 
     /**
-     * Holds the pump in a main-thread plugin's call, sends [messages] behind it, and shuts down:
+     * Holds the pump in a main-thread plugin's call, sends [messages] behind it and shuts down, so
      * Rust's queue still has them at the close.
      */
     private fun shutWithQueuedInRust(
@@ -258,7 +256,7 @@ class PluginUnrunTest {
         }
         // The plugin's thread hangs until the pump has taken everything.
         native.onWaitNull = { stuck.countDown() }
-        // More calls than one queue holds, and more bytes.
+        // More calls than a queue holds, and more bytes.
         val sent = (2L..2_000L).map { call(it, p.channel, 0, ByteArray(20_000), true) }
         shutWithQueuedInRust(p, sent) {
             native.messages += call(9_999, p.channel, 0, byteArrayOf(1), true)

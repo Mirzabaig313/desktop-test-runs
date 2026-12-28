@@ -1,5 +1,4 @@
-//! The file of one secret on Windows, version 1: what is around the encrypted part, for every kind.
-//!
+//! The file of one secret on Windows, version 1.
 //! ```text
 //! 0       the version, 01
 //! 1       the kind, 01: Windows' encryption for the user
@@ -7,13 +6,13 @@
 //! 6..6+B  the kind's own bytes (`basic`)
 //! ```
 //!
-//! **These bytes are fixed for good:** files of apps in use have them. `blob-vectors.txt` holds one
-//! example of each part.
+//! **These bytes are fixed:** files of apps in use have them. `blob-vectors.txt` holds one example
+//! of each part.
 //!
-//! **The first two bytes are judged first, whatever the size.** A version above 1, or a kind that
-//! this version does not know, was written by a newer version of the app: `UnknownVersion`, and the
-//! file is kept. Version 0 and kind 0 are never given out, so a file of zeros, as a power cut can
-//! leave one, is `Corrupt`. For what it knows the reader is strict: the file ends where B says.
+//! The first two bytes are judged first, whatever the size. A version above 1, or an unknown kind,
+//! was written by a newer version of the app: `UnknownVersion`, and the file is kept. Version 0 and
+//! kind 0 are never used, so a file of zeros, as a power cut can leave one, is `Corrupt`. The rest
+//! is read strictly: the file ends where B says.
 
 use framebind_plugin_secure_store::Secret;
 use framebind_plugin_secure_store::platform::ErrorCode;
@@ -27,8 +26,8 @@ pub(crate) mod stand_in;
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// The largest file, in bytes. A larger one of a known kind is `Corrupt` and is not read; a put
-/// that would make one is `Unavailable`.
+/// In bytes. A larger file of a known kind is `Corrupt` and is not read; a put that would make one
+/// is `Unavailable`.
 pub(crate) const MAX_BLOB_FILE_BYTES: usize = 32_768;
 
 const VERSION: u8 = 1;
@@ -36,19 +35,16 @@ const VERSION: u8 = 1;
 /// The version, the kind and the length.
 const HEAD_BYTES: usize = 6;
 
-/// How many bytes at the start of a file say its version and its kind.
+/// The version and the kind.
 pub(crate) const KIND_BYTES: usize = 2;
 
-/// What protects a secret, as its file says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// Windows' encryption for the user, and nothing more.
     Basic,
 }
 
 impl Kind {
-    /// The kind of the file that begins with `start`: its first [`KIND_BYTES`], or fewer of a
-    /// shorter file.
+    /// `start` is the first [`KIND_BYTES`] of the file, or fewer of a shorter file.
     pub(crate) fn of(start: &[u8]) -> Result<Kind, ErrorCode> {
         match (start.first(), start.get(1)) {
             (None | Some(0), _) => Err(ErrorCode::Corrupt),
@@ -59,8 +55,8 @@ impl Kind {
     }
 }
 
-/// Windows' encryption for the signed-in user, and its digest. The bytes of a file are plain
-/// functions over it, so every system tests them.
+/// Windows' encryption for the signed-in user, and its digest. A trait, so that every system tests
+/// the bytes of a file.
 ///
 /// An error is the system's code as `GetLastError` gives it, or an `NTSTATUS`; [`codes`] says what
 /// it means.
@@ -71,19 +67,17 @@ pub(crate) trait Protector: Send + Sync + 'static {
     /// What [`protect`](Protector::protect) was given. It wipes every other copy that it makes.
     fn unprotect(&self, sealed: &[u8], entropy: &[u8]) -> Result<Zeroizing<Vec<u8>>, u32>;
 
-    /// The SHA-256 of `bytes`.
     fn sha256(&self, bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>, u32>;
 }
 
-/// Whose secret it is: the app's id in lower case, and the secret's name. Both are bound to the
-/// encrypted part, so a file under another name or of another app does not open.
+/// The app's id in lower case, and the secret's name. Both are bound to the encrypted part, so a
+/// file under another name or of another app does not open.
 #[derive(Clone, Copy)]
 pub(crate) struct Owner<'a> {
     pub(crate) app: &'a str,
     pub(crate) name: &'a str,
 }
 
-/// The whole file for `secret`.
 pub(crate) fn seal(
     protector: &dyn Protector,
     owner: Owner<'_>,
@@ -101,7 +95,6 @@ pub(crate) fn seal(
     Ok(file)
 }
 
-/// The secret in `file`, a whole file.
 pub(crate) fn open(
     protector: &dyn Protector,
     owner: Owner<'_>,

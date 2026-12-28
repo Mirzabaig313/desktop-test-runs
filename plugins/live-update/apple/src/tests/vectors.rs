@@ -12,7 +12,7 @@ use super::{driver, show_reply};
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");
 
-/// The method a request line names; `None` for a reply line.
+/// `None` for a reply line.
 fn method_of(name: &str) -> Option<u32> {
     match name {
         "access" => Some(ACCESS),
@@ -37,7 +37,6 @@ fn bytes_of(hex: &str) -> Vec<u8> {
         .collect()
 }
 
-/// The request lines of a section, each in its three parts.
 fn requests(section: &str) -> Vec<(u32, &str, &str)> {
     let lines = section.lines().filter(|line| !line.starts_with('#'));
     lines

@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Writes the seed corpus of the `settings_file` target from
-# crates/framebind-settings/file-vectors.txt: one file per line, valid or refused, which is the
-# settings file itself, named as the line. Runs from any folder and writes into fuzz/corpus/, which
-# is git-ignored.
+# Writes the seeds of `settings_file` into fuzz/corpus/: one file per line of
+# crates/framebind-settings/file-vectors.txt, named as the line.
 set -euo pipefail
 
 command -v xxd >/dev/null || { echo "xxd is missing" >&2; exit 2; }

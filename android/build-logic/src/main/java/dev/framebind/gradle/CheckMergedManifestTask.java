@@ -14,54 +14,37 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.work.DisableCachingByDefault;
 
 /**
- * {@code checkMergedManifest<Variant>}: fails when a variant's merged manifest breaks one of the
- * {@link MergedManifestRules}. It transforms the merged manifest, passing it on unchanged, so
- * every task that uses it (each APK, bundle, universal APK, install and the APKs extracted from a
- * bundle) runs the check first. A transform the app's own build file or a later plugin adds after
- * this one is seen by {@link CheckFinalManifestTask}. The {@code AndroidTest} APK has its own
- * manifest, checked by {@code checkTestApkManifest<Variant>}.
+ * {@code checkMergedManifest<Variant>}: fails when the merged manifest breaks one of the {@link
+ * MergedManifestRules}. It passes the merged manifest on unchanged, so every task that uses it runs
+ * this check first.
  */
 @DisableCachingByDefault(
         because = "It copies one small file; rerunning the check is cheaper than a cache entry")
 public abstract class CheckMergedManifestTask extends DefaultTask implements AppLauncherInputs {
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public CheckMergedManifestTask() {}
 
     /**
-     * The merged manifest as the check receives it. Absolute paths matter: the failures name it.
-     *
-     * @return the file
+     * {@return the merged manifest} Failures name its path, so the absolute path is part of the
+     * input.
      */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getMergedManifestIn();
 
-    /**
-     * Whether the variant is debuggable ({@code Component.getDebuggable()}).
-     *
-     * @return the setting
-     */
+    /** {@return whether the variant is debuggable} */
     @Input
     public abstract Property<Boolean> getDebuggable();
 
-    /**
-     * The folder of AGP's manifest merger reports, named in a failure's hint. Only its path is
-     * used.
-     *
-     * @return the folder
-     */
+    /** {@return the folder of the merger's reports} Failures name it. */
     @Internal
     public abstract DirectoryProperty getMergeReports();
 
-    /**
-     * The merged manifest passed on, unchanged.
-     *
-     * @return the file
-     */
+    /** {@return the merged manifest, passed on unchanged} */
     @OutputFile
     public abstract RegularFileProperty getMergedManifestOut();
 
-    /** Checks the rules, then passes the merged manifest on. */
+    /** Checks the rules and passes the merged manifest on. */
     @TaskAction
     public void check() {
         MergedManifestRules.check(

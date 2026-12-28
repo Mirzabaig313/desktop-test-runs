@@ -1,9 +1,8 @@
-//! The reference renderer's images of the scene set, kept as numbers in
-//! `screenshots/reference/scene-set.txt`: a hash and a hidden count per image, an exact cost
-//! and its modelled time in ns (the Poco's weights) under each renderer stage per frame. No
-//! image is stored; a frame that no longer matches is written as a PPM under the target folder
-//! for a person to look at. `UPDATE_SCENE_SET=1` rewrites the lines of this target, and the
-//! diff of the file is read before it is accepted.
+//! The golden hashes and costs of the scene set, in `screenshots/reference/scene-set.txt`.
+//!
+//! A frame that no longer matches is written as a PPM file in the target folder.
+//! `UPDATE_SCENE_SET=1` rewrites the lines of this target; read the file's diff before you accept
+//! it.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -31,20 +30,17 @@ use super::weights::{MODELLED_STAGES, POCO_WEIGHTS, modelled_ns};
 use super::{blank_image, drawn_once};
 use crate::scene_set::{Config, SceneId};
 
-/// The golden file, from the framework's root.
+/// From this crate's folder.
 const GOLDEN_FILE: &str = "../../screenshots/reference/scene-set.txt";
 
 fn golden_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(GOLDEN_FILE)
 }
 
-/// The frame loop the other files of the set share.
 pub(super) use measured::render_scene;
 
-/// Every frame, drawn once for all the tests of this file. With `UPDATE_SCENE_SET` set, the
-/// lines of this target in the golden file are rewritten from it before it is returned, so
-/// the tests that read the file next see what was just made. A scene that panics fails each
-/// test with its message, and nothing is drawn again.
+/// Every frame, drawn once for all tests here. With `UPDATE_SCENE_SET` the golden file is rewritten
+/// first, so the tests read the new lines.
 fn measured() -> &'static [Measured] {
     static ALL: OnceLock<Result<Vec<Measured>, String>> = OnceLock::new();
     drawn_once(&ALL, || {
@@ -56,10 +52,8 @@ fn measured() -> &'static [Measured] {
     })
 }
 
-/// The golden file as it is on disk; an absent file holds no line. The Mac's lines and Linux's
-/// differ in the hashes of 16 images, by the last digit of the system's `sin`, `cos` and `acos` in
-/// icon arcs: drawn with the Mac's results, Linux's images equal the Mac's (testing guide,
-/// section 11, "Why there are two sets").
+/// The golden file, or an empty one. The Mac and Linux differ in 16 hashes, because the system's
+/// `sin`, `cos` and `acos` differ in the last digit.
 fn read_golden() -> Golden {
     match std::fs::read_to_string(golden_path()) {
         Ok(text) => Golden::parse(&text).unwrap_or_else(|e| panic!("scene-set.txt: {e}")),
@@ -68,13 +62,12 @@ fn read_golden() -> Golden {
     }
 }
 
-/// Replaces this target's lines of the file with the lines of `all`. The new text is made
-/// whole before the file is opened, so a file that does not read is left as it is.
+/// The new text is complete before the file is opened, so an error leaves the file as it was.
 fn rewrite_golden(all: &[Measured]) {
     let triple = host_triple();
     let images = all.iter().map(|m| m.image_line(&triple));
-    // The cost does not depend on the theme, but for a shadow's drawn area, which the alpha of
-    // its colour caps: one line for the light theme.
+    // The theme changes only the area of a shadow, which depends on its alpha. The file has the
+    // light theme's cost.
     let light = || all.iter().filter(|m| !m.dark);
     let costs = light().map(|m| m.cost_line(&triple));
     let modelled = light().flat_map(|m| m.modelled_lines(&triple));
@@ -85,16 +78,13 @@ fn rewrite_golden(all: &[Measured]) {
     std::fs::write(&path, text).expect("scene-set.txt is written");
 }
 
-/// The golden lines of `kind` for this target, by key, or the message that says to run the
-/// update.
 fn host_lines(golden: &Golden, kind: Kind) -> std::collections::BTreeMap<&str, &Line> {
     golden
         .for_triple(kind, &host_triple())
         .unwrap_or_else(|message| panic!("{message}"))
 }
 
-/// Joins `problems` and then `notes` (not counted) into the failure message; `hint` says what to
-/// do about them.
+/// Fails with `problems`, then `notes`, which are not counted, and `hint`.
 fn assert_no_problems(problems: &[String], notes: &[String], hint: &str) {
     assert!(
         problems.is_empty(),
@@ -108,7 +98,7 @@ fn assert_no_problems(problems: &[String], notes: &[String], hint: &str) {
 const UPDATE_HINT: &str = "If the change is meant, run `UPDATE_SCENE_SET=1 cargo test -p \
                            framebind-gallery scene_set` and read the diff of the file.";
 
-/// Golden lines of `kind` whose key no frame of the set has: a frame was renamed or removed.
+/// The keys in the file that no frame has any more.
 fn stale_keys(lines: &std::collections::BTreeMap<&str, &Line>, keys: &[String]) -> Vec<String> {
     let stale = lines.keys().filter(|k| !keys.iter().any(|key| key == **k));
     stale
@@ -218,7 +208,6 @@ fn every_scene_has_a_modelled_cost() {
             };
             let have = modelled_ns(cost);
             let want = line.field("ns").and_then(|v| v.parse::<f64>().ok());
-            // A frame with glass says so while the pass has no weight; no other frame has the field.
             let glass = m.glass_mark();
             let fields = 1 + usize::from(glass.is_some());
             let marked = line.fields.len() == fields && line.field("glass") == glass;
@@ -234,16 +223,14 @@ fn every_scene_has_a_modelled_cost() {
     assert_no_problems(&problems, &[], UPDATE_HINT);
 }
 
-/// How far a modelled cost may differ from its golden line, in ns: each area of the classes and of the
-/// glass pass is within [`AREA_TOLERANCE_PX`], and the file keeps one decimal.
+/// In ns. Each area is within [`AREA_TOLERANCE_PX`], and the file keeps one decimal.
 fn modelled_tolerance_ns() -> f64 {
     let weights = POCO_WEIGHTS.area_weight_sum() + POCO_WEIGHTS.glass_weight_sum();
     AREA_TOLERANCE_PX * weights + 0.05
 }
 
-/// What differs between the cost of `m` and the golden `line`: a count by any amount, an area
-/// by more than [`AREA_TOLERANCE_PX`]. Fields are matched by name, not by place or count: a
-/// field on one side only is a difference that names it.
+/// The differences between the cost of `m` and the golden line. Fields are matched by name, so one
+/// that is missing on either side is named.
 fn cost_differences(m: &Measured, line: &Line) -> Vec<String> {
     let got = cost_fields(&m.cost);
     let mut differences = Vec::new();
@@ -282,10 +269,8 @@ fn themes_change_the_image_not_the_geometry() {
                     && d.config == light.config
             })
             .expect("each frame is drawn in both themes");
-        // A shadow stops where its colour's alpha times its tail is faint, and the themes'
-        // shadow colours differ in alpha, so only the shadow's area and the area the clip test
-        // discards (a shadow's, past its cap) may differ: the dark theme's alpha is the larger,
-        // and its shadow reaches at least as far.
+        // A shadow is cut where its colour gets faint. The dark theme's shadow has a larger alpha
+        // and reaches at least as far.
         let (mut same, mut other) = (light.cost, dark.cost);
         assert!(
             other.shadow.area_px >= same.shadow.area_px,
@@ -298,8 +283,8 @@ fn themes_change_the_image_not_the_geometry() {
         for cost in [&mut same, &mut other] {
             cost.shadow.area_px = 0.0;
             cost.outside_clip.area_px = 0.0;
-            // The fitted glass blurs by another sigma in each theme, so its reach differs, and with
-            // it what the backdrop holds and how much is blurred. The surfaces and their areas stay.
+            // Each theme has its own blur, so the glass reaches differ. The surfaces and their
+            // areas do not.
             cost.glass.backdrop_instances = 0;
             cost.glass.backdrop_area_px = 0.0;
             cost.glass.blur_area_px = 0.0;
@@ -322,7 +307,7 @@ fn a_missing_triple_fails_with_the_update_message() {
         .expect_err("a triple with no line fails");
     assert!(message.contains("UPDATE_SCENE_SET=1"), "{message}");
     assert!(message.contains("this-triple"), "{message}");
-    // Another target's lines are not this target's, and an empty file has none.
+    // Another target's lines are not this target's.
     assert!(golden.for_triple(Kind::Image, "other-triple").is_ok());
     assert!(golden.for_triple(Kind::Cost, "other-triple").is_err());
     assert!(
@@ -352,7 +337,7 @@ fn a_malformed_golden_line_is_refused() {
     for (what, text) in bad {
         assert!(Golden::parse(text).is_err(), "{what}: {text:?}");
     }
-    // The same key for another target or another kind is not a repeat.
+    // The same key for another target or kind is no repeat.
     let twice = "cost t | a | b | c | x=1\ncost u | a | b | c | x=1\nimage t | a | b | c | d | x=1";
     assert!(Golden::parse(twice).is_ok());
 }
@@ -390,14 +375,13 @@ fn an_update_keeps_the_other_targets_lines() {
             "image z-target | S | f | c | light | size=1x1 hash=bb hidden_writes=0",
         ]
     );
-    // A second update of the same target replaces its lines, whatever they were.
+    // A second update replaces the lines of the first.
     let again = Golden::parse(&text).expect("the new text reads");
     let replaced = again.merged("m-target", Vec::new());
     assert!(!replaced.contains("m-target"), "{replaced}");
     assert!(replaced.contains("a-target") && replaced.contains("z-target"));
 }
 
-/// A failing frame of the spinner scene: `step` 1 to 10, at `config` in the light theme.
 fn failing_step(step: usize, config: Config) -> Measured {
     let frame = SceneId::SmallChange.frames()[step];
     Measured {
@@ -414,7 +398,7 @@ fn failing_step(step: usize, config: Config) -> Measured {
     }
 }
 
-/// The golden cost line of `fields`, each `name=value`, for a frame with an empty cost.
+/// The golden line of a frame with an empty cost.
 fn golden_cost(fields: &str) -> Line {
     let text = format!("cost t | S | f | c | {fields}");
     let golden = Golden::parse(&text).expect("the line reads");
@@ -422,11 +406,9 @@ fn golden_cost(fields: &str) -> Line {
     (*lines.values().next().expect("one line")).clone()
 }
 
-/// The six fields every cost line prints, for an empty cost.
 const EMPTY_COST: &str =
     "instances=0 batches=0 draws=0 clip_runs=0 instance_bytes=0 surface_px=0.0";
 
-/// The fields of `cost` as one `name=value` text, in their printed order.
 fn printed(cost: &FrameCost) -> String {
     let fields = cost_fields(cost)
         .into_iter()
@@ -437,13 +419,12 @@ fn printed(cost: &FrameCost) -> String {
 #[test]
 fn a_class_with_no_instances_is_not_printed() {
     assert_eq!(printed(&FrameCost::new()), EMPTY_COST);
-    // One class with instances prints its pair after the six fields; every other class is left
-    // out, though its area could be read as 0.0.
+    // A class without instances is left out, not written as 0.0.
     let mut cost = FrameCost::new();
     cost.glyph = ClassCost::new(3, 12.5);
     let glyph = format!("{EMPTY_COST} glyph.instances=3 glyph.area_px=12.5");
     assert_eq!(printed(&cost), glyph);
-    // Two classes print in the fixed class order, whatever order they were set in.
+    // The classes have a fixed order.
     cost.blended_plain = ClassCost::new(1, 2.0);
     let both = format!(
         "{EMPTY_COST} blended_plain.instances=1 blended_plain.area_px=2.0 \
@@ -455,7 +436,7 @@ fn a_class_with_no_instances_is_not_printed() {
 #[test]
 fn a_missing_named_field_is_a_difference() {
     let mut frame = failing_step(1, Config::POCO);
-    // The golden line holds a class the frame has none of: named, and the only difference.
+    // The golden line has a class that the frame lacks.
     let stale = golden_cost(&format!(
         "{EMPTY_COST} shadow.instances=0 shadow.area_px=0.0"
     ));
@@ -466,7 +447,7 @@ fn a_missing_named_field_is_a_difference() {
             "shadow.area_px: in the golden line, not in the frame",
         ]
     );
-    // The frame has a class the golden line lacks: named, and the only difference.
+    // The frame has a class that the golden line lacks.
     frame.cost.line = ClassCost::new(2, 4.0);
     assert_eq!(
         cost_differences(&frame, &golden_cost(EMPTY_COST)),
@@ -484,7 +465,7 @@ fn fields_compare_by_name_not_position() {
     let reordered = "rounded.area_px=9.0 surface_px=0.0 draws=0 rounded.instances=1 \
                      instances=0 batches=0 clip_runs=0 instance_bytes=0";
     assert!(cost_differences(&frame, &golden_cost(reordered)).is_empty());
-    // Two values that swapped names are two differences, though the names and count match.
+    // Two values under swapped names are two differences.
     let swapped = format!("{EMPTY_COST} rounded.instances=9 rounded.area_px=1.0");
     assert_eq!(
         cost_differences(&frame, &golden_cost(&swapped)),
@@ -497,7 +478,7 @@ fn fields_compare_by_name_not_position() {
 
 #[test]
 fn twenty_failing_frames_write_eight_images() {
-    // Twenty frames of two runs (two configurations of one scene), alternating.
+    // Twenty frames from two runs, alternating.
     let failing: Vec<Measured> = (1..=10)
         .flat_map(|step| [Config::POCO, Config::PIXEL_6].map(|c| failing_step(step, c)))
         .collect();
@@ -518,13 +499,12 @@ fn twenty_failing_frames_write_eight_images() {
     assert_eq!(written.len(), MAX_FAILURE_IMAGES);
     assert_eq!(drawn.skipped, 20 - MAX_FAILURE_IMAGES);
     assert_eq!(drawn.lines.len(), MAX_FAILURE_IMAGES);
-    // Each scene run is drawn once, for the 4 frames of it among the first 8.
+    // Each run is drawn once, for its 4 frames among the first 8.
     assert_eq!(runs, [("Poco X8 Pro", 4), ("Pixel 6", 4)]);
     let report = drawn.report();
     assert_eq!(report.len(), MAX_FAILURE_IMAGES + 1);
     let last = report.last().expect("a line of the skipped");
     assert!(last.starts_with("12 more failing frames"), "{last}");
-    // Within the cap nothing is skipped and the report is the lines.
     let few = write_failure_images(
         &failing[..3],
         MAX_FAILURE_IMAGES,
@@ -541,7 +521,7 @@ fn a_ppm_is_not_written_through_a_symlink() {
     let dir = image_dir().with_file_name("framebind-ppm-links");
     let image = blank_image(1, 1);
     let first = write_ppm_in(&dir, "frame", &image).expect("a fresh folder takes the file");
-    // The file's place holds a link to another file: the write is refused, the target stays.
+    // The write refuses a link in the file's place and leaves its target alone.
     let target = dir.join("elsewhere.txt");
     std::fs::write(&target, b"kept").expect("the target is written");
     std::fs::remove_file(&first).expect("the first file goes");
@@ -564,7 +544,6 @@ fn a_ppm_is_not_written_through_a_symlink() {
 
 #[test]
 fn a_failing_frame_is_written_as_a_ppm() {
-    // Two pixels, each the opaque colour (1, 2, 3).
     let cleared = Rgba(1, 2, 3, 255);
     let size = Size { w: 2, h: 1 };
     let image = render(&Scene::default(), cleared, size, &ReferenceAtlases::new()).image;
@@ -577,7 +556,7 @@ fn a_failing_frame_is_written_as_a_ppm() {
         path.file_name().and_then(|n| n.to_str()),
         Some("s1-list-top-pixel-6.ppm")
     );
-    // In the target folder: nothing the reference draws is written where the sources are.
+    // Images go to the target folder, never beside the sources.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = root.canonicalize().expect("the framework's root");
     assert!(path.starts_with(image_dir()), "{path:?}");
@@ -586,8 +565,7 @@ fn a_failing_frame_is_written_as_a_ppm() {
     }
 }
 
-/// Every forge variant names a frame of the golden file and the hash it records there, so a
-/// re-recorded frame cannot leave a stale variant behind.
+/// A frame that was recorded again must not leave an old variant behind.
 #[test]
 fn forge_variants_name_the_recorded_hashes() {
     if host_triple() != "aarch64-apple-darwin" {
@@ -604,7 +582,6 @@ fn forge_variants_name_the_recorded_hashes() {
     }
 }
 
-/// A forge hash maps to the recorded one only for its own frame.
 #[test]
 fn a_forge_variant_maps_only_its_own_frame() {
     let (frame, recorded, forge) = codegen::FORGE_VARIANTS[0];

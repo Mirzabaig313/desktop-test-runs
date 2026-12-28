@@ -1,6 +1,3 @@
-//! The wire a half writes and reads against the vectors, and the engine over a fake source, run
-//! by the driver as a host runs a half.
-
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -14,7 +11,6 @@ use super::{read_state_request, write_state};
 use crate::tests::vectors::{bytes, state, vectors};
 use crate::{CHANNEL, Connectivity, NetworkKind};
 
-/// A hang guard only: every wait ends by the event it waits for.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 const WIFI: Connectivity = Connectivity::new(true, false, NetworkKind::Wifi);
@@ -25,7 +21,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How the fake's next `start` goes.
 #[derive(Clone, Copy, Default)]
 enum Start {
     #[default]
@@ -38,7 +33,7 @@ enum Start {
 
 #[derive(Default)]
 struct SourceState {
-    /// What `read` answers; `None` is a platform with no answer.
+    /// What `read` answers. `None` is a platform with no answer.
     now: Option<Connectivity>,
     reads: usize,
     next_start: Start,
@@ -54,8 +49,8 @@ struct SourceState {
     report_in_read: Option<Option<Connectivity>>,
 }
 
-/// A platform's network, driven by the test. As Windows' `CancelMibChangeNotify2`, its stop
-/// waits for a callback in flight.
+/// A platform's network, driven by the test. Its stop waits for a callback in flight, as Windows'
+/// `CancelMibChangeNotify2` does.
 #[derive(Default)]
 struct FakeNetwork {
     state: Mutex<SourceState>,
@@ -69,7 +64,6 @@ impl FakeNetwork {
         network
     }
 
-    /// Waits until `ready`, with a hang guard.
     fn wait_until(&self, what: &str, ready: impl Fn(&SourceState) -> bool) {
         let (state, waited) = self
             .changed
@@ -79,8 +73,7 @@ impl FakeNetwork {
         assert!(!waited.timed_out(), "{what}");
     }
 
-    /// Runs the callback of start number `start` on this thread, `before` it once it is in
-    /// flight.
+    /// Runs the callback of start number `start` on this thread, and `before` once it is in flight.
     fn report_after(&self, start: usize, now: Option<Connectivity>, before: impl FnOnce()) {
         let mut state = lock(&self.state);
         state.in_callback += 1;
@@ -96,7 +89,6 @@ impl FakeNetwork {
         self.report_after(start, Some(now), || {});
     }
 
-    /// The platform of start number `start` no longer knows the state.
     fn report_unknown(&self, start: usize) {
         self.report_after(start, None, || {});
     }
@@ -105,14 +97,12 @@ impl FakeNetwork {
         lock(&self.state).next_start = start;
     }
 
-    /// How many starts, stops and reads there were.
     fn counts(&self) -> (usize, usize, usize) {
         let state = lock(&self.state);
         (state.callbacks.len(), state.stops, state.reads)
     }
 }
 
-/// The engine's end of the fake.
 struct FakeSource(Arc<FakeNetwork>);
 
 impl NetworkSource for FakeSource {
@@ -177,14 +167,12 @@ fn driver(network: &Arc<FakeNetwork>) -> HalfDriver {
     HalfDriver::new(engine(network))
 }
 
-/// Listens, and waits for the engine's `listen` to return.
 fn watch(driver: &HalfDriver) -> EventLog {
     let log = driver.listen();
     driver.wait_for_hooks();
     log
 }
 
-/// The states of the `CHANGED` events that came so far.
 fn changes(log: &EventLog) -> Vec<Vec<u8>> {
     log.take()
         .into_iter()
@@ -197,7 +185,6 @@ fn changes(log: &EventLog) -> Vec<Vec<u8>> {
 
 #[test]
 fn the_numbers_are_the_vectors() {
-    // `state (1)` and `changed (1)` in the vectors' header.
     assert_eq!((STATE, CHANGED), (1, 1));
 }
 
@@ -356,7 +343,7 @@ fn only_a_change_sends_an_event() {
 fn a_change_while_unwatched_sends_nothing() {
     let network = FakeNetwork::at(WIFI);
     let engine = engine(&network);
-    // An emitter of the test's own: the driver drops an event while nobody listens.
+    // The driver drops an event while nobody listens, so the test needs its own emitter.
     let (event_to, sent) = mpsc::channel();
     engine.listen(HalfEvents::new(Arc::new(move |event, _| {
         let _ = event_to.send(event);
@@ -487,7 +474,7 @@ fn a_panicking_start_is_not_stopped() {
     assert_eq!(network.counts(), (2, 1, 0));
 }
 
-/// An emitter that says it is entered, then waits for `go`, and notes the order of its end.
+/// An emitter that reports when it is entered, waits for `go`, and notes the order of its end.
 fn parked_events(steps: &Arc<Mutex<Vec<&'static str>>>) -> (HalfEvents, Receiver<()>, Sender<()>) {
     let (entered_to, entered) = mpsc::channel();
     let (go, go_from) = mpsc::channel::<()>();

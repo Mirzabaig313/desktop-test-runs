@@ -1,8 +1,5 @@
-//! What the engine's calls, its hooks and its tick thread share, and the one place that waits for
-//! time to pass.
-//!
-//! One lock guards it all, and one condition variable tells of every change. No code of a source's
-//! or of the host's runs under the lock.
+//! State shared by the engine's calls and its tick thread, under one lock. One condition variable
+//! tells of every change. The source and the host are never called under the lock.
 
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -12,20 +9,18 @@ use framebind_core::plugin::HalfCall;
 
 use super::ticks::Ticks;
 
-/// It holds no source, so the tick thread does not keep the half alive.
+/// Holds no source, so the tick thread does not keep the half alive.
 #[derive(Default)]
 pub(super) struct Shared {
     state: Mutex<State>,
-    /// Told of every change of `state` that a wait looks for.
     pub(super) changed: Condvar,
-    /// Told when a wait looked at the tests' clock.
     #[cfg(test)]
     pub(super) looked: Condvar,
 }
 
 #[derive(Default)]
 pub(super) struct State {
-    /// The slow calls that wait, by id, and whether each was cancelled.
+    /// The waiting slow calls by id, and whether each was cancelled.
     slow: HashMap<u64, bool>,
     pub(super) ticks: Ticks,
     #[cfg(test)]
@@ -38,7 +33,7 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits until `is_done`, at most `millis`. Whether the whole time passed with it not done.
+    /// Waits until `is_done`, at most `millis`. True when the time passed first.
     pub(super) fn wait_millis<'a>(
         &'a self,
         state: MutexGuard<'a, State>,
@@ -57,13 +52,12 @@ impl Shared {
         (state, waited.timed_out())
     }
 
-    /// Waits `millis` for the slow `call`, on its own thread. False when a cancel or the close
-    /// ended the wait.
+    /// Waits `millis` for `call`. False when a cancel or the close ended the wait.
     pub(super) fn wait_slow(&self, call: &HalfCall, millis: u32) -> bool {
         let id = call.id();
         let mut state = self.lock();
-        // A cancel that came before this found no call to end; the host set the call's flag
-        // before it.
+        // A cancel that came before this insert found nothing to mark, but the host had set the
+        // call's flag by then.
         state.slow.insert(id, call.is_cancelled());
         #[cfg(test)]
         self.changed.notify_all();

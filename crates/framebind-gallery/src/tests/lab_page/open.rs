@@ -1,9 +1,4 @@
-//! The gallery started on a Lab page frame ([`LabStart`]): "S6 Small change: at rest"
-//! ([`LabStart::SmallChangeAtRest`]), the start the lab property's `open=s6` gives, and "S2 Card
-//! feed: top" ([`LabStart::CardFeed`]), the start of `open=s2`, "S3 Stacked sheets: sheet"
-//! ([`LabStart::StackedSheets`]), the start of `open=s3`, and "S7 Transition: feed"
-//! ([`LabStart::Transition`]), the start of `open=s7`, and the same with the navigator's dim
-//! blended ([`LabStart::TransitionBlendedDim`]), the start of `open=s7,dim=blend`.
+//! The gallery started on a frame of the Lab page ([`LabStart`]).
 
 use accesskit::{Action, Role};
 use framebind_core::{App, BackEvent};
@@ -18,18 +13,16 @@ use crate::tests::{
 };
 use crate::{LabStart, probe};
 
-/// An app on the gallery started on `start` with the default look, and its clock.
+/// The gallery started on `start`, and its clock.
 fn opened(start: LabStart) -> (App, i64) {
     (app_on(|| start.root(), painter(), W, H, SAFE), 0)
 }
 
-/// The gallery's navigator depth, from the state its shell made last.
 fn depth(app: &mut App) -> usize {
     let nav = probe().expect("the shell is built").nav;
     navigator_depth(app, nav)
 }
 
-/// Back from a frame shows the Lab tab, on its root page.
 fn assert_lab_tab(app: &mut App) {
     let g = probe().expect("the shell is built");
     assert_eq!(app.update(|| g.navigation.tab()), Tab::Lab, "the Lab tab");
@@ -43,7 +36,7 @@ fn it_starts_on_the_s6_resting_frame() {
     let u = tree(&mut app);
     assert!(holding(&u, "Choose a frame").is_empty(), "no Lab page");
     assert!(holding(&u, "Gallery").is_empty(), "no home page");
-    // The scene is the one the Lab page's button shows.
+    // The same scene as from the Lab page's button.
     let mut p = super::lab();
     click(&mut p, &frame_label(SceneId::SmallChange, 0));
     let routed = p.settle();
@@ -61,7 +54,7 @@ fn back_from_it_opens_the_lab_page() {
     assert_lab_tab(&mut app);
     let u = tree(&mut app);
     assert!(!holding(&u, "Choose a frame").is_empty());
-    // It ran as a frame of 20, not as the S6 sequence.
+    // A run of 20 frames, not the S6 sequence.
     assert!(!holding(&u, "Last run, S6 Small change: at rest").is_empty());
     assert!(!holding(&u, "No sequence yet").is_empty());
     assert!(app.back(BackEvent::Invoked));
@@ -73,8 +66,7 @@ fn back_from_it_opens_the_lab_page() {
 fn at_rest_it_allocates_nothing_and_idles() {
     let (mut app, mut now) = opened(LabStart::SmallChangeAtRest);
     settle_app(&mut app, &mut now);
-    // A few steps with their scenes handed back warm the scene pool: `settle_app` keeps its
-    // scenes, so the first step after it would build one.
+    // `settle_app` keeps its scenes, so a few frames that give theirs back fill the scene pool.
     for _ in 0..24 {
         now += FRAME_NS;
         if let Some(frame) = app.frame(now) {
@@ -87,7 +79,7 @@ fn at_rest_it_allocates_nothing_and_idles() {
         now += FRAME_NS;
         let (frame, ops) = heap::count(|| app.frame(now));
         assert_eq!(ops, 0, "heap operations in vsync {vsync}");
-        // A frame comes only at the spinner's own deadline.
+        // A frame comes only at the spinner's deadline.
         assert_eq!(frame.is_some(), deadline <= now, "vsync {vsync}");
         if let Some(frame) = frame {
             drawn += 1;
@@ -114,24 +106,24 @@ fn the_glass_weight_start_draws_long_enough_then_rests() {
         }
         (drawn, ops)
     };
-    // The build and the first frames fill the scenes that the app then hands round.
+    // Fills the scene pool.
     for _ in 0..10 {
         drawn += u32::from(frame_at(&mut app).0);
     }
-    // 600 frames: five seconds at 120 a second, for five reports and thirty replay lines.
+    // Five seconds at 120 Hz.
     while drawn < 600 {
         let (shown, ops) = frame_at(&mut app);
         assert!(shown, "frame {drawn}: the scene keeps drawing");
         assert_eq!(ops, 0, "heap operations in frame {drawn}");
         drawn += 1;
     }
-    // Then it waits for one report at the most, and rests.
+    // It then waits for one report at most.
     let wait_frames = i64::from(REPORT_WAIT_MS) * 1_000_000 / FRAME_NS;
     for _ in 0..wait_frames + 5 {
         frame_at(&mut app);
     }
     assert_idle_for_a_second(&mut app, &mut now, "after the run");
-    // The Lab page's own frame of the scene still runs 20.
+    // From the Lab page, the same scene still runs 20 frames.
     let mut p = super::lab();
     click(&mut p, "Calibration: glass: full surface");
     let short = (0..400).filter(|_| p.frame().is_some()).count() as i64;
@@ -139,7 +131,7 @@ fn the_glass_weight_start_draws_long_enough_then_rests() {
 }
 
 #[test]
-fn the_plain_gallery_still_starts_at_home() {
+fn the_plain_gallery_starts_at_home() {
     let mut p = phone();
     p.settle();
     assert_eq!(p.depth(), 1);
@@ -148,7 +140,7 @@ fn the_plain_gallery_still_starts_at_home() {
     assert!(!shows_chooser(&mut p), "no Lab page");
 }
 
-/// The feed's scroll position and its range, in dp, from the tree's one scroll view.
+/// The scroll position and range of the tree's one scroll view, in dp.
 fn feed_scroll(app: &mut App) -> (f64, f64) {
     let u = tree(app);
     let views: Vec<_> = u
@@ -160,13 +152,12 @@ fn feed_scroll(app: &mut App) -> (f64, f64) {
     views[0]
 }
 
-/// Drags the feed up by half the screen, a quick flick: the finger lifts at speed.
+/// A quick flick over half the screen.
 fn flick_up(app: &mut App, now: &mut i64) {
     let x = W as f32 / 2.0;
     drag_app(app, now, (x, H as f32 * 0.8), (x, H as f32 * 0.3), 4, 8);
 }
 
-/// No deadline, no frame and no heap operation over the next second of vsyncs.
 fn assert_idle_for_a_second(app: &mut App, now: &mut i64, what: &str) {
     assert_eq!(app.next_deadline_ns(), None, "{what}: no timer");
     for vsync in 0..60 {
@@ -186,7 +177,7 @@ fn it_starts_on_the_card_feed_top() {
     assert!(holding(&u, "Choose a frame").is_empty(), "no Lab page");
     assert!(holding(&u, "Gallery").is_empty(), "no home page");
     assert_eq!(feed_scroll(&mut app).0, 0.0, "at its top");
-    // The scene is the one the Lab page's button shows.
+    // The same scene as from the Lab page's button.
     let mut p = super::lab();
     click(&mut p, &frame_label(SceneId::CardFeed, 0));
     let routed = p.settle();
@@ -213,7 +204,6 @@ fn a_fling_scrolls_the_feed_and_it_settles() {
     );
     assert!(settled <= range, "inside its range: {settled} of {range}");
 
-    // A flick the other way brings it back up.
     let x = W as f32 / 2.0;
     drag_app(
         &mut app,
@@ -255,8 +245,7 @@ fn at_rest_the_feed_allocates_nothing_and_idles() {
     assert_idle_for_a_second(&mut app, &mut now, "at the top");
 }
 
-/// Clicks the first button labelled `label`, as a service does, and settles. False when the tree
-/// has none or the click is refused.
+/// False when there is no such button or the click is refused.
 fn click_first(app: &mut App, now: &mut i64, label: &str) -> bool {
     let u = tree(app);
     let named = |(_, n): &&(accesskit::NodeId, accesskit::Node)| {
@@ -270,7 +259,6 @@ fn click_first(app: &mut App, now: &mut i64, label: &str) -> bool {
     clicked
 }
 
-/// Whether the tree holds a line that has `needle` in it.
 fn has(app: &mut App, needle: &str) -> bool {
     !holding(&tree(app), needle).is_empty()
 }
@@ -288,7 +276,7 @@ fn it_starts_on_the_s3_sheet_frame() {
     assert!(!has(&mut app, DIALOG_LINE), "the dialog is closed");
     assert!(!has(&mut app, "Choose a frame"), "no Lab page");
     assert!(!has(&mut app, "Gallery"), "no home page");
-    // The scene is the one the Lab page's button shows.
+    // The same scene as from the Lab page's button.
     let mut p = super::lab();
     click(&mut p, &frame_label(SceneId::StackedSheets, 1));
     let routed = p.settle();
@@ -354,7 +342,7 @@ fn it_starts_on_the_s7_feed() {
     assert!(!has(&mut app, "Choose a frame"), "no Lab page");
     assert!(!has(&mut app, "Gallery"), "no home page");
     assert_eq!(feed_scroll(&mut app).0, 0.0, "at its top");
-    // The scene is the one the Lab page's button shows.
+    // The same scene as from the Lab page's button.
     let mut p = super::lab();
     click(&mut p, &frame_label(SceneId::Transition, 0));
     let routed = p.settle();
@@ -391,7 +379,7 @@ fn blended_s7_start_has_the_s7_feed_and_flow() {
     let shown = settle_app(&mut app, &mut now);
     assert!(has(&mut app, "Card 1"), "the feed's first card");
     assert!(!has(&mut app, "Choose a frame"), "no Lab page");
-    // The first frame is S7's own: the dim only shows once a screen is pushed.
+    // The dim only shows once a screen is pushed.
     let (mut plain, mut plain_now) = opened(LabStart::Transition);
     let plain_shown = settle_app(&mut plain, &mut plain_now);
     assert_eq!(shown.instance_counts(), plain_shown.instance_counts());
@@ -437,7 +425,6 @@ fn the_lab_page_s3_s7_have_no_handlers() {
     assert!(!has(&mut p.app, TEXT_PAGE_LINE), "nothing is pushed");
 }
 
-/// System back from a frame on the whole surface to the Lab page.
 fn app_back_to_lab(p: &mut super::Phone) -> bool {
     let handled = p.app.back(BackEvent::Invoked);
     p.settle();

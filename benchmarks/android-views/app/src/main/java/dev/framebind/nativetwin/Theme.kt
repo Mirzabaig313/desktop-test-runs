@@ -1,15 +1,7 @@
 package dev.framebind.nativetwin
 
-// The gallery's theme tokens: the default look (Soft), copied from crates/framebind-widgets/src/
-// soft.rs, with the spacing and radius steps of theme.rs. ThemeTest parses both files and fails
-// when a value here differs. Plain Kotlin: no android.* imports, so the JVM tests can read it.
-// The twin is frozen at its Home, List and Fields pages: it takes the tokens and draws its own
-// shapes, so it does not draw Soft's hairline cards or its 12 dp buttons.
-
-/** An ARGB colour int, as `android.graphics.Color.argb` makes it. */
 fun argb(r: Int, g: Int, b: Int, a: Int = 255): Int = (a shl 24) or (r shl 16) or (g shl 8) or b
 
-/** One colour per role of the gallery's `ColorRole`. */
 data class Colors(
     val background: Int,
     val surface: Int,
@@ -22,16 +14,10 @@ data class Colors(
     val outline: Int,
     val danger: Int,
     val scrim: Int,
-    /** The filled button's container: `primary` is the accent as text, and darker in dark. */
     val primaryFill: Int,
-    /** The line of a card and a divider. */
     val separator: Int,
 )
 
-/**
- * A text style: size in sp (dp in the gallery, equal at font scale 1.0), line height as a
- * multiple of it, and the font weight (kept as the framework has it; the twin draws one weight).
- */
 data class TypeStyle(val size: Float, val lineHeight: Float, val weight: Int)
 
 data class TypeScale(
@@ -42,10 +28,8 @@ data class TypeScale(
     val caption: TypeStyle,
 )
 
-/** Spacing steps in dp. */
 data class Space(val xs: Float, val s: Float, val m: Float, val l: Float, val xl: Float)
 
-/** Corner radii in dp. */
 data class Radius(val s: Float, val m: Float, val l: Float, val full: Float)
 
 object Tokens {
@@ -81,7 +65,6 @@ object Tokens {
         separator = argb(39, 39, 42),
     )
 
-    /** Soft's `Touch` type scale: size, line height in dp over size, and weight. */
     val type = TypeScale(
         title = TypeStyle(20f, 26f / 20f, 600),
         headline = TypeStyle(16f, 22f / 16f, 600),
@@ -94,7 +77,6 @@ object Tokens {
 
     val radius = Radius(s = 8f, m = 12f, l = 16f, full = 999f)
 
-    /** The smallest touch target, in dp (the gallery's `MIN_TOUCH_DP`). */
     const val MIN_TOUCH_DP = 48f
 
     fun colors(dark: Boolean): Colors = if (dark) this.dark else light

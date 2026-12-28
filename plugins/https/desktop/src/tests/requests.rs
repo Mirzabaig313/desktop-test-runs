@@ -1,6 +1,3 @@
-//! What reaches the transfer: each request vector as sent, and nothing of a request the half
-//! refuses.
-
 use std::sync::{Arc, Mutex};
 
 use framebind_plugin_https::platform::{SEND, TaskSpec};
@@ -110,7 +107,7 @@ fn a_vector_request_reaches_the_transfer_as_sent() {
     assert!(shown.contains("running: 0"), "every call left the table");
 }
 
-/// One request per check the half makes, each of which it refuses; with every unsent vector.
+/// One request per check the half makes, and every unsent vector.
 fn refused_requests() -> Vec<(String, Vec<u8>)> {
     let get = || Wire::new(GET);
     let post = || Wire {

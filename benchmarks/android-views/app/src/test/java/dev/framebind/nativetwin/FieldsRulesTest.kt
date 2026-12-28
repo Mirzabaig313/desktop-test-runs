@@ -6,7 +6,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The Fields page's state rules (crates/framebind-gallery/src/fields.rs and the field widget). */
 class FieldsRulesTest {
     @Test
     fun continue_is_enabled_only_while_email_and_password_hold_text() {
@@ -22,7 +21,6 @@ class FieldsRulesTest {
         assertNull(form.emailError)
         assertEquals(ContinueOutcome.FOCUS_EMAIL, form.onContinue("ana"))
         assertEquals("Enter an email address", form.emailError)
-        // The same message again: still shown, nothing else changes.
         assertEquals(ContinueOutcome.FOCUS_EMAIL, form.onContinue("ana.example.com"))
         assertEquals(FieldsText.EMAIL_ERROR, form.emailError)
     }
@@ -33,7 +31,6 @@ class FieldsRulesTest {
         form.onContinue("ana")
         assertEquals(ContinueOutcome.GIVE_UP_FOCUS, form.onContinue("ana@example.com"))
         assertNull(form.emailError)
-        // A bare "@" passes, as the gallery's `contains('@')`.
         assertEquals(ContinueOutcome.GIVE_UP_FOCUS, form.onContinue("@"))
     }
 
@@ -46,7 +43,6 @@ class FieldsRulesTest {
         assertTrue(r.toggle())
         assertTrue(r.shown)
         assertEquals("Hide", r.eyeText)
-        // One name in both states: the toggle state tells whether the secret shows.
         assertEquals("Show password", r.label)
         assertFalse(r.toggle())
         assertEquals("Show", r.eyeText)
@@ -82,7 +78,6 @@ class FieldsRulesTest {
         assertEquals(Field.EMAIL, EnterChain.next(Field.NAME))
         assertEquals(Field.PASSWORD, EnterChain.next(Field.EMAIL))
         assertNull(EnterChain.next(Field.PASSWORD))
-        // The other fields have no action of their own (the gallery's `EnterAction::Default`).
         for (f in listOf(Field.NOTE, Field.CODE, Field.NICKNAME)) {
             assertEquals(f.name, EnterAction.DEFAULT, f.action)
             assertNull(f.name, EnterChain.next(f))
@@ -95,26 +90,16 @@ class FieldsRulesTest {
 
     @Test
     fun enter_runs_the_action_once_per_press() {
-        // A hardware or injected Enter reaches the listener on its down and its up, with the
-        // field's own action id (TextView `getActionIdForEnterEvent`). The down is only taken:
-        // TextView hands the up to the same listener only when it took the down, and run on
-        // the down, Next would move the focus first, so the up would reach the next field,
-        // whose TextView moves the focus on again (two fields for one Enter).
         val n = Field.NAME
         assertEquals(EnterOutcome.CONSUME, EnterChain.decide(n, EnterSource.ENTER_DOWN, next))
         assertEquals(EnterOutcome.RUN, EnterChain.decide(n, EnterSource.ENTER_UP, next))
-        // The keyboard's action button arrives once, with no key event.
         val p = Field.PASSWORD
         assertEquals(EnterOutcome.RUN, EnterChain.decide(p, EnterSource.IME_ACTION, done))
-        // Another key is the platform's.
         assertEquals(EnterOutcome.PASS, EnterChain.decide(n, EnterSource.OTHER_KEY, next))
     }
 
     @Test
     fun only_the_fields_own_action_runs() {
-        // Next runs Next, Done runs Done. Any other action (Previous, which the platform adds
-        // as a flag, or Done on a Next field) runs nothing and is taken, so TextView does not
-        // move the focus by itself: the gallery's host ignores Previous too.
         val previous = 7
         val n = Field.NAME
         assertEquals(EnterOutcome.CONSUME, EnterChain.decide(n, EnterSource.IME_ACTION, previous))
@@ -126,7 +111,6 @@ class FieldsRulesTest {
 
     @Test
     fun enter_does_nothing_on_a_field_without_an_action() {
-        // The gallery's core runs no handler and takes the key: no focus moves.
         for (s in listOf(EnterSource.ENTER_DOWN, EnterSource.ENTER_UP, EnterSource.IME_ACTION)) {
             for (id in listOf(unspecified, next, done)) {
                 assertEquals(EnterOutcome.CONSUME, EnterChain.decide(Field.CODE, s, id))

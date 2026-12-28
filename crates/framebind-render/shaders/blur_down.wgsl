@@ -1,7 +1,6 @@
-// The down pass of the glass pass's dual Kawase blur (after blur_common.wgsl):
-// the target is the next smaller level, so an output pixel's centre lies at
-// twice its position in the source. Its value is the centre tap at 4/8 and the
-// four diagonal taps at 1/8 each, one texel away on both axes.
+// The down pass of the glass blur (dual Kawase), after blur_common.wgsl. The target is the next
+// smaller level, so an output pixel's centre lies at twice its position in the source. The value is
+// the centre tap at 4/8 and the four diagonal taps, one texel away on both axes, at 1/8 each.
 
 @fragment
 fn fs_main(in: BlurOut) -> @location(0) vec4<f32> {

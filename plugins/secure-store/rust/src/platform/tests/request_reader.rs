@@ -1,5 +1,4 @@
-//! The request reader against the shared vectors: every valid line, and every refused one with its
-//! refusal, which includes the lines with two faults.
+//! The request reader against the shared vectors.
 
 use framebind_core::plugin::PluginError;
 use framebind_test::wire_vectors::Vector;
@@ -8,7 +7,6 @@ use crate::platform::request::Request;
 use crate::tests::vectors::{bytes, is_reply, method_of, request_fields, vectors};
 use crate::wire::Switches;
 
-/// What a request that was read holds, in the form of a line's fields.
 fn fields_of(request: &Request) -> crate::tests::vectors::RequestFields {
     let of = |switches: Option<Switches>, name: Option<&str>, secret: Option<&[u8]>| {
         crate::tests::vectors::RequestFields {

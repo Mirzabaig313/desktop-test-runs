@@ -1,7 +1,4 @@
-//! The checkbox in every state it draws: unchecked, checked and partly checked, disabled
-//! unchecked and checked, and the box alone; then "All reminders" over three items, partly
-//! checked while only some of them are, as an app uses the mixed state. A press, the pointer and
-//! the keyboard focus show while you press a box, hover it or Tab to it.
+//! The checkbox in every state, and a select-all group that uses the mixed state.
 
 use framebind_core::{Align, View, signal};
 use framebind_widgets::{SPACE, caption, card, checkbox, column, divider, row};
@@ -11,7 +8,6 @@ use crate::card_header;
 #[cfg(test)]
 mod tests;
 
-/// The card: the six state rows, a divider, and the select-all group.
 pub(super) fn checkbox_card() -> impl View {
     card((
         card_header("Checkbox", "tap it, or Tab and Space"),
@@ -27,8 +23,7 @@ pub(super) fn checkbox_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// One checkbox named `label` that starts `on` or `mixed`. It keeps its own state, which a tap
-/// turns to checked or unchecked, and ignores taps while `enabled` is false.
+/// A checkbox that keeps its own state, starting `on` or `mixed`.
 fn state(label: &'static str, on: bool, mixed: bool, enabled: bool) -> impl View {
     let (state, partly, usable) = (signal(on), signal(mixed), signal(enabled));
     checkbox(label)
@@ -41,8 +36,7 @@ fn state(label: &'static str, on: bool, mixed: bool, enabled: bool) -> impl View
         .enabled(usable)
 }
 
-/// The box with no label drawn; "Box only" is its name for services, and the caption beside it
-/// says what it is.
+/// The box without a drawn label. "Box only" is its name for screen readers.
 fn box_only() -> impl View {
     let state = signal(false);
     row((
@@ -56,8 +50,7 @@ fn box_only() -> impl View {
     .gap(SPACE.s)
 }
 
-/// "All reminders" over three items: checked when all are, partly checked when some are, and a
-/// tap on it checks or clears all three.
+/// "All reminders" is checked when all three items are and partly checked when some are.
 fn reminders() -> impl View {
     let items = [signal(true), signal(false), signal(false)];
     let checked = move || items.iter().filter(|item| item.get()).count();

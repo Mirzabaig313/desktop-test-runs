@@ -5,10 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The clipboard page's decisions: when the 60 s handler clears the clip, when the sensitive flag
- * is set, and the fixed texts a `uiautomator` dump reads.
- */
 class ClipboardModelTest {
     @Test
     fun theClearIsDueAfterSixtySeconds() {
@@ -27,8 +23,6 @@ class ClipboardModelTest {
 
     @Test
     fun anUnreadableClipboardIsClearedBlind() {
-        // Android gives the description only to an app with input focus: in the background the
-        // read is null, and a native app clears anyway.
         assertTrue(ClipboardModel.shouldClear(ourStamp = 1234L, readableStamp = null))
     }
 

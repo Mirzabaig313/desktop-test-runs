@@ -7,7 +7,6 @@ import java.io.File;
 import org.gradle.api.GradleException;
 import org.junit.Test;
 
-/** The NDK version check on its own; {@link FramebindAppPluginTest} runs it in a build. */
 public class NdkVersionCheckTest {
     private final File buildFile = new File("/a/app/build.gradle.kts");
 

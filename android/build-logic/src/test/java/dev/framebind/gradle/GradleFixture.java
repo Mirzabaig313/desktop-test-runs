@@ -16,12 +16,11 @@ import java.util.TreeMap;
 import org.gradle.testkit.runner.GradleRunner;
 
 /**
- * A Gradle root in a temporary folder with one app module that applies the plugin, built with
- * TestKit and {@code --offline}. The root loads the plugin {@code apply false}, as the gallery's
- * root does, so a library module applies {@code com.android.library} from the same AGP.
+ * A project in a temporary folder with one app module that applies the plugin, built with TestKit
+ * and {@code --offline}.
  */
 final class GradleFixture {
-    /** A manifest that passes every check of the reader. */
+    /** Passes every check. */
     static final String VALID_MANIFEST =
             String.join(
                     "\n",
@@ -31,11 +30,7 @@ final class GradleFixture {
                     "app.rust.crate = example-app-android",
                     "");
 
-    /**
-     * The app's {@code <application>}, meeting every merged-manifest rule: an explicit memory
-     * tagging mode, no backup, the data extraction rules, and one launcher activity as the host
-     * needs it.
-     */
+    /** An {@code <application>} that meets every rule for the merged manifest. */
     static final String APP_APPLICATION =
             String.join(
                     "\n",
@@ -56,22 +51,18 @@ final class GradleFixture {
                     "    </application>",
                     "");
 
-    /** The gallery's data extraction rules, from the folder the tests run in. */
+    /** Relative to android/build-logic, where the tests run. */
     static final File GALLERY_EXTRACTION_RULES =
             new File("../gallery/src/main/res/xml/data_extraction_rules.xml");
 
-    /** The app crate's library: a cdylib, as an app crate is. */
     static final String APP_LIBRARY = "\n[lib]\ncrate-type = [\"cdylib\"]\n";
 
-    /** Rust that exports the host's entry point, as {@code framebind_android::app!} does. */
+    /** Exports the host's entry point, as {@code framebind_android::app!} does. */
     static final String ENTRY_POINT_SOURCE =
             "#[no_mangle]\npub extern \"C\" fn Java_dev_framebind_host_RustBridge_nativeCreate()"
                     + " {}\n";
 
-    /**
-     * Prints what the plugin set on each variant, from a task: AGP refuses reads at
-     * configuration.
-     */
+    /** Prints from a task, since the Android plugin refuses reads while Gradle configures. */
     private static final String PRINT_VARIANT_SETTINGS =
             String.join(
                     "\n",
@@ -97,14 +88,10 @@ final class GradleFixture {
     final File root;
     final File app;
 
-    /** Each crate of the workspace and its dependencies, for the lock file. */
+    /** Each crate of the workspace with its dependencies, for the lock file. */
     private final Map<String, List<String>> crates = new TreeMap<>();
 
-    /**
-     * Writes the root, with the app module and a valid manifest.
-     *
-     * @param folder an empty folder, deleted by the test framework after the case
-     */
+    /** Writes the project with a valid manifest. */
     GradleFixture(File folder) throws IOException {
         root = folder.getCanonicalFile();
         app = new File(root, "app");
@@ -112,24 +99,22 @@ final class GradleFixture {
         assertTrue(
                 "the test task passes the Android SDK's folder (ANDROID_HOME or local.properties)",
                 sdkDir != null && !sdkDir.isEmpty());
-        // Every variant check runs `cargo metadata`, so these tests need cargo on the machine.
+        // Every check of a variant runs `cargo metadata`.
         Executables.cargo(new File(root, "app/framebind-app.properties"));
         writeSettings(false);
         write("build.gradle.kts", "plugins { id(\"dev.framebind.app\") apply false }\n");
         write("local.properties", "sdk.dir=" + sdkDir + "\n");
-        // AGP's configuration needs more than the daemon's default heap. The TestKit's own Gradle
-        // home has no dependency cache, so no Kotlin library is added that would need one.
+        // The Android plugin needs more than the daemon's default heap. TestKit has no dependency
+        // cache, so no Kotlin library can be added.
         write(
                 "gradle.properties",
                 "org.gradle.jvmargs=-Xmx1536m\nkotlin.stdlib.default.dependency=false\n");
-        // A real Cargo workspace: every variant check runs `cargo metadata` in it, and the Cargo
-        // task builds the app crate's library for a variant with the profile the framework uses.
+        // A real Cargo workspace, since cargo runs in it.
         write(
                 "Cargo.toml",
                 "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n\n"
                         + "[profile.android-dev]\ninherits = \"dev\"\n");
-        // The workspace's own pin. Without it cargo runs the machine's default toolchain, which need
-        // not have the Android targets. The tests run in android/build-logic.
+        // Without it cargo uses the default toolchain, which may lack the Android targets.
         Files.copy(
                 new File("../../rust-toolchain.toml").toPath(),
                 new File(root, "rust-toolchain.toml").toPath());
@@ -137,29 +122,24 @@ final class GradleFixture {
         writeAppLibrary(ENTRY_POINT_SOURCE);
         write("app/framebind-app.properties", VALID_MANIFEST);
         writeAndroidManifest("app", APP_APPLICATION);
-        // The gallery's own file, so the check is run on what an app ships. The tests run in
-        // android/build-logic.
+        // A file that an app ships.
         write(
                 "app/src/main/res/xml/data_extraction_rules.xml",
                 Files.readString(GALLERY_EXTRACTION_RULES.toPath()));
         writeAppBuildFile("", "");
     }
 
-    /** The app module's manifest. */
     File manifest() {
         return new File(app, "framebind-app.properties");
     }
 
-    /** The app module's build file. */
     File buildFile() {
         return new File(app, "build.gradle.kts");
     }
 
     /**
-     * Writes the app module's build file.
-     *
-     * @param insideAndroid lines inside its {@code android {}} block
-     * @param after lines after the block
+     * Writes the app module's build file, with {@code insideAndroid} in its {@code android {}}
+     * block and {@code after} after it.
      */
     void writeAppBuildFile(String insideAndroid, String after) throws IOException {
         write(
@@ -169,7 +149,7 @@ final class GradleFixture {
                         + "    namespace = \"dev.framebind.example\"\n"
                         + "    compileSdk = 36\n"
                         + "    defaultConfig { minSdk = 30; versionName = \"0.1.0\" }\n"
-                        // Signed as the gallery's release is, so AGP registers installRelease.
+                        // Without a signature the Android plugin has no installRelease task.
                         + "    buildTypes { getByName(\"release\") {"
                         + " signingConfig = signingConfigs.getByName(\"debug\") } }\n"
                         + insideAndroid
@@ -178,18 +158,14 @@ final class GradleFixture {
                         + after);
     }
 
-    /**
-     * Adds a library module {@code :lib} whose Android manifest holds {@code manifestBody}, and
-     * makes the app depend on it.
-     */
+    /** Adds the library module {@code :lib}, whose Android manifest holds {@code manifestBody}. */
     void addLibrary(String manifestBody) throws IOException {
         addLibrary(manifestBody, "implementation");
     }
 
     /**
-     * Adds a library module {@code :lib} whose Android manifest holds {@code manifestBody}, and
-     * makes the app depend on it through {@code configuration}, such as
-     * {@code androidTestImplementation}.
+     * The app depends on the library through {@code configuration}, such as {@code
+     * androidTestImplementation}.
      */
     void addLibrary(String manifestBody, String configuration) throws IOException {
         writeSettings(true);
@@ -203,12 +179,11 @@ final class GradleFixture {
     }
 
     /**
-     * Writes a crate of the workspace, {@code crates/<name>}, with an empty {@code src/lib.rs}.
+     * Writes {@code crates/<name>} with an empty {@code src/lib.rs}.
      *
      * @param name the package name
-     * @param metadata TOML after {@code [package]}, such as a {@code [package.metadata.framebind]}
-     *     table; empty for none
-     * @param dependencies crates of the workspace it depends on (normal dependencies, by path)
+     * @param metadata TOML to follow {@code [package]}, or an empty text
+     * @param dependencies other crates of the workspace
      */
     void writeCrate(String name, String metadata, String... dependencies) throws IOException {
         StringBuilder toml =
@@ -224,10 +199,7 @@ final class GradleFixture {
         writeLockFile();
     }
 
-    /**
-     * Writes {@code Cargo.lock} as cargo writes it for path crates (format version 4), so
-     * {@code cargo metadata --locked} accepts it and leaves it unchanged.
-     */
+    /** Writes {@code Cargo.lock} as cargo does, so that {@code --locked} accepts it. */
     private void writeLockFile() throws IOException {
         StringBuilder lock =
                 new StringBuilder(
@@ -247,15 +219,11 @@ final class GradleFixture {
         write("Cargo.lock", lock.toString());
     }
 
-    /** Writes the app crate's {@code src/lib.rs}. */
     void writeAppLibrary(String source) throws IOException {
         write("crates/example-app-android/src/lib.rs", source);
     }
 
-    /**
-     * Writes {@code <module>/src/main/AndroidManifest.xml} with {@code body} inside the root
-     * tag.
-     */
+    /** Writes a module's manifest with {@code body} inside the root tag. */
     void writeAndroidManifest(String module, String body) throws IOException {
         write(
                 module + "/src/main/AndroidManifest.xml",
@@ -265,8 +233,8 @@ final class GradleFixture {
     }
 
     /**
-     * A minimal x86_64 shared object: an ELF64 header and one {@code LOAD} segment aligned to
-     * {@code align}, which {@code llvm-readelf -lW} reads as it reads a linked library.
+     * A minimal x86_64 library: an ELF header and one {@code LOAD} segment aligned to {@code
+     * align}.
      */
     static byte[] elfLibrary(long align) {
         ByteBuffer elf = ByteBuffer.allocate(120).order(ByteOrder.LITTLE_ENDIAN);
@@ -302,10 +270,9 @@ final class GradleFixture {
     }
 
     /**
-     * The names a TestKit build takes from the test's environment, and no other. Gradle lists the
-     * names of every build's variables in its daemon log under the TestKit folder, and the build
-     * passes the values on to the tools it runs, so a build that inherited the developer's
-     * environment would name their keys on disk and hand the keys to every fake tool.
+     * The only variables that a TestKit build gets. Gradle writes the names of all variables to its
+     * daemon log and passes the values to every tool, so the developer's keys must not be among
+     * them.
      */
     static final List<String> TESTKIT_ENVIRONMENT =
             List.of(
@@ -318,31 +285,21 @@ final class GradleFixture {
                     "RUSTUP_HOME");
 
     /**
-     * Every TestKit runner of these tests: one whose build gets {@link #environment()}, never the
-     * test's whole environment. A case that needs another variable passes
-     * {@code environment()} with it added.
-     *
-     * @return the runner
+     * Use this for every TestKit build. A case that needs another variable adds it to {@link
+     * #environment()}.
      */
     static GradleRunner testKit() {
         return GradleRunner.create().withEnvironment(environment());
     }
 
     /**
-     * The test's own values of {@link #TESTKIT_ENVIRONMENT}, in a map the caller may add to.
-     *
-     * @return the variables
+     * The test's own values of {@link #TESTKIT_ENVIRONMENT}, in a map that the caller can change.
      */
     static Map<String, String> environment() {
         return environment(System.getenv());
     }
 
-    /**
-     * The entries of {@code source} whose names are in {@link #TESTKIT_ENVIRONMENT}.
-     *
-     * @param source an environment
-     * @return the variables, in a new map the caller may add to
-     */
+    /** The variables of {@code source} that are in {@link #TESTKIT_ENVIRONMENT}. */
     static Map<String, String> environment(Map<String, String> source) {
         Map<String, String> environment = new HashMap<>();
         for (String name : TESTKIT_ENVIRONMENT) {
@@ -355,14 +312,13 @@ final class GradleFixture {
     }
 
     /**
-     * A fake cargo in {@code fake-bin} that writes the variables named in {@code recorded}, and no
-     * other, to {@code env-<first argument>.txt}, and its arguments to
-     * {@code args-<first argument>.txt}; then runs the real cargo for metadata and builds nothing.
-     * cargo-ndk beside it is the real one. A name may be a pattern ({@code FORGE_[A-Z0-9_]*}).
-     * It never writes the whole environment, which holds the developer's own variables.
+     * A cargo that writes the variables in {@code recorded} to {@code env-<first argument>.txt} and
+     * its arguments to {@code args-<first argument>.txt}. It runs the real cargo for metadata and
+     * builds nothing. A name in {@code recorded} can be a pattern, such as {@code
+     * FORGE_[A-Z0-9_]*}. Never record the whole environment, which holds the developer's own
+     * variables.
      *
-     * @param recorded the names to write
-     * @return the folder that holds it, to put first in {@code PATH}
+     * @return its folder, to put first in {@code PATH}
      */
     File fakeCargo(List<String> recorded) throws IOException {
         File bin = new File(root, "fake-bin");

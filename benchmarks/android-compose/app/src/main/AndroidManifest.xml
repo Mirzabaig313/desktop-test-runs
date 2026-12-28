@@ -2,18 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- The two notification permissions of the Live update page, the ones the Live Updates
-         plugin declares (the gallery's manifest merges them from the plugin), and no other.
-         androidx.core declares and requests a signature permission for receivers it registers
-         as not exported on API 30 to 32; this app registers none, so both entries are removed
-         from the merged manifest. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
-    <!-- The HTTPS page's requests to the measure server, the permission the HTTPS plugin
-         declares. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- The Platform page's Connectivity card (a default network callback), the permission the
-         connectivity plugin declares. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <permission
@@ -23,12 +14,6 @@
         android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         tools:node="remove" />
 
-    <!-- As the twin: no backup or transfer, hardware acceleration at the platform default (on),
-         and the configChanges of the gallery's activity, so a theme, font scale or size change
-         recomposes instead of recreating the activity. No clear text, and the gallery's network
-         security config: build.gradle.kts names the system-anchors config, or in a build made
-         with -Pframebind.labHttpsCa=<pem> the generated one that also trusts the measure
-         server's certificate for localhost. -->
     <application
         android:allowBackup="false"
         android:networkSecurityConfig="${framebindNetworkConfig}"

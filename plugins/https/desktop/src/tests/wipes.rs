@@ -1,5 +1,3 @@
-//! No block that held a secret of a request or a reply is freed before it is wiped.
-
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -17,8 +15,7 @@ use crate::winhttp_rules::text::{header_text, target};
 
 type Answer = Result<Vec<u8>, PluginError>;
 
-/// SEND call `id` on the sensitive channel, run on the test's own thread, which watches its
-/// frees.
+/// SEND call `id` on the sensitive channel, for the test's own thread, which watches its frees.
 pub(super) fn direct_call(id: u64, payload: Vec<u8>) -> (HalfCall, Receiver<Answer>) {
     let (call, _, answers) = cancellable_call(id, payload);
     (call, answers)
@@ -40,7 +37,6 @@ pub(super) fn cancellable_call(
     (call, cancelled, answers)
 }
 
-/// A `POST` whose path, `Authorization` value and body hold the marker, and which keeps `ETag`.
 fn marked_post() -> Wire {
     let mut wire = Wire::new(POST)
         .header("Authorization", format!("Bearer {MARKER}").as_bytes())
@@ -51,7 +47,6 @@ fn marked_post() -> Wire {
     wire
 }
 
-/// Runs `wire` over `fake` and checks that no block the call freed held the marker.
 fn assert_wiped(fake: &Arc<Fake>, wire: &Wire, name: &str) {
     let half = half_over(fake, &VECTOR_HOSTS);
     let (call, answers) = direct_call(1, wire.encode());
@@ -72,7 +67,7 @@ fn a_requests_copies_and_a_replys_are_wiped() {
             feed(exchange, &["HTTP/1.1 200 OK"]);
             let _ = exchange.header(etag);
             feed(exchange, &[""]);
-            // Many chunks, so the reply's buffer grows.
+            // Many chunks, so that the reply's buffer grows.
             for _ in 0..200 {
                 let _ = exchange.body(MARKER.as_bytes());
             }

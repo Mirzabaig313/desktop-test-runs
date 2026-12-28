@@ -1,23 +1,22 @@
-//! How much of a response's body `ReplyWriter` holds at once, seen by an allocator of this test
-//! binary's own.
+//! Measures how much of a response's body `ReplyWriter` holds at once, with an allocator of its
+//! own.
 //!
-//! The allocator keeps a table of the thread's live blocks. At each free it counts the body's bytes
-//! in all of them, the block about to be freed included, so bytes that lie in memory twice count
-//! twice. Room that was reserved and never written counts as nothing, as it takes no page of the
-//! system's.
+//! At each free the allocator counts the body's bytes in all of the thread's live blocks, the one
+//! about to be freed included, so bytes that are in memory twice count twice. Room that was
+//! reserved and never written does not count, as the system gives no page for it.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::RefCell;
 
 use framebind_plugin_https::platform::{ReplyError, ReplyWriter};
 
-/// The room of one of the writer's pieces, `PIECE_BYTES` of `src/platform/pieces.rs`.
+/// `PIECE_BYTES` of `src/platform/pieces.rs`.
 const PIECE: usize = 64 * 1024;
-/// The byte every body here is made of; no other field of a reply holds it.
+/// The byte every body here is made of. No other field of a reply holds it.
 const BODY: u8 = 0xa7;
 /// A reply's bytes before the body when no header is kept.
 const PREFIX: usize = 13;
-/// The blocks under this size are not watched: none holds a part of a body.
+/// Smaller blocks are not watched: none holds a part of a body.
 const WATCHED: usize = 1024;
 const MAX_LIVE: usize = 128;
 
@@ -41,7 +40,7 @@ struct Seen {
     /// The number of each freed block of [`PIECE`] bytes, in the order of the frees.
     freed_pieces: [usize; MAX_LIVE],
     freed_count: usize,
-    /// Set when a block was reallocated: no buffer of the writer is.
+    /// Set when a block was reallocated, which no buffer of the writer is.
     reallocated: bool,
 }
 
@@ -82,7 +81,7 @@ impl Seen {
         if at.is_null() || size < WATCHED {
             return;
         }
-        // A full table is found by `watch`; an allocator does not panic.
+        // An allocator must not panic. `watch` finds a full table.
         if self.live_count < MAX_LIVE {
             let number = self.made;
             self.live[self.live_count] = Block { at, size, number };
@@ -110,10 +109,9 @@ impl Seen {
     }
 }
 
-/// How many bytes of `block` are the body's.
 fn body_bytes(block: &Block) -> usize {
     // SAFETY: a live block of this size, which `Watching` made zeroed, so every byte of it is
-    // initialised; nothing writes it while this slice lives.
+    // initialised. Nothing writes it while this slice lives.
     let bytes = unsafe { std::slice::from_raw_parts(block.at, block.size) };
     bytes.iter().filter(|&&byte| byte == BODY).count()
 }
@@ -123,8 +121,8 @@ struct Watching;
 #[global_allocator]
 static WATCHING: Watching = Watching;
 
-// SAFETY: every method hands the caller's arguments to the system allocator and gives its result,
-// but for `alloc`, whose block is zeroed, which its contract allows. The record is a table of a
+// SAFETY: every method passes the caller's arguments to the system allocator and returns its
+// result. `alloc` gives a zeroed block, which its contract allows. The record is a table in a
 // const-initialised thread-local: it does not allocate, and its indexes are held to its length.
 unsafe impl GlobalAlloc for Watching {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -152,7 +150,6 @@ unsafe impl GlobalAlloc for Watching {
     }
 }
 
-/// What the allocator saw of `f` on this thread.
 fn watch<R>(f: impl FnOnce() -> R) -> (R, Seen) {
     SEEN.with(|seen| {
         *seen.borrow_mut() = Seen {
@@ -168,7 +165,7 @@ fn watch<R>(f: impl FnOnce() -> R) -> (R, Seen) {
     (value, seen)
 }
 
-/// Pushes a body of `len` bytes, in chunks no piece is a multiple of.
+/// The chunks are of a size that no piece is a multiple of.
 fn push(writer: &mut ReplyWriter, len: usize) -> Result<(), ReplyError> {
     let chunk = [BODY; 10_000];
     let mut left = len;
@@ -185,7 +182,6 @@ fn writer(hint: usize, cap: usize) -> ReplyWriter {
     ReplyWriter::new(200, &[], hint, cap).expect("a valid reply")
 }
 
-/// The reply of a body of `len` bytes whose response names `hint`, and what its making took.
 fn reply(hint: usize, len: usize) -> (Vec<u8>, Seen) {
     watch(|| {
         let mut writer = writer(hint, 32 * 1024 * 1024);

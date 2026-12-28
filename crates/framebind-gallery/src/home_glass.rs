@@ -1,13 +1,5 @@
-//! The home screen, the Glass tree: the large title in the content, so it scrolls away with it,
-//! the mock-up's subtitle, and three inset groups: Counter, Appearance and Pages.
-//!
-//! It is a view only. What it shows and what its controls do are the `Gallery` methods in
-//! `home.rs` and `Page`'s table in `lib.rs`, which the Soft tree reads too, so a value set in one
-//! tree shows in the other. Its controls and page rows are `home.rs`'s too ([`theme_control`],
-//! [`reduce_motion_row`], [`counter_buttons`], [`page_row`]), which both trees build. Left out:
-//! the hero photo and the Recent tiles (they need images) and the Appearance sheet (the
-//! Appearance group stands in for it). The glass circles are the two floating buttons on the
-//! Appearance group's sample.
+//! The home screen in the Glass layout: a title that scrolls with the content, over the groups
+//! Counter, Appearance and Pages. The controls and rows are those of `home.rs`.
 
 use framebind_core::{Align, LiveRegion, View};
 use framebind_widgets::{
@@ -19,11 +11,9 @@ use crate::home_glass_control::glass_controls;
 use crate::layout::scrolling_title_page;
 use crate::{Gallery, Page};
 
-/// The line under the title, the mock-up's words.
 const SUBTITLE: &str = "Every widget, drawn by Framebind";
 
-/// The Glass home screen, in a snackbar host for the sample's glass snackbar, which rests above
-/// the floating tab bar.
+/// In a snackbar host, for the sample's glass snackbar.
 pub(crate) fn screen(g: Gallery) -> impl View {
     #[cfg(test)]
     crate::build_counts::bump(crate::build_counts::Tree::HomeGlass);
@@ -44,7 +34,6 @@ pub(crate) fn screen(g: Gallery) -> impl View {
     ))
 }
 
-/// The Counter group: the count in Number type, then "Add one" and "Reset".
 fn counter_section(g: Gallery) -> impl View {
     list_section(
         "Counter",
@@ -62,9 +51,6 @@ fn counter_section(g: Gallery) -> impl View {
     )
 }
 
-/// The Appearance group, which stands in for the mock-up's Appearance sheet: the theme choice
-/// and the Reduce motion switch, the two settings the app holds itself, then the glass
-/// controls, which set the material and the transparency of every glass surface of the app.
 fn appearance_section(g: Gallery) -> impl View {
     list_section(
         "Appearance",
@@ -76,8 +62,7 @@ fn appearance_section(g: Gallery) -> impl View {
     )
 }
 
-/// The Pages group: a row for each page in the order of [`Page::ALL`], with its coloured tile,
-/// its title, its count where it has one, and a chevron. The Glass Pages page shows it too.
+/// A row for each page. The Glass Pages page shows it too.
 pub(crate) fn pages_section(g: Gallery) -> impl View {
     let rows: Vec<_> = Page::ALL
         .into_iter()

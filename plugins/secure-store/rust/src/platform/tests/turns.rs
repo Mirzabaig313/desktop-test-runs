@@ -1,5 +1,4 @@
-//! Two engines in one process, as an app has them when its scene ends and comes back: they take
-//! turns over one system.
+//! Two engines in one process take turns over one system.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -13,7 +12,6 @@ use super::{ANY, FakeKeeper, NAME, call_by_hand, done, found, get, next, put, re
 use crate::platform::testing::Bench;
 use crate::platform::{ErrorCode, SecureStoreEngine};
 
-/// A keeper over the same system as `keeper`.
 fn beside(keeper: &FakeKeeper) -> FakeKeeper {
     FakeKeeper {
         store: Arc::clone(&keeper.store),
@@ -52,7 +50,6 @@ fn a_second_engine_waits_for_a_live_one() {
     let put_new = first.send(put(ANY, NAME, b"new"));
     next(&runs, "the first keeper puts");
     let waits = second.send(get(ANY, NAME));
-    // The first's own answer comes first, whenever the second one arrived.
     go.send(()).expect("the first keeper waits");
     assert_eq!(put_new.answer(), done());
     assert_eq!(waits.answer(), found(b"new"));
@@ -100,7 +97,6 @@ fn an_unlock_of_another_engine_is_busy_too() {
     let waits = first.send(unlock(ANY));
     let prompt = next(&shown, "the prompt shows");
     assert_eq!(second.ask(unlock(ANY)), refused(ErrorCode::Busy));
-    // Its close and a cancel of the same id leave the first's prompt.
     second.engine.cancel(waits.id());
     second.engine.close();
     prompt.ends(Ok(()));
@@ -109,8 +105,7 @@ fn an_unlock_of_another_engine_is_busy_too() {
 
 #[test]
 fn engines_over_one_type_share_their_turns() {
-    // What an app's half does: `new` finds the place by the keeper's type. No other test makes an
-    // engine over this type.
+    // `new` finds the place by the keeper's type. No other test makes an engine over this type.
     use crate::platform::tests::wipes::MarkerKeeper;
 
     let (hangs, runs, go) = MarkerKeeper::hanging();

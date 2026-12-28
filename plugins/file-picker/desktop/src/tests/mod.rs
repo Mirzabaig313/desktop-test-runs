@@ -1,7 +1,3 @@
-//! The half's constants, its answers where it has no picker, and the crate's no-logging scan. The
-//! rules of a URI and of the system's type list have their tests beside them; the portal's are in
-//! `portal/tests`.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::{PlatformHalf, PluginError};
@@ -18,7 +14,6 @@ mod logging;
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// A pick that offers any file.
 const ANY_FILE: [u8; 5] = [1, 0, 0, 0, 0];
 
 #[test]
@@ -30,7 +25,6 @@ fn the_channel_is_the_rust_halfs() {
     assert_eq!(channel.message_limit(), CHANNEL.message_limit());
 }
 
-/// Checks that every call to `half` is answered `Missing`.
 fn assert_unavailable(half: FilePickerHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     for (method, payload) in [

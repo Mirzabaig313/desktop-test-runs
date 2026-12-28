@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# Writes the seed corpora of the five font targets (font_open, shape, outline, colr, strike_png)
-# into fuzz/corpus/<target>/, which is git-ignored. The fonts and PNGs the tests build (the
-# hostile CFF2 stores and outlines, the blend bomb, the 2.1 collections, the faces with no core
-# tables, the six COLR tables, the PNGs of the decoder's tests) are written with their tails by the
-# framebind-text test `font::fuzz_seeds::font_fuzz_seeds_hold_and_are_written`; the committed fixtures
-# are copied here with the tail each target reads (docs/guides/testing.md, "Fuzzing"):
-#   font_open   one byte, the face index (0)
-#   shape       the text "Network" and again "OIH", then its length, the size 32 px and the weight 400
-#   outline     the size 32 px, the weight 400, sub-pixel bucket 0 and the first glyph 0
-#   colr        the size 32 px and the first glyph 0 (colour fonts only)
-# Sizes and weights are little-endian u16 (`px_of` in fuzz_entry.rs: raw 63 is 32 px). Runs from
-# any folder; needs cargo on the PATH, and a fixture missing from the tree stops it.
+# Writes the seeds of the font targets into fuzz/corpus/<target>/. The framebind-text test below
+# writes the fonts and PNGs that it builds. The committed fixtures are copied here, each with the
+# bytes that its target reads from the end of the input:
+#   font_open   the face index, 0
+#   shape       the text "Network" or "OIH", its length, 32 px and the weight 400
+#   outline     32 px, the weight 400, the sub-pixel bucket 0 and the glyph 0
+#   colr        32 px and the glyph 0, for colour fonts only
+# Numbers are little-endian u16. A size of 63 stands for 32 px (`px_of` in fuzz_entry.rs).
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -21,8 +17,7 @@ for target in font_open shape outline colr strike_png; do
   mkdir -p "$corpus/$target"
 done
 
-# `--exact` and the check below: a filter that matches nothing passes with no test run, and the
-# corpus would hold the fixtures alone.
+# A filter that matches nothing also passes, so the files are checked below.
 (cd .. && FONT_FUZZ_SEEDS="$corpus" cargo test -p framebind-text --lib \
   -- --exact font::fuzz_seeds::font_fuzz_seeds_hold_and_are_written)
 if [ -z "$(find "$corpus/strike_png" -type f -print -quit)" ]; then
@@ -30,7 +25,7 @@ if [ -z "$(find "$corpus/strike_png" -type f -print -quit)" ]; then
   exit 1
 fi
 
-# Fixture files, with the target's tail appended: file name, then whether it has colour glyphs.
+# Copies a fixture with each target's bytes at its end. `colour` says whether it has colour glyphs.
 copy_fixture() {
   local file="$1" name="$2" colour="$3"
   if [ ! -f "$fixtures/$file" ]; then
@@ -39,7 +34,7 @@ copy_fixture() {
   fi
   { cat "$fixtures/$file"; printf '\x00'; } > "$corpus/font_open/$name"
   { cat "$fixtures/$file"; printf 'Network\x07\x00\x3f\x00\x90\x01'; } > "$corpus/shape/$name"
-  # A second text: "O", "I" and "H" are the glyphs the strike fixtures have bitmaps or graphs for.
+  # The strike fixtures have bitmaps or graphs for these letters.
   { cat "$fixtures/$file"; printf 'OIH\x03\x00\x3f\x00\x90\x01'; } > "$corpus/shape/$name-oih"
   { cat "$fixtures/$file"; printf '\x3f\x00\x90\x01\x00\x00\x00'; } > "$corpus/outline/$name"
   if [ "$colour" = colour ]; then

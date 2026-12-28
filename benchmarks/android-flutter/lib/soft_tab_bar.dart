@@ -5,12 +5,7 @@ import 'lucide.dart';
 import 'lucide_icon.dart';
 import 'theme.dart';
 
-/// Soft's attached tab bar on Material 3's `NavigationBar`: `Surface`, a 1 dp `Separator` line
-/// on top (drawn over the bar's first dp, as the gallery's line takes the top of its 80 dp),
-/// icons of 22 dp, labels of 12 sp at weight 500. The chosen tab's icon is `Primary` and its
-/// label `OnSurface`; the others are `OnSurfaceMuted`. Material's own indicator is 64 x 32 dp and
-/// has no size parameter, so it is left transparent and the 56 x 30 dp `AccentTint` pill is drawn
-/// around the icon. The bar takes no safe area: the page pads the system bars already.
+/// The gallery's tab bar on Material 3's `NavigationBar`.
 class SoftTabBar extends StatelessWidget {
   const SoftTabBar({
     required this.tabs,

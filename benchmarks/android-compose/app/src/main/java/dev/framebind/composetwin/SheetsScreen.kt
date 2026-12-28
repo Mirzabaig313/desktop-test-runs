@@ -39,13 +39,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 
-/**
- * What the sheets page draws over the feed (crates/framebind-gallery/src/scene_set/sheets.rs,
- * scene S3), placed in the activity's root box, outside the safe-area padding: the opaque sheet
- * over the lower 60% of the window, system bars included, and the dialog that its "Done" opens.
- * The page starts with the sheet shown and the dialog closed. With [island] the dialog is the
- * island dialog ([IslandDialog]) in this window instead of a platform dialog window.
- */
+/** The gallery's sheets page (scene S3). */
 @Composable
 fun BoxScope.SheetsOverlay(island: Boolean = false) {
     var dialogOpen by remember { mutableStateOf(false) }
@@ -57,7 +51,6 @@ fun BoxScope.SheetsOverlay(island: Boolean = false) {
     }
 }
 
-/** An opaque Surface box with square corners, padding 16 dp and 8 dp between its children. */
 @Composable
 private fun BoxScope.Sheet(onDone: () -> Unit) {
     Column(
@@ -66,25 +59,16 @@ private fun BoxScope.Sheet(onDone: () -> Unit) {
             .fillMaxWidth()
             .fillMaxHeight(SheetsModel.SHEET_FRACTION)
             .background(AppTheme.colors.surface)
-            // Touches on the sheet are the sheet's: the feed under it does not scroll.
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(Tokens.space.l.dp),
         verticalArrangement = Arrangement.spacedBy(Tokens.space.s.dp),
     ) {
         Text(SheetsModel.SHEET_TITLE, style = MaterialTheme.typography.titleMedium)
         Text(SheetsModel.SHEET_BODY, style = MaterialTheme.typography.bodyLarge)
-        // A direct child of the gallery's column stretches to its width, as here.
         AppButton(SheetsModel.SHEET_BUTTON, ButtonVariant.FILLED, onDone, Modifier.fillMaxWidth())
     }
 }
 
-/**
- * A Material 3 `Surface` card in a platform dialog window, with the gallery's `dialog` look:
- * 20 dp corners (the overlay level's), a 1 dp line, the sheet fill, a 24 dp `Modifier.shadow` in the overlay colour, 24 dp padding, 16 dp between title, body and button, at most 560
- * dp wide and 16 dp inside the safe area, over a full-window scrim of the theme's scrim colour.
- * The window's own dim is off so the scrim colour is the only dimming. A tap on the scrim and
- * Back close it.
- */
 @Composable
 private fun FixtureDialog(onClose: () -> Unit) {
     Dialog(
@@ -107,12 +91,6 @@ private fun FixtureDialog(onClose: () -> Unit) {
     }
 }
 
-/**
- * The dialog's card, as the platform dialog has it and as the island dialog has it once settled.
- * While the island moves ([settled] false) the card draws no background and no shadow of its own
- * (the shape behind it is drawn by [IslandDialog]), its content is drawn at [contentAlpha], and
- * "Close" takes no touch while [closeEnabled] is false.
- */
 @Composable
 internal fun DialogCard(
     onClose: () -> Unit,
@@ -141,7 +119,6 @@ internal fun DialogCard(
                 },
             )
             .semantics { paneTitle = SheetsModel.DIALOG_TITLE }
-            // A tap on the card is not a tap on the scrim.
             .pointerInput(Unit) { detectTapGestures { } },
         shape = shape,
         color = if (settled) c.sheet else Color.Transparent,
@@ -156,7 +133,6 @@ internal fun DialogCard(
                     } else {
                         Modifier.graphicsLayer {
                             alpha = contentAlpha()
-                            // The gallery draws no group opacity: no offscreen layer here either.
                             compositingStrategy = CompositingStrategy.ModulateAlpha
                         }
                     },

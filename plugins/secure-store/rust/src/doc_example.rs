@@ -1,11 +1,11 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use framebind_core::plugin::CancelToken;
-use framebind_plugin_secure_store::SecureStoreError::{self, KeyLost, NoHardware, TooWeak};
+use framebind_plugin_secure_store::SecureStoreError::{self, KeyLost, NoHardware};
 use framebind_plugin_secure_store::{Secret, SecureStore};
 
-/// Every name under the chip whose value this app can get again, here by a new sign-in. A secret
-/// with no other copy is not in this list: it stays until the user decides.
+/// The names whose values a new sign-in gives back. A secret with no other copy does not belong
+/// here: it stays until the user decides.
 const NAMES: [&str; 1] = ["refresh-token"];
 
 /// Made once on the UI thread, where the app builds its root. A worker thread gets a clone.
@@ -13,7 +13,8 @@ const NAMES: [&str; 1] = ["refresh-token"];
 struct Stores {
     basic: SecureStore,
     chip: SecureStore,
-    /// Held through each `save` and `load`, so no move puts an old value over a newer one.
+    /// Held through each `save`, so one that makes room for a new key does not delete what another
+    /// has just stored.
     turn: Arc<Mutex<()>>,
 }
 
@@ -34,45 +35,12 @@ fn save(
     cancel: &CancelToken,
 ) -> Result<(), SecureStoreError> {
     let _turn = stores.turn.lock().unwrap_or_else(PoisonError::into_inner);
-    put(stores, name, value, cancel)
-}
-
-/// Called at each start. A secret that is still kept the basic way moves to the chip.
-fn load(
-    stores: &Stores,
-    name: &str,
-    cancel: &CancelToken,
-) -> Result<Option<Secret>, SecureStoreError> {
-    let _turn = stores.turn.lock().unwrap_or_else(PoisonError::into_inner);
-    let Stores { basic, chip, .. } = stores;
-    match chip.get(name, cancel) {
-        Err(NoHardware) => basic.get(name, cancel),
-        Err(TooWeak) => {
-            let secret = basic.get(name, cancel)?;
-            if let Some(value) = &secret {
-                // If this fails, the basic one is still there, and the next start tries again.
-                let _ = put(stores, name, value.expose(), cancel);
-            }
-            Ok(secret)
-        }
-        other => other,
-    }
-}
-
-/// Only in the turn of `save` or `load`.
-fn put(
-    stores: &Stores,
-    name: &str,
-    value: &[u8],
-    cancel: &CancelToken,
-) -> Result<(), SecureStoreError> {
     let Stores { basic, chip, .. } = stores;
     match chip.put(name, value, cancel) {
-        // No chip in this PC. To keep it the basic way is this app's own choice.
+        // Keeping it the basic way is this app's own choice.
         Err(NoHardware) => basic.put(name, value, cancel),
-        // The chip's key is gone, or the disk came from another PC. What hangs on the old key
-        // cannot be read on this PC, so what the app can get again makes room for a new key. While
-        // another secret still hangs on the old one, this put is `KeyLost` again.
+        // The chip's key is gone. What the app can get again makes room for a new key. While
+        // another secret still needs the old one, this put is `KeyLost` again.
         Err(KeyLost) => {
             for old in NAMES {
                 if matches!(chip.get(old, cancel), Err(KeyLost)) {
@@ -81,6 +49,17 @@ fn put(
             }
             chip.put(name, value, cancel)
         }
+        other => other,
+    }
+}
+
+fn load(
+    stores: &Stores,
+    name: &str,
+    cancel: &CancelToken,
+) -> Result<Option<Secret>, SecureStoreError> {
+    match stores.chip.get(name, cancel) {
+        Err(NoHardware) => stores.basic.get(name, cancel),
         other => other,
     }
 }

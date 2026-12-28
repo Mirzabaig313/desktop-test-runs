@@ -1,6 +1,3 @@
-//! What a call to the app's name reaches, over messages and over a private bus, and when the thread
-//! and its connection are there.
-//!
 //! The tests that need `dbus-daemon` are ignored by default, as those of `portal`.
 
 use std::collections::HashMap;
@@ -35,14 +32,13 @@ use fixture::{Peer, TestBus, bounded};
 
 const APPLICATION: &str = "org.freedesktop.Application";
 
-/// The app's id in these tests. Its `-` is an `_` in the path.
+/// Its `-` is an `_` in the path.
 const APP_ID: &str = "org.example.My-App";
 
 /// The body of an `ActivateAction`: the action, its targets and what the desktop sends along.
 type TapBody = (&'static str, Vec<Variant<'static>>, Along);
 type Along = HashMap<&'static str, Variant<'static>>;
 
-/// A call of `action` with the one target `target` and nothing sent along.
 pub(crate) fn tap_body(action: &'static str, target: impl Into<Variant<'static>>) -> TapBody {
     (action, vec![target.into()], Along::new())
 }
@@ -59,13 +55,12 @@ pub(crate) fn call_app(
     bounded(call.or(drive(desktop)))
 }
 
-/// Taps notification `id`, which leads to `place`: whether the app took it.
+/// Returns whether the app took the tap.
 fn tap(desktop: &Peer, id: u32, place: u32) -> bool {
     let body = tap_body(ACTION, (id, place));
     call_app(desktop.connection(), APP_ID, &body).is_ok()
 }
 
-/// The event of a tap.
 fn told(id: u32, place: u32) -> SentEvent {
     let mut payload = vec![1];
     payload.extend(id.to_le_bytes());
@@ -78,7 +73,6 @@ fn startable_bus() -> TestBus {
     TestBus::that_starts_for(APP_ID, |_| "/bin/false".to_owned())
 }
 
-/// The app: its half, and what the half shares with the thread.
 struct App {
     driver: HalfDriver,
     shared: Arc<Shared>,
@@ -92,7 +86,6 @@ impl Deref for App {
     }
 }
 
-/// The app over `taps`.
 fn app_over(address: &Address, taps: impl FnOnce(TapSink) -> Taps) -> App {
     let mut shared = None;
     let engine = NoticeEngine::new(|sink| {
@@ -124,7 +117,6 @@ fn tells(app: &App) -> bool {
     app.shared.can_tell()
 }
 
-/// A half's surface with nothing behind it.
 struct Nothing;
 
 impl NoticeSurface for Nothing {

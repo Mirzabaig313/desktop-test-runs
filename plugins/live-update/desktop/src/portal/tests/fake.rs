@@ -12,13 +12,10 @@ use zbus::message::Message;
 
 use super::fixture::{LONG, PortalService, bounded, lock};
 
-/// The portal's interface for notifications.
 const NOTIFICATION: &str = "org.freedesktop.portal.Notification";
 
-/// What the portal does with a call.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Serving {
-    /// Carries it out and answers.
     AtOnce,
     /// Answers, and carries it out when the test says so: a call after it overtakes it.
     Overtaken,
@@ -26,14 +23,12 @@ pub(super) enum Serving {
     Held,
     /// Carries it out, and answers nothing.
     Unanswered,
-    /// Answers the error of this name.
     Error(&'static str),
 }
 
-/// The keys of a notification, each value as `zvariant` writes it.
+/// Each value as `zvariant` writes it.
 pub(super) type Notification = BTreeMap<String, String>;
 
-/// A notification on screen.
 #[derive(Clone)]
 pub(super) struct Shown {
     /// `None` once the portal forgot it: no removal reaches it.
@@ -42,7 +37,6 @@ pub(super) struct Shown {
     posted_at: Instant,
 }
 
-/// An `AddNotification` that is not carried out.
 struct HeldPost {
     /// Set when it has no answer.
     message: Option<Message>,
@@ -50,26 +44,22 @@ struct HeldPost {
     notification: Notification,
 }
 
-/// The portal, and what the user sees.
 pub(super) struct Desk {
     pub(super) adding: Serving,
     pub(super) removing: Serving,
     pub(super) version: u32,
-    /// Every post is a new notification, as the KDE portal makes it, and its name is the newest's
-    /// alone.
+    /// Every post is a new notification, as the KDE portal makes it, and its name is only the
+    /// newest's.
     pub(super) stacks: bool,
     /// How long after a post the notification server's answer reaches the portal. The GTK and the
     /// KDE portal have no number to close it by before, and a removal then forgets the name and
     /// closes nothing.
     pub(super) number_after: Duration,
     held: Vec<HeldPost>,
-    /// On screen, the oldest first.
+    /// The oldest first.
     pub(super) shown: Vec<Shown>,
-    /// Every `AddNotification` it got.
     pub(super) added: Vec<(String, Notification)>,
-    /// Every `RemoveNotification` it got.
     pub(super) removed: Vec<String>,
-    /// The caller of each of both.
     pub(super) callers: Vec<String>,
     /// The callers that registered as the app.
     pub(super) known: Vec<String>,
@@ -189,7 +179,7 @@ struct Shared {
     changed: Condvar,
 }
 
-/// The portal on a private bus. Dropped, it leaves the bus, and the screen stays as it is.
+/// Dropped, it leaves the bus, and the screen stays as it is.
 pub(super) struct FakePortal {
     shared: Arc<Shared>,
     service: PortalService,
@@ -214,12 +204,11 @@ impl FakePortal {
         }
     }
 
-    /// Leaves the bus. The screen it leaves is what a portal that comes back finds.
+    /// The screen it leaves is what a portal that comes back finds.
     pub(super) fn leave(self) -> Vec<Shown> {
         self.with(|desk| std::mem::take(&mut desk.shown))
     }
 
-    /// The portal that comes back to a screen.
     pub(super) fn serve_again(address: &Address, shown: Vec<Shown>) -> FakePortal {
         let desk = Desk {
             shown,
@@ -232,7 +221,6 @@ impl FakePortal {
         look(&mut lock(&self.shared.desk))
     }
 
-    /// Waits until `is_so`.
     pub(super) fn wait_until(&self, what: &str, is_so: impl Fn(&Desk) -> bool) {
         let desk = lock(&self.shared.desk);
         let waited = self
@@ -243,7 +231,6 @@ impl FakePortal {
         assert!(!time.timed_out(), "{what}");
     }
 
-    /// Carries out what is held, and answers what has no answer.
     pub(super) fn land(&self) {
         let held = self.with(|desk| {
             let held = std::mem::take(&mut desk.held);
@@ -261,14 +248,12 @@ impl FakePortal {
         }
     }
 
-    /// Answers the removals that are held.
     pub(super) fn answer_removals(&self) {
         for message in self.with(|desk| std::mem::take(&mut desk.held_removals)) {
             let _ = bounded(self.service.connection().reply(&message.header(), &()));
         }
     }
 
-    /// The titles on screen, the oldest first.
     pub(super) fn titles(&self) -> Vec<String> {
         self.with(|desk| {
             let shown = desk.shown.iter();

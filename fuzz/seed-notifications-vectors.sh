@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Writes the seed corpus of the `notifications_show` target from
-# plugins/notifications/wire-vectors.txt: one file per `show`, `schedule` and `remove` line of either
-# section, valid or refused, which is the payload itself. Each file is named for its line number. Runs
-# from any folder and writes into fuzz/corpus/, which is git-ignored.
+# Writes the seeds of `notifications_show` into fuzz/corpus/: one file per `show`, `schedule` and
+# `remove` line of plugins/notifications/wire-vectors.txt, named for its line number.
 set -euo pipefail
 
 cd "$(dirname "$0")"

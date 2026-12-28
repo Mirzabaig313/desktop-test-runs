@@ -1,7 +1,6 @@
 //! The loopback server of one test: a throwaway certificate made with `openssl` in a temporary
-//! folder of its own, and Bun's TLS server on 127.0.0.1 with it. The
-//! folder, the certificate and its key are deleted, and the server stopped, when the `Server`
-//! drops, on a failed test too.
+//! folder, and Bun's TLS server on 127.0.0.1 with it. Dropping the `Server` stops it and deletes
+//! the folder.
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -13,11 +12,10 @@ use std::thread;
 
 use super::LONG;
 
-/// The server's script, written to the run's folder so Bun reads no configuration of the
-/// repository's.
+/// Copied to the run's folder, so that Bun reads no configuration of the repository's.
 const SCRIPT: &str = include_str!("server.ts");
 
-/// Folders made by this process, so two tests at once get two.
+/// Gives two tests at once two folders.
 static FOLDERS: AtomicUsize = AtomicUsize::new(0);
 
 /// A temporary folder, deleted with everything in it when it drops.
@@ -49,23 +47,21 @@ impl Drop for Folder {
 #[cfg(target_os = "windows")]
 pub const ROOT_NAME: &str = "framebind-loopback-test";
 
-/// The subject of every certificate made here. The name a client checks is the certificate's
-/// alternative name. On Windows, where a test puts the certificate among the trusted roots, it says
-/// whose it is.
+/// A client checks the certificate's alternative name, not this one. On Windows, where a test puts
+/// the certificate among the trusted roots, it says whose it is.
 const SUBJECT: &str = if cfg!(target_os = "windows") {
     "/CN=framebind-loopback-test"
 } else {
     "/CN=localhost"
 };
 
-/// A throwaway certificate for `localhost` and its key, in `folder`: `<name>.pem`,
-/// `<name>.key` and the DER form `<name>.der`, which it returns.
+/// Makes `<name>.pem`, `<name>.key` and the DER form `<name>.der` in `folder`, and returns the
+/// last.
 #[cfg(not(target_os = "windows"))]
 pub fn certificate(folder: &Folder, name: &str) -> Vec<u8> {
     certificate_for(folder, name, "localhost")
 }
 
-/// The same for the server `host`.
 fn certificate_for(folder: &Folder, name: &str, host: &str) -> Vec<u8> {
     let pem = folder.path().join(format!("{name}.pem"));
     let key = folder.path().join(format!("{name}.key"));
@@ -95,7 +91,6 @@ fn run(command: &mut Command) {
     assert!(output.status.success(), "openssl failed: {output:?}");
 }
 
-/// Bun's TLS server for the run, with the certificate `cert` made in its folder.
 pub struct Server {
     child: Child,
     lines: Receiver<String>,
@@ -103,17 +98,15 @@ pub struct Server {
     pub der: Vec<u8>,
     #[cfg(target_os = "windows")]
     trust: std::sync::OnceLock<super::trust::Trusted>,
-    // Dropped after the child is stopped: the field order is the drop order.
+    // Dropped after the child is stopped.
     _folder: Folder,
 }
 
 impl Server {
-    /// The server of `server.ts`.
     pub fn start() -> Server {
         Server::run("serve", &[])
     }
 
-    /// The server of `server.ts` in `mode`, with `args` after its own.
     pub fn run(mode: &str, args: &[&str]) -> Server {
         Server::run_named(mode, args, "localhost")
     }
@@ -123,8 +116,8 @@ impl Server {
         Server::run_script(SCRIPT, mode, args, host)
     }
 
-    /// The server of `source`, a script that starts as `server.ts` does: with the certificate's
-    /// file, the key's, `mode` and `args`, and a first line that names its port.
+    /// Runs `source`, a script that starts as `server.ts` does: with the certificate's file, the
+    /// key's, `mode` and `args`, and a first line that names its port.
     pub fn run_script(source: &str, mode: &str, args: &[&str], host: &str) -> Server {
         let folder = Folder::new();
         let der = certificate_for(&folder, "server", host);
@@ -166,19 +159,17 @@ impl Server {
             .and_then(|port| port.parse().ok())
             .unwrap_or_else(|| panic!("the server's first line names its port: {line:?}"));
         // The server has read it. A test process that is killed leaves its folder, and with it the
-        // certificate, which some system may trust; never the key.
+        // certificate, which some system may trust, but never the key.
         fs::remove_file(server._folder.path().join("server.key")).expect("the key is deleted");
         server
     }
 
-    /// The server's next line on its standard output.
     pub fn next_line(&self) -> String {
         self.lines
             .recv_timeout(LONG)
             .expect("a line from the server")
     }
 
-    /// The allowed-host entry of the server: `localhost:<port>`.
     pub fn host_port(&self) -> String {
         format!("localhost:{}", self.port)
     }
@@ -190,8 +181,7 @@ impl Server {
             .get_or_init(|| super::trust::Trusted::new(&self._folder.path().join("server.der")));
     }
 
-    /// The certificate as the `'static` bytes `with_lab_anchor` takes: leaked, a test's few
-    /// hundred bytes.
+    /// The certificate as the `'static` bytes `with_lab_anchor` takes. Leaks a few hundred bytes.
     #[cfg(framebind_lab)]
     pub fn anchor(&self) -> &'static [u8] {
         Vec::leak(self.der.clone())

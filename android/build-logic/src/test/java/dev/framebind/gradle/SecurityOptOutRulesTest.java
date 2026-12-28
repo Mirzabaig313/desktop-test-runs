@@ -10,11 +10,6 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 import org.junit.Test;
 
-/**
- * A protection an app turns off in its Rust code must be acknowledged in its manifest, and only
- * then: the marker {@code app!} exports against the {@code security.off.<name>} key, in the four
- * combinations, and the key's own checks. No Gradle run.
- */
 public class SecurityOptOutRulesTest {
     private static final File MANIFEST = new File("/a/app/framebind-app.properties");
     private static final String LIBRARY = "/a/libs/arm64-v8a/libapp.so";
@@ -123,12 +118,11 @@ public class SecurityOptOutRulesTest {
                 keyProblems(key, "a\u0007b"));
     }
 
-    /** The validator's failures for the key alone; the required keys' failures are left out. */
+    /** The failures about the key, without those about missing keys. */
     private static List<String> keyProblems(String reason) {
         return keyProblems(KEY, reason);
     }
 
-    /** The validator's failures for {@code key} alone. */
     private static List<String> keyProblems(String key, String reason) {
         SortedMap<String, String> values = new TreeMap<>();
         values.put(key, reason);

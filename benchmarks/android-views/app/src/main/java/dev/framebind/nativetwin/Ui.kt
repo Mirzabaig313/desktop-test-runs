@@ -15,7 +15,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** The gallery's `TypeRole`. */
 enum class TypeRole { TITLE, HEADLINE, BODY, LABEL, CAPTION;
 
     fun style(): TypeStyle = when (this) {
@@ -27,7 +26,6 @@ enum class TypeRole { TITLE, HEADLINE, BODY, LABEL, CAPTION;
     }
 }
 
-/** The gallery's `ColorRole`, the roles the twin uses. */
 enum class ColorRole {
     BACKGROUND, SURFACE, SURFACE_PRESSED, ON_SURFACE, ON_SURFACE_MUTED, PRIMARY, ON_PRIMARY,
     OUTLINE, DANGER;
@@ -45,22 +43,12 @@ enum class ColorRole {
     }
 }
 
-/** The gallery's `ButtonVariant`. */
 enum class ButtonVariant { FILLED, TONAL, TEXT }
 
-/**
- * Builders matching the gallery's widgets (crates/framebind-widgets: button.rs, containers.rs;
- * crates/framebind-gallery/src/lib.rs: top bar, card header, count line), one per page.
- *
- * Colours and text sizes are applied through [bind]: each binding runs once when the view is
- * built and again on [apply] (a theme switch, a font scale or density change), never per frame.
- * Rows of a list are not bound here (they are recycled); they compare [generation] on bind.
- */
 class Ui(val context: Context, colors: Colors) {
     var colors: Colors = colors
         private set
 
-    /** Bumped on every [apply], so recycled views can tell their colours are stale. */
     var generation = 0
         private set
 
@@ -70,28 +58,19 @@ class Ui(val context: Context, colors: Colors) {
 
     fun dp(v: Float): Int = (v * density + 0.5f).toInt()
 
-    /** Runs [f] now and on every [apply]. */
     fun bind(f: () -> Unit) {
         bindings.add(f)
         f()
     }
 
-    /** New colours (or a new configuration): runs every binding. */
     fun apply(colors: Colors) {
         this.colors = colors
         generation++
         for (b in bindings) b()
     }
 
-    /**
-     * Sets [tv]'s size, line height and colour for [role] and [color], from the current
-     * configuration.
-     */
     fun style(tv: TextView, role: TypeRole, color: ColorRole) {
         val s = role.style()
-        // One typeface for every role: the system default sans-serif, the family the gallery's
-        // system-font lookup maps. Without this a TextView takes the device-default theme's
-        // text appearance, a vendor family on some phones, and a Button another one again.
         tv.typeface = Typeface.DEFAULT
         tv.letterSpacing = 0f
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, s.size)
@@ -120,7 +99,6 @@ class Ui(val context: Context, colors: Colors) {
         return tv
     }
 
-    /** A pill, as the gallery's `Visual::radii([RADIUS.full; 4])`. */
     private fun pill(color: Int, stroke: Int = Color.TRANSPARENT): GradientDrawable =
         GradientDrawable().apply {
             cornerRadius = Tokens.radius.full * density
@@ -137,17 +115,11 @@ class Ui(val context: Context, colors: Colors) {
         }
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pill(pressed))
-            // The gallery's focus ring (keyboard focus only).
             addState(intArrayOf(android.R.attr.state_focused), pill(rest, c.primary))
             addState(intArrayOf(), pill(rest))
         }
     }
 
-    /**
-     * A pill button with a label: Label type, 16 dp side padding, 48 dp minimum height, the
-     * variant's colours and pressed colour. A platform `Button` with the theme's look reset
-     * (no all caps, no minimum width, no press elevation), so it is laid out as the gallery's.
-     */
     fun button(
         label: String,
         variant: ButtonVariant = ButtonVariant.FILLED,
@@ -183,7 +155,6 @@ class Ui(val context: Context, colors: Colors) {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-    /** A raised surface: Surface colour, `RADIUS.l` corners, an elevation shadow, 16 dp padding. */
     fun card(gapDp: Float = Tokens.space.s): LinearLayout {
         val card = column(gapDp)
         val pad = dp(Tokens.space.l)
@@ -198,10 +169,6 @@ class Ui(val context: Context, colors: Colors) {
         return card
     }
 
-    /**
-     * A card's title (Headline) with a short muted Caption status on the right, cut to one
-     * line.
-     */
     fun cardHeader(parent: ViewGroup, title: String, status: String): TextView {
         val row = row(Tokens.space.s)
         row.addView(text(title, TypeRole.HEADLINE))
@@ -212,10 +179,6 @@ class Ui(val context: Context, colors: Colors) {
         return s
     }
 
-    /**
-     * A page's top bar: a Tonal Back button and the Headline title, 16 × 8 dp padding, 12 dp
-     * gap.
-     */
     fun topBar(title: String, onBack: () -> Unit): LinearLayout {
         val bar = row(Tokens.space.m)
         bar.setPadding(
@@ -229,27 +192,18 @@ class Ui(val context: Context, colors: Colors) {
         return bar
     }
 
-    /**
-     * A count in Title type that services announce when it changes (the gallery's
-     * `count_line`).
-     */
     fun countLine(content: String): TextView {
         val tv = text(content, TypeRole.TITLE)
         tv.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         return tv
     }
 
-    /** Empty space that takes what the siblings leave in a row. */
     fun spacer(): View = View(context).apply {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
     }
 }
 
-/**
- * A `LinearLayout` with a gap between children, as the gallery's `row(...).gap(..)` and
- * `column(...).gap(..)`: each child after the first gets the gap as its leading margin.
- */
 private class Flex(context: Context, orientation: Int, private val gap: Int) :
     LinearLayout(context) {
     init {

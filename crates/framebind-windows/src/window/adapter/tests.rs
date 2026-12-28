@@ -32,7 +32,9 @@ use crate::messages::window::WM_SIZE;
 use crate::settings::Readings;
 use crate::test_support::fonts;
 use crate::window::{ShowAs, WindowAsk, WindowClient, WindowEvent};
-use framebind_host::driver::check::{CHECK_POLL_MS, CHECK_REST_WINDOW_MS, CheckRun};
+use framebind_host::driver::check::{
+    CHECK_POLL_MS, CHECK_REST_WINDOW_MS, CHECK_SETTLE_MS, CheckRun,
+};
 
 /// Only reached by a hang.
 const WAIT: Duration = Duration::from_secs(10);
@@ -416,6 +418,13 @@ fn a_check_waits_for_a_frame_then_rests_then_closes() {
         .expect("the first frame is drawn");
     wait_presented(&rig.client);
     settle(&mut rig.client);
+    let settling = rig.client.event(WindowEvent::Check, AT);
+    assert_eq!(
+        settling.ask,
+        WindowAsk::CheckIn {
+            delay_ms: CHECK_SETTLE_MS
+        }
+    );
     let rest = rig.client.event(WindowEvent::Check, AT);
     assert_eq!(
         rest.ask,

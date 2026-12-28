@@ -1,5 +1,3 @@
-//! The capped read of a picked file, straight into the reply's own buffer.
-
 use std::fmt;
 use std::io::{ErrorKind, Read};
 
@@ -9,20 +7,18 @@ use super::reply::ReplyWriter;
 use super::{ErrorCode, PickCancel, PickReply};
 use crate::limits::MAX_PICKED_FILE_BYTES;
 
-/// The most bytes one step of a read asks its source for, 64 KiB; a cancel is seen between two
+/// The most bytes one step of a read asks its source for, 64 KiB. A cancel is seen between two
 /// steps.
 pub const READ_CHUNK_BYTES: usize = 64 * 1024;
 
-/// The cap as a reported size is given, so no size is cut before it is compared.
+/// A `u64`, so that no reported size is cut before it is compared.
 const MAX_REPORTED_BYTES: u64 = MAX_PICKED_FILE_BYTES as u64;
 
-/// Reads one pick's file into its reply. [`FilePickerEngine`](super::FilePickerEngine) makes it
-/// and hands it to [`PickedItem::read`](super::PickedItem::read).
-///
-/// Kotlin twin `PickReply.readData`.
+/// Reads one pick's file into its reply. [`FilePickerEngine`](super::FilePickerEngine) hands it to
+/// [`PickedItem::read`](super::PickedItem::read).
 pub struct ItemReader<'a> {
     cancel: &'a PickCancel,
-    /// The pick's call, whose flag the host sets before it queues the half's `cancel`.
+    /// The host sets its flag before it queues the half's `cancel`.
     call: &'a HalfCall,
 }
 
@@ -31,7 +27,7 @@ impl<'a> ItemReader<'a> {
         ItemReader { cancel, call }
     }
 
-    /// `ErrorCode::Cancelled` once the pick is cancelled. The host's flag counts too: the half's
+    /// `ErrorCode::Cancelled` once the pick is cancelled. The call's flag counts too, as the half's
     /// `cancel` may still wait behind another half's hook.
     pub(crate) fn check_wanted(&self) -> Result<(), ErrorCode> {
         if self.cancel.is_cancelled() || self.call.is_cancelled() {
@@ -40,30 +36,27 @@ impl<'a> ItemReader<'a> {
         Ok(())
     }
 
-    /// Reads `bytes` to its end, on the calling thread, into the reply of a file with this name
-    /// and type.
+    /// Reads `bytes` to its end, on the calling thread, into the reply of a file with this name and
+    /// type.
     ///
-    /// - `name` is the file's display name as the platform gives it, empty for none. It is cut
-    ///   to [`MAX_FILE_NAME_BYTES`](crate::MAX_FILE_NAME_BYTES) at a character boundary.
-    /// - `mime_type` is the platform's type, `None` for none. It is lower-cased in ASCII, and
-    ///   `application/octet-stream` takes the place of none and of one outside the grammar of
+    /// - `name` is the file's display name, empty for none. It is cut to
+    ///   [`MAX_FILE_NAME_BYTES`](crate::MAX_FILE_NAME_BYTES) at a character boundary.
+    /// - `mime_type` is the platform's type. It is lower-cased in ASCII. `application/octet-stream`
+    ///   takes the place of `None` and of a type outside the grammar of
     ///   [`PickOptions::with_types`](crate::PickOptions::with_types), or with a `*`.
-    /// - `size_hint` is the size of what `bytes` gives, as the platform reports it, `None` when it
-    ///   reports none. One over [`MAX_PICKED_FILE_BYTES`](crate::MAX_PICKED_FILE_BYTES) refuses
-    ///   the file before any read, so the size is taken as close to the read as the platform
-    ///   allows. Any other only sets the buffer's first capacity: a wrong one costs a copy or
-    ///   room, never a byte. This never asks for the size itself.
+    /// - `size_hint` is the size the platform reports. One over
+    ///   [`MAX_PICKED_FILE_BYTES`](crate::MAX_PICKED_FILE_BYTES) refuses the file before any read.
+    ///   Any other only sets the buffer's first capacity, so a wrong one is harmless.
     ///
-    /// Each step asks `bytes` for at most [`READ_CHUNK_BYTES`], right into the reply's buffer,
-    /// so no second copy of the file is made; a buffer that is outgrown is wiped. An interrupted
-    /// step is tried again. The caller's `name` and `mime_type` are the caller's to wipe.
+    /// The bytes go straight into the reply's buffer, at most [`READ_CHUNK_BYTES`] at a time, and
+    /// an outgrown buffer is wiped. The caller wipes its own `name` and `mime_type`.
     ///
     /// # Errors
     ///
-    /// Everything read is wiped, and the item hands the error on as its own:
-    /// [`ErrorCode::TooLarge`] for a `size_hint` over the cap and at the first byte past it,
-    /// whatever the hint said, [`ErrorCode::Cancelled`] when the pick is cancelled before a step,
-    /// and [`ErrorCode::Unreadable`] for any other failure of `bytes`, whose own text goes nowhere.
+    /// Everything read is wiped. The item returns the error as its own: [`ErrorCode::TooLarge`] for
+    /// a `size_hint` over the cap and at the first byte past it, whatever the hint said,
+    /// [`ErrorCode::Cancelled`] when the pick is cancelled before a step, and
+    /// [`ErrorCode::Unreadable`] for any other failure of `bytes`.
     pub fn read(
         &self,
         name: &str,

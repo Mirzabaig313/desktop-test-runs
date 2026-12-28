@@ -6,8 +6,6 @@ import 'package:fluttertwin/soft_chip.dart';
 import 'package:fluttertwin/theme.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The sizes Material's parts take under Soft's settings, in a window wide enough that no text
-/// wraps (the test font is as wide as it is tall, so a card's captions would).
 void main() {
   Future<void> pumpWide(WidgetTester t, Widget child) async {
     t.view.physicalSize = const Size(6000, 3000);
@@ -71,7 +69,6 @@ void main() {
   testWidgets('the large bar is 152 dp tall', (t) async {
     await pumpWide(t, const SizedBox(width: 300, child: LargeBar('Gallery')));
     expect(t.getSize(find.byType(LargeBar)).height, LargeBar.height);
-    // Material insets the title 16 dp where Soft's is 20.
     expect(t.getTopLeft(find.text('Gallery').first).dx, 16);
   });
 

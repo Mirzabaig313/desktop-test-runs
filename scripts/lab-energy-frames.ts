@@ -1,12 +1,9 @@
-// Parsers for probe 7 of scripts/lab-energy.sh: how many frames the gallery drew and how many the
-// compositor presented in a window.
-//   1. The gallery's own `frames=` lines (tag Framebind, one a second while it draws, with
-//      debug.framebind.frame_stats=1): `arm-NN-framebind-log.txt` (`logcat -d -v epoch`), or Test
-//      Lab's logcat file (threadtime lines: month-day, wall-clock time of the device's zone).
-//   2. SurfaceFlinger's per-layer statistics (`--timestats -dump`, cleared just before the window):
-//      the frames presented and dropped.
-//   3. `dumpsys SurfaceFlinger --latency <layer>`: the timestamps of the layer's last 127 frames, on
-//      CLOCK_MONOTONIC in ns, which the meta file's window_*_mono_ns share.
+// Parsers for the frames an app drew and the frames the compositor presented:
+//   1. the gallery's `frames=` lines (debug.framebind.frame_stats=1), from `logcat -d -v epoch` or
+//      from Test Lab's logcat file (threadtime lines in the device's zone);
+//   2. SurfaceFlinger's `--timestats -dump`, cleared just before the window;
+//   3. `dumpsys SurfaceFlinger --latency <layer>`: the layer's last 127 frames, on CLOCK_MONOTONIC
+//      in ns, as window_*_mono_ns in the meta file.
 
 export type FrameLine = {
   epochMs: number;
@@ -43,9 +40,8 @@ const EPOCH_LINE = /^\s*(\d+)\.(\d{3})\s+\d+\s+\d+\s+[VDIWEF]\s+Framebind\s*:\s*
 const THREADTIME_LINE = /^(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.(\d{3})\s+\d+\s+\d+\s+[VDIWEF]\s+Framebind\s*:\s*(frames=.*)$/;
 
 /**
- * The `frames=` lines of a log. Epoch lines (`logcat -v epoch`) carry their time; threadtime lines
- * have no year and no zone, so [year] and [utcOffsetMin] (minutes east of UTC, from the meta
- * file) give them one.
+ * The `frames=` lines of a log. Threadtime lines have no year and no zone, so [year] and
+ * [utcOffsetMin] (minutes east of UTC) give them one.
  */
 export function parseFrameLines(text: string, options: { year?: number; utcOffsetMin?: number } = {}): FrameLine[] {
   const lines: FrameLine[] = [];
@@ -69,14 +65,14 @@ export function parseFrameLines(text: string, options: { year?: number; utcOffse
 export type FrameStats = {
   lines: number;
   frames: number;
-  /** Frames a second over the whole window: frames drawn in it, divided by its length. */
+  /** Frames in the window, divided by its length. */
   perSecond: number;
-  /** The average microseconds per frame, weighted by each line's frames; null with no frames. */
+  /** Averages weighted by each line's frames, null without frames. */
   uiAvgUs: number | null;
   renderAvgUs: number | null;
 };
 
-/** The lines whose time is inside [startMs, endMs] (epoch ms), summed. */
+/** Sums the lines whose time is inside [startMs, endMs] (epoch ms). */
 export function frameStats(lines: FrameLine[], startMs: number, endMs: number): FrameStats {
   const inside = lines.filter((line) => line.epochMs >= startMs && line.epochMs <= endMs);
   const frames = inside.reduce((sum, line) => sum + line.frames, 0);
@@ -93,11 +89,11 @@ export function frameStats(lines: FrameLine[], startMs: number, endMs: number): 
 
 export type Latency = {
   periodNs: number;
-  /** The actual presentation time of each frame that has one, ns, in order. */
+  /** The actual presentation time of each frame that has one, in order. */
   presentNs: number[];
 };
 
-/** `dumpsys SurfaceFlinger --latency`: the refresh period, then three timestamps a frame. */
+/** Reads the refresh period, then three timestamps a frame. */
 export function parseLatency(text: string): Latency | null {
   const rows = text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
   if (rows.length === 0 || !/^\d+$/.test(rows[0])) return null;
@@ -114,12 +110,11 @@ export function parseLatency(text: string): Latency | null {
 }
 
 export type LatencyFrames = {
-  /** Frames presented inside the window. */
   inWindow: number;
   /** The seconds the 127-frame history covers, and the frames a second over them. */
   coveredS: number;
   perSecond: number;
-  /** The median time between two presented frames, ms. */
+  /** Between two presented frames. */
   medianIntervalMs: number | null;
 };
 
@@ -141,9 +136,8 @@ export function latencyFrames(latency: Latency, startNs: number, endNs: number):
 export type Timestats = { records: number; totalFrames: number; droppedFrames: number };
 
 /**
- * `dumpsys SurfaceFlinger --timestats -dump`: the records of the layers of package [pkg] summed (it
- * keeps one record per display and render rate). A layer name may carry a hex token and a space, or
- * the prefix "VRI-". Null when no layer of the package has a record.
+ * The records of the layers of package [pkg] in `--timestats -dump`, summed: there is one per
+ * display and render rate. Null when there is none.
  */
 export function parseTimestats(text: string, pkg: string): Timestats | null {
   let inRecord = false;
@@ -163,12 +157,11 @@ export function parseTimestats(text: string, pkg: string): Timestats | null {
   return stats.records === 0 ? null : stats;
 }
 
-// ---- probe 8: the arm app's own layer, and the HWC layer table of `dumpsys SurfaceFlinger` ----
-
 /**
- * Whether a layer name belongs to package [pkg]: a window's frame layer `<pkg>/<activity>#<n>` (on
- * Android 16 with the prefix "VRI-"), or a SurfaceView's buffer layer `SurfaceView[<pkg>/<activity>]...`
- * (where a Flutter app's frames go). A hex token and a space may come first.
+ * Whether a layer belongs to package [pkg]: a window's frame layer `<pkg>/<activity>#<n>` (on
+ * Android 16 with the prefix "VRI-"), or a SurfaceView's buffer layer
+ * `SurfaceView[<pkg>/<activity>]...`, where a Flutter app's frames go. A hex token and a space
+ * may come first.
  */
 export function isAppLayer(name: string, pkg: string): boolean {
   const bare = name.replace(/^[0-9a-f]+ /, "");
@@ -177,7 +170,7 @@ export function isAppLayer(name: string, pkg: string): boolean {
 
 export type LayerStats = { name: string; records: number; totalFrames: number; droppedFrames: number };
 
-/** Per layer of package [pkg] in `--timestats -dump`: its records summed (one per display and render rate). */
+/** Per layer of package [pkg], its records summed. */
 export function parseTimestatsLayers(text: string, pkg: string): LayerStats[] {
   const layers = new Map<string, LayerStats>();
   let current: LayerStats | null = null;
@@ -200,7 +193,7 @@ export function parseTimestatsLayers(text: string, pkg: string): LayerStats[] {
   return [...layers.values()];
 }
 
-/** The app's own layer: the one of the package with the most frames (the others hold few or none). */
+/** The app's own layer is the one with the most frames. */
 export function appLayerStats(layers: LayerStats[]): LayerStats | null {
   return layers.reduce<LayerStats | null>(
     (best, layer) => (best === null || layer.totalFrames > best.totalFrames ? layer : best),
@@ -211,10 +204,9 @@ export function appLayerStats(layers: LayerStats[]): LayerStats | null {
 export type HwcLayer = { name: string; compType: string; row: string };
 
 /**
- * The layers of the HWC layer tables (`Display <id> HWC layers:`) with their composition type. A table
- * is a header row with a `Comp Type` column (Android 16: a `Layer name` line, then `Z | Window Type |
- * Comp Type | ...`; older releases add a `Layer Class` column), and for each layer its name on a line of
- * its own and a row of `|` separated values below it. Dashed lines between them are ignored.
+ * The layers of the HWC tables (`Display <id> HWC layers:`) in `dumpsys SurfaceFlinger`. A table
+ * has a header row with a `Comp Type` column, whose place differs between releases. Each layer
+ * has its name on one line and a row of `|` separated values below it.
  */
 export function parseHwcLayers(dump: string): HwcLayer[] {
   const layers: HwcLayer[] = [];

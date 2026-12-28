@@ -11,8 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::BOOL;
 
-/// Room for a class's name with its NUL: a class has at most 256 characters (`WNDCLASSEXW`,
-/// Microsoft's page).
+/// Room for a class's name with its NUL: a class has at most 256 characters (`WNDCLASSEXW`).
 const MAX_CLASS_UNITS: usize = 257;
 
 /// Room for a title with its NUL. The host's titles have at most 50 characters.
@@ -22,10 +21,8 @@ const MAX_TITLE_UNITS: usize = 257;
 /// and the one that stands for it under another terminal.
 const CONSOLE_CLASSES: [&str; 2] = ["ConsoleWindowClass", "PseudoConsoleWindow"];
 
-/// The title of the app's window; `None` for no window and for an empty title.
-///
-/// The window's own thread is asked for it, so this waits while that is busy. The host gives its
-/// window one title, words of the app's own.
+/// `None` for no window and for an empty title. The window's own thread is asked, so this waits
+/// while that is busy.
 pub(super) fn app_title() -> Option<String> {
     let window = app_window()?;
     let mut title = [0_u16; MAX_TITLE_UNITS];
@@ -38,8 +35,8 @@ pub(super) fn app_title() -> Option<String> {
 }
 
 /// Restores the app's window when it is minimised, and asks Windows to bring it to the front.
-/// Windows decides: it lets a program do so for a tap of the user's, and else the button on the
-/// taskbar flashes. An app whose window is not there yet opens it by itself.
+/// Windows decides: where it says no, the button on the taskbar flashes. An app whose window is not
+/// there yet opens it by itself.
 pub(super) fn raise() {
     let Some(window) = app_window() else { return };
     // SAFETY: each call takes any window handle and fails for one that is gone. What each says is
@@ -63,7 +60,7 @@ fn app_window() -> Option<HWND> {
     found
 }
 
-/// `EnumWindows`' callback: ends the search at the app's window and puts it in `found`.
+/// Ends the search at the app's window and puts it in `found`.
 ///
 /// # Safety
 ///

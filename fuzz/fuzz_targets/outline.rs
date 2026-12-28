@@ -2,10 +2,9 @@
 
 use libfuzzer_sys::fuzz_target;
 
-// An input is a font file followed by seven bytes: the pixel size (little-endian `u16`, see
-// `px_of` in `framebind-text`'s `fuzz_entry.rs`), the weight (`u16`), the sub-pixel bucket (one
-// byte) and the first glyph to draw (`u16`). They sit at the end so a font file is a seed as it
-// is, with the seven bytes appended.
+// An input is a font file, then the pixel size (see `px_of` in `framebind-text`'s `fuzz_entry.rs`),
+// the weight, the sub-pixel bucket and the first glyph. The bucket is a byte and the others are
+// little-endian `u16`.
 fuzz_target!(|data: &[u8]| {
     let Some((font, tail)) = data.split_last_chunk::<7>() else {
         return;

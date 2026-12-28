@@ -2,8 +2,6 @@ import XCTest
 
 @testable import TwinModel
 
-/// The Platform page's plain parts: its words against the gallery's cards (`plugins/`), read as
-/// text, and its rules.
 final class PlatformModelTests: XCTestCase {
     private static let plugins = "crates/framebind-gallery/src/plugins"
 
@@ -17,13 +15,10 @@ final class PlatformModelTests: XCTestCase {
         try XCTUnwrap(try regexMatches(pattern, in: text).first?.first, pattern)
     }
 
-    // MARK: The cards
-
     func testCardsFollowTheGallerysOrder() throws {
         let screen = try rustFunction("screen", in: try source("mod.rs"))
         let cards = try regexMatches(#"(?:live_update|platform)::(\w+)_card\("#, in: screen).map { $0[0] }
         let built = PlatformStrings.builtCards.map(\.module)
-        // Every card is built or stated as left out, and the built ones keep the gallery's order.
         XCTAssertEqual(cards.count, built.count + PlatformStrings.leftOutCards.count)
         XCTAssertEqual(Set(cards), Set(built + PlatformStrings.leftOutCards))
         XCTAssertEqual(cards.filter(built.contains), built)
@@ -59,8 +54,6 @@ final class PlatformModelTests: XCTestCase {
         XCTAssertEqual(file, [[PlatformStrings.pick]])
     }
 
-    // MARK: Connectivity
-
     private func summary(_ path: PathReading) -> NetworkSummary? { NetworkSummary.of(path) }
 
     func testOnlyASatisfiedPathIsOnline() {
@@ -68,7 +61,6 @@ final class PlatformModelTests: XCTestCase {
             summary(PathReading(status: .satisfied, usesWifi: true)),
             NetworkSummary(online: true, metered: false, kind: .wifi))
         for status in [PathReading.Status.unsatisfied, .requiresConnection] {
-            // What else the path says does not count without a route.
             let path = PathReading(
                 status: status, isExpensive: true, isConstrained: true, usesWifi: true)
             XCTAssertEqual(summary(path), .noNetwork)
@@ -112,14 +104,11 @@ final class PlatformModelTests: XCTestCase {
         XCTAssertEqual(NetworkSummary.line(.noNetwork), "Offline, not metered, none")
     }
 
-    // MARK: Notification access
-
     func testPermissionWordsFollowTheDemoPlugin() throws {
         let card = try source("platform/permission.rs")
         XCTAssertTrue(card.contains(#"format!("Access: {}", state.with(access_word))"#))
         let pairs = try regexMatches(#"PermissionState::(\w+)\)\) => "([^"]*)""#, in: card)
         let words = Dictionary(uniqueKeysWithValues: pairs.map { ($0[0], $0[1]) })
-        // The state of each authorization status in the demo plugin's Apple half.
         let half = try rustFunction(
             "state_of", in: try rustSource("plugins/demo/apple/src/source.rs"))
         let states = try regexMatches(#"(\d[.=\d]*) => Some\(PermissionState::(\w+)\)"#, in: half)
@@ -147,8 +136,6 @@ final class PlatformModelTests: XCTestCase {
                 status.liveAccessLine, "notifications off, promotion unsupported, platform level 0")
         }
     }
-
-    // MARK: The live update
 
     func testLiveUpdateWordsAreTheGallerys() throws {
         let card = try liveUpdate()
@@ -233,9 +220,6 @@ final class PlatformModelTests: XCTestCase {
         XCTAssertEqual(card.line, "refused: notifications off")
     }
 
-    // MARK: The picked file
-
-    /// Reads `bytes` with a cap of `cap`, at most `step` bytes at a time. `asked` is every room given.
     private func read(
         _ bytes: [UInt8], reportedSize: Int? = nil, cap: Int = PickedFile.maxBytes, step: Int = .max
     ) -> (content: PickedFile.Content, asked: [Int]) {
@@ -275,7 +259,6 @@ final class PlatformModelTests: XCTestCase {
     func testAFilePastTheCapIsTooLarge() {
         let long = [UInt8](repeating: 1, count: 1_000)
         for step in [1, 3, Int.max] {
-            // A wrong reported size lets nothing through, and one byte past the cap is the last asked.
             let result = read(long, reportedSize: 5, cap: 10, step: step)
             XCTAssertEqual(result.content, .tooLarge)
             XCTAssertEqual(result.asked.first, 11)
@@ -304,7 +287,6 @@ final class PlatformModelTests: XCTestCase {
         }
     }
 
-    /// The byte string that the gallery's and the Compose twin's sums are tested with.
     func testTheSumIsTheGallerysAndUnsigned() {
         let fixture: [UInt8] = [0x00, 0x01, 0x7F, 0x80, 0xFE, 0xFF] + Array("Framebind".utf8)
         XCTAssertEqual(read(fixture, step: 4).content, .whole(size: 15, sum: 1_669))

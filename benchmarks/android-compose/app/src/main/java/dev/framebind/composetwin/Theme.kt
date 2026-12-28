@@ -17,7 +17,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-/** The gallery's colour roles as Compose colours: what Material's scheme has no slot for. */
 @Immutable
 class AppColors(c: Colors) {
     val background = Color(c.background)
@@ -64,15 +63,12 @@ private val DarkAppColors = AppColors(Tokens.dark)
 
 private val LocalAppColors = staticCompositionLocalOf { LightAppColors }
 
-/** The theme's colours where a composable needs a role by name. */
 object AppTheme {
     val colors: AppColors
         @Composable @ReadOnlyComposable get() = LocalAppColors.current
 }
 
-/** A role's style: size in sp, line height as the gallery's factor, its weight, no tracking. */
 internal fun style(t: TypeStyle) = TextStyle(
-    // The system default sans-serif, the family the gallery maps (the twin's Ui.style).
     fontFamily = FontFamily.Default,
     fontWeight = FontWeight(t.weight),
     fontSize = t.size.sp,
@@ -80,13 +76,7 @@ internal fun style(t: TypeStyle) = TextStyle(
     letterSpacing = 0.sp,
 )
 
-/**
- * The gallery's type scale in Material's slots: Title as titleLarge, Headline as titleMedium,
- * Body as bodyLarge (Material's default for `Text`), Label as labelLarge (Material's buttons),
- * Caption as bodySmall.
- */
 private val AppTypography = Typography(
-    // Material's large top bar sets its expanded title in headlineMedium: Soft's Display.
     headlineMedium = style(Tokens.display),
     titleLarge = style(Tokens.type.title),
     titleMedium = style(Tokens.type.headline),
@@ -114,7 +104,6 @@ private fun scheme(c: AppColors, dark: Boolean) = if (dark) {
 private val LightScheme = scheme(LightAppColors, dark = false)
 private val DarkScheme = scheme(DarkAppColors, dark = true)
 
-/** Material 3 with the gallery's colours and type, light or dark. */
 @Composable
 fun ComposeTwinTheme(dark: Boolean, content: @Composable () -> Unit) {
     val colors = if (dark) DarkAppColors else LightAppColors
@@ -122,7 +111,6 @@ fun ComposeTwinTheme(dark: Boolean, content: @Composable () -> Unit) {
         colorScheme = if (dark) DarkScheme else LightScheme,
         typography = AppTypography,
     ) {
-        // No tonal tint on raised surfaces: the gallery's cards are plain Surface colour.
         CompositionLocalProvider(
             LocalAppColors provides colors,
             LocalTonalElevationEnabled provides false,

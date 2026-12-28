@@ -8,11 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [OutsideText] against `plugins/outside-text-vectors.txt`, the character sets the Rust test of
- * `framebind_core::plugin::check_outside_text` reads too, and the reader of a lock-screen mode.
+ * The character sets come from `plugins/outside-text-vectors.txt`, which the Rust test reads too.
  */
 class OutsideTextTest {
-    /** The code points of the lines `<set> = ..`, read as strictly as the Rust test reads them. */
+    /** The code points of the lines `<set> = ..`. */
     private fun sharedSet(set: String): Set<Int> {
         val codes = LinkedHashSet<Int>()
         for (line in RepositoryFile("plugins/outside-text-vectors.txt").text.lines()) {

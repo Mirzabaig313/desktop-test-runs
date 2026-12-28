@@ -1,6 +1,4 @@
-//! The switch and the switch row in the states the design's sheet draws: off and on, disabled off
-//! and on, and a row with a subtitle and one without. A press and the keyboard focus show while
-//! you press a switch or Tab to it.
+//! The switch: off, on and disabled, and the switch row with and without a subtitle.
 
 use framebind_core::{Align, View, signal};
 use framebind_widgets::{SPACE, caption, column, row, spacer, switch, switch_row};
@@ -10,7 +8,6 @@ use crate::{card_header, edge_card};
 #[cfg(test)]
 mod tests;
 
-/// The card: four switches, each with its own state, and two rows.
 pub(super) fn switch_card() -> impl View {
     let reduce = signal(false);
     let wifi = signal(true);
@@ -39,9 +36,8 @@ pub(super) fn switch_card() -> impl View {
     )
 }
 
-/// One switch that starts `on`, with `label` beside it; the switch is named "`label` switch" for
-/// accessibility services, so the caption and the switch are not read twice. It keeps its own
-/// state, and ignores taps while `enabled` is false.
+/// A switch that keeps its own state, beside a caption. It is named "`label` switch", so a screen
+/// reader does not read the same words twice.
 fn state(label: &'static str, on: bool, enabled: bool) -> impl View {
     let state = signal(on);
     let usable = signal(enabled);

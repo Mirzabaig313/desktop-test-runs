@@ -1,6 +1,3 @@
-//! The half as the host sees it: its channel, its concurrency, its constants against their
-//! Kotlin twins, and the allowed hosts read from the app's bundle.
-
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -17,10 +14,9 @@ use crate::engine::TaskEnd;
 use crate::half::{ALLOWED_HOSTS_INFO_KEY, HostSource, HttpsHalf};
 use crate::{DEFAULT_CONCURRENCY, MAX_CONCURRENCY};
 
-/// The code of a refused request.
 const REFUSED: i32 = 6;
 
-/// A half whose allowed hosts come from `value`, read through a reader that counts its reads.
+/// Counts how often the hosts are read.
 fn reading(fake: &Arc<Fake>, value: Option<&'static str>) -> (Arc<HttpsHalf>, Arc<AtomicUsize>) {
     let reads = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&reads);
@@ -180,7 +176,6 @@ fn an_allowed_list_half_reaches_its_hosts_only() {
     assert_eq!(fake.opens(), vec![1], "the session gets the concurrency");
 }
 
-/// Checks that every call to `half` is answered `Missing`, whatever it asks.
 fn assert_unavailable(half: HttpsHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     for (method, payload) in [
@@ -213,8 +208,8 @@ fn off_apple_every_call_is_missing() {
 
 #[test]
 fn no_crate_can_turn_the_test_only_trust_on() {
-    // A Cargo feature adds up across a build, so any crate in the app could turn one on. The
-    // trust sits behind a compiler flag, which only the person who builds the app sets.
+    // Cargo features add up across a build, so any crate in the app could turn one on. Only the
+    // person who builds the app can set a compiler flag.
     let manifest = include_str!("../../Cargo.toml");
     assert!(!manifest.contains("[features]"), "the crate has no feature");
     let source = include_str!("../half.rs");

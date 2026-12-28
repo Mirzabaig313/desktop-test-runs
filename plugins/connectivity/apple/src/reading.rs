@@ -1,20 +1,17 @@
-//! What the half reads of one network path, and the state it means: plain values and one pure
-//! function, so every host tests the mapping.
+//! The values the half reads of one network path, and the state they mean.
 
 use framebind_plugin_connectivity::{Connectivity, NetworkKind};
 
-/// `nw_path_status_satisfied`: a usable route (`Network/path.h:53-54`).
+/// `nw_path_status_satisfied`: a usable route (`Network/path.h`).
 pub(crate) const SATISFIED: u32 = 1;
-/// `nw_path_status_unsatisfied`: no usable route (`Network/path.h:55-56`).
+/// `nw_path_status_unsatisfied`: no usable route.
 pub(crate) const UNSATISFIED: u32 = 2;
-/// `nw_path_status_satisfiable`: no usable route until a connection attempt brings one up
-/// (`Network/path.h:57-58`).
+/// `nw_path_status_satisfiable`: no usable route until a connection attempt brings one up.
 pub(crate) const SATISFIABLE: u32 = 3;
 
-/// The values read from one path, as the platform gave them.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PathReading {
-    /// `nw_path_status_t`; 0 is `nw_path_status_invalid` (`Network/path.h:50-59`).
+    /// `nw_path_status_t`. 0 is `nw_path_status_invalid`.
     pub(crate) status: u32,
     pub(crate) is_expensive: bool,
     /// Low Data Mode.
@@ -24,12 +21,9 @@ pub(crate) struct PathReading {
     pub(crate) uses_wired: bool,
 }
 
-/// The state `path` means, or `None` when it tells nothing: an invalid path, or a status this
-/// crate does not know.
+/// The state `path` means, or `None` for an invalid path and a status this crate does not know.
 ///
-/// With no usable route there is no default network, so nothing is metered and the kind is
-/// `None`, as the Kotlin half's `ConnectivityModel.NO_NETWORK`. The order of the kinds is its
-/// `summary`'s.
+/// With no usable route nothing is metered and the kind is `None`, as in the Kotlin half.
 pub(crate) fn connectivity_of(path: PathReading) -> Option<Connectivity> {
     match path.status {
         SATISFIED => Some(Connectivity::new(
@@ -42,8 +36,8 @@ pub(crate) fn connectivity_of(path: PathReading) -> Option<Connectivity> {
     }
 }
 
-/// The first of Wi-Fi, cellular and wired that `path` uses, else another kind: a VPN's interface
-/// alone, say, whose type is `nw_interface_type_other` (`Network/interface.h:61-65`).
+/// The first of Wi-Fi, cellular and wired that `path` uses. `Other` is, for example, a VPN's
+/// interface alone (`nw_interface_type_other`).
 fn kind_of(path: PathReading) -> NetworkKind {
     if path.uses_wifi {
         NetworkKind::Wifi

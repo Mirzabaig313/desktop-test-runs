@@ -1,16 +1,14 @@
-//! The steps that load and initialise the system's libcurl, over a seam to the machine.
+//! The steps that load and initialise the system's libcurl.
 
 use std::ffi::CStr;
 
-/// The library's run-time names, in the order they are tried: the usual one, then Debian's build
-/// on GnuTLS.
+/// Tried in this order: the usual name, then Debian's build on GnuTLS.
 pub(crate) const LIBRARIES: [&CStr; 2] = [c"libcurl.so.4", c"libcurl-gnutls.so.4"];
 
-/// The oldest libcurl the half uses, 7.54.0, as `curl_version_info` numbers it: the first with
-/// `CURLOPT_SUPPRESS_CONNECT_HEADERS`, the newest option every request needs.
+/// 7.54.0, as `curl_version_info` numbers it: the first with `CURLOPT_SUPPRESS_CONNECT_HEADERS`,
+/// the newest option every request needs.
 pub(crate) const MIN_VERSION: u32 = 0x07_36_00;
 
-/// What a library says of itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Version {
     /// `version_num`: a byte each for the major, the minor and the patch number.
@@ -19,7 +17,6 @@ pub(crate) struct Version {
     pub(crate) is_thread_safe: bool,
 }
 
-/// Why there is no library to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unavailable {
     /// The process is told to write its TLS keys to a file.
@@ -28,30 +25,27 @@ pub(crate) enum Unavailable {
     Missing,
 }
 
-/// The machine the load runs on.
 pub(crate) trait Loader {
     type Library;
 
-    /// Whether `SSLKEYLOGFILE` is set.
     fn key_log_is_set(&self) -> bool;
 
-    /// The library `name` with every function the half calls, or `None`.
+    /// `None` when the library `name` is missing or lacks a function the half calls.
     fn open(&self, name: &'static CStr) -> Option<Self::Library>;
 
-    /// What `library` says of itself; asked once for each library opened, before `init`.
+    /// Called once for each library opened, before `init`.
     fn version(&self, library: &Self::Library) -> Version;
 
-    /// How many threads the process has; `None` when that cannot be read.
+    /// How many threads the process has. `None` when that cannot be read.
     fn threads(&self) -> Option<usize>;
 
-    /// `curl_global_init`; whether it succeeded.
     fn init(&self, library: &Self::Library) -> bool;
 }
 
-/// Loads and initialises libcurl on `machine`; the library and its version's number.
+/// Loads and initialises libcurl. Returns the library and its version's number.
 ///
-/// The variable is read before anything is loaded: libcurl's OpenSSL build opens the file in its
-/// global init and keeps it open.
+/// `SSLKEYLOGFILE` is checked before anything is loaded, as libcurl's OpenSSL build opens the file
+/// in its global init and keeps it open.
 pub(crate) fn load<L: Loader>(machine: &L) -> Result<(L::Library, u32), Unavailable> {
     if machine.key_log_is_set() {
         return Err(Unavailable::KeyLog);

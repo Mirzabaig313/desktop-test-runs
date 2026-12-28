@@ -8,10 +8,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The sizes of the new controls (`ControlTokens.kt`) against the files they are copied from:
- * `control_styles.rs` for the `TOUCH_*` styles, and the constants of each widget's own file.
- */
 class ControlTokensTest {
     private val styles by lazy { read("crates/framebind-widgets/src/control_styles.rs") }
     private val switch by lazy { read("crates/framebind-widgets/src/switch.rs") }
@@ -106,13 +102,10 @@ class ControlTokensTest {
 
     @Test
     fun searchFieldMatchesTheTouchControls() {
-        // `Controls::new(min_target, control_height, ...)`: the field is `control_height` tall.
         val args = Regex("""TOUCH_CONTROLS: Controls = Controls::new\(([^)]*)\)""").find(controls)
             ?.groupValues?.get(1)?.split(",")?.map { it.trim() } ?: error("no TOUCH_CONTROLS")
         assertEquals(SearchTokens.HEIGHT, args[1].toFloat(), 0f)
         assertEquals(SearchTokens.ICON, f32(slots, "ICON_DP"), 0f)
-        // A search field is a text field: its radius is `RADIUS.m`, the box fades as a disabled
-        // button does.
         val radius = Regex("""RADIUS_TOUCH: Radius = Radius::new\(([^)]*)\)""")
             .find(read("crates/framebind-widgets/src/soft.rs")) ?: error("no RADIUS_TOUCH")
         assertEquals(
@@ -134,8 +127,6 @@ class ControlTokensTest {
 
     @Test
     fun tabBarMatchesTouchTabBar() {
-        // `TabBarStyle::new(height, item_width, pill_width, pill_height, icon_size, bottom_inset,
-        // side_inset)`: an attached bar has no inset and Soft draws the label under the pill.
         val args = newArgs(statement(styles, "TOUCH_TAB_BAR"))
         assertEquals(TabBarTokens.HEIGHT, args[0], 0f)
         assertEquals(TabBarTokens.PILL_WIDTH, args[2], 0f)
@@ -151,19 +142,16 @@ class ControlTokensTest {
         assertEquals(TabBarTokens.LABEL_WEIGHT.toFloat(), f32Field(styles, "label_weight"), 0f)
         assertTrue(styles.contains("pill_role: ColorRole::${TabBarTokens.PILL_ROLE},"))
         assertTrue(styles.contains("label_in_pill: false,"))
-        // The top line is `Controls::separator_width`, the fifth argument of `TOUCH_CONTROLS`.
         val args = Regex("""TOUCH_CONTROLS: Controls = Controls::new\(([^)]*)\)""").find(controls)
             ?.groupValues?.get(1)?.split(",")?.map { it.trim() } ?: error("no TOUCH_CONTROLS")
         assertEquals(TabBarTokens.LINE, args[4].toFloat(), 0f)
     }
 
-    /** A struct literal's `name: 12.0,` or `name: 500,`. */
     private fun f32Field(source: String, name: String): Float {
         val found = Regex("""\b$name: ([\d.]+),""").find(source) ?: error("no field $name")
         return found.groupValues[1].toFloat()
     }
 
-    /** A `const NAME: u16 = 500;`. */
     private fun f32Int(source: String, name: String): Float {
         val found = Regex("""const $name: u16 = (\d+);""").find(source) ?: error("no const $name")
         return found.groupValues[1].toFloat()

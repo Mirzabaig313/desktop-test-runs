@@ -3,7 +3,6 @@ package dev.framebind.composetwin
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The sheets page's fixture, as crates/framebind-gallery/src/scene_set/sheets.rs. */
 class SheetsModelTest {
     @Test
     fun theSheetCoversTheLowerSixtyPercent() {

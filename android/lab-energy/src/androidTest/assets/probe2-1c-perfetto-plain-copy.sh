@@ -1,5 +1,4 @@
-# Probe 2, step 1, second route: copies the trace the plain command wrote, then removes it and
-# the config file.
+# Copies out the trace of the plain command and removes it and the config.
 trace="$TRACE_DIR/fb-rails-plain.perfetto-trace"
 cp "$trace" "$D/01e-rails-plain.perfetto-trace" 2> "$D/01g-plain-cp-output.txt"
 code=$?

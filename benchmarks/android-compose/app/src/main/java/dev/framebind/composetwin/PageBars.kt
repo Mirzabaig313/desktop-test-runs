@@ -13,12 +13,6 @@ import androidx.compose.ui.unit.dp
 
 private const val BACK_ICON_DP = 20f
 
-/**
- * The top bar of every pushed page (the gallery's `page_bar` in `layout.rs`, which is
- * `top_bar(title).back(nav)` on a pushed page): a Back arrow button in `Primary` and the Headline
- * title, in a row padded 16 by 8 dp with 12 dp between. The button is Material's 48 dp
- * `IconButton`; the gallery's is 44 dp. The twin's pushed pages that have a bar use it.
- */
 @Composable
 fun BackBar(title: String, onBack: () -> Unit) {
     Row(

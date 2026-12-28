@@ -1,5 +1,5 @@
-//! Texts in the user's part of the registry, `HKEY_CURRENT_USER`. Which keys these are is
-//! `toast_rules::identity`'s to say.
+//! Texts in the user's part of the registry, `HKEY_CURRENT_USER`. `toast_rules::identity` says
+//! which.
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
@@ -14,7 +14,7 @@ use crate::toast_rules::identity::NoRegistry;
 /// Windows starts a program by is longer.
 const MAX_VALUE_UNITS: usize = 32_768;
 
-/// The name of a value for a call: null for a key's default value.
+/// Null for a key's default value.
 struct ValueName(Option<HSTRING>);
 
 impl ValueName {
@@ -60,7 +60,7 @@ pub(super) fn read(key: &str, value: Option<&str>) -> Option<String> {
 struct OpenKey(HKEY);
 
 impl OpenKey {
-    /// Opens `key`, and makes it with what is above it where it is not there.
+    /// Opens `key`, and makes it, with what is above it, where it is not there.
     fn make(key: &str) -> Result<OpenKey, NoRegistry> {
         let key = HSTRING::from(key);
         let mut open = HKEY::default();
@@ -88,8 +88,8 @@ impl OpenKey {
 
 impl Drop for OpenKey {
     fn drop(&mut self) {
-        // SAFETY: `make` opened the handle for this value alone. A failure leaves a handle until the
-        // process ends.
+        // SAFETY: `make` opened the handle for this value alone. A failure leaves a handle until
+        // the process ends.
         let _ = unsafe { RegCloseKey(self.0) };
     }
 }
@@ -100,8 +100,8 @@ pub(super) fn write(key: &str, value: Option<&str>, text: &str) -> Result<(), No
     let units = text.encode_utf16().chain([0]);
     let bytes: Vec<u8> = units.flat_map(u16::to_ne_bytes).collect();
     // SAFETY: `open` is a live key with the right to set a value, `value` ends in a NUL or is null
-    // and lives past the call, and `bytes` is a text of `REG_SZ` with its NUL, whose length the slice
-    // gives.
+    // and lives past the call, and `bytes` is a text of `REG_SZ` with its NUL, whose length the
+    // slice gives.
     let result = unsafe { RegSetValueExW(open.0, value.as_ptr(), None, REG_SZ, Some(&bytes)) };
     if result != ERROR_SUCCESS {
         return Err(NoRegistry);
@@ -110,7 +110,7 @@ pub(super) fn write(key: &str, value: Option<&str>, text: &str) -> Result<(), No
 }
 
 pub(super) fn remove_key(key: &str) -> Result<(), NoRegistry> {
-    // An empty name would be the root itself, with all that is below it.
+    // An empty name would be the root itself, with everything below it.
     if key.is_empty() {
         return Err(NoRegistry);
     }

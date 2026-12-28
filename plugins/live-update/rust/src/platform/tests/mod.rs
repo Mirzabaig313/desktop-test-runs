@@ -23,13 +23,12 @@ mod removals;
 mod slots;
 mod stale;
 
-/// A hang guard only.
+/// Only stops a hang.
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
-/// What a test plans for one call of a method: where it says that it came, and what it waits for.
+/// Where a method says that it came, and what it waits for.
 type Gate = (Sender<()>, Receiver<()>);
 
-/// A platform whose screen holds what was posted and not removed.
 #[derive(Default)]
 pub(crate) struct FakeScreen {
     state: Mutex<Screen>,
@@ -38,9 +37,7 @@ pub(crate) struct FakeScreen {
 #[derive(Default)]
 struct Screen {
     hides: bool,
-    /// What each slot shows.
     shown: [Option<LiveContent>; MAX_LIVE_UPDATES],
-    /// Every post that landed, with its slot.
     posts: Vec<(usize, LiveContent)>,
     /// Every removal that was asked for: a slot, or `None` for all.
     ends: Vec<Option<usize>>,
@@ -53,14 +50,12 @@ struct Screen {
     /// That post lands before the show returns.
     lands_at_once: bool,
     late: Option<(usize, LiveContent, LatePost)>,
-    /// How many of the next removals fail.
     failing_ends: usize,
     /// What a failing removal answers in place of the usual failure.
     end_error: Option<PluginError>,
     /// How many of the next removals are only asked for, and overtake the post they are for.
     overtaking_ends: usize,
     panics: bool,
-    /// The next show posts, and then panics.
     panics_after_post: bool,
     /// The system removes no stale post, so the engine does.
     leaves_stale_posts: bool,
@@ -114,7 +109,7 @@ impl FakeScreen {
         Arc::default()
     }
 
-    /// One that keeps a hidden live update off the lock screen, so it gets every content whole.
+    /// Keeps a hidden live update off the lock screen, so it gets every content whole.
     pub(crate) fn hiding() -> Arc<FakeScreen> {
         let screen = FakeScreen::new();
         screen.lock().hides = true;
@@ -134,7 +129,6 @@ impl FakeScreen {
         screen.posts.is_empty() && screen.ends.is_empty() && screen.others == 0
     }
 
-    /// The user grants what a permission question asked, if there was one.
     pub(crate) fn answer_the_question(&self) {
         let on_access = self.lock().on_access.take();
         if let Some(on_access) = on_access {
@@ -142,7 +136,6 @@ impl FakeScreen {
         }
     }
 
-    /// The titles on screen, by slot.
     fn titles(&self) -> Vec<(usize, String)> {
         let screen = self.lock();
         let shown = screen.shown.iter().enumerate();
@@ -163,21 +156,18 @@ impl FakeScreen {
         self.lock().failing_ends = count;
     }
 
-    /// The next show waits inside the surface, before its post.
     fn hold_next_show(&self) -> (Receiver<()>, Sender<()>) {
         let (gate, came, go) = gate();
         self.lock().show_gate = Some(gate);
         (came, go)
     }
 
-    /// The next removal waits inside the surface.
     fn hold_next_end(&self) -> (Receiver<()>, Sender<()>) {
         let (gate, came, go) = gate();
         self.lock().end_gate = Some(gate);
         (came, go)
     }
 
-    /// The platform takes the post that a show gave up on.
     fn land_late_post(&self) {
         let (slot, content, late) = self.lock().late.take().expect("a late post");
         self.lock().shown[slot] = Some(content);
@@ -278,7 +268,6 @@ impl LiveSurface for Arc<FakeScreen> {
     }
 }
 
-/// An engine over a fake screen, with a clock that only the test moves, and its driver.
 struct Desk {
     screen: Arc<FakeScreen>,
     engine: Arc<LiveUpdateEngine<Arc<FakeScreen>>>,
@@ -297,7 +286,7 @@ impl Desk {
         }
     }
 
-    /// One whose first call was made, so its sweep is done.
+    /// Its first call was made, so its sweep is done.
     fn swept() -> Desk {
         let desk = Desk::new();
         assert_eq!(
@@ -316,7 +305,6 @@ impl Desk {
         self.driver.call(SHOW, wire::show(id, content).finish())
     }
 
-    /// Shows `id` with a title, and waits until it is posted.
     fn posted(&self, id: u32, title: &str) -> CallTicket {
         let ticket = self.show(id, &titled(title));
         self.driver.wait_for_calls();
@@ -345,7 +333,7 @@ fn titled(title: &str) -> LiveContent {
     }
 }
 
-/// A call made with no driver, whose answers come on the channel.
+/// No driver: the answers come on the channel.
 fn call_by_hand(
     method: u32,
     payload: Vec<u8>,
@@ -364,7 +352,6 @@ fn call_by_hand(
     (HalfCall::new(1, method, true, payload, reply), answers)
 }
 
-/// The answer of a show that was posted.
 fn shown() -> Result<Vec<u8>, PluginError> {
     Ok(vec![0, 3])
 }

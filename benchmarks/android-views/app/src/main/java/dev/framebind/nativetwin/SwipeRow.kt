@@ -19,23 +19,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
 
-/**
- * One List row, recycled by the `ListView` (it is its own view holder): a Danger-coloured
- * backing with the content on top, so a swipe shows red behind it, as the gallery's `list_row`.
- *
- * The content is the gallery's `row_content`: a title (Body, one line) and a subtitle (Caption,
- * muted, one line) with 16 × 12 dp padding, a 1 dp Outline divider at the bottom, Surface
- * background and SurfacePressed while pressed. A tap names the row in the page's header.
- *
- * Swipe right to delete is hand-written (the platform has none for list rows; `ItemTouchHelper`
- * is AndroidX), with the rules of swipe/mod.rs in [SwipeDecision]: a horizontal drag past the touch
- * slop is taken from the list, the content follows the finger (`translationX`: no layout), and
- * the release commits or springs back on a [Spring.snappy] spring. Once the content is within
- * half a dp of the edge the row asks [Host.deleteRow].
- *
- * Binding sets the item's prebuilt strings: nothing is allocated per bind, and listeners are set
- * once, here, reading the row's current item.
- */
 @SuppressLint("ViewConstructor")
 class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
     FrameLayout(context) {
@@ -45,7 +28,6 @@ class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
         val deleteAction: AccessibilityNodeInfo.AccessibilityAction
     }
 
-    /** The item shown; 0 before the first bind. */
     var itemId = 0
         private set
 
@@ -61,7 +43,6 @@ class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
     private val driver = SpringDriver(Spring.snappy(), { s -> moved(s) })
     private var tracker: VelocityTracker? = null
 
-    // The gesture, in px from the finger's down; the content's x in dp.
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
@@ -92,7 +73,6 @@ class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
             divider,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1f)),
         )
-        // The row is one node: a button named by its title; what is inside is not read again.
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         addView(
             content,
@@ -102,7 +82,6 @@ class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
         setOnClickListener { if (itemId != 0) host.tapRow(itemId) }
     }
 
-    /** Shows [item]. A different item drops any swipe in progress (the row was recycled). */
     fun bind(item: Item) {
         if (themed != ui.generation) applyTheme()
         if (item.id != itemId) {
@@ -152,7 +131,6 @@ class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
                 dragging = false
                 if (committing) return true
                 if (driver.running) {
-                    // Caught springing back: grabbed where it is.
                     driver.cancel()
                     startDrag(event.x)
                     return true
@@ -202,7 +180,6 @@ class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
         parent?.requestDisallowInterceptTouchEvent(true)
     }
 
-    /** The list loses this gesture's tap and press: it is a swipe now. */
     private fun cancelPress(event: MotionEvent) {
         val cancel = MotionEvent.obtain(event)
         cancel.action = MotionEvent.ACTION_CANCEL
@@ -210,10 +187,6 @@ class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
         cancel.recycle()
     }
 
-    /**
-     * The finger lifted at [eventNanos]: the spring counts from then, so its first frame moves
-     * (as the gallery's).
-     */
     private fun release(velocityDp: Float, eventNanos: Long) {
         committing = decision.commits(xDp, velocityDp)
         val s = driver.spring
@@ -230,13 +203,10 @@ class SwipeRow(context: Context, private val ui: Ui, private val host: Host) :
         if (committing && xDp >= decision.width - SwipeDecision.OUT_DP) {
             driver.cancel()
             committing = false
-            // The page removes the item; the list then binds this row to another one.
             host.deleteRow(itemId)
         }
     }
 
-    // A button to services, with Delete as its custom action (the gallery's row has a Delete
-    // button beside it). Services cannot swipe; the action deletes at once, with no slide.
     override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {

@@ -1,20 +1,17 @@
 package dev.framebind.host.plugin
 
 /**
- * Tests only (`:host`'s test fixtures; never in the app): Android's notification service for one
- * tag and its client side, as android-16.0.0_r4 has them, for what a removal depends on.
+ * For tests: Android's notification service for one tag, with its client side, as removals depend
+ * on it.
  *
- * - The service carries out posts and cancels in the order they came, [lagMs] after each, on its
- *   handler. Time is the test's ([advance]).
- * - A [Manager] keeps its own memory of what it posted and cancelled, and with [isThrottled] drops
- *   a repeated cancel, and a repeated post, past 5 a second (`NotificationManager.discardCancel`,
- *   `discardNotify`, `RateEstimator`).
- * - A snoozed notification is off the screen and in the list. One that is cancelled meanwhile stays
- *   in the list until the snooze ends, and does not come back then.
- * - What counts for the whole app, its rate and its most notifications, is [app]'s, which several
- *   services can share.
+ * - Posts and cancels are carried out in order, [lagMs] after the call. [advance] moves the time.
+ * - With [isThrottled] a [Manager] drops repeated cancels and updates past 5 a second, as Android
+ *   16 QPR2 does.
+ * - A snoozed notification is off the screen but listed. When it is cancelled it stays listed until
+ *   the snooze ends.
+ * - [app] holds what Android counts for a whole app. Several services can share it.
  *
- * Thread-safe: a call's own work, its binder part, runs with no lock held.
+ * Thread-safe. The `binder` of a call runs with no lock held.
  */
 class FakeNotificationService<T : Any>(
     val isThrottled: Boolean = true,
@@ -30,20 +27,19 @@ class FakeNotificationService<T : Any>(
         app.serve { shown.size }
     }
 
-    /** What is on the screen now. */
     val onScreen: Map<Int, T> get() = synchronized(app) { LinkedHashMap(shown) }
 
-    /** What the user snoozed and nobody cancelled. */
+    /** Snoozed and not cancelled. */
     val asleep: Set<Int>
         get() = synchronized(app) { snoozed.filterValues { !it.isCancelled }.keys.toSet() }
 
     /** What `getActiveNotifications` answers. */
     val listed: Set<Int> get() = synchronized(app) { shown.keys + snoozed.keys }
 
-    /** Puts [value] on the screen, as an earlier run of the app left it. */
+    /** Shows [value], as an earlier run of the app left it. */
     fun seed(id: Int, value: T) = synchronized(app) { shown[id] = value }
 
-    /** Time passes, and the handler does what is due. */
+    /** Moves the time and does what is due. */
     fun advance(ms: Long) = app.advance(ms)
 
     /** The user snoozes [id], if it is on the screen. */
@@ -70,7 +66,7 @@ class FakeNotificationService<T : Any>(
         private val updates = FakeRate(CLIENT_ALPHA)
         private val cancels = FakeRate(CLIENT_ALPHA)
 
-        /** Posts [value]; [binder] runs where the call to the service is, and can throw. */
+        /** [binder] runs in place of the call to the service and can throw. */
         fun notify(id: Int, value: T, binder: () -> Unit = {}) {
             if (!passes(id, isPost = true, updates)) return
             binder()
@@ -78,14 +74,14 @@ class FakeNotificationService<T : Any>(
                 if (!app.takes(isUpdate = id in shown)) return
                 app.order(lagMs) {
                     app.carriedOut()
-                    // A new one of an id that is snoozed stays off the screen with it.
+                    // A new one under a snoozed id stays off the screen too.
                     val isAsleep = snoozed[id]?.isCancelled == false
                     if (isAsleep) snoozed[id] = Snoozed(value) else show(id, value)
                 }
             }
         }
 
-        /** Cancels; [binder] as for [notify]. */
+        /** [binder] as for [notify]. */
         fun cancel(id: Int, binder: () -> Unit = {}) {
             if (!passes(id, isPost = false, cancels)) return
             binder()
@@ -97,7 +93,7 @@ class FakeNotificationService<T : Any>(
             }
         }
 
-        /** Notes the call before the service is asked, as the client does; false drops it. */
+        /** Notes the call before the service gets it, as Android's client does. False drops it. */
         private fun passes(id: Int, isPost: Boolean, rate: FakeRate): Boolean =
             synchronized(app) {
                 if (!isThrottled) return true
@@ -116,13 +112,12 @@ class FakeNotificationService<T : Any>(
 }
 
 /**
- * Tests only: what Android's notification service counts for one whole app, over every tag, and the
- * time. An update past 5 a second is dropped without a word, and a new one is not, but counts
- * towards the rate. A new one is dropped too when the app has [maxShown] on the screen.
+ * For tests: what Android counts for one app over all tags, and the time. It silently drops an
+ * update past 5 posts a second. New posts count too, but are dropped only when the app shows
+ * [maxShown].
  *
- * [countsWhenPosted] is Android 11 to 14: the estimate is heavier with the past, and a post counts
- * only once it is on the screen (`NotificationManagerService.checkDisqualifyingFeatures`,
- * `NotificationUsageStats`). Later ones count it as it is accepted.
+ * [countsWhenPosted] plays Android 11 to 14, which count a post only once it is on the screen and
+ * give the past more weight.
  */
 class FakeNotifyingApp(
     private val countsWhenPosted: Boolean = false,
@@ -145,7 +140,7 @@ class FakeNotifyingApp(
     /** Whether the service has room for one more. */
     fun hasRoom(): Boolean = synchronized(this) { shown.sumOf { it() } < maxShown }
 
-    /** Time passes, and the service does what is due, in the order it came. */
+    /** Moves the time and does what is due, in order. */
     fun advance(ms: Long) = synchronized(this) {
         nowMs += ms
         runDue()
@@ -158,7 +153,7 @@ class FakeNotifyingApp(
         runDue()
     }
 
-    /** Whether the service takes a post, with what it notes of one. */
+    /** Whether the service takes a post, which it then counts. */
     internal fun takes(isUpdate: Boolean): Boolean {
         val isTaken = if (isUpdate) rate.at(nowMs) <= FakeRate.MAX else hasRoom()
         if (!isTaken) shed++ else if (!countsWhenPosted) rate.update(nowMs)
@@ -178,7 +173,7 @@ class FakeNotifyingApp(
     }
 }
 
-/** `RateEstimator`: the past counts [alpha] of the new estimate. */
+/** Android's `RateEstimator`. [alpha] is the weight of the past. */
 internal class FakeRate(private val alpha: Double) {
     private var lastMs: Long? = null
     private var gapS = 1_000.0

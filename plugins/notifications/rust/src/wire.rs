@@ -9,9 +9,9 @@ use crate::id::{NotificationId, Place, Tap};
 use crate::notification::Importance;
 use crate::posted::{PostedLockScreen, PostedNotification};
 
-/// The version of the messages that can grow, which is their first byte: a show, a schedule, the
-/// reply of the abilities and a tap. A change of one of these layouts takes the next number. A
-/// message with another number is refused.
+/// The first byte of the messages that can grow: a show, a schedule, the reply of the abilities and
+/// a tap. A change of one of these layouts takes the next number, and a message with another number
+/// is refused.
 pub(crate) const VERSION: u8 = 1;
 
 /// The method that shows a notification: an id and a notification.
@@ -34,9 +34,8 @@ pub const ABILITIES: u32 = 8;
 /// The event of a tap: an id and a place.
 pub const TAPPED: u32 = 1;
 
-/// A show. The writer is sensitive and unfinished, so it wipes itself when it drops or grows; the
-/// caller finishes it only as the payload of a call, whose sensitive channel wipes the bytes once
-/// delivered.
+/// The writer is sensitive and unfinished, so it wipes itself when it drops or grows. Finish it
+/// only as the payload of a call, whose sensitive channel wipes the bytes once delivered.
 ///
 /// `notification` has passed `validate`.
 pub(crate) fn show(id: NotificationId, notification: &PostedNotification<'_>) -> Writer {
@@ -46,7 +45,7 @@ pub(crate) fn show(id: NotificationId, notification: &PostedNotification<'_>) ->
     w
 }
 
-/// A schedule, whose delay is in range too. As [`show`].
+/// As [`show`]; the delay is in range too.
 pub(crate) fn schedule(
     id: NotificationId,
     after_ms: u32,
@@ -58,7 +57,6 @@ pub(crate) fn schedule(
     w
 }
 
-/// A remove.
 pub(crate) fn remove(id: NotificationId) -> Vec<u8> {
     let mut w = Writer::new();
     w.u32(id.number());
@@ -97,7 +95,6 @@ fn write_option(w: &mut Writer, text: Option<&str>) {
     };
 }
 
-/// The reply of a show: posted, or why not.
 pub(crate) fn show_reply(bytes: &[u8]) -> Result<(), NotificationError> {
     match one_byte(bytes)? {
         0 => Ok(()),
@@ -107,7 +104,7 @@ pub(crate) fn show_reply(bytes: &[u8]) -> Result<(), NotificationError> {
     }
 }
 
-/// The reply of a schedule: a show's, and one more for a system that schedules nothing.
+/// A show's reply, and one more for a system that schedules nothing.
 pub(crate) fn schedule_reply(bytes: &[u8]) -> Result<(), NotificationError> {
     match one_byte(bytes)? {
         3 => Err(NotificationError::NotOnThisSystem),
@@ -115,18 +112,16 @@ pub(crate) fn schedule_reply(bytes: &[u8]) -> Result<(), NotificationError> {
     }
 }
 
-/// The reply of a remove and of a clear, which holds nothing.
+/// Of a remove and of a clear.
 pub(crate) fn empty_reply(bytes: &[u8]) -> Result<(), NotificationError> {
     Reader::new(bytes).finish().map_err(bad)?;
     Ok(())
 }
 
-/// The reply of an access and of a request for it.
 pub(crate) fn access_reply(bytes: &[u8]) -> Result<PermissionState, NotificationError> {
     Ok(PermissionState::from_wire(one_byte(bytes)?)?)
 }
 
-/// The reply of an open of the settings: whether there is such a page.
 pub(crate) fn opened_reply(bytes: &[u8]) -> Result<bool, NotificationError> {
     let mut r = Reader::new(bytes);
     let opened = r.bool().map_err(bad)?;
@@ -134,8 +129,7 @@ pub(crate) fn opened_reply(bytes: &[u8]) -> Result<bool, NotificationError> {
     Ok(opened)
 }
 
-/// The reply of an ask for the abilities: the version, then one flag for each field, in the order
-/// of the struct.
+/// The version, then one flag for each field, in the order of the struct.
 pub(crate) fn abilities_reply(bytes: &[u8]) -> Result<Abilities, NotificationError> {
     let mut r = Reader::new(bytes);
     if r.u8().map_err(bad)? != VERSION {
@@ -152,8 +146,7 @@ pub(crate) fn abilities_reply(bytes: &[u8]) -> Result<Abilities, NotificationErr
     Ok(abilities)
 }
 
-/// The payload of [`TAPPED`]: the version, then two numbers, the first one an id. Anything else is
-/// no tap.
+/// The version, then two numbers, the first one an id. Anything else is no tap.
 pub(crate) fn tap(bytes: &[u8]) -> Option<Tap> {
     let mut r = Reader::new(bytes);
     if r.u8().ok()? != VERSION {
@@ -172,7 +165,6 @@ fn one_byte(bytes: &[u8]) -> Result<u8, PluginError> {
     Ok(byte)
 }
 
-/// Every decode failure is a bad message; the error names no byte.
 fn bad(_: DecodeError) -> PluginError {
     PluginError::BadMessage
 }

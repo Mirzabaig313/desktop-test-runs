@@ -1,6 +1,3 @@
-//! S9, the island dialog: its part-way frame draws the shape part way from the pill to the
-//! card with none of the dialog's content, and its settled frame is S3's settled dialog frame.
-
 use framebind_core::testing;
 use framebind_core::{Edges, Scene};
 use framebind_render::color::to_linear_premul;
@@ -11,14 +8,12 @@ use super::super::visible_glyphs;
 use super::{at_every_config_and_theme, fingerprint, frames, named};
 use crate::scene_set::{Config, SAFE_AREA, SceneId};
 
-/// The pill's height, in dp, and its gap below the safe area's top. They mirror the private
-/// constants of the same names in `crates/framebind-widgets/src/dialog/island/mod.rs`, so a tuning
-/// change there updates both.
+/// The pill's height and its gap below the safe area, in dp. Copies of the private constants in
+/// `crates/framebind-widgets/src/dialog/island/mod.rs`.
 const PILL_HEIGHT_DP: f32 = 36.0;
 const PILL_GAP_DP: f32 = 8.0;
 
-/// The last quad in the dialog's colour, the sheet material's (`Surface` in the light theme,
-/// `Fill` in the dark one): the dialog's shape or card, drawn above the page.
+/// The last quad in the sheet material's colour: the dialog's shape or card.
 fn dialog_surface(scene: &Scene, dark: bool) -> QuadInstance {
     let t = default_theme(dark);
     let role = match t.materials.sheet {
@@ -33,7 +28,7 @@ fn dialog_surface(scene: &Scene, dark: bool) -> QuadInstance {
         .expect("a surface quad")
 }
 
-/// The pill's bottom edge in px.
+/// In px.
 fn pill_bottom_px(config: Config) -> f32 {
     let Edges { top, .. } = SAFE_AREA;
     (top + PILL_GAP_DP + PILL_HEIGHT_DP) * config.scale

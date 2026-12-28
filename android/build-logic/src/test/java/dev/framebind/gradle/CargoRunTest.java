@@ -15,19 +15,15 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/**
- * Running {@code cargo metadata}: its arguments, its failures in the plugin's form, the bound on
- * its output and on its time. A shell script stands in for {@code cargo}.
- */
+/** A shell script stands in for {@code cargo}. */
 public class CargoRunTest {
-    /** The fake executables and the workspace. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final File MANIFEST = new File("/ws/app/framebind-app.properties");
     private static final String PREFIX = "framebind-app: /ws/app/framebind-app.properties:"
             + " app.rust.workspace: ";
     private static final Duration LONG = Duration.ofSeconds(30);
-    /** The error output a test run keeps: small, so a test can pass it. */
+    /** Small, so that a test can pass it. */
     private static final long ERROR_CAP = 500;
     private static final String FAILED_KEPT =
             "cargo metadata failed; its output is in failures/cargo-metadata.txt";
@@ -52,14 +48,14 @@ public class CargoRunTest {
 
     @Test
     public void rustupMayNotInstallAToolchainDuringTheRun() throws IOException {
-        // The rustup shim reads RUSTUP_AUTO_INSTALL (rustup 1.29.3): 0 refuses a missing toolchain.
+        // With 0, rustup refuses a missing toolchain and does not download it.
         File cargo = fakeCargo("printf '%s' \"${RUSTUP_AUTO_INSTALL-unset}\"");
         assertEquals("0", run(cargo, LONG, 1000));
     }
 
     @Test
     public void aStaleLockFileSaysWhatToRun() throws IOException {
-        // The wording of cargo 1.99.0 and 1.100.0, checked 2026-11-19, and 1.100.1, 2026-12-14.
+        // Cargo's own words, as in the cases below.
         assertFailure(
                 stderrThenFail(
                         "error: cannot update the lock file /ws/Cargo.lock because --locked was"
@@ -83,7 +79,7 @@ public class CargoRunTest {
 
     @Test
     public void aCrateMissingFromTheLocalRegistrySaysWhatToRun() throws IOException {
-        // cargo 1.99.0, 1.100.0 and 1.100.1, a crate the index does not have.
+        // A crate that the index does not have.
         assertFailure(
                 stderrThenFail(
                         "error: no matching package named `x` found",
@@ -95,8 +91,7 @@ public class CargoRunTest {
 
     @Test
     public void aLockedCrateNotDownloadedSaysWhatToRun() throws IOException {
-        // cargo 1.99.0, 1.100.0 and 1.100.1, a crate in Cargo.lock whose source is not
-        // downloaded: a fresh checkout.
+        // A crate in Cargo.lock that is not downloaded, as after a fresh checkout.
         assertFailure(
                 stderrThenFail(
                         "error: failed to download `arrayvec v0.7.1`",
@@ -108,7 +103,7 @@ public class CargoRunTest {
 
     @Test
     public void aGitDependencyOfflineSaysWhatToRun() throws IOException {
-        // cargo 1.99.0, 1.100.0 and 1.100.1, a git dependency not checked out.
+        // A git dependency that is not checked out.
         assertFailure(
                 stderrThenFail(
                         "error: failed to get `x` as a dependency of package `a v0.1.0 (/ws/a)`",
@@ -144,7 +139,7 @@ public class CargoRunTest {
     public void aFailureWithNoErrorOutputSaysSo() throws IOException {
         GradleException failure =
                 assertThrows(GradleException.class, () -> run(fakeCargo("exit 101"), LONG, 1000));
-        // No error line: the message points at no first line.
+        // There is no error line to point to.
         assertEquals(PREFIX + FAILED_KEPT, failure.getMessage());
         assertNull(failure.getCause());
     }
@@ -157,7 +152,6 @@ public class CargoRunTest {
                 "cargo metadata printed an error output of more than 500 bytes; its output is in"
                         + " failures/cargo-metadata.txt (--stacktrace shows its first error line)",
                 "error: " + "0".repeat(CargoRun.MAX_ERROR_LINE - "error: ".length()));
-        // The cut error output is kept as a failed run's is.
         assertTrue(
                 Files.readString(new File(folder.getRoot(), "failures/cargo-metadata.txt").toPath())
                         .endsWith("\n(cut)\noutput:\n"));
@@ -209,7 +203,6 @@ public class CargoRunTest {
             GradleException failure =
                     assertThrows(GradleException.class, () -> run(cargo, LONG, 1000));
             assertEquals(PREFIX + "cargo metadata was interrupted", failure.getMessage());
-            // The run keeps the interrupt for the caller.
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
@@ -247,7 +240,7 @@ public class CargoRunTest {
 
     @Test
     public void outputPastTheCapStopsCargoWhileItRuns() throws IOException {
-        // Cargo would sleep past the time limit: only the cap ends it early.
+        // Cargo would sleep past the time limit, so only the size limit ends it early.
         File cargo = fakeCargo("printf '%02000d' 0; exec sleep 60");
         GradleException failure = assertThrows(GradleException.class, () -> run(cargo, LONG, 1000));
         assertEquals(PREFIX + "cargo metadata printed more than 1000 bytes", failure.getMessage());
@@ -267,14 +260,12 @@ public class CargoRunTest {
 
     @Test
     public void theCapIsWellAboveTheRealOutputs() {
-        // The real outputs: 470 KB (framebind/) and 615 KB (an app), 2026-11-18. The cap is 16
-        // MiB (review N-4), about 27 times the larger one; the factor here was 100 at 64 MiB.
+        // The output for this repository's largest workspace.
         assertTrue(CargoRun.MAX_OUTPUT_BYTES >= 20L * 615_216);
     }
 
     @Test
     public void onlyTheStartOfTheErrorOutputIsKept() {
-        // Only the first error line is quoted and only the lock wait is searched for.
         assertEquals(64 * 1024, CargoRun.LIMITS.maxErrorBytes());
         assertEquals(CargoRun.MAX_OUTPUT_BYTES, CargoRun.LIMITS.maxOutputBytes());
         assertEquals(CargoRun.TIMEOUT, CargoRun.LIMITS.timeout());
@@ -282,8 +273,7 @@ public class CargoRunTest {
 
     @Test
     public void theCapFitsADefaultGradleDaemon() {
-        // The output is read whole into a String, then parsed: a 64 MiB read could exhaust a
-        // daemon's default heap.
+        // A larger output could fill the daemon's default heap.
         assertTrue(CargoRun.MAX_OUTPUT_BYTES <= 16L * 1024 * 1024);
     }
 
@@ -296,15 +286,11 @@ public class CargoRunTest {
                 failures());
     }
 
-    /** Where the cases keep a failed run's output: {@code failures/} in the case's folder. */
     private FailureOutput failures() {
         return new FailureOutput(new File(folder.getRoot(), "failures"), folder.getRoot());
     }
 
-    /**
-     * The failure's message is {@code what} and its cause's is {@code cause}: the error line the
-     * message does not repeat.
-     */
+    /** Checks the message and, as {@code cause}, the error line that the message leaves out. */
     private void assertFailure(File cargo, String what, String cause) {
         GradleException failure = assertThrows(GradleException.class, () -> run(cargo, LONG, 1000));
         assertEquals(PREFIX + what, failure.getMessage());
@@ -328,7 +314,7 @@ public class CargoRunTest {
         assertEquals(PREFIX + what, failure.getMessage());
     }
 
-    /** A one-crate workspace with no lock file; {@code dependencies} is its dependency table. */
+    /** A workspace with one crate and no lock file. */
     private static void writeCrate(File workspace, String dependencies) throws IOException {
         Files.writeString(
                 new File(workspace, "Cargo.toml").toPath(),
@@ -340,7 +326,7 @@ public class CargoRunTest {
         Files.writeString(new File(src, "lib.rs").toPath(), "");
     }
 
-    /** A fake cargo that prints {@code lines} to its error stream and exits with cargo's 101. */
+    /** Prints {@code lines} to the error stream and exits with cargo's code 101. */
     private File stderrThenFail(String... lines) throws IOException {
         StringBuilder body = new StringBuilder();
         for (String line : lines) {

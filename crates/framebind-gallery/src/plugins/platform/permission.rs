@@ -1,8 +1,5 @@
-//! The Permission card: the demo plugin's notification access, the worked example of the
-//! permission base. "Check notification access" reads the state, "Ask for access" asks through
-//! the system's dialog, and "Open app settings" shows while the permission is blocked, the one
-//! way back. The check button is named apart from the live update card's "Check access" on the
-//! same page, so a screen reader and a press by name find one control.
+//! The Permission card: reads and asks for the demo plugin's notification permission. While it is
+//! blocked, a button opens the app's settings, the only place to allow it again.
 
 use std::rc::Rc;
 
@@ -15,11 +12,9 @@ use super::rebuilt;
 use crate::card_header;
 use crate::plugins::{Pending, restart};
 
-/// What the card knows of the permission: nothing before the first answer, then the last
-/// answer.
+/// `None` before the first answer.
 type Access = Option<Result<PermissionState, PluginError>>;
 
-/// The card. A second tap cancels the call before it, as the page's other cards do.
 pub(crate) fn permission_card() -> impl View {
     let state: Signal<Access> = signal(None);
     let pending = Pending::default();
@@ -34,8 +29,7 @@ pub(crate) fn permission_card() -> impl View {
     };
     card((
         card_header("Permission", "notifications"),
-        // Named apart from the live update card's "Access" line on the same page; its text is
-        // the twin's.
+        // Not "Access": the live update card has a line of that name on the same page.
         text(move || format!("Access: {}", state.with(access_word)))
             .name("Notification access")
             .live(LiveRegion::Polite),
@@ -45,8 +39,7 @@ pub(crate) fn permission_card() -> impl View {
             let blocked = state.with(|s| matches!(s, Some(Ok(PermissionState::Blocked))));
             blocked.then(|| -> Box<dyn View> {
                 Box::new(button("Open app settings").on_tap(|| {
-                    // In the background core refuses it, and nothing is queued: the user is not
-                    // looking at the card then.
+                    // The host refuses this only in the background, where nobody sees the card.
                     let _ = open_app_settings();
                 }))
             })
@@ -55,7 +48,6 @@ pub(crate) fn permission_card() -> impl View {
     .gap(SPACE.s)
 }
 
-/// The twin's word for each state, and a fixed line for a failed call.
 fn access_word(state: &Access) -> &'static str {
     match state {
         None => "not read",
@@ -63,9 +55,9 @@ fn access_word(state: &Access) -> &'static str {
         Some(Ok(PermissionState::Denied)) => "Denied",
         Some(Ok(PermissionState::Blocked)) => "Blocked",
         Some(Ok(PermissionState::NotDeclared)) => "Not declared",
-        // No half answers on this platform or in this build.
+        // Nothing answers in this build.
         Some(Err(PluginError::Missing)) => "unavailable",
-        // `PermissionState` may grow; any other error is a read that failed.
+        // A failed read, or a state added later.
         Some(_) => "the read failed",
     }
 }

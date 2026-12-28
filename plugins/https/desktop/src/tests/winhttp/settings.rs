@@ -1,5 +1,3 @@
-//! Every option of a session and of a request, what a refused one means, and the error table.
-
 use framebind_plugin_https::platform::ErrorCode;
 
 use super::super::{DELETE, GET, PATCH, POST, PUT, Wire, task_of};
@@ -32,7 +30,7 @@ fn request_table(wire: &Wire, keeps: bool) -> Vec<String> {
     table.iter().map(shown).collect()
 }
 
-/// Every option a session gets when WinHTTP bounds its TLS versions itself, or not.
+/// `is_bounded` says that WinHTTP bounds the TLS versions itself.
 fn session_table(is_bounded: bool) -> Vec<Setting> {
     let mut seen = Vec::new();
     let has_own_pool = set_session(is_bounded, |setting| {
@@ -51,7 +49,7 @@ fn a_session_gets_the_whole_table() {
     };
     let always = ["?162 = [0, 0]", "?140 = 0x1", "?195 = 0x1"];
     assert_eq!(shown(true), always);
-    // TLS 1.2 alone: such a Windows is one where 1.3 is no safe configuration.
+    // TLS 1.2 alone: on such a Windows 1.3 is not safe.
     let mut want = vec!["!84 = 0x800", "?144 = 0x1", "?158 = 0x0"];
     want.extend(always);
     assert_eq!(shown(false), want);
@@ -76,7 +74,6 @@ fn an_old_windows_shares_its_connections() {
     assert_eq!(opened, Ok(false));
 }
 
-/// Every table, each option once in each.
 fn every_table() -> Vec<Vec<Setting>> {
     let mut tables = vec![session_table(true), session_table(false)];
     for method in [GET, POST, PUT, PATCH, DELETE] {
@@ -179,7 +176,7 @@ fn a_request_gets_the_whole_table() {
         ]
         .map(str::to_owned)
     };
-    // Cookies, redirects and authentication off; keep-alive too.
+    // Cookies, redirects and authentication off, and keep-alive too.
     assert_eq!(request_table(&Wire::new(GET), false), want("!63 = 0xf"));
     assert_eq!(request_table(&Wire::new(GET), true), want("!63 = 0x7"));
 }
@@ -195,7 +192,7 @@ fn no_option_turns_a_certificate_check_off() {
     );
 }
 
-/// Windows 10 1809, 1909 and 22H2, Windows Server 2022, Windows 11's first and Windows Server 2025;
+/// Windows 10 1809, 1909 and 22H2, Windows Server 2022, Windows 11's first and Windows Server 2025.
 /// 0 is a Windows that does not say.
 const BUILDS: [u32; 7] = [0, 17_763, 18_363, 19_045, 20_348, 22_000, 26_100];
 

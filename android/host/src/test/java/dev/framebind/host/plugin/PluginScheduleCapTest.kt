@@ -1,6 +1,5 @@
 package dev.framebind.host.plugin
 
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
@@ -13,11 +12,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/**
- * The cap on a plugin's waiting [PluginHost.schedule] blocks ([MAX_SCHEDULED_BLOCKS]): past it
- * `schedule` throws, and a block leaves the count once, as it starts, as its future is
- * cancelled, or at close, whichever comes first.
- */
 class PluginScheduleCapTest {
     private val h = QueueHarness()
 
@@ -25,18 +19,6 @@ class PluginScheduleCapTest {
     fun tearDown() = h.tearDown()
 
     private fun background() = TestPlugin("framebind.timer", h.native.log, runsOnMain = false)
-
-    /** Holds `plugin-control` in a block until the returned latch is opened. */
-    private fun holdControl(host: PluginHost): CountDownLatch {
-        val held = CountDownLatch(1)
-        val release = h.latch()
-        host.schedule(0) {
-            held.countDown()
-            release.await(25, TimeUnit.SECONDS)
-        }
-        assertTrue(held.await(5, TimeUnit.SECONDS))
-        return release
-    }
 
     @Test(timeout = 30_000)
     fun scheduleThrowsPastTheCapAndACancelFreesOneSlot() {
@@ -67,7 +49,7 @@ class PluginScheduleCapTest {
         val p = background()
         val b = h.start(p)
         val host = p.host!!
-        val release = holdControl(host)
+        val release = h.holdControl(host)
         val seen = LinkedBlockingQueue<Int>()
         host.schedule(0) { seen += b.scheduledBlocks(p) }
         host.schedule(0) { seen += b.scheduledBlocks(p) }
@@ -81,7 +63,7 @@ class PluginScheduleCapTest {
         val p = background()
         val b = h.start(p)
         val host = p.host!!
-        val release = holdControl(host)
+        val release = h.holdControl(host)
         val ran = LinkedBlockingQueue<String>()
         val f = host.schedule(0) { ran += "cancelled" }
         assertEquals(1, b.scheduledBlocks(p))
@@ -100,15 +82,15 @@ class PluginScheduleCapTest {
         val p = background()
         val b = h.start(p)
         val host = p.host!!
-        val release = holdControl(host)
+        val release = h.holdControl(host)
         val own = AtomicReference<Future<*>>()
         val seen = LinkedBlockingQueue<String>()
         own.set(host.schedule(0) {
-            // Running: the slot is given back already, and this cancel must not give it twice.
+            // The block runs and gave its slot back. This cancel must not do it again.
             val cancelled = own.get().cancel(false)
             seen += "cancelled=$cancelled count=${b.scheduledBlocks(p)}"
         })
-        // A block that stays waiting: a second release of the first slot would take this one.
+        // A second release of the first slot would take this one's.
         host.schedule(60_000) {}
         assertEquals(2, b.scheduledBlocks(p))
         release.countDown()
@@ -125,7 +107,7 @@ class PluginScheduleCapTest {
         val late = host.schedule(0) {}
         assertTrue(late.isCancelled)
         assertEquals(0, b.scheduledBlocks(p))
-        // Never a throw after close, even for more blocks than the cap.
+        // Never throws after the close.
         repeat(MAX_SCHEDULED_BLOCKS + 1) { assertTrue(host.schedule(0) {}.isCancelled) }
         assertEquals(0, b.scheduledBlocks(p))
     }

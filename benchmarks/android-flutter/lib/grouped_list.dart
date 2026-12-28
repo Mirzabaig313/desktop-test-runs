@@ -6,10 +6,8 @@ import 'lucide_icon.dart';
 import 'soft_switch.dart';
 import 'theme.dart';
 
-/// What a row starts with: it decides where the separator above the next row starts.
 enum Leading { none, tile, avatar }
 
-/// A 32 dp icon tile: [icon] in the symbol colour on [fill], 9 dp corners and a 1 dp line.
 class IconTile extends StatelessWidget {
   const IconTile(this.icon, this.fill, {super.key});
 
@@ -33,8 +31,6 @@ class IconTile extends StatelessWidget {
   }
 }
 
-/// Where the text of a row with [leading] starts, in dp from its edge: where a separator above
-/// it starts.
 double separatorStart(Leading leading) {
   final slot = switch (leading) {
     Leading.none => null,
@@ -45,12 +41,6 @@ double separatorStart(Leading leading) {
   return ListTokens.rowPadding + slot + ListTokens.leadingGap;
 }
 
-/// One row of a grouped list (grouped_list.rs `ListRow`, switch.rs `switch_row`): a title, an
-/// optional subtitle and value, a chevron, a leading part ([leading] says which kind, for the
-/// separator above the next row), a check when it can be [selected] (null: it cannot; with
-/// [endCheck] false the tint says it and no check shows), and a switch at the end when
-/// [switched] is set. A row with no [onTap] takes no touch. [semanticLabel] makes the row one
-/// node named by it alone, as the scripts find it.
 class RowSpec {
   const RowSpec(
     this.title, {
@@ -85,9 +75,6 @@ class RowSpec {
   final bool truncate;
 }
 
-/// A row on Material's `ListTile`: it keeps its own padding rules, but the heights (56, and 68
-/// with a subtitle), the 16 dp sides and the 12 dp gaps are set to Soft's. The selected row's
-/// fill is `AccentTint`; the pressed fill is Material's ripple, where Soft has `FillPressed`.
 class SoftRow extends StatelessWidget {
   const SoftRow(this.row, {super.key});
 
@@ -148,7 +135,6 @@ class SoftRow extends StatelessWidget {
     return row.selected == null ? tile : Semantics(selected: selected, child: tile);
   }
 
-  /// The end of a row: its value, the chevron, the check of a selectable row, or the switch.
   Widget? _trailing(AppColors c, TextTheme type, bool selected, bool faint) {
     final showCheck = row.selected != null && row.endCheck;
     if (row.value == null && !row.chevron && !showCheck && row.switched == null) return null;
@@ -164,7 +150,6 @@ class SoftRow extends StatelessWidget {
           ),
         if (row.chevron)
           LucideIcon(Lucide.chevronRight, size: ListTokens.trailingIcon, color: c.onSurfaceFaint),
-        // Always laid out, so a row does not move when it is chosen.
         if (showCheck)
           LucideIcon(
             Lucide.check,
@@ -178,9 +163,6 @@ class SoftRow extends StatelessWidget {
   }
 }
 
-/// A section: the label in Caption at weight 500 and an optional count at the end (both muted,
-/// 4 dp in from the group, 24 dp above and 8 dp below), then the group, an inset card of rows
-/// with separators that start at the text of the row below.
 class ListSection extends StatelessWidget {
   const ListSection(this.label, this.rows, {this.count, super.key});
 

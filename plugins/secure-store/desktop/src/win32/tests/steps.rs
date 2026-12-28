@@ -47,7 +47,6 @@ fn folder() {
     ));
 }
 
-/// Stores the secret and copies its file to `copy`.
 fn store(copy: &Path) {
     let put = system_keeper().put("token", &secret(&vector_secret()), Strength::any_strength());
     let Ok(base) = known_folder() else {
@@ -60,7 +59,7 @@ fn store(copy: &Path) {
     }
 }
 
-/// Opens a copied file: Windows' own code, then the store's answer.
+/// Windows' own code, then the store's answer.
 fn open(copy: &Path) {
     let file = match fs::read(copy) {
         Ok(file) if file.len() > 6 => file,
@@ -91,7 +90,6 @@ fn open(copy: &Path) {
     note(&format!("step open: Windows {code}, the store {answer}"));
 }
 
-/// Reads the secret as an app does.
 fn read() {
     let answer = match system_keeper().get("token", Strength::any_strength()) {
         Ok(Some(found)) if found.secret().expose() == vector_secret() => "the secret".to_owned(),

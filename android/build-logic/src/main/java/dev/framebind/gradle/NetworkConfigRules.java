@@ -20,61 +20,44 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 /**
- * The rules a variant's network security config meets, and how the check finds the config the
- * variant ships. Android reads the file the merged manifest's
- * {@code android:networkSecurityConfig} names, and ignores {@code android:usesCleartextTraffic}
- * once one is named, so these rules are what keeps clear text and user-installed CAs out:
+ * The rules for a variant's network security config. Once the manifest names one, Android ignores
+ * {@code android:usesCleartextTraffic}, so the config itself must keep clear text and the user's
+ * own CAs out:
  *
  * <ul>
- *   <li>{@code cleartextTrafficPermitted} on {@code base-config} and on every
- *       {@code domain-config}, nested ones included, is absent or the literal {@code false};
- *   <li>a {@code certificates} element names {@code system} or a bundled certificate,
- *       {@code @raw/<name>}; {@code user} (the CAs the phone's user or a device policy installs)
- *       is refused everywhere but in {@code debug-overrides}, and there only in a debuggable
- *       variant whose app manifest carries the named line {@link #USER_CA_IN_DEBUG};
- *   <li>the file's root element is {@code network-security-config}, and no element has an XML
- *       namespace, since the rules find elements by their plain tag name;
- *   <li>no {@code values} file of the app or a library aliases the config's name to another
- *       resource, which would ship in place of the file checked;
- *   <li>the merged manifest's target SDK is at least {@link #MIN_TARGET_SDK}, where the platform's
- *       defaults for what a config leaves out are the safe ones.
+ * <li>{@code cleartextTrafficPermitted} is absent or {@code false} everywhere.
+ * <li>{@code certificates} names {@code system} or a bundled {@code @raw/<name>}. {@code user} is
+ * allowed only in the {@code debug-overrides} of a debuggable variant whose app manifest has {@link
+ * #USER_CA_IN_DEBUG}.
+ * <li>No element has an XML namespace, and no {@code values} file aliases the config to another
+ * resource.
+ * <li>The target SDK is at least {@link #MIN_TARGET_SDK}, from where Android's defaults are safe.
  * </ul>
  *
- * <p>An attribute is read in any XML namespace ({@code x:src} counts as {@code src}), so a
- * namespace cannot hide a value the platform may read. Each failure names the file and the element,
- * never a value: domain names and certificate names stay out of the build log.
+ * <p>Attributes count in any namespace. A failure names the file and the element, but no domain or
+ * certificate.
  */
 final class NetworkConfigRules {
     /**
-     * The named line that lets a debuggable variant's {@code debug-overrides} trust user-installed
-     * CAs. It is a manifest-only switch: unlike a {@link SecurityOptOut}, no Rust marker goes with
-     * it. It unlocks nothing in a variant that is not debuggable.
+     * Allows user CAs in a debuggable variant. No marker in the Rust library goes with it, unlike a
+     * {@link SecurityOptOut}.
      */
     static final String USER_CA_IN_DEBUG = SecurityOptOut.KEY_PREFIX + "user-ca-in-debug";
 
-    /** The config's root element, also the key of a failure about the file as a whole. */
+    /** The root element, and the key of a failure about the whole file. */
     static final String ROOT = "network-security-config";
 
-    /** What the key of a failure about an attribute of {@code <application>} starts with. */
     private static final String APPLICATION_KEY = "application.android:";
 
     private static final String CONFIG_NAME = "networkSecurityConfig";
 
-    /** The key of a failure about the merged manifest's reference to the config. */
+    /** The key of a failure about the reference to the config. */
     static final String CONFIG_ATTRIBUTE = APPLICATION_KEY + CONFIG_NAME;
 
-    /**
-     * An XML resource as an app names it: {@code @xml/} and a file-based resource name, which AGP
-     * requires to be a lower-case letter followed by lower-case letters, digits or underscores. The
-     * name becomes part of a path, so nothing else passes ({@code ..}, a package prefix, a
-     * placeholder).
-     */
+    /** The name becomes part of a path, so nothing but a plain resource name passes. */
     private static final Pattern XML_REFERENCE = Pattern.compile("@xml/([a-z][a-z0-9_]*)");
 
-    /**
-     * The lowest target SDK whose platform defaults the rules rely on: no clear text unless a
-     * config allows it (28), and only the system's CAs unless a config adds others (24).
-     */
+    /** Below 28 clear text is allowed by default, and below 24 the user's CAs are trusted. */
     static final int MIN_TARGET_SDK = 28;
 
     private static final String BASE_CONFIG = "base-config";
@@ -90,15 +73,15 @@ final class NetworkConfigRules {
     private NetworkConfigRules() {}
 
     /**
-     * The rules the variant's network security config breaks.
+     * One message for each rule that the variant's config breaks. Empty when the manifest names
+     * none.
      *
      * @param mergedManifest the variant's final merged {@code AndroidManifest.xml}
      * @param appFolders the app module's resource folders, highest priority first
      * @param libraryFolders the resource folders of the variant's libraries
      * @param debuggable whether the variant is debuggable
-     * @param userCaInDebug whether the app's manifest carries {@link #USER_CA_IN_DEBUG}
-     * @return one message per broken rule; empty when no config is named or it meets every rule
-     * @throws org.gradle.api.GradleException naming a file that is too large or cannot be parsed
+     * @param userCaInDebug whether the app's manifest has {@link #USER_CA_IN_DEBUG}
+     * @throws org.gradle.api.GradleException for a file that is too large or cannot be parsed
      */
     static List<String> variantProblems(
             File mergedManifest,
@@ -125,18 +108,16 @@ final class NetworkConfigRules {
     }
 
     /**
-     * The files the variant ships for the XML resource that {@code <application>} names in one
-     * attribute. A name that is not {@code @xml/<name>}, one no resource folder holds, and an alias
-     * of it add a failure.
+     * The files that the variant ships for the XML resource in one attribute of {@code
+     * <application>}.
      *
      * @param mergedManifest the variant's final merged manifest, for the messages
      * @param manifest its parsed form
-     * @param attribute the attribute's name, without its {@code android:} prefix
+     * @param attribute the attribute's name, without {@code android:}
      * @param what what the resource is, for the messages
      * @param appFolders the app module's resource folders, highest priority first
      * @param libraryFolders the resource folders of the variant's libraries
-     * @param problems the list the failures are added to
-     * @return the files; none when the attribute is absent
+     * @param problems receives a message for a bad name, a missing file and an alias
      */
     static List<File> shippedFiles(
             File mergedManifest,
@@ -167,10 +148,6 @@ final class NetworkConfigRules {
         return shipped;
     }
 
-    /**
-     * The resource names the merged manifest's {@code <application>} elements give in
-     * {@code attribute}; a value that is not {@code @xml/<name>} adds a failure instead.
-     */
     private static SortedSet<String> resourceNames(
             File mergedManifest, Document manifest, String attribute, List<String> problems) {
         SortedSet<String> names = new TreeSet<>();
@@ -199,11 +176,8 @@ final class NetworkConfigRules {
     }
 
     /**
-     * The target SDK is 28 or more: the rules accept an absent {@code cleartextTrafficPermitted}
-     * and an absent {@code trust-anchors}, whose platform defaults refuse clear text from target
-     * SDK 28 and trust only the system's CAs from 24. A {@code <uses-sdk>} without
-     * {@code targetSdkVersion} targets its {@code minSdkVersion}, and one without either targets
-     * 1, as the platform reads them. A codename (a preview SDK) is refused with the rest.
+     * Reads the target SDK as Android does: without a {@code targetSdkVersion} the {@code
+     * minSdkVersion} counts, and without both 1. The name of a preview SDK is refused.
      */
     private static void checkTargetSdk(
             File mergedManifest, Document manifest, List<String> problems) {
@@ -232,12 +206,8 @@ final class NetworkConfigRules {
     }
 
     /**
-     * No {@code values} file of {@code resourceFolder} aliases the file: an
-     * {@code <item type="xml" name="<name>">} (or {@code <xml name="<name>">}) in a layer above the
-     * file, or in a library, replaces that file in the merged resources with whatever it
-     * points to, which this check does not read. Every {@code values} and {@code values-*} folder
-     * is read, at any priority, so the check fails closed: a file and an alias of one name in one
-     * layer is a duplicate AGP refuses anyway. Names and types are read in any XML namespace.
+     * Refuses a {@code values} entry that points the config's name to another resource, since that
+     * one would ship and not the file that was checked.
      */
     private static void checkAliases(
             File resourceFolder, String name, String what, List<String> problems) {
@@ -266,7 +236,6 @@ final class NetworkConfigRules {
         }
     }
 
-    /** The {@code .xml} files of the {@code values} and {@code values-*} folders, sorted. */
     private static List<File> valuesFiles(File resourceFolder) {
         List<File> files = new ArrayList<>();
         for (File folder : sortedChildren(resourceFolder)) {
@@ -282,30 +251,25 @@ final class NetworkConfigRules {
         return files;
     }
 
-    /** A folder's entries, sorted; none when it is not a folder. */
     private static List<File> sortedChildren(File folder) {
         File[] children = folder.listFiles();
         if (children == null) {
             return List.of();
         }
-        // Sorted: the order listFiles returns differs between file systems.
+        // listFiles has no fixed order.
         Arrays.sort(children);
         return List.of(children);
     }
 
     /**
-     * The files of the resource {@code xml/<name>} the variant ships, as the resource merger
-     * chooses them. Each folder name ({@code xml}, {@code xml-v31}, ...) is a resource of its own
-     * that the platform may pick at run time, so each is checked: for one the app holds, the file
-     * of the first of the app's resource folders that has it; for one the app does not hold, the
-     * file of every library that has it, since a library's resource is merged in where the app has
-     * none and the check does not decide which library's wins.
+     * The files for {@code xml/<name>} that the variant ships. Android picks among {@code xml},
+     * {@code xml-v31} and so on at run time, so each folder counts. For each, the app's first file
+     * wins. When the app has none, the files of all libraries are returned, since it is not decided
+     * here which one wins.
      *
      * @param name the resource name
-     * @param appFolders the app module's resource folders, highest priority first; a folder that
-     *     does not exist is skipped
+     * @param appFolders the app module's resource folders, highest priority first
      * @param libraryFolders the resource folders of the variant's libraries
-     * @return the files: the app's by folder name, then the libraries'
      */
     static List<File> configFiles(
             String name, List<File> appFolders, Collection<File> libraryFolders) {
@@ -326,7 +290,6 @@ final class NetworkConfigRules {
         return files;
     }
 
-    /** The files {@code xml/<name>.xml} and {@code xml-<qualifiers>/<name>.xml} of one folder. */
     private static List<File> xmlFiles(File resourceFolder, String name) {
         List<File> files = new ArrayList<>();
         for (File child : sortedChildren(resourceFolder)) {
@@ -340,14 +303,12 @@ final class NetworkConfigRules {
     }
 
     /**
-     * The rules one network security config file breaks.
+     * One message for each rule that a config file breaks.
      *
      * @param config the file
      * @param debuggable whether the variant is debuggable
-     * @param userCaInDebug whether the app's manifest carries {@link #USER_CA_IN_DEBUG}
-     * @return one message per broken rule, each once; empty when it meets every rule
-     * @throws org.gradle.api.GradleException naming the file when it is too large or cannot be
-     *     parsed (a DOCTYPE, and so any external entity, is refused)
+     * @param userCaInDebug whether the app's manifest has {@link #USER_CA_IN_DEBUG}
+     * @throws org.gradle.api.GradleException when the file is too large or cannot be parsed
      */
     static List<String> problems(File config, boolean debuggable, boolean userCaInDebug) {
         Document document = SafeXml.parse(config, ROOT);
@@ -388,10 +349,6 @@ final class NetworkConfigRules {
         return problems;
     }
 
-    /**
-     * A {@code certificates} element names {@code system} or {@code @raw/<name>}; {@code user}
-     * only in {@code debug-overrides}, in a debuggable variant, with the named line.
-     */
     private static void checkCertificates(
             File config,
             Element certificates,
@@ -442,7 +399,9 @@ final class NetworkConfigRules {
         }
     }
 
-    /** The nearest ancestor that is a base-config, domain-config or debug-overrides; else null. */
+    /**
+     * The nearest base-config, domain-config or debug-overrides around {@code element}, or null.
+     */
     private static Element container(Element element) {
         for (Node node = element.getParentNode();
                 node instanceof Element parent;
@@ -458,13 +417,13 @@ final class NetworkConfigRules {
     }
 
     /**
-     * The element's tag names from its container (or from below the root when it has none) down to
-     * it, joined by {@code /}: {@code base-config/trust-anchors/certificates}.
+     * The tags from the container down to the element, such as {@code
+     * base-config/trust-anchors/certificates}.
      */
     private static String path(Element element, Element container, List<Element> domainConfigs) {
         StringBuilder path = new StringBuilder(element.getTagName());
         Node node = element.getParentNode();
-        // The root element is left out: every path starts below it.
+        // The root element is left out.
         while (node instanceof Element parent
                 && parent != container
                 && parent.getParentNode() instanceof Element) {
@@ -478,9 +437,8 @@ final class NetworkConfigRules {
     }
 
     /**
-     * A container's name in a key: its tag, and for a {@code domain-config} its place among all of
-     * them in document order, counted from 1 ({@code domain-config[2]}); a domain name is a value
-     * and is never shown.
+     * The container's tag. A {@code domain-config} is counted from 1, as in {@code
+     * domain-config[2]}, since its domain must not be shown.
      */
     private static String containerKey(Element container, List<Element> domainConfigs) {
         String tag = container.getTagName();
@@ -489,13 +447,13 @@ final class NetworkConfigRules {
                 : tag;
     }
 
-    /** The values of the attributes of {@code element} named {@code localName}, any namespace. */
+    /** The values of the attributes named {@code localName}, in any namespace. */
     private static List<String> values(Element element, String localName) {
         List<String> values = new ArrayList<>();
         NamedNodeMap attributes = element.getAttributes();
         for (int index = 0; index < attributes.getLength(); index++) {
             Attr attribute = (Attr) attributes.item(index);
-            // A namespace declaration such as xmlns:src is not an attribute the platform reads.
+            // xmlns:src declares a namespace and is no attribute.
             if (!XMLConstants.XMLNS_ATTRIBUTE_NS_URI.equals(attribute.getNamespaceURI())
                     && localName.equals(attribute.getLocalName())) {
                 values.add(attribute.getValue());
@@ -504,7 +462,6 @@ final class NetworkConfigRules {
         return values;
     }
 
-    /** The {@code tag} elements at any depth, in document order. */
     private static List<Element> elements(Document document, String tag) {
         List<Element> found = new ArrayList<>();
         NodeList nodes = document.getElementsByTagName(tag);
@@ -514,7 +471,7 @@ final class NetworkConfigRules {
         return found;
     }
 
-    /** Adds {@code message} unless it is there: two elements may break one rule in one place. */
+    /** Two elements can break one rule in the same place. */
     private static void add(List<String> problems, String message) {
         if (!problems.contains(message)) {
             problems.add(message);

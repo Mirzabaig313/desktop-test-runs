@@ -1,6 +1,6 @@
-//! The text WinHTTP takes: the server, the path and the headers of a checked request as UTF-16,
-//! and the check that the URL it made of them is the one the half checked. Every copy is wiped
-//! when it drops, and made in a buffer of its exact length, so no partial one is freed unwiped.
+//! The text WinHTTP takes: the server, the path and the headers of a checked request as UTF-16, and
+//! the check that WinHTTP's URL is the one the half checked. Every copy is wiped when it drops, and
+//! allocated at its exact length, so no partial one is freed unwiped.
 
 use std::ffi::CStr;
 
@@ -13,20 +13,17 @@ use super::settings::is_get;
 pub(crate) type WideText = Zeroizing<Vec<u16>>;
 
 const SCHEME: &str = "https://";
-/// The port a URL names by naming none.
 const HTTPS_PORT: u32 = 443;
 
-/// The server and the path of a request, each NUL-terminated. They are cut from the checked URL,
-/// so no URL parser of the platform's reads it.
+/// The server and the path of a request, each NUL-terminated. They are cut from the checked URL, so
+/// no URL parser of the platform reads it.
 pub(crate) struct Target {
     pub(crate) host: WideText,
     pub(crate) port: u16,
-    /// The path and the query, as the URL holds them.
     pub(crate) path: WideText,
 }
 
 impl Target {
-    /// A target for a request that is never sent.
     #[cfg(target_os = "windows")]
     pub(crate) fn unsent() -> Target {
         Target {
@@ -57,7 +54,7 @@ pub(crate) fn target(task: &TaskSpec) -> Result<Target, ErrorCode> {
     })
 }
 
-/// What follows the host and the port in the URL of `task`; `None` when the URL names another
+/// What follows the host and the port in the URL of `task`. `None` when the URL names another
 /// server.
 fn path_of(task: &TaskSpec) -> Option<&str> {
     let after_host = task
@@ -74,9 +71,9 @@ fn path_of(task: &TaskSpec) -> Option<&str> {
 }
 
 /// Whether `given`, the URL WinHTTP says the request is for, is the URL of `task`, byte for byte.
-/// It may name the port 443, end in NULs, and leave the query out: Microsoft's page of
-/// `WINHTTP_OPTION_URL` says that it can differ for "extra data, such as search strings". An
-/// escape, another path or another server shows here, before anything is sent.
+/// It may name the port 443, end in NULs, and leave the query out, as Microsoft documents that
+/// `WINHTTP_OPTION_URL` can differ for "extra data, such as search strings". An escape, another
+/// path or another server shows here, before anything is sent.
 pub(crate) fn is_the_checked_url(task: &TaskSpec, given: &[u16]) -> bool {
     let end = given
         .iter()
@@ -98,12 +95,12 @@ pub(crate) fn is_the_checked_url(task: &TaskSpec, given: &[u16]) -> bool {
     })
 }
 
-/// What a write with no body says, so that a server does not wait for one or ask for its length.
-/// WinHTTP may add it for some methods; the page of `WinHttpSendRequest` allows both to say it.
+/// Sent with a write that has no body, so that a server does not wait for one or ask for its
+/// length. WinHTTP may add it too for some methods.
 const NO_BODY: &[u8] = b"Content-Length: 0\r\n";
 
 /// The headers of `task` as `WinHttpAddRequestHeaders` takes them, each line with its CR LF, and
-/// [`NO_BODY`] for a write with none; empty for no header.
+/// [`NO_BODY`] for a write with none.
 ///
 /// # Errors
 ///
@@ -144,12 +141,10 @@ pub(crate) fn header_text(task: &TaskSpec) -> Result<WideText, ErrorCode> {
     Ok(text)
 }
 
-/// The method's name, NUL-terminated.
 pub(crate) fn verb(method: &CStr) -> WideText {
     terminated(method.to_bytes())
 }
 
-/// ASCII `text` with a NUL after it.
 fn terminated(text: &[u8]) -> WideText {
     let mut wide = Zeroizing::new(Vec::with_capacity(text.len() + 1));
     wide.extend(units(text));

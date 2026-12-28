@@ -16,7 +16,7 @@ use windows::core::{GUID, HSTRING, PCWSTR, Result, w};
 
 use super::app::{APP_ID, end_all, folder};
 
-/// How long Windows and the app may take for a step. A hang guard only.
+/// Only stops a hang.
 const MAX_STEP: Duration = Duration::from_secs(30);
 
 /// Longer than two taps are apart.
@@ -63,13 +63,11 @@ pub fn run() {
     println!("tap_server: all steps ... ok");
 }
 
-/// The lines of the notes.
 fn notes() -> Vec<String> {
     let notes = fs::read_to_string(folder().join("notes.txt")).unwrap_or_default();
     notes.lines().map(str::to_owned).collect()
 }
 
-/// The lines that start with `start`.
 fn lines(start: &str) -> Vec<String> {
     let mut lines = notes();
     lines.retain(|line| line.starts_with(start));
@@ -88,7 +86,6 @@ fn wait_for(line: &str) {
     wait_until(line, || notes().iter().any(|note| note == line));
 }
 
-/// Starts a copy by hand, and waits until it posted.
 fn start(kind: &str) -> Child {
     let program = std::env::current_exe().expect("a program");
     let app = Command::new(program).arg(kind).spawn().expect("a copy");
@@ -103,13 +100,12 @@ fn end(mut app: Child) {
     assert!(status.success(), "{status}: {:?}", notes());
 }
 
-/// The app's class, as the registry names it.
 fn class() -> GUID {
     let key = HSTRING::from(format!(r"Software\Classes\AppUserModelId\{APP_ID}"));
     let mut units = [0_u16; 64];
     let mut size = u32::try_from(size_of_val(&units)).expect("a small text");
-    // SAFETY: the names end in a NUL and live past the call. `units` is a live block of `size` bytes
-    // and `size` a live `u32`, both this frame's.
+    // SAFETY: the names end in a NUL and live past the call. `units` is a live block of `size`
+    // bytes and `size` a live `u32`, both this frame's.
     let read = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,

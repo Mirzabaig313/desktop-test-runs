@@ -5,9 +5,8 @@ edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
 
-# Fuzz targets for the decoders of outside input (docs/guides/testing.md, "Fuzzing"). cargo-fuzz
-# builds this crate on the nightly in `rust-toolchain.toml` with `--cfg fuzzing`; the stable
-# workspace never builds it.
+# Fuzz targets for everything that decodes input from outside. See "Fuzzing" in
+# docs/guides/testing.md. They need the nightly toolchain of `rust-toolchain.toml`.
 [package.metadata]
 cargo-fuzz = true
 
@@ -26,11 +25,11 @@ framebind-plugin-secure-store-desktop = { path = "../plugins/secure-store/deskto
 framebind-settings = { path = "../crates/framebind-settings" }
 framebind-text = { path = "../crates/framebind-text" }
 
-# The `image_io` target runs Apple's ImageIO decoder, which only the Mac has.
+# `image_io` runs Apple's ImageIO decoder.
 [target.'cfg(target_os = "macos")'.dependencies]
 framebind-apple = { path = "../crates/framebind-apple" }
 
-# Its own workspace: nothing here reaches the framework's build, `cargo deny` or an APK.
+# A workspace of its own, so the framework's build never sees these dependencies.
 [workspace]
 
 [[bin]]

@@ -16,10 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/**
- * The Grid screen (crates/framebind-gallery/src/lists/grid.rs): 10,000 square tiles in three
- * columns, 2 dp apart, in a `LazyVerticalGrid`.
- */
+/** The gallery's Grid screen. */
 @Composable
 fun GridScreen() {
     val gap = Arrangement.spacedBy(ListsLook.GRID_GAP_DP.dp)
@@ -36,7 +33,6 @@ fun GridScreen() {
     }
 }
 
-/** Tile [n]: its label (Body) in the middle of its fill. */
 @Composable
 private fun Tile(n: Int) {
     val c = AppTheme.colors

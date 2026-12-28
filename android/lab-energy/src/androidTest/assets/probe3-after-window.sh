@@ -1,7 +1,4 @@
-# Probe 3, one arm, after the measured window. The caller sets PREFIX, PKG, TRACE_STARTED (1 when
-# perfetto started) and MAX_WAIT_S. In order: thermal status, `dumpsys batterystats --checkin`
-# kept whole and reduced to the lines of the app's uid, then (only when the trace started) a wait
-# for the background trace to end, and the trace copied out and removed.
+# After the window: thermal status, batterystats, then the rails trace once it has ended.
 thermal_status() { grep -m 1 'Thermal Status' "$1" 2>/dev/null | tr -dc '0-9'; }
 
 dumpsys thermalservice 2>&1 | head -n 40 > "$D/$PREFIX-thermal-after.txt"
@@ -9,7 +6,7 @@ status="$(thermal_status "$D/$PREFIX-thermal-after.txt")"
 echo "thermal_after_found=$([ -n "$status" ] && echo 1 || echo 0)"
 [ -z "$status" ] || echo "thermal_after=$status"
 
-# The whole checkin stays in $D, so the filter can be redone on the Mac.
+# Kept whole, so the filter can be redone later.
 uid="$(tr -dc '0-9' 2> /dev/null < "$D/$PREFIX-uid.txt")"
 everything="$D/$PREFIX-bstats-checkin.txt"
 dumpsys batterystats --checkin > "$everything" 2>&1

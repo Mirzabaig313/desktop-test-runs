@@ -1,4 +1,4 @@
-//! The calls against this Windows. The first tests change nothing of the user's. The others are
+//! The calls against a real Windows. The first tests change nothing of the user's. The others are
 //! ignored: they post toasts and write the two keys of a test's app id, and take them away again.
 //! The one named `by_hand` needs a person. Taps between processes are in `tests/tap_server/`.
 
@@ -37,7 +37,7 @@ use crate::toast_surface::tests::closed_sink;
 const APP_ID: &str = "Example.FramebindNoticeTest";
 const APP_KEY: &str = r"Software\Classes\AppUserModelId\Example.FramebindNoticeTest";
 
-/// How long Windows may take to show a change. A hang guard only.
+/// Only stops a hang.
 const MAX_CHANGE: Duration = Duration::from_secs(30);
 
 /// The longest this program runs, in all. Past it something of Windows' does not answer, and nobody
@@ -55,8 +55,8 @@ fn end_by_itself() {
     });
 }
 
-/// Writes down what Windows did, for a person to read: in the file that `FRAMEBIND_TOAST_NOTES`
-/// names, if any. Numbers and fixed words only.
+/// For a person to read, in the file that `FRAMEBIND_TOAST_NOTES` names, if any. Numbers and fixed
+/// words only.
 fn note(line: &str) {
     let Some(path) = std::env::var_os("FRAMEBIND_TOAST_NOTES") else {
         return;
@@ -139,7 +139,6 @@ fn schedule(surface: &WindowsSurface, number: u32, after_ms: u32, title: &str) {
     assert_eq!(answer, Ok(PostAnswer::Taken));
 }
 
-/// The id and the content of each toast in the notification center, in the order of the ids.
 fn center() -> Vec<(u32, String)> {
     let history = ToastNotificationManager::History().expect("the history");
     let list = history.GetHistoryWithId(&HSTRING::from(APP_ID));
@@ -173,7 +172,6 @@ fn wait_for_center(wanted: &[(u32, &str)]) {
     wait_until("the notification center", || center() == wanted);
 }
 
-/// The ids in the schedule, sorted.
 fn waiting() -> Vec<u32> {
     let notifier = post::notifier(&app()).expect("a notifier");
     let list = notifier.GetScheduledToastNotifications();
@@ -338,7 +336,7 @@ fn a_show_a_replacement_and_removals_hold() {
     assert_eq!(surface.access(), Ok(PermissionState::Granted));
 }
 
-/// The surface counts on Windows to carry out one program's calls in their order.
+/// The surface relies on Windows to carry out one program's calls in their order.
 #[test]
 #[ignore = "posts toasts: run with --include-ignored on a test machine"]
 fn a_show_behind_a_removal_stays() {
@@ -350,7 +348,7 @@ fn a_show_behind_a_removal_stays() {
         WindowsToasts.remove_every(&app()).expect("asked");
         show(&surface, 1, "newer");
     }
-    // Longer than any removal seen on a test machine takes.
+    // Longer than any removal on a test machine takes.
     thread::sleep(Duration::from_secs(2));
     assert_eq!(center(), [(1, "newer".to_owned())]);
 }
@@ -397,7 +395,7 @@ fn a_scheduled_toast_arrives_within_a_second() {
         note(&format!(
             "a scheduled toast left {left} ms after its time and was there at {there} ms"
         ));
-        // What the half counts on (`toast_surface::arrivals`).
+        // What the half relies on (`toast_surface::arrivals`).
         assert!(left >= -100, "{left}");
         assert!(there <= 1_000, "{there}");
     }
@@ -483,7 +481,6 @@ fn two_threads_make_one_class() {
     wait_for_center(&[(1, "one"), (2, "one")]);
 }
 
-/// The message of a show of a hidden, silent notification, as the app's half writes it.
 fn show_message(number: u32, title: &str) -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(1);
@@ -514,8 +511,8 @@ fn a_clear_in_the_queue_holds_at_the_close() {
     // The engine's 250 ms, and what the machine takes to switch threads.
     assert!(took < Duration::from_millis(500), "{took:?}");
     wait_for_center(&[]);
-    // The closed half asks once more a second later, for every id, while the program lives. It would
-    // take the next test's toasts away.
+    // The closed half asks once more a second later, for every id, while the program lives. It
+    // would take the next test's toasts away.
     thread::sleep(AFTER_THE_LAST_REMOVAL);
 }
 
@@ -539,8 +536,7 @@ fn a_closed_half_removes_once_more() {
     drop(watch);
 }
 
-/// Every id at once. Whether Windows drops one of so many is written down and not judged: which of
-/// them the center has, in Windows' order.
+/// Whether Windows drops one of so many toasts is written down and not judged.
 #[test]
 #[ignore = "posts toasts: run with --include-ignored on a test machine"]
 fn every_id_is_shown_and_cleared_at_once() {
@@ -571,7 +567,6 @@ fn every_id_is_shown_and_cleared_at_once() {
     clear(&surface);
 }
 
-/// Which ids the notification center has, as Windows lists them, and which it does not.
 fn note_all(when: &str) {
     let there = WindowsToasts.shown(&app()).expect("the history");
     let ids: Vec<u32> = there.iter().map(|id| id.number()).collect();
@@ -584,7 +579,6 @@ fn note_all(when: &str) {
     ));
 }
 
-/// A clear, as the engine makes it, after which nothing is left.
 fn clear(surface: &WindowsSurface) {
     surface.remove_scheduled(&every_id()).expect("removed");
     surface.remove_shown(&every_id()).expect("removed");
@@ -638,7 +632,6 @@ impl Drop for Watch {
     }
 }
 
-/// A window of this thread's, destroyed as this drops.
 struct TestWindow(HWND);
 
 impl TestWindow {
@@ -710,7 +703,6 @@ fn a_minimised_window_is_restored() {
     raising.join().expect("the thread that raises");
 }
 
-/// A door that writes down each launch text.
 #[derive(Default)]
 struct FakeDoor {
     heard: Mutex<Vec<String>>,

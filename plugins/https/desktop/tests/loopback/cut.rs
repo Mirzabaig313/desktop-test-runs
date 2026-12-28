@@ -1,5 +1,5 @@
-//! Whole bodies, and bodies that end early: a cut one is never the answer. One test for each way
-//! a body says how long it is, so a client that does not notice one of them is named.
+//! Whole bodies, and bodies that end early: a cut one is never the answer. One test for each way a
+//! body says how long it is.
 
 use super::anchored::trusting;
 use super::call::Running;

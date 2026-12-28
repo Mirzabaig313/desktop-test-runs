@@ -11,12 +11,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The island dialog's geometry, gap rule and spring values, against the design's example
- * (2026-12-03-island-dialog, sections 5.2, 6.1 and 7.2): the Poco's window of 390
- * dp, a status bar of 32 dp, a card 358 dp wide and 200 dp high whose bottom edge is 440 dp
- * below the pill's.
- */
 class IslandModelTest {
     private val pill = IslandModel.pillRect(
         windowWidthDp = 390f,
@@ -191,14 +185,12 @@ class IslandModelTest {
     @Test
     fun cornerSitsOnTheCircleAtThreshold() {
         val r = 16f
-        // The content's corner is CONTENT_GAP_DP in from two card edges.
         val inset = IslandModel.CONTENT_GAP_DP - IslandModel.contentThresholdDp(r)
         assertEquals(r, distanceFromCornerCenter(inset, r), 0.001f)
     }
 
     @Test
     fun contentCornerIsOutsideWithoutTheCornerTerm() {
-        // A threshold of 24 dp (no corner term) leaves the corner at the box's own corner.
         assertTrue(distanceFromCornerCenter(0f, 16f) > 16f)
     }
 
@@ -207,7 +199,6 @@ class IslandModelTest {
         return sqrt(dx * dx + dx * dx)
     }
 
-    /** The closed-form crossing of the gap rule for a progress that rises from the pill. */
     private fun latchProgress(pill: DpRect, card: DpRect): Float {
         val travel = IslandModel.gapDp(pill, card)
         val pillRadius = IslandModel.PILL_HEIGHT_DP / 2f
@@ -257,8 +248,6 @@ class IslandModelTest {
 
     @Test
     fun springFirstReachesTheCardAfter424Ms() {
-        // The underdamped step response, 1 - e^(-zw t) (cos wd t + (zw / wd) sin wd t): the
-        // gallery's spring on the same two numbers first crosses 1 at 425 ms in 8.3 ms steps.
         val w = sqrt(IslandModel.STIFFNESS)
         val zw = IslandModel.DAMPING_RATIO * w
         val wd = w * sqrt(1f - IslandModel.DAMPING_RATIO * IslandModel.DAMPING_RATIO)

@@ -1,5 +1,4 @@
-# The nightly cargo-fuzz needs (libFuzzer's coverage uses compiler flags only nightly has). Used
-# for `fuzz/` only: the framework's own toolchain is the one in ../rust-toolchain.toml.
+# cargo-fuzz needs a nightly compiler. The framework itself uses ../rust-toolchain.toml.
 [toolchain]
 channel = "nightly-2026-11-15"
 profile = "minimal"

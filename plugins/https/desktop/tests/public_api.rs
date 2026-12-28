@@ -1,12 +1,10 @@
-//! The recorded public surface of the HTTPS plugin's desktop half, as `framebind-plugin-https`'s
-//! `public_api` test records that crate's: a later change to it is a conscious one. The list is
-//! a scan of the source text, so it is the same on every host and with every feature: it lists
-//! `HttpsHalf::with_lab_anchor`, which exists only under `cfg(framebind_lab)`.
+//! Records the crate's public API, so that a change to it is a deliberate one. The list is a scan
+//! of the source text and the same on every host and with every flag, so it holds
+//! `HttpsHalf::with_lab_anchor` too.
 
 #[path = "../../../../crates/framebind-core/tests/surface/mod.rs"]
 mod surface;
 
-/// Every path the crate root exports, the same on every target. A removed or renamed item fails to compile here; `surface` records the methods too.
 #[expect(
     unused_imports,
     reason = "a compile-time check that each public path still exists"

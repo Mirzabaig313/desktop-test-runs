@@ -1,5 +1,5 @@
-//! Random orders of an app's calls over a screen that fails, hangs and is late, always the same ones:
-//! nothing that ended may be left once it works again.
+//! Random orders of an app's calls over a screen that fails, hangs and is late, always the same
+//! ones: nothing that ended may be left once it works again.
 
 use std::collections::VecDeque;
 use std::fmt::Write;
@@ -8,7 +8,6 @@ use std::sync::Condvar;
 use super::*;
 use crate::platform::{END, END_ALL};
 
-/// The start of the numbers that choose the orders.
 const SEED: u64 = 0x6c69_7665_2075_7064;
 
 /// How long a post is on its way at most: less than the second removal waits.
@@ -22,7 +21,6 @@ enum Kind {
     OnlyAsks,
 }
 
-/// What goes wrong with the next show.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trouble {
     Fails,
@@ -226,7 +224,7 @@ impl LiveSurface for Handle {
     }
 }
 
-/// A small generator (splitmix64), so that the orders need no package.
+/// A small generator (splitmix64), which needs no package.
 struct Random(u64);
 
 impl Random {
@@ -276,7 +274,7 @@ impl Order {
         format!("title {}", self.last_title)
     }
 
-    /// The first thing that is wrong at a close beside a removal that hangs.
+    /// Returns the first thing that is wrong at a close beside a removal that hangs.
     fn step(&mut self, random: &mut Random) -> Result<(), String> {
         match random.below(100) {
             0..25 => {
@@ -349,7 +347,7 @@ impl Order {
         self.engine.advance(millis);
     }
 
-    /// Makes a call. Its answer, when it came at once.
+    /// Returns the answer when it came at once.
     fn call(
         &mut self,
         method: u32,
@@ -369,7 +367,7 @@ impl Order {
         Ok(answers.try_recv().ok())
     }
 
-    /// Whether the pace thread hangs in a removal by now: then the app closes.
+    /// When the pace thread hangs in a removal by now, the app closes.
     fn look_for_a_hang(&mut self) -> Result<(), String> {
         std::thread::sleep(Duration::from_micros(200));
         if self.model.lock().is_stuck {
@@ -455,7 +453,6 @@ impl Order {
         self.look()
     }
 
-    /// Whether something that is over is on screen.
     fn look(&self) -> Result<(), String> {
         let shown = self.model.titles();
         let left = shown.iter().find(|title| self.over.contains(title));

@@ -7,7 +7,7 @@
 //! ```
 //!
 //! Only a program with a bundle identifier has a notification center, so `run.sh` puts this one in
-//! a bundle. A plain `cargo test` runs it without one, and it posts nothing.
+//! a bundle. Run by `cargo test` it has none and posts nothing.
 
 #[cfg(target_os = "macos")]
 mod app;

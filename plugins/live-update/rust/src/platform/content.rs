@@ -1,8 +1,5 @@
-//! The content of a live update as a platform half posts it: the same fields as
-//! [`LiveContent`](crate::LiveContent), with each text borrowed.
-//!
-//! A half's texts stay in the call's payload, which wipes itself, so no copy of them is made. The
-//! rules (`validate`) and the wire (`wire::show`, `decode`) are written once, over this form.
+//! The content of a live update with each text borrowed, as a platform half posts it. A half's
+//! texts stay in the call's payload, which wipes itself, so no copy of them is made.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -15,7 +12,7 @@ use crate::{LiveContent, Progress};
 /// What a [`LiveSurface`](super::LiveSurface) posts for one live update. Every rule of
 /// [`LiveContent`](crate::LiveContent) holds for it.
 ///
-/// The texts are borrowed from the call's payload, which is wiped once the surface returns: a
+/// The texts are borrowed from the call's payload, which is wiped once the surface returns. A
 /// surface that needs one after that copies it, and wipes its copy. `Debug` shows lengths and
 /// kinds, never a text.
 #[derive(Clone, PartialEq, Eq)]
@@ -34,7 +31,7 @@ pub struct PostedContent<'a> {
     /// `LiveContent::lock_screen`.
     pub lock_screen: PostedLockScreen<'a>,
     /// How long the live update stays when no show follows: `LiveContent::stale_after_ms`, or, when
-    /// that is later, a minute past its countdown's end. The countdown counts here also where the
+    /// that is later, a minute past its countdown's end. The countdown counts even where the
     /// surface does not get it.
     pub stale_after_ms: u32,
 }
@@ -44,8 +41,8 @@ pub struct PostedContent<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PostedLockScreen<'a> {
-    /// `LockScreen::Hidden`. A surface that cannot keep a live update off the lock screen gets
-    /// the title and the progress only (see
+    /// `LockScreen::Hidden`. A surface that cannot keep a live update off the lock screen gets only
+    /// the title and the progress (see
     /// [`keeps_off_lock_screen`](super::LiveSurface::keeps_off_lock_screen)).
     Hidden,
     /// `LockScreen::ShownUnlessUserHidesContent`.
@@ -71,8 +68,7 @@ impl<'a> PostedContent<'a> {
         }
     }
 
-    /// How long the live update stays when no show follows: `stale_after_ms`, or its countdown's end
-    /// and `COUNTDOWN_GRACE_MS` more. Kotlin twin `LiveContentModel.timeoutMs`.
+    /// `stale_after_ms`, or the countdown's end and `COUNTDOWN_GRACE_MS` more when that is later.
     fn time_limit_ms(&self) -> u32 {
         let countdown_end = self
             .countdown_ms
@@ -80,10 +76,10 @@ impl<'a> PostedContent<'a> {
         self.stale_after_ms.max(countdown_end)
     }
 
-    /// The content for a surface that `keeps_off_lock_screen` or does not. At
-    /// `PostedLockScreen::Hidden` one that does not gets the title and the progress, and never
-    /// the text, the chip text or the countdown: what it posts can show on a locked screen.
-    /// `stale_after_ms` becomes the time a countdown needs, for either.
+    /// The content for a surface that `keeps_off_lock_screen` or does not. One that does not gets
+    /// the title and the progress of a hidden live update, and never the text, the chip text or the
+    /// countdown: what it posts can show on a locked screen. `stale_after_ms` becomes the time a
+    /// countdown needs, for either.
     pub(super) fn for_surface(mut self, keeps_off_lock_screen: bool) -> PostedContent<'a> {
         self.stale_after_ms = self.time_limit_ms();
         if keeps_off_lock_screen || self.lock_screen != PostedLockScreen::Hidden {
@@ -98,7 +94,6 @@ impl<'a> PostedContent<'a> {
 }
 
 impl LiveContent {
-    /// The content with its texts borrowed.
     pub(crate) fn borrowed(&self) -> PostedContent<'_> {
         PostedContent {
             title: &self.title,
@@ -120,7 +115,6 @@ impl LiveContent {
     }
 }
 
-/// Lengths, kinds and counts, never a text or a progress value.
 impl fmt::Debug for PostedContent<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PostedContent")
@@ -135,7 +129,6 @@ impl fmt::Debug for PostedContent<'_> {
     }
 }
 
-/// The mode and the length of a public title, never the title.
 impl fmt::Debug for PostedLockScreen<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

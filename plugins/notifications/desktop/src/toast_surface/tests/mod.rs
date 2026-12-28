@@ -1,6 +1,3 @@
-//! The surface over a Windows of the tests' own: each method alone, then under the engine with the
-//! plugin's vectors and with random orders of calls.
-
 use framebind_plugin_notifications::platform::testing::{LateEnd, late_post};
 use framebind_plugin_notifications::platform::{
     NoticeEngine, PostedLockScreen, PostedNotification,
@@ -17,7 +14,7 @@ fn id(number: u32) -> NotificationId {
     NotificationId::new(number)
 }
 
-/// The sink of an engine that is over, for a surface whose taps nobody looks at.
+/// The sink of an engine that is over.
 pub(crate) fn closed_sink() -> TapSink {
     let mut sink = None;
     drop(NoticeEngine::new(|taps| {
@@ -37,7 +34,6 @@ fn windows() -> (FakeWindows, Surface) {
     (windows, surface)
 }
 
-/// A notification whose text a locked screen may show.
 fn posted(title: &str) -> PostedNotification<'_> {
     let mut posted = PostedNotification::new(title);
     posted.text = Some("the text");
@@ -82,7 +78,6 @@ fn a_show_registers_the_app_and_posts() {
     assert_eq!(ends.try_recv(), Ok(LateEnd::Dropped), "nothing is late");
 }
 
-/// The keys come with the first notification and with nothing else.
 #[test]
 fn only_a_post_writes_to_the_registry() {
     let (windows, surface) = windows();
@@ -432,7 +427,7 @@ fn a_forgotten_app_leaves_nothing() {
     show(&surface, 1, "one").expect("shown");
     schedule(&surface, 2, "two").expect("scheduled");
     let app = AppId::checked(fake::APP_ID).expect("an app id");
-    // Windows lets the scheduled one go at the second time only.
+    // Windows lets the scheduled one go only the second time.
     windows.with(|state| state.removals_ignored = 1);
     assert_eq!(forget_app(&windows, &app), Ok(()));
     assert_eq!(titles(&windows), []);
@@ -470,7 +465,6 @@ fn a_refusal_while_forgetting_stops_nothing() {
     }
 }
 
-/// With the keys there, a tap finds its way by a class that is served.
 #[test]
 fn a_tap_tells_its_place_unless_the_class_is_refused() {
     let (windows, surface) = windows();

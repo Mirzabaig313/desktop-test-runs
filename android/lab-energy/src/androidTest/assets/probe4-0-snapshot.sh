@@ -1,11 +1,5 @@
-# Probe 4: the raw CPU readings, taken just before and just after a measured window. The caller
-# sets PREFIX and PKG. snapshot_cpu WHEN (before or after) writes $D/$PREFIX-cpu-WHEN.txt, in
-# sections that scripts/lab-energy-cpu.ts reads:
-#   ## uptime            /proc/uptime (the clock of the readings)
-#   ## stat              the per-CPU lines of /proc/stat (clock ticks of 10 ms)
-#   ## policy <name> related=<cpus>   the time in each frequency of a cpufreq policy (a core cluster)
-#   ## proc <name> <pid> /proc/<pid>/task/*/stat of the app, surfaceflinger and system_server
-# Thread names are written to the file only. The stdout lines hold sizes and counts.
+# CPU readings before and after a window. snapshot_cpu WHEN writes $D/$PREFIX-cpu-WHEN.txt, in
+# sections that scripts/lab-energy-cpu.ts reads. Thread names go to the file only.
 PROC_DIR="${FRAMEBIND_PROC_DIR:-/proc}"
 CPUFREQ_DIR="${FRAMEBIND_CPUFREQ_DIR:-/sys/devices/system/cpu/cpufreq}"
 

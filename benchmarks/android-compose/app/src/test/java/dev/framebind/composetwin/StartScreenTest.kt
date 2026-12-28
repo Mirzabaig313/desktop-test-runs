@@ -3,11 +3,6 @@ package dev.framebind.composetwin
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/**
- * The `open` extra: only the exact values `feed`, `sheets`, `sheets-island`, `transition`,
- * `live-update`, `controls`, `https`, `platform`, `images`, `mixed`, `refresh`, `grid`,
- * `sections` and `glass`.
- */
 class StartScreenTest {
     @Test
     fun openFeedShowsTheFeed() {

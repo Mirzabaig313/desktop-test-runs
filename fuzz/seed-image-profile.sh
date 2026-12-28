@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Writes the seeds of the image_profile target into fuzz/corpus/image_profile/, which is git-ignored:
-# the colour profiles that framebind-image-decoder's tests build, one file each. An EXIF block needs
-# no seed. Runs from any folder; needs cargo on the PATH.
+# Writes the seeds of `image_profile` into fuzz/corpus/: the colour profiles that the tests of
+# framebind-image-decoder build.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
 corpus="$PWD/corpus/image_profile"
 mkdir -p "$corpus"
-# `--exact` and the check below: a filter that matches nothing passes with no test run.
+# A filter that matches nothing also passes, so the files are checked below.
 (cd .. && IMAGE_PROFILE_FUZZ_SEEDS="$corpus" cargo test -p framebind-image-decoder --lib \
   -- --exact tests::color::profile_fuzz_seeds_convert_and_are_written)
 if [ -z "$(find "$corpus" -type f -print -quit)" ]; then

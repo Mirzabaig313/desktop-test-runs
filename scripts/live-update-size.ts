@@ -1,19 +1,15 @@
-// The Live Updates plugin's share of one release APK, read from the APK itself: no second build,
-// no source change (measure 5 of the design's section 12, the maintainer's decision of 2026-12-06).
-// The plugin's Kotlin classes are counted in the APK's dex (dexdump's code sizes, with R8's
-// mapping.txt to give each class its original name), and its Rust code in the APK's native library
-// (llvm-nm's symbol sizes, for the symbols of the plugin crate). The comparison is the twin's Live
-// update page: its classes in the twin's dex, found the same way.
+// The Live Updates plugin's share of a release APK, or the Compose twin's Live update page's: the
+// code of its Kotlin classes in the dex, named by R8's mapping.txt, and for the plugin the symbols
+// of its Rust crate in the native library.
 //
-// This is an estimate. R8 merges, inlines and removes classes, so a class can lose its code to its
-// caller; the dex numbers are code bytes only (not the string, type and method tables); and Rust's
-// LTO inlines the crate's functions into their callers, so the library's symbol sizes undercount
-// the crate. A release library built with `strip = true` has no symbols at all, and is reported as
-// not measurable.
+// An estimate. R8 merges and inlines classes, the dex numbers are code bytes only, and Rust's LTO
+// inlines the crate's functions into their callers. A library built with `strip = true` has no
+// symbols and is reported as not measurable.
+//
 // Usage: bun scripts/live-update-size.ts gallery|twin --apk <apk> --mapping <mapping.txt>
 //          [--so <native library with symbols>] [--prefix <class name prefix>]...
-// The mapping must be the one R8 wrote for this APK: its `pg_map_id` is compared with the id R8
-// writes into the dex.
+// The mapping must be the one R8 wrote for this APK, which its `pg_map_id` shows. Needs dexdump and
+// llvm-nm.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +19,7 @@ export type DexClass = { name: string; codeBytes: number };
 export type Share = { classes: number; codeBytes: number; totalClasses: number; totalCodeBytes: number };
 export type NativeShare = { symbols: number; bytes: number; totalBytes: number };
 
-/** Obfuscated class name to original class name, from R8's mapping.txt (class lines start in column 0). */
+/** Obfuscated to original class name, from R8's mapping.txt (class lines start in column 0). */
 export function parseMapping(text: string): Map<string, string> {
   const names = new Map<string, string>();
   for (const line of text.split("\n")) {
@@ -33,17 +29,17 @@ export function parseMapping(text: string): Map<string, string> {
   return names;
 }
 
-/** The `pg_map_id` line of a mapping file, or null. */
+/** The `pg_map_id` of a mapping file, or null. */
 export function mappingMapId(text: string): string | null {
   return /^# pg_map_id: ([0-9a-f]+)/m.exec(text)?.[1] ?? null;
 }
 
-/** The mapping id R8 writes into the dex (`"pg-map-id":"<hex>"` in its marker), or null. */
+/** The mapping id R8 writes into the dex (`"pg-map-id":"<hex>"`), or null. */
 export function dexMapId(dexText: string): string | null {
   return /pg-map-id":"([0-9a-f]+)/.exec(dexText)?.[1] ?? null;
 }
 
-/** Each class of `dexdump -f` output with the bytes of its code: 16-bit code units times 2, summed over its methods. */
+/** The classes in `dexdump -f` output with their code in bytes (its sizes are 16-bit units). */
 export function parseDexClasses(dexdump: string): DexClass[] {
   const classes: DexClass[] = [];
   for (const line of dexdump.split("\n")) {
@@ -58,7 +54,7 @@ export function parseDexClasses(dexdump: string): DexClass[] {
   return classes;
 }
 
-/** The classes whose original name (the mapping's, else their own) starts with one of the prefixes, against all classes. */
+/** The classes whose original name starts with one of the prefixes, against all classes. */
 export function shareOfClasses(classes: DexClass[], mapping: Map<string, string>, prefixes: string[]): Share {
   const share: Share = { classes: 0, codeBytes: 0, totalClasses: classes.length, totalCodeBytes: 0 };
   for (const c of classes) {
@@ -73,8 +69,8 @@ export function shareOfClasses(classes: DexClass[], mapping: Map<string, string>
 }
 
 /**
- * Sizes of the symbols named `crate` in `llvm-nm -S -C --size-sort` output (`<address> <size> <type>
- * <name>`, sizes in hex), against all symbols. Null when the library has no symbols.
+ * The symbols named `crate` in `llvm-nm -S -C --size-sort` output (`<address> <size> <type>
+ * <name>`, sizes in hex), against all symbols. Null when the library has none.
  */
 export function parseNmSizes(nm: string, crate: string): NativeShare | null {
   const result: NativeShare = { symbols: 0, bytes: 0, totalBytes: 0 };
@@ -99,14 +95,13 @@ export type Report = {
   dexBytes: number;
   share: Share;
   prefixes: string[];
-  /** The plugin crate's symbols, or null for a library with none; undefined when no native library is read (the twin). */
+  /** Null for a library without symbols, undefined when none is read (the twin). */
   rust?: NativeShare | null;
   crate: string;
 };
 
 const percent = (part: number, whole: number) => (whole === 0 ? "0.0" : ((part / whole) * 100).toFixed(1));
 
-/** The report in words: the dex share, the Rust share or why there is none, and the caveat. */
 export function formatShare(r: Report): string {
   const lines = [
     `${r.label}: APK ${r.apkBytes} bytes, dex files ${r.dexBytes} bytes`,
@@ -134,7 +129,7 @@ function run(command: string, args: string[]): string {
   return result.stdout;
 }
 
-/** The newest file named `name` under `<sdk>/<folder>/<version>/<sub>`, or null. */
+/** The newest file `<sdk>/<folder>/<version>/<sub>/<name>`, or null. */
 function newestTool(sdk: string, folder: string, sub: string, name: string): string | null {
   const root = join(sdk, folder);
   if (!existsSync(root)) return null;

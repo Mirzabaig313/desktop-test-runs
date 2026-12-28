@@ -124,9 +124,6 @@ The POMs, the crates and the plugin all point to the public repository, and the 
 | `docs/status.md`, title | `# Status:` with the last day of work | the date of the release |
 | `docs/status.md`, "Platforms" | "Nothing is released; the first public release, 0.1.0, ships all five platforms" | "0.1.0, the first public release (<date>), ships all five platforms" |
 | the same section, the table | the column "Still open for 0.1.0", and "the release steps" in Android's row | "Open", and "nothing of the list above" or what is open then |
-| `docs/guides/app-agent-brief.md`, section 6 | the entry "A published release: until 0.1.0 is on crates.io, depend by path or git" | the entry goes |
-| `docs/guides/extending.md`, section 11 | "Nothing is released, and [status] lists what each one lacks" | "[status] lists what each one lacks" |
-| the same guide, section 13.2 | "by version from crates.io once 0.1.0 is published there, and by path or git before that" | "by version from crates.io" |
 | `docs/desktop-capabilities.md`, the row "Stable 1.0 or later API" | "no: not released" | "no: 0.1.0" |
 
 `README.md`, `docs/framework.md` and `docs/guides/grapheneos.md` are worth one more look for a sentence that the release makes untrue.

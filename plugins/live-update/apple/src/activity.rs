@@ -1,7 +1,5 @@
-//! What a Live Activity shows of a live update, and the numbers the app's Swift code answers. No
-//! code of the platform's: every host tests it.
-//!
-//! `include/framebind_live_activity.h` holds the twins of the constants.
+//! What a Live Activity shows of a live update, and the numbers the app's Swift code answers.
+//! `include/framebind_live_activity.h` declares the same constants.
 
 use framebind_core::Rgba;
 use framebind_core::plugin::PluginError;
@@ -11,10 +9,9 @@ use framebind_plugin_live_update::{Progress, Promotion, PromotionAccess};
 
 use crate::failure::failed;
 
-/// Live Activities are off for the app. Any number but this one and [`ACCESS_ON`] says that the system
-/// has none.
+/// Live Activities are off for the app. Any number but this one and [`ACCESS_ON`] says that the
+/// system has none.
 pub(crate) const ACCESS_OFF: i32 = 1;
-/// The app may start a Live Activity.
 pub(crate) const ACCESS_ON: i32 = 2;
 
 /// A show: ActivityKit took the content. An end: nothing of it is on screen. Any number but the
@@ -23,7 +20,7 @@ pub(crate) const ANSWER_DONE: i32 = 1;
 /// A show: the user or the system ended the activity before, and nothing was posted.
 pub(crate) const ANSWER_REMOVED: i32 = 2;
 /// A show: this app can start no Live Activity, and a later try would say the same. Nothing was
-/// posted. 3 was an answer of an older Swift side.
+/// posted. 3 is not used: an older Swift side can still answer it.
 pub(crate) const ANSWER_UNAVAILABLE: i32 = 4;
 /// An end: the system took its background task back. It failed, and no other task may begin for a
 /// while.
@@ -52,7 +49,6 @@ pub(crate) trait Activities: Send + Sync {
     fn open_settings(&self);
 }
 
-/// What the access number `code` means to an app.
 pub(crate) fn promotion_access(code: i32) -> PromotionAccess {
     match code {
         ACCESS_ON => PromotionAccess::Allowed,
@@ -78,8 +74,7 @@ pub(crate) fn show_outcome(answer: i32) -> Result<Outcome, PluginError> {
     }
 }
 
-/// What an end's answer means. An activity that is still on screen is a failure, which the engine
-/// makes again until it is gone.
+/// An activity that is still on screen is a failure, which the engine repeats until it is gone.
 pub(crate) fn removal(answer: i32) -> Result<Removal, PluginError> {
     match answer {
         ANSWER_DONE => Ok(Removal::Done),

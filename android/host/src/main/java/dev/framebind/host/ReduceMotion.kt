@@ -7,16 +7,14 @@ import android.os.Looper
 import android.provider.Settings
 
 /**
- * Whether the user turned animations off (`Env::reduce_motion` in Rust): the platform's animator
- * duration scale is 0, which is what "Remove animations" in the accessibility settings sets.
- * Android offers the setting through `Settings.Global` only, so it is read here and handed to
- * Rust. It needs no permission. UI thread only.
+ * Whether the user turned animations off. "Remove animations" in the accessibility settings sets
+ * the platform's animator duration scale to 0. UI thread only.
  */
 object ReduceMotion {
-    /** The decision itself: a scale of exactly 0 is "off"; any other value leaves motion on. */
+    /** Only a scale of exactly 0 is off. */
     fun fromScale(scale: Float): Boolean = scale == 0f
 
-    /** Reads the setting now; a missing setting is the platform's default scale of 1. */
+    /** A missing setting counts as the default scale of 1. */
     fun read(context: Context): Boolean = fromScale(
         Settings.Global.getFloat(
             context.contentResolver,
@@ -25,10 +23,7 @@ object ReduceMotion {
         ),
     )
 
-    /**
-     * Registers [onChange] for changes of the setting, on the main thread. Returns the observer
-     * to pass to [unregister].
-     */
+    /** Calls [onChange] on the main thread. Returns the observer for [unregister]. */
     fun register(context: Context, onChange: () -> Unit): ContentObserver {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) = onChange()

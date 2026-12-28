@@ -9,15 +9,13 @@ import android.os.Build
 import android.os.PowerManager
 
 /**
- * Whether the UI should use less (`Env::power_saving` in Rust): the system's battery saver is
- * on, or the device is of a low-memory class. Neither needs a permission. UI thread only.
+ * Whether the UI should use less power: the battery saver is on, or the device has little memory.
+ * UI thread only.
  */
 object PowerSaving {
-    /** The decision itself: either input asks the UI to use less. */
     fun combine(powerSaveMode: Boolean, lowRamDevice: Boolean): Boolean =
         powerSaveMode || lowRamDevice
 
-    /** Reads both inputs now. */
     fun read(context: Context): Boolean {
         val power = context.getSystemService(PowerManager::class.java)
         val activity = context.getSystemService(ActivityManager::class.java)
@@ -25,9 +23,8 @@ object PowerSaving {
     }
 
     /**
-     * Registers [onChange] for battery-saver changes, at run time (never in the manifest) and
-     * not exported: the broadcast comes from the system, which reaches a not-exported receiver.
-     * Returns the receiver to pass to [unregister].
+     * Calls [onChange] when the battery saver goes on or off. Returns the receiver for
+     * [unregister].
      */
     fun register(context: Context, onChange: () -> Unit): BroadcastReceiver {
         val receiver = object : BroadcastReceiver() {
@@ -39,8 +36,7 @@ object PowerSaving {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
-            // Before Android 13 a runtime receiver for a protected system broadcast is reachable
-            // only by the system.
+            // Before Android 13 there is no such flag. Only the system can send this broadcast.
             context.registerReceiver(receiver, filter)
         }
         return receiver

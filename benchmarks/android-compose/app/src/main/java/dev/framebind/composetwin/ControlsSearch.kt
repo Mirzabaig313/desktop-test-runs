@@ -38,13 +38,6 @@ private const val FOCUSED_BORDER_DP = 2f
 private const val SEARCH_GAP_DP = 8f
 private const val SEARCH_START_DP = 12f
 
-/**
- * Soft's search field: a 44 dp tall rounded box (12 dp corners) on `Surface` with a 1 dp
- * `FieldBorder` line (2 dp `Primary` while focused), a magnifier before the text and a clear
- * button, a 44 dp square, at the end that is built only while there is text. Material 3's
- * `OutlinedTextField` cannot be this tall (its container is 56 dp and its icon slots 48 dp), so
- * the box is drawn around a `BasicTextField`. [label] names the field for accessibility services.
- */
 @Composable
 fun SoftSearchField(
     text: String,
@@ -97,7 +90,6 @@ fun SoftSearchField(
             )
         }
         if (SearchLook.showsClear(text)) {
-            // The button takes no focus, so a focused field keeps it and its keyboard.
             Box(
                 Modifier
                     .size(SearchTokens.HEIGHT.dp)
@@ -111,7 +103,6 @@ fun SoftSearchField(
     }
 }
 
-/** The search field's card: one that is empty, one that holds text and one that is disabled. */
 @Composable
 fun SearchFieldCard() {
     var empty by remember { mutableStateOf("") }

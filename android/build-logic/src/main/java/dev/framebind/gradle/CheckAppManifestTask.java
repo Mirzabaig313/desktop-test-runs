@@ -13,48 +13,33 @@ import org.gradle.api.tasks.TaskAction;
 import org.gradle.work.DisableCachingByDefault;
 
 /**
- * Checks the app's manifest as a task of the module, run by hand: no task depends on it. The
- * plugin reads the manifest while the module configures, and each variant's own check
- * ({@link CheckAppVariantTask}) reads it again on every packaging path. This task is up to date
- * while the manifest and the files whose presence the checks read are unchanged.
+ * {@code checkAppManifest}: checks the app's manifest. For running by hand, since every build
+ * checks the manifest anyway.
  */
 @DisableCachingByDefault(
         because = "Its output is a marker; rerunning the check is cheaper than a cache entry")
 public abstract class CheckAppManifestTask extends DefaultTask {
-    /** Creates the task; Gradle instantiates it. */
+    /** Called by Gradle. */
     public CheckAppManifestTask() {}
 
     /**
-     * The manifest to check. Absolute paths matter: the failure messages name the file.
-     *
-     * @return the manifest's file
+     * {@return the app's manifest} Failures name its path, so the absolute path is part of the
+     * input.
      */
     @InputFile
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract RegularFileProperty getManifest();
 
-    /**
-     * The files whose presence the checks read ({@link AppManifest#getFilesChecked}), present or
-     * not, so the task reruns when one appears or goes.
-     *
-     * @return the files
-     */
+    /** {@return the files that the app's manifest refers to, present or not} */
     @InputFiles
     @PathSensitive(PathSensitivity.ABSOLUTE)
     public abstract ConfigurableFileCollection getFilesChecked();
 
-    /**
-     * Written when the check passes, so Gradle can tell the task is up to date.
-     *
-     * @return the marker file
-     */
+    /** {@return a file written when the check passes} Gradle can then skip an unchanged run. */
     @OutputFile
     public abstract RegularFileProperty getPassedMarker();
 
-    /**
-     * Reads the manifest; a failure names the file and the key, and leaves no marker from an
-     * earlier pass.
-     */
+    /** Reads the manifest, which checks it. */
     @TaskAction
     public void check() {
         File marker = getPassedMarker().get().getAsFile();

@@ -4,24 +4,20 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** Runs a block once after a delay. The future's `cancel` drops it. */
 fun interface RetryTimer {
-    /** Any thread. */
+    /** Runs [block] once after [delayMs]. `cancel` on the future drops it. Any thread. */
     fun schedule(delayMs: Long, block: () -> Unit): Future<*>
 }
 
 /**
- * Makes again the removals that a plugin still owes ([isOwed]), by [settleOwed], for as long as the
- * process lives: after [FIRST_RETRY_MS], then after waits that double up to [MAX_RETRY_MS]. A new
- * debt, by which [noted] grows, starts the waits anew. It ends with no activity, so what failed as
- * one closed is made too. Android can freeze a process that has nothing on screen: the waits then
- * stand still until it runs again, and are over when it is killed.
+ * Repeats the removals that a plugin still owes, for as long as the process lives: after
+ * [FIRST_RETRY_MS], then with waits that double up to [MAX_RETRY_MS]. A new debt starts the waits
+ * again. While Android has the process frozen nothing happens.
  *
- * Set it ([follow]) when a removal begins, so one that hangs holds up no other id for longer than
- * the first wait. The wait is on [timer], one thread for every plugin that is there only while
- * something waits. Each try is a thread of its own, named [threadName], since a call to Android can
- * hang; at most [MAX_REMOVAL_THREADS] are there at once, which takes that many that hang. None is
- * there when nothing is owed. Tests replace [timer] and [startThread].
+ * Call [follow] when a removal begins, so that one that hangs does not hold up the others. Each try
+ * gets its own thread named [threadName], since a call to Android can hang, and at most
+ * [MAX_REMOVAL_THREADS] exist at once. [noted] counts the debts ever made. [timer] and
+ * [startThread] are for tests.
  */
 class RemovalRetry(
     private val threadName: String,
@@ -40,16 +36,19 @@ class RemovalRetry(
     private var seen = 0L
     private var running = 0
 
-    /** Any thread. Sets the wait when something is owed and none is set, or drops it. */
+    /**
+     * Any thread. Starts a wait when something is owed and none runs, or drops it when nothing is.
+     */
     fun follow() {
         synchronized(lock) {
-            // Looked at under the lock, so no older look drops a newer debt's wait.
+            // Read under the lock, so that an older answer does not drop the wait of a newer debt.
             val isOwed = isOwed()
             val now = noted()
             val isNew = now != seen
             seen = now
             if (!isOwed || isNew) nextWaitMs = FIRST_RETRY_MS
-            // A first wait goes on, so that many new debts in a row do not put the try off.
+            // A first wait goes on, or many new debts in a row would put the try off again and
+            // again.
             if (!isOwed || (isNew && waitingMs > FIRST_RETRY_MS)) {
                 waiting?.cancel(false)
                 waiting = null
@@ -62,7 +61,7 @@ class RemovalRetry(
         }
     }
 
-    /** The timer's thread. The next wait begins at once, for a try that hangs. */
+    /** The next wait begins at once, in case this try hangs. */
     private fun due() {
         val mayStart = synchronized(lock) {
             waiting = null
@@ -87,7 +86,7 @@ class RemovalRetry(
         }
     }
 
-    /** The thread [threadName]. What fails stays owed, and the next wait is for it. */
+    /** What fails stays owed for the next wait. */
     private fun retry() {
         try {
             settleOwed()
@@ -102,27 +101,22 @@ class RemovalRetry(
     private fun ended() = synchronized(lock) { running-- }
 
     companion object {
-        /**
-         * The first wait before a removal that is owed is made again. The Rust twin is
-         * `FIRST_CLEAR_RETRY_MS` in `plugins/notifications/rust/src/limits.rs`.
-         */
+        /** Equal to `FIRST_CLEAR_RETRY_MS` in the notifications plugin's Rust half. */
         const val FIRST_RETRY_MS = 1_000L
 
-        /** The longest such wait. The Rust twin is `MAX_CLEAR_RETRY_MS`. */
+        /** Equal to `MAX_CLEAR_RETRY_MS` in the notifications plugin's Rust half. */
         const val MAX_RETRY_MS = 60_000L
 
-        /** The most tries of one plugin that hang at once. */
+        /** The most tries of one plugin that run at once. */
         const val MAX_REMOVAL_THREADS = 4
     }
 }
 
-/** The timer of the process: one thread, which ends [KEEP_ALIVE_MS] after the last wait. */
+/** One thread for all plugins, which ends [KEEP_ALIVE_MS] after the last wait. */
 internal object ProcessTimer : RetryTimer {
     private const val KEEP_ALIVE_MS = 1_000L
 
-    // With one core thread that may time out, the thread stays while a block waits
-    // (PluginExecutors.newControl says why). An out-of-memory error, as when no thread can be
-    // started, reaches the thread's uncaught-exception handler (ControlExecutor).
+    // The thread stays while a block waits, as PluginExecutors.newControl explains.
     private val executor = ControlExecutor { work ->
         Thread(work, "framebind-removal-timer").apply { isDaemon = true }
     }.apply {

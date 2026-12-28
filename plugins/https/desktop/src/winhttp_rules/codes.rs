@@ -1,5 +1,5 @@
-//! What a WinHTTP error means on the wire. The numbers are Microsoft's "Error Messages
-//! (Winhttp.h)" page's; `winhttp` checks them against the bindings when it compiles.
+//! Maps a WinHTTP error to the plugin's error code. The numbers are from `winhttp.h`, and `winhttp`
+//! checks them against the bindings when it compiles.
 
 use framebind_plugin_https::platform::ErrorCode;
 
@@ -7,13 +7,13 @@ use framebind_plugin_https::platform::ErrorCode;
 pub(crate) const TIMEOUT: u32 = 12_002;
 /// `ERROR_WINHTTP_INCORRECT_HANDLE_STATE`.
 pub(crate) const INCORRECT_STATE: u32 = 12_019;
-/// `ERROR_WINHTTP_INTERNAL_ERROR`, for a fault the half finds itself in what WinHTTP gives.
+/// `ERROR_WINHTTP_INTERNAL_ERROR`, also for a fault the half finds itself in what WinHTTP gives.
 pub(crate) const INTERNAL: u32 = 12_004;
 
 /// The errors of a kept connection that its server closed as a request went out on it, with no
 /// answer: `ERROR_WINHTTP_CONNECTION_ERROR` (12030), `ERROR_WINHTTP_INVALID_SERVER_RESPONSE`
-/// (12152) and `ERROR_WINHTTP_OPERATION_CANCELLED` (12017), each measured on Windows Server 2022
-/// and 2025 for a connection that is reset or closed as the request goes out.
+/// (12152) and `ERROR_WINHTTP_OPERATION_CANCELLED` (12017). Found by tests on Windows Server 2022
+/// and 2025, not documented.
 pub(crate) const UNANSWERED: [u32; 3] = [12_030, 12_152, 12_017];
 
 /// No server or proxy was reached: `ERROR_WINHTTP_NAME_NOT_RESOLVED` (12007),
@@ -40,9 +40,8 @@ pub(crate) const TLS: [u32; 14] = [
     12_187, 12_188,
 ];
 
-/// The wire's code for the Win32 error `error`. `ERROR_WINHTTP_RESEND_REQUEST` (12032) asks for
-/// the request to be sent again, which the half never does: it reads as [`ErrorCode::Io`], as
-/// every error not named here does.
+/// `ERROR_WINHTTP_RESEND_REQUEST` (12032) asks for the request to be sent again, which the half
+/// never does. It reads as [`ErrorCode::Io`], as every error not named here does.
 pub(crate) fn code_of(error: u32) -> ErrorCode {
     if CONNECT.contains(&error) {
         ErrorCode::Connect

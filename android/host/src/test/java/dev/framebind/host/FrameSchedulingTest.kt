@@ -5,13 +5,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Which frame callback [FrameScheduling] posts, cancels and removes, through a fake poster: the
- * JVM has no `Choreographer`, and nothing here loads `RustBridge`.
- */
 class FrameSchedulingTest {
     private class FakePoster(var rustCanPost: Boolean = true) : FramePoster {
-        /** What was asked of the poster, in order. */
         val calls = mutableListOf<String>()
 
         override fun postRust(): Boolean {
@@ -61,7 +56,7 @@ class FrameSchedulingTest {
         val poster = FakePoster(rustCanPost = false)
         val frames = scheduling(true, poster)
         frames.requestFrame(true)
-        // The failed Rust post leaves no Rust callback to cancel on stop.
+        // The failed Rust post leaves nothing to cancel.
         frames.stop()
         assertEquals(listOf("postRust", "postJava", "removeJava"), poster.calls)
     }
@@ -96,7 +91,6 @@ class FrameSchedulingTest {
         frames.onFrame(1L)
         frames.requestFrame(true)
         assertEquals(listOf("postRust", "postRust"), poster.calls)
-        // The first callback ran, so a stop cancels the second only.
         frames.stop()
         assertEquals(listOf("postRust", "postRust", "cancelRust", "removeJava"), poster.calls)
     }
@@ -158,7 +152,6 @@ class FrameSchedulingTest {
             ),
             poster.calls,
         )
-        // Nothing is posted now: a stop does nothing.
         frames.stop()
         assertEquals(4, poster.calls.size)
     }
@@ -225,7 +218,7 @@ class FrameSchedulingTest {
         frames.onTouch(MotionEvent.ACTION_DOWN)
         frames.requestFrame(true)
         frames.onTouch(MotionEvent.ACTION_UP)
-        // The one that waits is drawn first; it is not posted a second time.
+        // The one that waits is drawn first and not posted again.
         frames.requestFrame(true)
         frames.onFrame(1L)
         frames.requestFrame(true)
@@ -261,16 +254,12 @@ class FrameSchedulingTest {
         frames.onTouch(MotionEvent.ACTION_DOWN)
         frames.requestDeadlineFrame(true, true) { 3L }
         frames.requestFrame(true)
-        // The move's frame waits: the timer is asked for again after it.
+        // The move's frame waits. The timer is asked for again after it.
         frames.requestDeadlineFrame(true, true) { 2L }
         assertEquals(listOf("postJavaDelayed(3)", "removeJava", "postJava"), poster.calls)
     }
 
-    /**
-     * What the JVM cannot run, read from the source: `HostActivity` tells the scheduling of the
-     * finger before the event goes to Rust (whose answer posts the frame), and keeps a timed
-     * frame's present time before it draws.
-     */
+    /** Read from the source, since the JVM cannot run it. */
     @Test
     fun theActivityFollowsTheFingerBeforeRustAndKeepsTheTimeBeforeTheFrame() {
         val activity =
@@ -306,17 +295,17 @@ class FrameSchedulingTest {
         assertEquals("no timeline", 0L, nextPresent(8, 0) { error("not asked") })
     }
 
-    /** Which of the two choreographers ran first in a vsync, and what Java's delivered in it. */
+    /** Which choreographer ran first in a vsync, and whether Java's delivered a move in it. */
     private class Vsync(val rustFirst: Boolean, val move: Boolean)
 
-    /** A vsync for each word, as in the traces of 2026-12-27: `j` Java, `n` Rust, `*` a move. */
+    /** One vsync for each word: `j` Java first, `n` Rust first, `*` with a move. */
     private fun vsyncs(order: String) =
         order.split(" ").map { Vsync(rustFirst = it.startsWith("n"), move = it.endsWith("*")) }
 
     /**
-     * The two choreographers of one thread and an app that draws when a move changed it. Java's
-     * runs the vsync's input, then the frame posted by then; Rust's runs a frame that was
-     * posted before the vsync. Vsync `n` has the frame time `n`, from 1.
+     * The two choreographers of one thread, and an app that draws when a move changed it. Java's
+     * runs the vsync's input and then the frame posted by then. Rust's runs a frame that was posted
+     * before the vsync. Vsync `n` has the frame time `n`, from 1.
      */
     private class Drag(rust: Boolean) : FramePoster {
         val frames = FrameScheduling(this).also { it.rustVsync = rust }
@@ -385,9 +374,7 @@ class FrameSchedulingTest {
         vsyncs(order).mapIndexedNotNull { i, vsync -> (i + 1).takeIf { vsync.move } }
 
     /**
-     * The late frame at the start of a fling: the vsyncs of the four slow flings of 2026-12-27,
-     * as Android ran them. A move drawn in its own vsync, a vsync whose move was held back, and
-     * a move drawn one vsync late are three refreshes with no frame.
+     * Orders recorded on a phone in four slow flings, where a frame came late with Rust's callback.
      */
     @Test
     fun aDragDrawsEachMoveInTheVsyncThatDeliversIt() {
@@ -409,9 +396,8 @@ class FrameSchedulingTest {
     }
 
     /**
-     * A finger that catches a glide: Rust's callback already waits and runs first, so that
-     * vsync has its frame when the move comes. The move is drawn in the next vsync, not as a
-     * second frame of this one.
+     * A finger catches a glide while Rust's callback already waits. The move belongs to the next
+     * vsync.
      */
     @Test
     fun aMoveAfterTheVsyncsFrameIsDrawnInTheNextVsync() {

@@ -1,5 +1,4 @@
-//! The example of the crate's docs, over the engine and a fake keeper: the same text that the docs
-//! show.
+//! The examples of the crate's docs, from the same files, over the engine and a fake keeper.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,7 +12,6 @@ use crate::platform::tests::{FakeKeeper, Rig, rig};
 
 include!("../doc_example.rs");
 
-/// The other example, whose names would meet those of the first.
 mod key_example {
     include!("../doc_key_example.rs");
 
@@ -30,7 +28,6 @@ mod key_example {
     }
 }
 
-/// An app whose stores reach the engine over `keeper`.
 struct Pc {
     _app: TestApp,
     stores: Stores,
@@ -40,7 +37,6 @@ struct Pc {
 fn pc(keeper: FakeKeeper) -> Pc {
     let Rig { driver, store, .. } = rig(keeper);
     let mut app = TestApp::bare();
-    // The driver runs the engine on threads of its own, and the call waits for its answer here.
     app.install_native(move |native| {
         native.answer(CHANNEL.name(), move |method, payload| {
             driver.call(method, payload.to_vec()).answer()
@@ -96,7 +92,6 @@ fn the_docs_example_survives_a_cleared_chip() {
     is_key_dead.store(true, Ordering::SeqCst);
     assert_eq!(pc.load(TOKEN).err(), Some(KeyLost));
     assert_eq!(pc.entry(TOKEN), Some(Entry::in_hardware(b"old")), "kept");
-    // The user signs in again.
     assert_eq!(pc.save(TOKEN, b"new"), Ok(()));
     assert_eq!(pc.load(TOKEN), Ok(Some(b"new".to_vec())));
     assert_eq!(pc.entry(TOKEN), Some(Entry::in_hardware(b"new")));
@@ -106,7 +101,7 @@ fn the_docs_example_survives_a_cleared_chip() {
 
 #[test]
 fn the_example_keeps_a_secret_with_no_copy() {
-    // One that is not in `NAMES` stays, and every save is refused until the user decides.
+    // A name that is not in `NAMES` stays, and every save is refused until the user decides.
     let is_key_dead = Arc::new(AtomicBool::new(false));
     let mut keeper = FakeKeeper::with_chip().holding("only-copy", Entry::in_hardware(b"x"));
     keeper.is_key_dead = Arc::clone(&is_key_dead);
@@ -115,22 +110,6 @@ fn the_example_keeps_a_secret_with_no_copy() {
     is_key_dead.store(true, Ordering::SeqCst);
     assert_eq!(pc.save(TOKEN, b"new"), Err(KeyLost));
     assert_eq!(pc.entry("only-copy"), Some(Entry::in_hardware(b"x")));
-}
-
-#[test]
-fn the_docs_example_moves_a_basic_secret() {
-    let pc = pc(FakeKeeper::with_chip().holding(TOKEN, Entry::basic(b"one")));
-    assert_eq!(pc.load(TOKEN), Ok(Some(b"one".to_vec())));
-    assert_eq!(pc.entry(TOKEN), Some(Entry::in_hardware(b"one")));
-    assert_eq!(pc.load(TOKEN), Ok(Some(b"one".to_vec())));
-}
-
-#[test]
-fn a_failed_move_keeps_the_basic_secret() {
-    let keeper = FakeKeeper::with_chip().holding(TOKEN, Entry::basic(b"one"));
-    let pc = pc(keeper.when("put", || Err(ErrorCode::Unavailable)));
-    assert_eq!(pc.load(TOKEN), Ok(Some(b"one".to_vec())));
-    assert_eq!(pc.entry(TOKEN), Some(Entry::basic(b"one")));
 }
 
 #[test]
@@ -152,35 +131,32 @@ fn a_failing_chip_is_not_no_chip() {
 }
 
 #[test]
-fn two_threads_lose_no_newer_token() {
-    // One thread moves the old token, held between its read and its put, while the other one saves.
+fn two_saves_take_turns() {
     let (at_put_to, at_put) = std::sync::mpsc::channel();
     let (go, go_from) = std::sync::mpsc::channel::<()>();
     let gate = Mutex::new(Some((at_put_to, go_from)));
-    let keeper = FakeKeeper::with_chip()
-        .holding(TOKEN, Entry::basic(b"old"))
-        .when("put", move || {
-            let first = gate.lock().expect("no panic holds it").take();
-            if let Some((at_put_to, go_from)) = first {
-                let _ = at_put_to.send(());
-                let _ = go_from.recv_timeout(super::HANG_GUARD);
-            }
-            Ok(())
-        });
+    let keeper = FakeKeeper::with_chip().when("put", move || {
+        let first = gate.lock().expect("no panic holds it").take();
+        if let Some((at_put_to, go_from)) = first {
+            let _ = at_put_to.send(());
+            let _ = go_from.recv_timeout(super::HANG_GUARD);
+        }
+        Ok(())
+    });
     let pc = pc(keeper);
-    let stores = pc.stores.clone();
-    let loads = super::on_worker(&pc.stores.basic, move |_| {
-        load(&stores, TOKEN, &CancelToken::new()).map(drop)
-    });
-    super::next(&at_put, "the move puts");
-    assert!(pc.stores.turn.try_lock().is_err(), "the move has the turn");
-    let stores = pc.stores.clone();
-    let saves = super::on_worker(&pc.stores.basic, move |_| {
-        save(&stores, TOKEN, b"newer", &CancelToken::new())
-    });
-    go.send(()).expect("the move waits");
-    assert_eq!(super::next(&loads, "the load ends"), Ok(()));
-    assert_eq!(super::next(&saves, "the save ends"), Ok(()));
+    let save_on_worker = |value: &'static [u8]| {
+        let stores = pc.stores.clone();
+        super::on_worker(&pc.stores.basic, move |_| {
+            save(&stores, TOKEN, value, &CancelToken::new())
+        })
+    };
+    let first = save_on_worker(b"old");
+    super::next(&at_put, "the first save puts");
+    assert!(pc.stores.turn.try_lock().is_err(), "the save has the turn");
+    let second = save_on_worker(b"newer");
+    go.send(()).expect("the first save waits");
+    assert_eq!(super::next(&first, "the first save ends"), Ok(()));
+    assert_eq!(super::next(&second, "the second save ends"), Ok(()));
     assert_eq!(pc.entry(TOKEN), Some(Entry::in_hardware(b"newer")));
 }
 

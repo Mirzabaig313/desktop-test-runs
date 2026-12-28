@@ -4,8 +4,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 
 /**
- * Tests only (`:host`'s test fixtures; never in the app): a [RetryTimer] whose time is the test's.
- * A block runs only in [runDue], on the calling thread. Thread-safe.
+ * For tests: a [RetryTimer] without a clock. A block runs in [runDue], on the calling thread.
+ * Thread-safe.
  */
 class TestRetryTimer : RetryTimer {
     private class Wait(val delayMs: Long, val task: FutureTask<Unit>)
@@ -22,7 +22,7 @@ class TestRetryTimer : RetryTimer {
         return task
     }
 
-    /** Runs every block that waits now; one that such a block sets waits for the next call. */
+    /** Runs every block that waits. One that such a block sets waits for the next call. */
     fun runDue() {
         val due = synchronized(waits) { waiting().also { waits.clear() } }
         for (wait in due) {

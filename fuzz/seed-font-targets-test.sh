@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Tests seed-font-targets.sh on a copy of the tree in a temporary folder, with a stub `cargo`
-# that writes one file where the real test writes its seeds, and small stand-ins for the fixtures.
-# Checks the folders, the tail each target reads, the colour-only copy for `colr`, and that a
-# missing fixture stops the script. No cargo, no device.
+# Tests seed-font-targets.sh on a copy of the tree, with a stub `cargo` and stand-ins for the
+# fixtures.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,7 +12,7 @@ fail() {
   exit 1
 }
 
-# A tree of the layout the script expects: fuzz/ beside crates/framebind-text/tests/fixtures/.
+# The layout that the script expects.
 mkdir -p "$work/fuzz" "$work/bin" "$work/crates/framebind-text/tests/fixtures"
 cp "$here/seed-font-targets.sh" "$work/fuzz/"
 fixtures="$work/crates/framebind-text/tests/fixtures"
@@ -48,23 +46,22 @@ tail_hex() { tail -c "$2" "$1" | od -An -tx1 | tr -d ' \n'; }
 [ "$(tail_hex "$corpus/shape/latin-oih" 9)" = "4f494803003f009001" ] || fail "second shape tail"
 # outline: 32 px, weight 400, bucket 0, glyph 0.
 [ "$(tail_hex "$corpus/outline/latin" 7)" = "3f009001000000" ] || fail "outline tail"
-# Each seed starts with the fixture's own bytes.
 [ "$(head -c 16 "$corpus/font_open/sbix")" = "FONT:MPLUS1p-Lat" ] || fail "font_open body"
 
-# colr gets the colour fixtures only, with the four-byte tail.
+# colr gets only the fonts with colour glyphs.
 [ ! -e "$corpus/colr/latin" ] || fail "colr has a plain font"
 for name in colrv0 sbix cbdt noto-colrv1; do
   [ "$(tail_hex "$corpus/colr/$name" 4)" = "3f000000" ] || fail "colr tail of $name"
 done
 
-# A missing fixture stops the script with a message and a failure.
+# A missing fixture stops the script.
 rm "$fixtures/MPLUS1p-Latin-CBDT.ttf"
 if PATH="$work/bin:$PATH" bash "$work/fuzz/seed-font-targets.sh" > "$work/out2.log" 2> "$work/err2.log"; then
   fail "a missing fixture did not stop the script"
 fi
 grep -q 'missing fixture' "$work/err2.log" || fail "no message for a missing fixture"
 
-# A seed test that matched nothing (the stub writes no file) stops the script too.
+# So does a seed test that matched nothing and wrote no file.
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$work/bin/cargo"
 rm -rf "$corpus"
 if PATH="$work/bin:$PATH" bash "$work/fuzz/seed-font-targets.sh" > "$work/out3.log" 2> "$work/err3.log"; then

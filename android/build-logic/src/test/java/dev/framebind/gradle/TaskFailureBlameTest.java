@@ -17,14 +17,10 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 /**
- * A task's own failure names the file and the setting at fault: its output, or the module's build
- * file and {@code ndkVersion} for a tool the NDK lacks, never the app's manifest for what the
- * manifest does not hold. Each case runs a task's action directly: a Gradle run makes the output
- * folders before the action, reads the manifest while the module configures, and takes the NDK
- * folder from AGP, so it reaches none of these failures.
+ * Runs the tasks' actions directly, since Gradle would make the output folders and find the NDK
+ * first.
  */
 public class TaskFailureBlameTest {
-    /** The projects, fake NDKs and outputs; JUnit deletes them after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String ENTRY_POINT = "Java_dev_framebind_host_RustBridge_nativeCreate";
@@ -58,9 +54,7 @@ public class TaskFailureBlameTest {
 
     @Test
     public void aPackagedLibraryMarkerThatCannotBeWrittenNamesTheMarker() throws IOException {
-        // A marker whose folder does not exist: deleting it finds nothing and succeeds, writing it
-        // fails, as root and every platform agree. (A regular file in the folder's place fails
-        // the delete first.)
+        // In a folder that does not exist, deleting the marker succeeds and writing it fails.
         File marker = new File(folder.getRoot(), "missing/marker.txt");
         CheckPackagedLibrariesTask task = packagedCheck(marker, ndkWith("llvm-readelf"));
         GradleException failure = assertThrows(GradleException.class, task::check);
@@ -150,7 +144,7 @@ public class TaskFailureBlameTest {
         CheckNativeLibraryTask task =
                 nativeCheck(fixture, ndkWith("llvm-readelf"), folder.newFolder("gate"));
         File stale = staleFailureOutput(task.getFailureOutputs().get().getAsFile());
-        // It fails later, on the missing llvm-nm; the folder is emptied first.
+        // It fails later, at the missing llvm-nm.
         assertThrows(GradleException.class, task::check);
         assertFalse(stale.exists());
     }
@@ -170,7 +164,6 @@ public class TaskFailureBlameTest {
         assertFalse(stale.exists());
     }
 
-    /** A file an earlier run kept in {@code folder}. */
     private static File staleFailureOutput(File folder) throws IOException {
         File stale = new File(folder, "cargo-metadata.txt");
         Files.createDirectories(folder.toPath());
@@ -182,7 +175,7 @@ public class TaskFailureBlameTest {
         return ProjectBuilder.builder().withProjectDir(folder.newFolder()).build();
     }
 
-    /** {@code checkPackagedLibraries} on an empty merged folder, so no tool runs. */
+    /** The merged folder is empty, so no tool runs. */
     private CheckPackagedLibrariesTask packagedCheck(File marker, File ndk) throws IOException {
         Project project = project();
         CheckPackagedLibrariesTask task =
@@ -217,7 +210,7 @@ public class TaskFailureBlameTest {
         return task;
     }
 
-    /** An NDK folder that holds only {@code tool}, a script that prints nothing. */
+    /** An NDK with one tool, a script that prints nothing. */
     private File ndkWith(String tool) throws IOException {
         File ndk = folder.newFolder("ndk");
         writeTool(ndk, tool, "");

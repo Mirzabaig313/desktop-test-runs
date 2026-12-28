@@ -5,14 +5,9 @@ import 'lucide.dart';
 import 'lucide_icon.dart';
 import 'theme.dart';
 
-/// The initials' size for an avatar of [side] dp (avatar.rs).
 double initialsSize(double side) =>
     side < AvatarTokens.smallBelow ? AvatarTokens.smallInitials : AvatarTokens.initials;
 
-/// An avatar (avatar.rs): a 40 dp disc on `Fill` with a 1 dp `Separator` line and two initials
-/// in 600 weight in the muted colour; selected, a `PrimaryFill` disc with a white check. It is
-/// an image to accessibility services only with a [label]. Material has no avatar widget worth
-/// the name (`CircleAvatar` has no line and no check), so this one is composed.
 class Avatar extends StatelessWidget {
   const Avatar(this.initials, {this.selected = false, this.label, super.key});
 

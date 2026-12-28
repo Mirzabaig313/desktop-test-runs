@@ -5,15 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The island dialog's sequencing: enter, latch, fade in, settled, fade out, shrink, gone, and the
- * turn from every phase. Plain values, no coroutines and no clock: each test sends the events
- * that the animations raise.
- */
 class IslandSequenceTest {
     private val seq = IslandSequence()
 
-    /** An enter that has latched and finished: the dialog is settled. */
     private fun settle() {
         seq.open()
         seq.onContentShowing()
@@ -166,7 +160,6 @@ class IslandSequenceTest {
         seq.open()
         seq.onContentShowing()
         seq.close(contentLevel = 0.5f)
-        // The spring never reports settled: the fade alone moves the target to 0.
         seq.onContentFadedOut()
         assertEquals(IslandPhase.SHRINKING, seq.phase)
         assertEquals(0f, seq.springTarget, 0f)

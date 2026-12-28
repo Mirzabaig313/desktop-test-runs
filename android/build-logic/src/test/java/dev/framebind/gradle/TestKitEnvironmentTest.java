@@ -22,13 +22,10 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 /**
- * A TestKit build gets only {@link GradleFixture#TESTKIT_ENVIRONMENT} from the test's environment:
- * Gradle lists the names of every build's variables in its daemon log, and the build passes its
- * own variables, values included, to cargo. Every assertion counts or names; none prints a log
- * line or a value.
+ * A TestKit build must not get the developer's own variables ({@link
+ * GradleFixture#TESTKIT_ENVIRONMENT}). No assertion prints a log line or a value.
  */
 public class TestKitEnvironmentTest {
-    /** The fixture project; JUnit deletes it after each case. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private static final String MARKER = "FRAMEBIND_TESTKIT_MARKER";
@@ -58,14 +55,13 @@ public class TestKitEnvironmentTest {
 
     @Test
     public void aMarkerReachesNoDaemonLogOrCargo() throws IOException {
-        // A name unique to this run, so no earlier log holds it. Gradle's daemon log lists the
-        // names of a build's variables; cargo's record holds names and values.
+        // Unique to this run, so no earlier log holds it.
         String marker =
                 MARKER
                         + "_"
                         + UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT);
         File bin = fixture.fakeCargo(List.of("PATH", marker));
-        // An absolute folder that does not exist: harmless in PATH, and unique to this run.
+        // Does not exist, so it is harmless in PATH, and unique to this run.
         String token = "/framebind-path-" + UUID.randomUUID();
         Map<String, String> source = new HashMap<>();
         for (String name : GradleFixture.TESTKIT_ENVIRONMENT) {
@@ -95,7 +91,6 @@ public class TestKitEnvironmentTest {
                 line -> line.startsWith(marker + "=")));
     }
 
-    /** The TestKit daemons' logs: {@code <TestKit folder>/test-kit-daemon/<version>/*.log}. */
     private static List<Path> daemonLogs() throws IOException {
         Path daemons = daemonFolder();
         if (!Files.isDirectory(daemons)) {
@@ -114,7 +109,7 @@ public class TestKitEnvironmentTest {
         return sizes;
     }
 
-    /** Whether a log written after {@code before} was taken holds {@code text} in its new part. */
+    /** Whether a log holds {@code text} in the part written after {@code before} was taken. */
     private static boolean gainedText(List<Path> logs, Map<Path, Long> before, String text)
             throws IOException {
         for (Path log : logs) {
@@ -127,16 +122,12 @@ public class TestKitEnvironmentTest {
         return false;
     }
 
-    // Logs hold bytes of any encoding; the searched texts are ASCII, one byte a character.
+    // A log can hold bytes of any encoding. The texts looked for are ASCII.
     private static String read(Path log) throws IOException {
         return new String(Files.readAllBytes(log), StandardCharsets.ISO_8859_1);
     }
 
-    /**
-     * {@code <TestKit folder>/test-kit-daemon}, the folder TestKit picks: {@code
-     * org.gradle.testkit.dir}, else {@code .gradle-test-kit} in the test worker's temporary folder
-     * ({@code org.gradle.internal.worker.tmpdir}, else {@code java.io.tmpdir}).
-     */
+    /** TestKit's own choice of folder. */
     private static Path daemonFolder() {
         String set = System.getProperty("org.gradle.testkit.dir");
         if (set != null) {

@@ -5,26 +5,17 @@ import 'lucide.dart';
 import 'lucide_icon.dart';
 import 'theme.dart';
 
-/// Soft's large title on Material 3's `SliverAppBar.large`, expanded and never collapsing (a
-/// `CustomScrollView` that does not scroll holds it, since a sliver needs one): the title in
-/// Display (28 sp at 600, Material's headlineMedium slot), an optional Caption [subtitle] under
-/// it, and icon buttons in `Primary`. The bar takes no safe area (the page is already inside it)
-/// and no container colour. Material's bar is 152 dp tall with its buttons in a row above the
-/// title, where Soft's is one row of 64 dp with the buttons beside the title; Material insets
-/// the title 16 dp, Soft 20 dp. A tap on a button runs [onAction].
+/// The gallery's large title on Material 3's `SliverAppBar.large`, which here never collapses.
 class LargeBar extends StatelessWidget {
   const LargeBar(this.title, {this.subtitle, this.actions = const [], this.onAction, super.key});
 
   final String title;
   final String? subtitle;
 
-  /// Icon buttons at the end: the icon and the name of the button.
   final List<(IconPaths, String)> actions;
 
-  /// What a tap on any of the [actions] runs; nothing when null.
   final VoidCallback? onAction;
 
-  /// Material's expanded large bar, in dp.
   static const double height = 152;
 
   @override
@@ -69,19 +60,14 @@ class LargeBar extends StatelessWidget {
   }
 }
 
-/// The standard bar of the Controls card: the Headline title, with an optional Caption
-/// [subtitle] under it, then icon buttons in `Primary` that run [onAction], in a row padded 16 by
-/// 8 dp with 12 dp between (the Back button needs a navigator).
 class StandardBar extends StatelessWidget {
   const StandardBar(this.title, {this.subtitle, this.actions = const [], this.onAction, super.key});
 
   final String title;
   final String? subtitle;
 
-  /// Icon buttons at the end: the icon and the name of the button.
   final List<(IconPaths, String)> actions;
 
-  /// What a tap on any of the [actions] runs; nothing when null.
   final VoidCallback? onAction;
 
   @override

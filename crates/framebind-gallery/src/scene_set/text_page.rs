@@ -1,9 +1,8 @@
-//! S4, a page of text: paragraphs that fill the screen and run past it.
+//! S4, a page of text longer than the screen.
 
 use framebind_core::{Signal, View};
 use framebind_widgets::{SPACE, TypeRole, column, scroll_view, text};
 
-/// Fixed fixture paragraphs, repeated down the page.
 const PARAGRAPHS: [&str; 3] = [
     "The first paragraph of the fixture page holds plain sentences of ordinary length. They \
      wrap at the edge of the column and break only between words, as body text does.",
@@ -13,10 +12,9 @@ const PARAGRAPHS: [&str; 3] = [
     "The third paragraph is short.",
 ];
 
-/// How many times the paragraphs repeat: past the screen at both configurations.
+/// Enough to scroll at both test displays.
 const REPEATS: usize = 6;
 
-/// The page, scrolled by `offset` (dp).
 pub(crate) fn page(offset: Signal<f32>) -> impl View {
     let paragraphs: Vec<_> = PARAGRAPHS
         .iter()

@@ -1,5 +1,3 @@
-//! The half itself: its channel, its order, and what it is with no notification center.
-
 use std::sync::Arc;
 
 use framebind_core::plugin::{PlatformHalf, PluginError};
@@ -20,7 +18,6 @@ fn the_channel_is_the_rust_halfs() {
     assert_eq!(half.concurrency(), 1, "a clear never passes a show");
 }
 
-/// Checks that every call to `half` is answered `Missing`.
 fn assert_unavailable(half: NotificationsHalf) {
     let driver = HalfDriver::new(Arc::new(half));
     let show = Content::new(1, "T").show();
@@ -48,13 +45,12 @@ fn the_real_half_is_missing_here() {
     assert_unavailable(NotificationsHalf::new());
 }
 
-/// A half over a fake center, with a clock that runs.
 fn real_half(center: &Arc<FakeCenter>) -> Arc<NotificationsHalf> {
     let engine = NoticeEngine::new(|taps| surface(center, LONG, taps));
     Arc::new(NotificationsHalf::over(Some(engine)))
 }
 
-/// Each hook of the half's reaches its engine: what waited in the host's queue is made too.
+/// What waited in the host's queue is made too.
 #[test]
 fn every_hook_is_the_engines() {
     let center = Arc::new(FakeCenter::new());

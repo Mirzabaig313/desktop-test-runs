@@ -1,4 +1,4 @@
-//! COM for the calls of this module, whose threads the engine makes for one call each.
+//! COM for the calls of this module. The engine makes a thread for each one.
 
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,8 +29,7 @@ pub(super) fn keep_com() -> Result<(), NoToast> {
     Ok(())
 }
 
-/// The calling thread's entry into a single-threaded apartment, from [`enter`](Self::enter) to its
-/// drop on the same thread.
+/// The calling thread's entry into a single-threaded apartment, until the drop.
 pub(super) struct SingleThreaded {
     /// Whether the entry is this value's own.
     must_leave: bool,

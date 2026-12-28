@@ -23,15 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
-/**
- * The Pull to refresh screen (crates/framebind-gallery/src/lists/refresh.rs): the List page's rows
- * (title and subtitle) in a `LazyColumn` inside Material's `PullToRefreshBox`, under a line that
- * counts the refreshes that ended and a button that starts one. A refresh loads nothing: it lasts
- * [ListsLook.REFRESH_DEMO_MS].
- *
- * The indicator is Material's own with its own sizes and motion; only its two colours are Soft's
- * (the sheet material and the accent, which the gallery's indicator takes).
- */
+/** The gallery's Pull to refresh screen, with Material's `PullToRefreshBox`. */
 @Composable
 fun RefreshScreen() {
     var refreshing by remember { mutableStateOf(false) }
@@ -69,7 +61,6 @@ fun RefreshScreen() {
     }
 }
 
-/** The count of the refreshes that ended, and the button, which is off while one runs. */
 @Composable
 private fun RefreshStatus(ended: Int, refreshing: Boolean, start: () -> Unit) {
     Row(

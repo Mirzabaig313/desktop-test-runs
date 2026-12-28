@@ -1,6 +1,4 @@
-//! Numbers of the scene set that can be worked out by hand, so the golden file is not the only
-//! thing that says what a frame costs or hides: the List meter's baselines, the calibration
-//! scenes' areas, and the order of the stacked sheets' hidden counts.
+//! Numbers of the scene set that can be worked out by hand, as a check on the golden file.
 
 use framebind_render::cost::{ClassCost, FrameCost};
 
@@ -8,7 +6,6 @@ use super::measured;
 use super::measured::{AREA_TOLERANCE_PX, Measured};
 use crate::scene_set::{Calibration, Config, SceneId};
 
-/// The measurement of `frame` of `scene` at `config` in the light or dark theme.
 fn frame(scene: SceneId, name: &str, config: Config, dark: bool) -> &'static Measured {
     let found = measured()
         .iter()
@@ -25,7 +22,7 @@ fn assert_class(class: ClassCost, instances: usize, area_px: f64, what: &str) {
     );
 }
 
-/// Every quad class of `cost`, as one: the quad pipeline's instances and area.
+/// All quad classes together.
 fn quads(cost: &FrameCost) -> ClassCost {
     let classes = [cost.opaque_flat, cost.blended_plain, cost.rounded];
     ClassCost::new(
@@ -36,13 +33,7 @@ fn quads(cost: &FrameCost) -> ClassCost {
 
 #[test]
 fn the_list_costs_what_the_meter_counts() {
-    // The numbers of `gpu_energy.rs`'s `check_list_baseline`, at its configuration. Before the
-    // tab bar ended the page they were 22 quads and 464 glyphs at the top and 24 and 557
-    // scrolled; with the bar 23 and 443 at the top and 23 and 532 scrolled. The page with its
-    // search field, chips and avatar rows (no fill at rest) gives these, from one run.
-    // The rows without an end check (and without its room) move the times 28 dp out: the glyph
-    // rectangles 140,971 to 141,194 px² at the top and 176,054 to 175,649 scrolled, the counts
-    // unchanged.
+    // The same numbers as `check_list_baseline` in `gpu_energy.rs`.
     for dark in [false, true] {
         for (name, glyphs, glyph_area, total, quad_count, quad_area) in [
             ("top", 283, 141_194.0, 744_446.588, 25, 603_252.588),
@@ -79,13 +70,13 @@ fn calibration_scenes_cost_what_they_fill() {
             "rounded quad",
         );
         assert_class(of(Calibration::Shadow).shadow, 1, surface, "shadow");
-        // The batches scene: 200 layers of a 1 px quad and a 1 px line, a draw each.
+        // A draw for each of the 200 quads and 200 lines.
         let batches = of(Calibration::Batches);
         assert_class(batches.blended_plain, 200, 200.0, "layer quads");
         assert_eq!(batches.glyph, ClassCost::default(), "no glyphs");
         assert_eq!(batches.line.instances, 200, "layer lines");
         assert_eq!((batches.batches, batches.draws), (400, 400));
-        // The empty scene costs nothing but the surface it is drawn on.
+        // The empty scene costs only its surface.
         let empty = of(Calibration::Empty);
         let mut nothing = FrameCost::new();
         nothing.surface_px = surface;
@@ -99,26 +90,23 @@ fn hidden_counts_follow_the_layers() {
         for dark in [false, true] {
             let hidden = |scene, name| frame(scene, name, config, dark).hidden_writes;
             let sheets = |name| hidden(SceneId::StackedSheets, name);
-            // An opaque sheet hides cards under it; the dialog's translucent scrim hides
-            // nothing, but its opaque panel hides more.
+            // The sheet hides cards. The scrim is translucent and hides nothing, and the dialog's
+            // panel hides more.
             assert!(
                 sheets("cards") < sheets("sheet"),
                 "the sheet hides the cards"
             );
             assert!(sheets("sheet") < sheets("dialog"), "the panel hides more");
-            // Text on the page background: the background is the clear colour, so the page
-            // draws glyphs only, and a glyph hides nothing.
+            // The background is the clear colour, and a glyph hides nothing.
             assert_eq!(hidden(SceneId::TextPage, "top"), 0);
-            // The List's rows do not overlap each other, so little is hidden: under 5% of the
-            // surface (the golden file has the exact count).
+            // The rows do not overlap, so under 5% of the surface is hidden.
             let surface = u64::from(config.width_px) * u64::from(config.height_px);
             assert!(
                 hidden(SceneId::List, "top") * 20 < surface,
                 "{}",
                 config.name
             );
-            // 200 layers of an opaque quad then a 1 px line: each quad after the first hides
-            // the quad and the line before it.
+            // Each quad after the first hides the quad and the line before it.
             let layers = hidden(SceneId::Calibration(Calibration::Batches), "full surface");
             assert_eq!(layers, 2 * 199);
         }

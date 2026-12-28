@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- As the Compose twin's theme: DayNight with no title, the gallery's background in the
-         starting window (colors.xml, values-night/colors.xml). Flutter draws everything after
-         its first frame; NormalTheme stays behind the Flutter UI. -->
     <style name="LaunchTheme" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>

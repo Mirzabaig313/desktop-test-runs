@@ -5,10 +5,6 @@ import 'lucide.dart';
 import 'lucide_icon.dart';
 import 'theme.dart';
 
-/// Soft's filter chip on Material 3's `FilterChip`: a capsule 32 dp tall with a 1 dp `Outline`
-/// line, the label at 14 sp, `ChipOn` and its label while chosen. A chip with no [onTap] is
-/// disabled and shows a faint label (a chosen one, the chip-on colours at 0.38). Material keeps
-/// its ripple in place of `FillPressed` and its 48 dp touch height, as Soft does.
 class SoftChip extends StatelessWidget {
   const SoftChip(this.label, {required this.selected, required this.onTap, this.icon, super.key});
 
@@ -39,7 +35,6 @@ class SoftChip extends StatelessWidget {
       avatar: icon == null
           ? null
           : LucideIcon(icon!, size: ChipTokens.icon, color: labelColor),
-      // The line is drawn outside the body, so it takes none of the 32 dp or the 12 dp sides.
       shape: StadiumBorder(side: BorderSide(color: line, strokeAlign: BorderSide.strokeAlignOutside)),
       color: WidgetStatePropertyAll(fill),
       padding: const EdgeInsets.symmetric(horizontal: ChipTokens.padding),
@@ -53,8 +48,6 @@ class SoftChip extends StatelessWidget {
   }
 }
 
-/// A row of chips that scrolls sideways: 8 dp between chips and 4 dp at the sides (the room for
-/// a focus ring), one group named [label].
 class ChipRow extends StatelessWidget {
   const ChipRow({required this.label, required this.chips, super.key});
 

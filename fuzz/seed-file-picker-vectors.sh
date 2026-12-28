@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# Writes the seed corpora of the `file_picker_reply` and `file_picker_request` targets from
-# plugins/file-picker/wire-vectors.txt. For `file_picker_reply`: one file per `pick-reply` line of
-# either section, valid or refused, in the input layout the target reads (`[file cap, u32
-# LE][reply]`, see fuzz_targets/file_picker_reply.rs), with the cap 33554432
-# (MAX_PICKED_FILE_BYTES). For `file_picker_request`: one file per `pick` line of either section,
-# which is the payload itself. A byte
-# followed by `{n}` in a line's hex is that byte n times; a line whose repeat is over 65536 bytes
-# (the largest file and the file one byte past it) is left out, so every seed stays small, and the
-# fuzzer reaches the cap's refusal through the cap in the input. Each file is named for its line
-# number. Runs from any folder and writes into fuzz/corpus/, which is git-ignored.
+# Writes the seeds of `file_picker_reply` and `file_picker_request` into fuzz/corpus/, one file per
+# line of plugins/file-picker/wire-vectors.txt, named for its line number.
+#
+# A reply gets the file cap 33554432 (MAX_PICKED_FILE_BYTES) in front, as the target expects. In a
+# line, `61{3}` stands for `616161`. A line that repeats a byte more than 65536 times is left out,
+# to keep the seeds small.
 set -euo pipefail
 
 command -v xxd >/dev/null || { echo "xxd is missing" >&2; exit 2; }
@@ -21,7 +17,7 @@ requests="corpus/file_picker_request"
 mkdir -p "$replies" "$requests"
 
 awk -v replies="$replies" -v requests="$requests" '
-  # The hex of a line with each `xx{n}` written out; empty when a repeat is over 65536 bytes.
+  # The hex with each `xx{n}` written out, or empty when a repeat is over 65536 bytes.
   function expand(hex,    result, unit, count, i, piece) {
     result = ""
     while (match(hex, /[0-9a-f][0-9a-f]\{[0-9]+\}/)) {

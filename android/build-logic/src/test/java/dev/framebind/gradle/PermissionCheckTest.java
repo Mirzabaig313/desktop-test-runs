@@ -20,9 +20,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-/** The merged manifest's permissions read safely, and the diff against the manifest's keys. */
 public class PermissionCheckTest {
-    /** Where each case's merged manifest is copied. */
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     private final File appManifest = new File("/a/app/framebind-app.properties");
@@ -30,7 +28,7 @@ public class PermissionCheckTest {
 
     @Test
     public void requestedPermissionsAreReadFromEveryRequestTag() throws IOException {
-        // The declared <permission> is not among them: declaring one grants the app nothing.
+        // Declaring a <permission> grants the app nothing.
         assertEquals(
                 new TreeSet<>(
                         List.of(
@@ -84,7 +82,7 @@ public class PermissionCheckTest {
 
     @Test
     public void aLongPermissionNameIsCutAndEscapedInTheKey() {
-        // The name comes from a library's manifest: cut as a component's name is, then escaped.
+        // A library can choose the name, so it is cut and escaped.
         String name = "a\n" + "b".repeat(MergedManifestRules.MAX_NAME_SHOWN);
         String shown = "a\\u000a" + "b".repeat(MergedManifestRules.MAX_NAME_SHOWN - 2) + "...";
         List<String> lines =

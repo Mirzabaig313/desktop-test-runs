@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Writes the seed corpus of the `secure_store_blob` target from
-# plugins/secure-store/desktop/blob-vectors.txt: one file per line of its section `# files`, read or
-# refused, which is the secret's file itself, named as the line. Needs no xxd. Runs from any folder
-# and writes into fuzz/corpus/, which is git-ignored.
+# Writes the seeds of `secure_store_blob` into fuzz/corpus/: one file per line below `# files` in
+# plugins/secure-store/desktop/blob-vectors.txt, named as the line.
 set -euo pipefail
 
 cd "$(dirname "$0")"

@@ -7,7 +7,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What is owed is tried again, after growing waits, each try on a thread of its own. */
 class RemovalRetryTest {
     private val timer = TestRetryTimer()
     private val started = ArrayList<() -> Unit>()

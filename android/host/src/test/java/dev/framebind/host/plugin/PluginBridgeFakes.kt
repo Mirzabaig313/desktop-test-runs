@@ -18,7 +18,7 @@ internal data class Reply(
 )
 internal data class Event(val channel: String, val event: Int, val payload: ByteArray)
 
-/** Rust's side: a queue the pump waits on, and a record of every call into it. */
+/** Rust's side: a queue for the pump, and a record of every call into it. */
 internal class FakeNative : RustPluginQueue {
     val messages = LinkedBlockingQueue<ByteArray>()
     val replies = LinkedBlockingQueue<Reply>()
@@ -27,20 +27,20 @@ internal class FakeNative : RustPluginQueue {
     val delivers = AtomicInteger()
     val releases = AtomicInteger()
     val closes = AtomicInteger()
-    /** Holds `reply` until counted down, when set. */
+    /** When set, `reply` blocks until it is counted down. */
     @Volatile var replyGate: CountDownLatch? = null
     @Volatile var replyEntered: CountDownLatch? = null
-    /** What `event` answers: whether Rust has a listener. */
+    /** What `event` answers. */
     @Volatile var takesEvents = true
-    /** Runs as the wait returns null (the pump is about to end). */
+    /** Runs as the wait returns null, just before the pump ends. */
     @Volatile var onWaitNull: (() -> Unit)? = null
-    /** The next `reply` throws instead of recording, once, when set. */
+    /** The next `reply` throws once. */
     @Volatile var replyThrowsOnce = false
-    /** The next `reply` throws this very instance instead of recording, once, when set. */
+    /** The next `reply` throws this very instance once. */
     @Volatile var replyThrowable: Throwable? = null
     @Volatile private var ended = false
 
-    /** A new queue for another bridge, with what the last one recorded gone. */
+    /** Ready for another bridge. */
     fun reopen() {
         ended = false
         listOf(messages, replies, events).forEach { it.clear() }
@@ -123,16 +123,13 @@ internal class FakePlatform : PluginPlatform {
     val permissionRequests = LinkedBlockingQueue<Pair<String, Int>>()
     val activityStarts = LinkedBlockingQueue<Pair<Intent, Int>>()
 
-    /** The permissions the app's manifest requests, as the script sets them. */
     @Volatile var declared: Set<String> = emptySet()
 
-    /** How many times the bridge read [declared]. */
     val declaredReads = AtomicInteger()
 
-    /** The permissions granted now. */
     val granted: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** The rationale each permission reads now; false when the script set none. */
+    /** False for a permission that is not set. */
     val rationale = ConcurrentHashMap<String, Boolean>()
 
     override val activity: Activity
@@ -154,15 +151,14 @@ internal class FakePlatform : PluginPlatform {
     }
 }
 
-/** The host's refusal record in memory: two bridges given one stand for a restart. */
+/** In memory. Two bridges given the same one stand for a restart. */
 internal class FakeRefusalRecord : RefusalRecord {
-    /** What the record holds. */
     val names: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** How many times [add] or [remove] ran: each is a preferences write in production. */
+    /** Each one is a write to the preferences file in the app. */
     val writes = AtomicInteger()
 
-    /** When set, [add] throws instead of recording, as a failing preferences file could. */
+    /** When set, [add] throws, as a failing preferences file could. */
     @Volatile var addThrows = false
 
     override fun holds(permission: String) = permission in names
@@ -177,7 +173,7 @@ internal class FakeRefusalRecord : RefusalRecord {
     }
 }
 
-/** Records each hook in `seen` (and in the fake's log, for ordering). */
+/** Records each hook in `seen`, and in the fake's log for the order. */
 internal open class TestPlugin(
     override val channel: String,
     private val log: MutableList<String>,

@@ -4,10 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The Controls page's cards and texts against the gallery's Controls section
- * (`control_states/`): the same cards in the same order, with the same headers and texts.
- */
 class ControlsFixturesTest {
     private fun gallery(file: String) =
         FrameworkSource.read("crates/framebind-gallery/src/control_states/$file")
@@ -16,7 +12,6 @@ class ControlsFixturesTest {
     fun theCardsAreTheGallerysInTheGallerysOrder() {
         val section = gallery("mod.rs")
         val body = section.substring(section.indexOf("column(("), section.indexOf("))\n    .gap"))
-        // `tokens::tokens_card(),` and `top_bar::top_bar_card(),` name the module first.
         val order = Regex("""(\w+)::\w+\(\)""").findAll(body).map { it.groupValues[1] }.toList()
         val twin = ControlsFixtures.CARDS.map { it.file.substringBefore('/').removeSuffix(".rs") }
         assertEquals(order, twin)
@@ -123,7 +118,6 @@ class ControlsFixturesTest {
             .findAll(source).map { it.groupValues[1] to it.groupValues[2] }.toList()
         val twin = ControlsFixtures.TAB_BAR_TABS.map { it.first to it.second.name }
         assertEquals(tabs.map { it.first to it.second.lowercase().replace('_', '-') }, twin)
-        // Each tab's icon is a path set the twin carries and the gallery checks.
         for ((_, icon) in ControlsFixtures.TAB_BAR_TABS) assertTrue(icon.name, icon in Lucide.ALL)
     }
 

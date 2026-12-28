@@ -9,16 +9,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * A main-thread plugin's posted calls have the same bounds as a background plugin's queue:
- * [MAX_QUEUED_CALLS] calls and [MAX_QUEUED_BYTES] of payload waiting for the main thread. A call
- * past either is answered [PluginBridge.REPLY_BUSY] by the pump and never posted; a call leaves
- * the count as its task starts. The main thread here is a queue the test runs by hand.
- */
+/** The main thread is a queue that the test runs by hand. */
 class PluginMainQueueBoundTest {
     private val native = FakeNative()
 
-    /** Everything posted to the main thread, run only by [runMain]. */
     private val posted = LinkedBlockingQueue<Runnable>()
     private val main = Executor { posted += it }
     private var bridge: PluginBridge? = null
@@ -36,7 +30,7 @@ class PluginMainQueueBoundTest {
         bridge = PluginBridge.start(listOf(plugin), main, null, FakePlatform()) { native }
     }
 
-    /** Runs what waits for the main thread, on this thread, until nothing does. */
+    /** Runs what waits for the main thread until nothing does. */
     private fun runMain() {
         while (true) (posted.poll() ?: return).run()
     }
@@ -63,7 +57,6 @@ class PluginMainQueueBoundTest {
         assertTrue(answered.all { it.status == PluginBridge.REPLY_OK })
         // The posted calls ran, so the count is back to 0.
         send(last + 2, 0)
-        // The call reaches the main queue on the pump thread; the deadline is a hang guard.
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (native.replies.isEmpty()) {
             assertTrue("no reply", System.nanoTime() < deadline)

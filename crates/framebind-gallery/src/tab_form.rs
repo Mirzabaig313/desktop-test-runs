@@ -1,34 +1,27 @@
-//! The tab form, which every window but a `Compact` one shows, and the navigation state it shares with
-//! the sidebar form (`sidebar_form`).
+//! The gallery with a bottom tab bar, for every window that is not `Compact`, and the navigation
+//! state that it shares with `sidebar_form`.
 //!
-//! The tab form is the bottom tab bar, and above it one keyed child per tab, each a navigator of
-//! its own whose root is the tab's page. A floating bar (the Glass look's capsule) lies over the
-//! page instead, and the pages scroll under it (`dock`, `bars_inset`). One navigator is alive at a time (nested navigators are not
-//! supported), so a tab switch drops the pages pushed on the tab left. A page opened from a row is
-//! pushed on the shown tab's navigator and the bar stays.
-//!
-//! [`Navigation`] holds what the two forms and every page share: the row the sidebar selects, the
-//! tab, the layout, which form the app shows and whether the sidebar's pane shows. The form follows
-//! the density, which a host sets when it starts, so a window's size never changes it. The bar hides
-//! while the soft keyboard is up (`Env::keyboard_inset` above 0), whatever has the focus.
+//! Each tab is a new navigator, since nested navigators are not supported. A tab switch drops the
+//! pages pushed on the tab left. An attached bar sits below the page, and a floating one lies over
+//! it ([`dock`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use framebind_core::{
     BackEvent, BuildCx, Density, Dimension, Direction, Edges, ElementId, IconData, LayoutStyle,
-    Memo, Offsets, Position, Semantics, Signal, View, effect, memo, signal,
+    Memo, Offsets, Position, Signal, View, effect, memo, signal,
 };
 use framebind_widgets::{
     ContentInset, Navigator, SidebarPane, bars_inset, icons, navigator, tab_bar, theme_source,
 };
 
-use crate::{Gallery, Layout, Page, counted_home, fields, home, lab, pages};
+use crate::{Gallery, Layout, Page, counted_home, fields, hide_from_readers, home, lab, pages};
 
 #[cfg(test)]
 use crate::PROBE;
 
-/// The tabs of the bottom bar, in the order the bar shows them.
+/// In the order of the bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tab {
     Home,
@@ -40,12 +33,11 @@ pub(crate) enum Tab {
 impl Tab {
     pub(crate) const ALL: [Tab; 4] = [Tab::Home, Tab::Pages, Tab::Fields, Tab::Lab];
 
-    /// The tab's place in [`Tab::ALL`], the value the bar's `Signal<usize>` holds.
     pub(crate) fn index(self) -> usize {
         Tab::ALL.iter().position(|t| *t == self).unwrap_or(0)
     }
 
-    /// The tab at `index`; an index past the end gives the first tab.
+    /// The tab at `index`, or the first tab past the end.
     pub(crate) fn from_index(index: usize) -> Tab {
         Tab::ALL.get(index).copied().unwrap_or(Tab::Home)
     }
@@ -69,28 +61,24 @@ impl Tab {
     }
 }
 
-/// What the shell and every page share, made once beside the gallery's other state so it outlives
-/// each build of the shell. `Copy`; UI thread only.
+/// What the shell and every page share. Made beside the gallery's other state, so it outlives each
+/// build of the shell. UI thread only.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Navigation {
-    /// The sidebar's selected row: 0 is the home screen, and a page is its place in [`Page::ALL`]
-    /// plus 1.
+    /// The sidebar's row: 0 is the home screen, and a page is its place in [`Page::ALL`] plus 1.
     pub(crate) selected: Signal<usize>,
-    /// The shown tab's place in [`Tab::ALL`]: the signal the tab bar chooses with.
+    /// The shown tab's place in [`Tab::ALL`].
     tab: Signal<usize>,
-    /// Which tree each page shows.
     pub(crate) layout: Signal<Layout>,
-    /// Whether the app shows the sidebar form.
+    /// Whether the app shows the sidebar. It follows the density, not the window's size.
     pub(crate) has_sidebar: Memo<bool>,
-    /// The sidebar's pane, with the user's choice to show it, kept while the app runs.
+    /// The sidebar's pane, with the user's choice to show it.
     pub(crate) pane: SidebarPane,
-    /// The page a gallery started on it pushes over the Pages tab's root, until that tab is
-    /// first built.
+    /// The page to push over the Pages tab's root when that tab is first built.
     pushed_at_start: Signal<Option<Page>>,
 }
 
 impl Navigation {
-    /// The state on the home screen, with `layout` as the layout.
     pub(crate) fn new(cx: &mut BuildCx, layout: Layout) -> Navigation {
         let density = cx.env().density;
         Navigation {
@@ -103,20 +91,18 @@ impl Navigation {
         }
     }
 
-    /// The tab shown, tracked. The tests read it.
     #[cfg(test)]
     pub(crate) fn tab(self) -> Tab {
         Tab::from_index(self.tab.get())
     }
 
-    /// Shows `tab`. Its navigator is a new one, so the pages pushed on the tab left are dropped.
+    /// Shows `tab`, and drops the pages pushed on the one left.
     pub(crate) fn show_tab(self, tab: Tab) {
         self.tab.set(tab.index());
     }
 
-    /// Starts the gallery on `page`, before the shell is built: its row of the sidebar, and in the
-    /// tab form the Fields or the Lab tab, or the page pushed over the Pages tab. The form is not
-    /// known yet: the host sets the density after the first build.
+    /// Starts the gallery on `page`. Sets both the sidebar's row and the tab, because the host sets
+    /// the density only after the first build.
     pub(crate) fn start_on(self, page: Page) {
         self.select(page);
         match page {
@@ -129,23 +115,19 @@ impl Navigation {
         }
     }
 
-    /// Selects the sidebar's row of `page`, which shows it.
     pub(crate) fn select(self, page: Page) {
         self.selected.set(page.index() + 1);
     }
 }
 
 impl Gallery {
-    /// Whether the page being built is pushed over another, so its bar has a Back button. Read while
-    /// the page is built.
+    /// Whether the page being built has one below it, and so a Back button. Not tracked.
     pub(crate) fn is_pushed(self) -> bool {
         self.nav.can_pop().get_untracked()
     }
 }
 
-/// The tab form, for a column that fills the window: the shown tab's page over the tab bar. The
-/// bar hides while the soft keyboard is up; a field focused with no soft keyboard (a hardware one,
-/// or the keyboard closed with Back) keeps it.
+/// The shown tab's page over the tab bar, which hides while the soft keyboard is up.
 pub(crate) fn build(
     cx: &mut BuildCx,
     state: impl Fn(Navigator) -> Gallery + Copy + 'static,
@@ -157,8 +139,8 @@ pub(crate) fn build(
     let keyboard_up = memo(move || keyboard_inset.get() > 0.0);
     let content = cx.element();
     cx.bind_layout(content, move || {
-        // The bar keeps the bottom edge clear itself; while it is hidden the page keeps it: the
-        // safe area's bottom holds the keyboard then.
+        // The bar keeps the bottom edge clear itself. While it is hidden, the safe area's bottom
+        // holds the keyboard.
         let area = safe_area.get();
         LayoutStyle {
             direction: Direction::Column,
@@ -182,7 +164,7 @@ pub(crate) fn build(
         move |cx, &index| {
             let tab = Tab::from_index(index);
             let building = Rc::clone(&building);
-            // Every page's scroller under the bar takes its room (`under_bars`).
+            // The pages' scroll views take this room with `under_bars`.
             bars_inset(inset, move || {
                 move |cx: &mut BuildCx| build_tab(cx, state, navigation, &building, tab)
             })
@@ -199,11 +181,9 @@ pub(crate) fn build(
     vec![content, dock(cx, bar, inset)]
 }
 
-/// The bar's dock. A floating bar (the look's `side_inset` above 0: the Glass look) lies over the
-/// page, at the bottom, and the pages scroll under it: `inset` holds the room it takes, its height
-/// with its margins, or none while it is hidden. Only the capsule takes a touch: the dock lets one
-/// beside it through to the page. An attached bar stays below the page, as before, and takes no
-/// room from it.
+/// Places the bar. A floating bar (its `side_inset` is above 0) lies over the page, and `inset`
+/// gets the room it covers. Touches beside its capsule go through to the page. An attached bar sits
+/// below the page.
 fn dock(cx: &mut BuildCx, bar: ElementId, inset: Signal<ContentInset>) -> ElementId {
     let dock = cx.element();
     cx.set_children(dock, &[bar]);
@@ -242,14 +222,10 @@ fn dock(cx: &mut BuildCx, bar: ElementId, inset: Signal<ContentInset>) -> Elemen
     dock
 }
 
-/// The shown tab and its navigator, written when the tab is built: the bar's open event needs
-/// the navigator of the tab that is chosen now.
+/// The shown tab and its navigator, for the bar's `on_open`.
 type Shown = Rc<Cell<Option<(Tab, Navigator)>>>;
 
-/// A tap on the tab at `index` of the bar, after the bar chose it: when it is the tab already
-/// shown, its pushed page pops, so the tab is at its root again (the navigator's own transition,
-/// full or reduced). At the root, and on a tab that was not shown, nothing happens. The gallery
-/// pushes one page deep; the loop would also take a deeper stack to the root.
+/// A tap on the tab already shown goes back to its root.
 fn pop_chosen_tab(shown: &Shown, index: usize) {
     if let Some((tab, nav)) = shown.get()
         && tab == Tab::from_index(index)
@@ -258,7 +234,7 @@ fn pop_chosen_tab(shown: &Shown, index: usize) {
     }
 }
 
-/// One tab: a new navigator whose root is the tab's page, and the back handler of a tab root.
+/// A tab: a new navigator on the tab's page, and a back handler for its root.
 fn build_tab(
     cx: &mut BuildCx,
     state: impl Fn(Navigator) -> Gallery + Copy + 'static,
@@ -289,7 +265,6 @@ fn build_tab(
     holder
 }
 
-/// The page a tab opens on.
 fn root_page(g: Gallery, tab: Tab) -> Box<dyn View> {
     match tab {
         Tab::Home => Box::new(counted_home(home::screen(g))),
@@ -299,10 +274,8 @@ fn root_page(g: Gallery, tab: Tab) -> Box<dyn View> {
     }
 }
 
-/// An element that takes system Back while a tab other than Home shows its root: the navigator's
-/// own handler is not enabled there. It exists only then, and is built after the navigator, so it
-/// is the handler the app uses; a pushed page removes it and the navigator's handler is the
-/// active one again, predictive back included. Only the end of a gesture acts.
+/// Makes Back at the root of any tab but Home show the Home tab. The handler exists only there, so
+/// that a pushed page has the navigator's own, with its predictive back.
 fn root_back(
     cx: &mut BuildCx,
     navigation: Navigation,
@@ -316,10 +289,7 @@ fn root_back(
         height: Dimension::Dp(0.0),
         ..LayoutStyle::default()
     });
-    cx.bind_semantics(slot, || Semantics {
-        hidden: true,
-        ..Semantics::default()
-    });
+    hide_from_readers(cx, slot);
     cx.bind_children(slot, move |cx| {
         if tab == Tab::Home || can_pop.get() {
             return Vec::new();

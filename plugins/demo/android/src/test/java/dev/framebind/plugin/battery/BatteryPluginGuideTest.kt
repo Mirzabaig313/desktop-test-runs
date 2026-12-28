@@ -9,16 +9,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The battery plugin of `docs/guides/writing-a-plugin.md` §5.3, compiled and run (roadmap
- * R-PKG-5). `BatteryPlugin.kt` beside this file is the guide's code block word for word, which
- * [theGuideQuotesThisFileWordForWord] checks, so the example in the guide compiles with the
- * module's tests. The paths a JVM test can run are the ones that reach no Android service: the
- * level and the broadcast need a device.
+ * Keeps the battery example of the plugin guide compiling. `BatteryPlugin.kt` beside this file is
+ * the guide's code block, word for word. The level and the broadcast need a device.
  */
 class BatteryPluginGuideTest {
     private val answers = mutableListOf<PluginAnswer>()
 
-    /** Calls method [method] with [payload] on [plugin], answers into [answers]. */
     private fun call(plugin: BatteryPlugin, method: Int, payload: ByteArray = ByteArray(0)) {
         val call = PluginTesting.forTest(plugin, 1, method, payload) { answers += it }
         PluginTesting.runOnCall(plugin, call)
@@ -84,7 +80,6 @@ class BatteryPluginGuideTest {
         assertTrue(host.events.isEmpty())
     }
 
-    /** [relative], looked up from the test's working folder and each folder above it. */
     private fun findAbove(relative: String): File {
         val start = File(System.getProperty("user.dir") ?: ".").absoluteFile
         return generateSequence(start) { it.parentFile }

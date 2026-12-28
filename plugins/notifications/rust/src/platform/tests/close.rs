@@ -1,5 +1,3 @@
-//! The close, the drop and the cancel.
-
 use super::*;
 use framebind_core::plugin::HalfEvents;
 
@@ -96,14 +94,12 @@ fn a_close_waits_for_its_bound_at_most() {
     });
     removal.wait_until_it_runs();
     desk.engine.wait_for_the_closes_wait();
-    // The close waits, and the pace thread for its removal.
     desk.engine
         .advance_with_waiting(MAX_CLOSE_REMOVAL_MS - 1, 2);
     assert_eq!(closed.try_recv(), Err(mpsc::TryRecvError::Empty));
     desk.engine.advance(1);
     closed.recv_timeout(HANG_GUARD).expect("the close returns");
     closer.join().expect("the close");
-    // The removal goes on.
     assert_eq!(desk.system.on_screen(), [1]);
     removal.let_go();
     desk.idle();
@@ -402,7 +398,7 @@ fn a_drop_with_no_close_makes_the_owed_clear() {
     assert_eq!(answers.try_recv(), Ok(failed()));
     let removal = system.hold_next_removal();
     let shared = Arc::downgrade(&engine.shared);
-    // It waits for nothing: the removal is held.
+    // The drop does not wait: the removal is held.
     drop(engine);
     removal.wait_until_it_runs();
     removal.let_go();

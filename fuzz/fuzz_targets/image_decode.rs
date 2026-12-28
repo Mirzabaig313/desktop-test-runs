@@ -6,9 +6,8 @@ use libfuzzer_sys::fuzz_target;
 #[allow(dead_code, reason = "the memory test uses the rest")]
 mod heap;
 
-// The desktop picture decoder. The first byte names the format and the ask, the rest is the file.
-// What the decode held on the heap is compared with what it said it would hold.
-// `seed-image-decode.sh` writes the seeds, a folder for each format.
+// The first byte selects the format and the ask, and the rest is the file. The decoder may not hold
+// more memory than it reserved.
 fuzz_target!(|input: &[u8]| {
     let (allowed, peak) =
         heap::peak_of(|| framebind_image_decoder::fuzz_entry::image_decode(input));

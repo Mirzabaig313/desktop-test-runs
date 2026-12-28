@@ -1,11 +1,6 @@
 import SwiftUI
 
-/// The SwiftUI twin of the gallery's Glass pages (Home, Pages, List, Fields) and its Text page,
-/// with a Controls and a Platform page, in the system's own look. On an iPhone and an iPad the
-/// window is a `TabView` with Home, Pages, Fields and Lab; on the Mac idiom and on macOS it is a
-/// `NavigationSplitView`.
-/// `--open` with `list`, `fields`, `text`, `desktop`, `controls` or `platform` chooses the first
-/// page (`TabStart`, `SplitStart`).
+/// The SwiftUI comparison app for the gallery's pages, in the system's own look.
 @main
 struct TwinApp: App {
     var body: some Scene {
@@ -28,10 +23,7 @@ private struct Root: View {
                 SplitRoot(home: $home, mode: $mode)
             }
         }
-        // The whole window, bars and sidebar included, shows the chosen scheme.
         .preferredColorScheme(mode.scheme)
-        // Reduce motion turns SwiftUI's own animations off; the system's Reduce Motion setting is
-        // not the app's to change.
         .transaction { transaction in
             if home.reduceMotion { transaction.disablesAnimations = true }
         }
@@ -39,7 +31,6 @@ private struct Root: View {
 }
 
 extension ThemeMode {
-    /// The scheme the window is forced to, nil to follow the system.
     var scheme: ColorScheme? {
         switch self {
         case .system: nil
@@ -49,14 +40,11 @@ extension ThemeMode {
     }
 }
 
-/// The Mac idiom's and macOS's window: the sidebar of `SidebarPage`'s rows, and the selected
-/// row's page in the detail column's navigation stack, over which a page row pushes its page.
 private struct SplitRoot: View {
     @Binding var home: HomeState
     @Binding var mode: ThemeMode
     @State private var selection: SidebarPage?
     @State private var path: [Pushed]
-    /// The system's hide and show of the sidebar: its toolbar button writes it.
     @State private var columns = NavigationSplitViewVisibility.all
 
     init(home: Binding<HomeState>, mode: Binding<ThemeMode>) {
@@ -78,7 +66,6 @@ private struct SplitRoot: View {
                     }
             }
         }
-        // Another row drops the pages pushed over the last one.
         .onChange(of: selection) { _ in path = [] }
     }
 }
@@ -97,8 +84,6 @@ private struct Sidebar: View {
     }
 }
 
-/// The tab form's window (every idiom but the Mac's): four tabs, each a navigation stack over its root page. A tab switch
-/// drops the pages pushed on the other tabs, as the gallery's tab bar does.
 private struct TabRoot: View {
     @Binding var home: HomeState
     @Binding var mode: ThemeMode
@@ -133,7 +118,6 @@ private struct TabRoot: View {
         Binding(get: { paths[item] ?? [] }, set: { paths[item] = $0 })
     }
 
-    /// The tab's root page (`TwinTab.root`), or the Pages page for the Pages tab.
     @ViewBuilder
     private func root(_ item: TwinTab) -> some View {
         if let page = item.root {
@@ -144,7 +128,6 @@ private struct TabRoot: View {
     }
 }
 
-/// A pushed page: a page row's page, or the Controls or the Platform page.
 private struct PushedContent: View {
     let pushed: Pushed
     @Binding var home: HomeState
@@ -159,9 +142,6 @@ private struct PushedContent: View {
     }
 }
 
-/// A page by its sidebar row, with its title and the footer under it. Home sets its own large
-/// title. The Fields and Lab pages at a root (a tab's or the split view's) have a large title,
-/// as the gallery's tab roots do; a pushed page and the List and Text pages an inline one.
 private struct PageContent: View {
     let page: SidebarPage
     @Binding var home: HomeState
@@ -197,7 +177,6 @@ private struct PageContent: View {
 }
 
 extension View {
-    /// The gallery's footer line under the page.
     func withFooter() -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) { Footer() }
     }

@@ -2,7 +2,6 @@ import XCTest
 
 @testable import TwinModel
 
-/// The Fields page's plain part against the gallery's `fields.rs`, read as text.
 final class FieldsModelTests: XCTestCase {
     func testEchoNeverHoldsThePassword() {
         var model = FieldsModel()
@@ -10,12 +9,9 @@ final class FieldsModelTests: XCTestCase {
         model.email = "ada@example.com"
         model.note = "hi"
         let password = "correct horse battery"
-        // Continue's rule reads whether the password is filled in, never the password.
         XCTAssertTrue(model.canContinue(passwordFilled: !password.isEmpty))
         XCTAssertFalse(model.echoLine.contains("correct"))
-        // Not even its length (21 graphemes) reaches the line.
         XCTAssertFalse(model.echoLine.contains("21"))
-        // The model has no property that could hold it.
         let stored = Mirror(reflecting: model).children.compactMap(\.label)
         XCTAssertEqual(stored, ["name", "email", "note"])
     }
@@ -23,7 +19,6 @@ final class FieldsModelTests: XCTestCase {
     func testEmailWithoutAtIsAnError() throws {
         XCTAssertEqual(FieldsModel.emailError(for: "ada.example.com"), "Enter an email address")
         XCTAssertNil(FieldsModel.emailError(for: "ada@example.com"))
-        // The text is the gallery's own constant.
         let source = try rustSource("crates/framebind-gallery/src/fields.rs")
         let found = try regexMatches(#"EMAIL_ERROR: &str = "([^"]*)";"#, in: source)
         XCTAssertEqual(found.count, 1)
@@ -45,7 +40,6 @@ final class FieldsModelTests: XCTestCase {
         let body = try rustFunction("echo_line", in: source)
         let found = try regexMatches(#""(name \{\} [^"]*)""#, in: body)
         XCTAssertEqual(found.count, 1)
-        // Fill the format's four `{}` in order: name length, email length, email, note length.
         var line = found[0][0]
         for value in ["3", "15", "ada@example.com", "2"] {
             let slot = try XCTUnwrap(line.range(of: "{}"))
@@ -57,7 +51,6 @@ final class FieldsModelTests: XCTestCase {
         model.email = "ada@example.com"
         model.note = "hi"
         XCTAssertEqual(model.echoLine, line)
-        // Before any typing the gallery's echo is all zeros.
         XCTAssertEqual(FieldsModel().echoLine, "name 0 · email 0 <> · note 0")
     }
 
@@ -71,7 +64,6 @@ final class FieldsModelTests: XCTestCase {
         let source = try rustSource("crates/framebind-gallery/src/fields.rs")
         let placeholders = try regexMatches(#"\.placeholder\("([^"]*)"\)"#, in: source)
         XCTAssertEqual(placeholders.map { $0[0] }, FieldsModel.placeholders)
-        // `section(label, Some(hint), body)`, the call spread over lines or not.
         let sections = try regexMatches(#"section\(\s*"([^"]*)",\s*Some\("([^"]*)"\)"#, in: source)
         XCTAssertEqual(sections.map { [$0[0], $0[1]] }, FieldsModel.sections.map { [$0.0, $0.1] })
         let labels = try regexMatches(#"\.reveal_label\("([^"]*)"\)"#, in: source)
@@ -90,12 +82,10 @@ final class FieldsModelTests: XCTestCase {
     }
 
     func testSearchFieldKeepsTheWidgetsDefaultPlaceholder() throws {
-        // The gallery's search field sets no placeholder of its own ...
         let source = try rustSource("crates/framebind-gallery/src/fields.rs")
         let calls = try regexMatches(#"search_field\([^)]*\)(\.placeholder)?"#, in: source)
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls[0][0], "")
-        // ... so it shows the widget's default, which the twin copies.
         let widget = try rustSource("crates/framebind-widgets/src/search_field.rs")
         let found = try regexMatches(#"const DEFAULT_SEARCH: &str = "([^"]*)";"#, in: widget)
         XCTAssertEqual(found.count, 1)

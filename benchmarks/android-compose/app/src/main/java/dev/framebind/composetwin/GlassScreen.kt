@@ -68,16 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import kotlinx.coroutines.launch
 
-/**
- * The glass page (the glass plan's task 12, 2026-12-14-glass-pass): the gallery's List
- * page in its Glass look (list_glass.rs). The 10,000 rows of the List page in inset groups under time
- * headers scroll under a floating capsule bar, whose background is the list itself, blurred.
- *
- * The rows do what the List page's do (swipe to delete with Undo, long press to select). The page
- * reaches the window's bottom edge, so it is drawn without the shell's footer. The blur is the
- * platform's way since Android 12: the list is recorded into a `GraphicsLayer`, drawn once as the page
- * and once more, moved, into a layer of the bar's size with a `RenderEffect` blur.
- */
+/** The gallery's List page in its Glass look. */
 @Composable
 fun GlassScreen() {
     var model by remember { mutableStateOf(ListModel()) }
@@ -112,7 +103,6 @@ fun GlassScreen() {
                 Modifier
                     .fillMaxSize()
                     .drawWithContent {
-                        // The background too: a blur over nothing would show the rows alone.
                         page.record {
                             drawRect(background)
                             this@drawWithContent.drawContent()
@@ -152,7 +142,6 @@ fun GlassScreen() {
     }
 }
 
-/** A group's header: its label at the bottom of a slot as tall as a row, as the gallery's. */
 @Composable
 private fun GroupHeader(label: String) {
     val inset = Tokens.space.l + GlassTokens.HEADER_INSET
@@ -172,7 +161,6 @@ private fun GroupHeader(label: String) {
     }
 }
 
-/** A row's piece of its group: the card fill, the group's corners on its first and last row. */
 @Composable
 private fun GroupRow(first: Boolean, last: Boolean, row: @Composable (RowLook) -> Unit) {
     val fill = AppTheme.colors.surface
@@ -195,7 +183,6 @@ private fun GroupRow(first: Boolean, last: Boolean, row: @Composable (RowLook) -
     Box(if (shape == null) inGroup else inGroup.clip(shape)) { row(look) }
 }
 
-/** The capsule: the four tabs over the blurred page. The first is chosen; a tap changes nothing. */
 @Composable
 private fun GlassBar(page: GraphicsLayer, list: LazyListState, modifier: Modifier) {
     val width = GlassModel.barWidth(Tab.entries.size, LocalDensity.current.fontScale)
@@ -237,18 +224,10 @@ private fun GlassTab(tab: Tab, chosen: Boolean, modifier: Modifier) {
 private val LABEL = TypeStyle(GlassTokens.LABEL_SIZE, 1.2f, 600)
 private const val PILL_INSET = (GlassTokens.BAR_HEIGHT - GlassTokens.PILL_HEIGHT) / 2
 
-/** The light along the capsule's edge, stronger at its top. */
 private val RIM = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.08f)))
 
-/** How much of [blurred]'s tint covers the blur. */
 private const val TINT_ALPHA = 0.55f
 
-/**
- * Draws [page] behind the content, blurred and under [tint]. The layer that blurs is as large as the
- * content, and its edge pixels stand for what lies outside it. The blur is drawn again whenever [list]
- * scrolls: the rows are layers that only move then, so the page's own drawing does not run again.
- * Before Android 12 there is no `RenderEffect`, and the bar is [tint] alone.
- */
 private fun Modifier.blurred(page: GraphicsLayer, list: LazyListState, tint: Color): Modifier {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return background(tint)
     return composed {
@@ -261,7 +240,6 @@ private fun Modifier.blurred(page: GraphicsLayer, list: LazyListState, tint: Col
                     .asComposeRenderEffect()
             }
             onDrawBehind {
-                // Read here, so a scroll draws this again and composes nothing.
                 list.firstVisibleItemIndex
                 list.firstVisibleItemScrollOffset
                 blur.record { translate(-place.x, -place.y) { drawLayer(page) } }
