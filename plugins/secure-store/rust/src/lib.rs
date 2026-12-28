@@ -142,6 +142,11 @@
 //! reply, a [`Secret`], and an answer that came too late. The caller's own bytes, and what the
 //! operating system copies, are not this crate's to wipe. Nothing is logged.
 //!
+//! # In an app's tests
+//!
+//! `testing::MemoryStore` keeps secrets in memory and can fail as the systems' stores do. It is not
+//! in a release build.
+//!
 //! # Platform halves
 //!
 //! With no platform half registered every call is `Unavailable`. A half is registered with
@@ -162,6 +167,8 @@ mod secret;
 mod security;
 mod store;
 mod strength;
+#[cfg(debug_assertions)]
+pub mod testing;
 mod wire;
 
 pub use error::SecureStoreError;

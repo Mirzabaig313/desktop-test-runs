@@ -101,7 +101,7 @@ impl SecureStore {
     /// The old secret stays after every error but [`Io`](SecureStoreError::Io),
     /// [`TimedOut`](SecureStoreError::TimedOut), [`Cancelled`](SecureStoreError::Cancelled),
     /// [`Closed`](SecureStoreError::Closed) and [`Unavailable`](SecureStoreError::Unavailable),
-    /// after which either can be there.
+    /// after which either can be there. [`SecureStoreError::may_have_stored`] tells the two apart.
     pub fn put(
         &self,
         name: &str,

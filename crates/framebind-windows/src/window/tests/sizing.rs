@@ -1,6 +1,6 @@
 use framebind_host::host::viewport::{MAX_SURFACE_SIDE_PX, Viewport};
 
-use super::super::sizing::{Sizing, default_client_px};
+use super::super::sizing::{Sizing, client_px, fitted};
 
 fn viewport(width_px: u32, height_px: u32, scale: f32) -> Option<Viewport> {
     Some(Viewport {
@@ -64,8 +64,19 @@ fn a_bad_dpi_at_start_is_unscaled() {
 }
 
 #[test]
-fn the_default_size_follows_the_scale() {
-    assert_eq!(default_client_px(96), (1_024, 720));
-    assert_eq!(default_client_px(144), (1_536, 1_080));
-    assert_eq!(default_client_px(0), (1_024, 720));
+fn a_drawing_area_follows_the_scale() {
+    assert_eq!(client_px((1_024, 720), 96), (1_024, 720));
+    assert_eq!(client_px((1_024, 720), 144), (1_536, 1_080));
+    assert_eq!(client_px((300, 201), 120), (375, 251));
+    assert_eq!(client_px((1_024, 720), 0), (1_024, 720));
+}
+
+#[test]
+fn a_window_is_no_larger_than_the_free_area() {
+    assert_eq!(fitted((1_600, 900), Some((1_366, 728))), (1_366, 728));
+    assert_eq!(fitted((1_000, 900), Some((1_366, 728))), (1_000, 728));
+    assert_eq!(fitted((1_000, 700), Some((1_366, 728))), (1_000, 700));
+    for unknown in [None, Some((0, 728)), Some((1_366, -1))] {
+        assert_eq!(fitted((1_600, 900), unknown), (1_600, 900));
+    }
 }

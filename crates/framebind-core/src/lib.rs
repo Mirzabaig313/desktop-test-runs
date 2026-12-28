@@ -98,6 +98,7 @@ mod ui_channel;
 mod unwind;
 mod view;
 mod warnings;
+mod window_close;
 mod window_request;
 mod window_size;
 
@@ -170,6 +171,7 @@ pub use ui_channel::{
 };
 pub use view::{BuildCx, Env, Image, ImageFit, ImageState, View, provide};
 pub use warnings::{Warning, warn};
+pub use window_close::{CloseHold, MAX_CLOSE_WAIT_MS, on_window_close};
 pub use window_request::{
     ButtonLayout, MAX_SIDE_BUTTONS, MAX_WINDOW_REQUESTS, ResizeEdge, WindowButton, WindowFrame,
     WindowRequest,

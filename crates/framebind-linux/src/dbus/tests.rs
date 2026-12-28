@@ -330,7 +330,7 @@ fn a_fractional_scale_keeps_the_portals_values() {
     );
     client.value(APPEARANCE, "color-scheme", &color_scheme(1));
     assert!(slot.apply(&mut fixture.driver));
-    let mut scale = WindowScale::new(true);
+    let mut scale = WindowScale::new(true, (1024, 720));
     let outputs = Outputs::default();
     for (step, scale_120ths) in [150_u32, 180, 150].into_iter().enumerate() {
         assert!(scale.fractional_scale(scale_120ths));

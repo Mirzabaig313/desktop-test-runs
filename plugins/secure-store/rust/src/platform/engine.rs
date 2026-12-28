@@ -139,7 +139,7 @@ impl<K: SecretKeeper> fmt::Debug for SecureStoreEngine<K> {
     }
 }
 
-fn answer(
+pub(crate) fn answer(
     keeper: &impl SecretKeeper,
     is_wanted: &dyn Fn() -> bool,
     request: Request,
@@ -185,7 +185,10 @@ pub(super) const fn passes_app_only(readers: Readers, is_simulator: bool) -> boo
 }
 
 /// `app_only` is judged first.
-fn check_strength(keeper: &impl SecretKeeper, strength: Strength) -> Result<(), ErrorCode> {
+pub(crate) fn check_strength(
+    keeper: &impl SecretKeeper,
+    strength: Strength,
+) -> Result<(), ErrorCode> {
     if strength.needs_app_only() && !passes_app_only(keeper.readers(), IS_SIMULATOR) {
         return Err(ErrorCode::TooWeak);
     }

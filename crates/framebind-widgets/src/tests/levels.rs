@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use framebind_core::testing;
 use framebind_core::{
-    App, EditBuffer, Key, KeyEvent, PointerEvent, PointerPhase, Rgba, ShadowStyle, signal,
+    Align, App, EditBuffer, Key, KeyEvent, PointerEvent, PointerPhase, Rgba, ShadowStyle, signal,
 };
 use framebind_render::testing::InstanceData;
 
@@ -17,8 +17,8 @@ use super::{MS, NONE, app_at, button_node, premul};
 use crate::controls::TOUCH_CONTROLS;
 use crate::{
     ButtonVariant, ColorRole, Level, Levels, Look, LookInput, Material, Materials, Radius, SOFT,
-    SPACE, SwipeEdge, Theme, button, card, column, default_theme, divider, set_look, show_snackbar,
-    swipe_row, text, text_field,
+    SPACE, SwipeEdge, Theme, button, card, column, default_theme, divider, icon_button, icons,
+    set_look, show_snackbar, swipe_row, text, text_field,
 };
 
 const HOVER: Rgba = Rgba(10, 20, 30, 255);
@@ -203,6 +203,29 @@ fn the_dialog_draws_the_overlay_level_and_the_sheet_material() {
     let q = quad_with_radius(&i, 11.0, "dialog");
     assert_edge(&q, MUTED, (2.5, PRIMARY), "dialog");
     assert_one_shadow(&i, &q, OVERLAY_SHADOW, 11.0, "dialog");
+}
+
+/// A tonal fill can have the colour of the page, so the border is what shows the button.
+#[test]
+fn an_icon_button_has_the_fill_and_the_border_of_its_variant() {
+    let quad_of = |variant: ButtonVariant| {
+        let mut app = app_at(400, 1.0, move || {
+            column((icon_button(icons::PLUS, "Add")
+                .variant(variant)
+                .on_tap(|| {}),))
+            .align(Align::Start)
+        });
+        let i = draw_with(&mut app, PROBE);
+        i.quads.iter().find(|q| q.bounds[2] > 0.0).copied()
+    };
+    let colors = default_theme(false).colors;
+    let tonal = quad_of(ButtonVariant::Tonal).expect("a tonal button has a ground");
+    assert_eq!(tonal.fill, premul(PRESSED));
+    assert_eq!((tonal.border, tonal.border_width), (premul(OUTLINE), 1.25));
+    let danger = quad_of(ButtonVariant::Danger).expect("a danger button has a ground");
+    assert_eq!(danger.border, premul(colors.danger_pressed));
+    let filled = quad_of(ButtonVariant::Filled).expect("a filled button has a ground");
+    assert_eq!(filled.border_width, 0.0);
 }
 
 #[test]

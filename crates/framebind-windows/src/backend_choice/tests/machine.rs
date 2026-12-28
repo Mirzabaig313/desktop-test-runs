@@ -15,6 +15,7 @@ use framebind_render::scene::Scene;
 
 use super::*;
 use crate::event_loop::waits::Waits;
+use crate::window::sizing::AskedSizes;
 use crate::window::win32::{Window, declare_dpi_awareness};
 use crate::window::{Answer, WindowAsk, WindowClient, WindowEvent};
 
@@ -127,7 +128,7 @@ fn presents_cleared_frames(
     let seen = Rc::new(RefCell::new(Seen::default()));
     let slot = Rc::new(RefCell::new(None));
     let (client_seen, client_slot) = (Rc::clone(&seen), Rc::clone(&slot));
-    let window = Window::open(title, &waits, &log, |_| {
+    let window = Window::open(title, AskedSizes::UNASKED, &waits, &log, |_| {
         Box::new(Client {
             seen: client_seen,
             backend: client_slot,

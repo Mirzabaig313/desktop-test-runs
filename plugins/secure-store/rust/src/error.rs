@@ -107,6 +107,43 @@ pub enum SecureStoreError {
 }
 
 impl SecureStoreError {
+    /// Whether a [`put`](crate::SecureStore::put) that failed with this error can have stored its
+    /// secret all the same. With `false` the old secret, or none, is there as before.
+    ///
+    /// An app that notes which secrets it has takes the note back only after `false`. After `true`
+    /// it reads the secret, or puts it again.
+    ///
+    /// ```
+    /// use framebind_plugin_secure_store::SecureStoreError;
+    ///
+    /// assert!(SecureStoreError::TimedOut.may_have_stored());
+    /// assert!(!SecureStoreError::Locked.may_have_stored());
+    /// ```
+    #[must_use]
+    pub const fn may_have_stored(self) -> bool {
+        // No `_` arm: a new error has to be judged here.
+        match self {
+            SecureStoreError::Unavailable
+            | SecureStoreError::Io
+            | SecureStoreError::TimedOut
+            | SecureStoreError::Cancelled
+            | SecureStoreError::Closed => true,
+            SecureStoreError::BadName
+            | SecureStoreError::Empty
+            | SecureStoreError::TooLarge
+            | SecureStoreError::Full
+            | SecureStoreError::KeyLost
+            | SecureStoreError::Corrupt
+            | SecureStoreError::NotSigned
+            | SecureStoreError::TooWeak
+            | SecureStoreError::NoHardware
+            | SecureStoreError::Locked
+            | SecureStoreError::Refused
+            | SecureStoreError::UnknownVersion
+            | SecureStoreError::Busy => false,
+        }
+    }
+
     /// Reads only the code of a platform half's answer, never its message. The channel's own
     /// `TooLarge` is about the message, and only a put's holds something of the app's.
     pub(crate) fn from_plugin(method: u32, error: PluginError) -> SecureStoreError {

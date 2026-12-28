@@ -356,7 +356,13 @@ pub extern "C" fn framebind_host_destroy(host: i64) {
             // SAFETY: `ptr` comes from `Box::into_raw` in `hand_out`. `release` removed it from the
             // table, so this is its only free, and it refuses a host in use, so no reference is
             // live.
-            drop(unsafe { Box::from_raw(ptr.cast::<AppleHost>()) });
+            let host = unsafe { Box::from_raw(ptr.cast::<AppleHost>()) };
+            #[cfg(target_os = "macos")]
+            let mut host = host;
+            // A panic of the app's code still drops the host.
+            #[cfg(target_os = "macos")]
+            host.window_closes();
+            drop(host);
         } else if host != 0 {
             log::process_error(if handles::is_in_use(host) {
                 "render_error=DestroyInUse"
@@ -1179,6 +1185,34 @@ pub unsafe extern "C" fn framebind_host_ime_rect(
         };
         // SAFETY: as in `framebind_host_take_request`.
         unsafe { out.as_ptr().write(rect) };
+        true
+    })
+}
+
+/// Writes the size that the app asked for its Mac window's content into `out`, in points, with `x`
+/// and `y` 0: the size of a new window, or with `smallest` the least one. False when the app asked
+/// for none, and for a null or misaligned `out`.
+///
+/// # Safety
+/// As for [`framebind_host_ime_rect`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn framebind_host_window_size(
+    host: i64,
+    smallest: bool,
+    out: *mut WireRect,
+) -> bool {
+    guarded("framebind_host_window_size", false, || {
+        let Some(out) = writable(out) else {
+            return false;
+        };
+        let Some(size) = host_of(host)
+            .as_deref()
+            .and_then(|host| host.window_size(smallest))
+        else {
+            return false;
+        };
+        // SAFETY: as in `framebind_host_take_request`.
+        unsafe { out.as_ptr().write(size) };
         true
     })
 }

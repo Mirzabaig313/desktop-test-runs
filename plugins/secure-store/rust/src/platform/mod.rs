@@ -42,6 +42,8 @@ pub use crate::strength::Strength;
 pub use crate::wire::{CLEAR, DELETE, ErrorCode, GET, PUT, SECURITY, UNLOCK};
 pub use cancel::UnlockCancel;
 pub use engine::SecureStoreEngine;
+#[cfg(debug_assertions)]
+pub(crate) use engine::{answer, check_strength};
 pub use keeper::{FoundSecret, Hardware, Kept, KeptIn, SecretKeeper};
 
 #[cfg(test)]

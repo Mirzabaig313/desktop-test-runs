@@ -9,6 +9,7 @@ use crate::system::fake::{FakeSystem, RunMode};
 use crate::system::{BATCH_SPECIAL_CHARACTERS, Captured, Invocation, Os};
 use crate::tools::{batch_name, exe_name};
 
+const LOCATE: [&str; 4] = ["locate-project", "--workspace", "--message-format", "plain"];
 const SERIAL: &str = "R5CT";
 const PKGID: [&str; 4] = ["pkgid", "--locked", "--offline", "framebind-android"];
 
@@ -127,6 +128,16 @@ impl Machine {
         let cargo = self.text(&self.cargo);
         self.fake
             .replace_answer(&cargo, arguments, Captured::exited(code, "", ""));
+    }
+
+    /// Cargo names the app's own folder as the workspace.
+    fn answer_locate(&mut self) {
+        let cargo = self.text(&self.cargo);
+        self.fake.answer(
+            &cargo,
+            &LOCATE,
+            Captured::exited(0, "/work/hello/Cargo.toml\n", ""),
+        );
     }
 
     pub(crate) fn answer_gradle(&mut self, arguments: &[&str], code: i32) {
@@ -388,18 +399,21 @@ fn a_failed_adb_devices_is_a_step_failure() {
 fn no_lock_makes_one_first() {
     let mut machine = Machine::new(Os::Linux);
     machine.fake.remove(Path::new("/work/hello/Cargo.lock"));
+    machine.answer_locate();
     machine.answer_cargo(&["generate-lockfile"], 0);
     machine.answer_gradle(&["-Pframebind.abis=arm64-v8a", "assembleDebug"], 0);
     assert!(machine.build(&BuildOptions::default()).is_ok());
     let runs = machine.runs();
-    assert_eq!(runs[0].1, ["generate-lockfile"]);
-    assert_eq!(runs[1].1, ["fetch", "--locked"]);
+    assert_eq!(runs[0].1, LOCATE);
+    assert_eq!(runs[1].1, ["generate-lockfile"]);
+    assert_eq!(runs[2].1, ["fetch", "--locked"]);
 }
 
 #[test]
 fn a_failed_lockfile_is_a_step_failure() {
     let mut machine = Machine::new(Os::Linux);
     machine.fake.remove(Path::new("/work/hello/Cargo.lock"));
+    machine.answer_locate();
     machine.answer_cargo(&["generate-lockfile"], 101);
     assert_failure(
         machine.build(&BuildOptions::default()),
@@ -407,7 +421,7 @@ fn a_failed_lockfile_is_a_step_failure() {
         "cargo generate-lockfile failed in the folder app.rust.workspace names; its error is \
          above",
     );
-    assert_eq!(machine.runs().len(), 1);
+    assert_eq!(machine.runs().len(), 2);
 }
 
 #[test]

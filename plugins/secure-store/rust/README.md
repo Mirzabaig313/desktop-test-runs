@@ -53,6 +53,14 @@ checks a key that it read on Windows or Linux, and what a vault must not keep th
 On Android, code that runs as the app, and root, can read the secrets while the phone is locked,
 once the user has unlocked it after its last start. Before that every call is `Locked`.
 
+`SecureStoreError::may_have_stored` says whether a `put` that failed may have written the secret all
+the same.
+
+## In an app's tests
+
+`testing::MemoryStore` keeps secrets in memory and wipes them as they drop. It exists only in builds
+with debug assertions, so a release build cannot name it.
+
 ## Memory and logs
 
 Every buffer of this crate that held a secret is wiped as soon as it is used. Nothing is logged,
@@ -120,7 +128,7 @@ framebind_desktop::app!(|| {
 **On a Mac the store works only in an app signed with a provisioning profile,** and
 `framebind build mac` makes no such signature, with or without `--sign`: every call is `NotSigned`
 until you sign the built app yourself. The README of `framebind-plugin-secure-store-apple` lists the
-entitlements. The half has not run on an iPhone or in a Mac app with a profile.
+entitlements.
 
 ## Licence
 

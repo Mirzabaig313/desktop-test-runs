@@ -4,7 +4,9 @@ use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 
-use framebind_core::{Scope, Signal, create_scope, signal, spawn, untrack};
+use framebind_core::{
+    CloseHold, Scope, Signal, create_scope, on_window_close, signal, spawn, untrack,
+};
 
 use crate::note::{Note, NoteId, Protection};
 use crate::storage::{self, MAX_NOTES};
@@ -54,6 +56,10 @@ pub(crate) struct NoteBook {
     is_writing: Signal<bool>,
     /// What follows the job that runs.
     then: Signal<Then>,
+    /// How many calls of [`NoteBook::spawn`] have not ended.
+    running: Signal<usize>,
+    /// Keeps a closing window waiting while anything runs.
+    close: Signal<Option<CloseHold>>,
     /// The app's own scope: work goes on when the screen that asked for it closes.
     scope: Scope,
 }
@@ -69,8 +75,14 @@ impl NoteBook {
             jobs: signal(VecDeque::new()),
             is_writing: signal(false),
             then: signal(None),
+            running: signal(0),
+            close: signal(None),
             scope: create_scope(None),
         };
+        on_window_close(move |hold| {
+            book.close.set(Some(hold));
+            book.let_close();
+        });
         let Some(folder) = folder else {
             book.kept.set(Kept::NoFolder);
             return book;
@@ -95,13 +107,29 @@ impl NoteBook {
         self.kept.set(Kept::Unreadable);
     }
 
-    /// `spawn` in the app's scope.
+    /// Lets a closing window go once nothing runs. A save that waits starts as another one ends.
+    fn let_close(self) {
+        if self.running.get_untracked() == 0 {
+            self.close.set(None);
+        }
+    }
+
+    /// `spawn` in the app's scope. A window that closes meanwhile waits for it.
     pub(crate) fn spawn<T: Send + 'static>(
         self,
         work: impl FnOnce() -> T + Send + 'static,
         done: impl FnOnce(T) + 'static,
     ) -> bool {
-        self.scope.run(|| spawn(work, done))
+        let done = move |value| {
+            done(value);
+            self.running.update(|running| *running -= 1);
+            self.let_close();
+        };
+        let is_started = self.scope.run(|| spawn(work, done));
+        if is_started {
+            self.running.update(|running| *running += 1);
+        }
+        is_started
     }
 
     /// Reads a note, and follows it when a binding calls this. `None` once it is deleted.

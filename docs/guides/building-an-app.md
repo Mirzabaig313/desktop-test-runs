@@ -236,6 +236,8 @@ framebind_desktop::app!(|| {
 });
 ```
 
+**The size of the window** is set in the same place, in dp: `.with_window_size(1200, 800)` for a new window (1024 × 720 without it) and `.with_min_window_size(480, 360)` for how small the user can make it. A Mac and Windows make a new window no larger than the screen. On Linux the desktop decides in the end, and a tiling one gives any size, so the app still has to fit in less. Without the two a Mac's window starts at 960 × 720 and gets no smaller than 360 × 480.
+
 A name in the code wins over the file for the window, so keep the two the same.
 
 **The `.desktop` file** is named after the app id, here `com.example.notes.desktop`:
@@ -316,6 +318,7 @@ The title and id reach the program as the tool compiles it. A program built by `
 | `framebind build linux [debug\|release] [--exec <path>] [--allow-screenshots]` | `target/desktop/linux/<debug\|release>/`: the program, `assets`, and `share/`. A release also makes `notes-<version>-linux-<processor>.tar.gz` |
 | `framebind build windows [debug\|release] [--allow-screenshots]` | `target/desktop/windows/<debug\|release>/`: the program and `assets`. A release also makes `notes-<version>-windows-<processor>.zip` |
 
+- **The app can be part of a larger Cargo workspace.** The build then takes the `Cargo.lock` and the `target` folder of that one.
 - `build` alone makes a debug build, for the processor of the machine.
 - `--allow-screenshots` makes a Windows debug build that screen captures can see; a release refuses it. Linux blocks no captures.
 - Compiler flags go into `.cargo/config.toml`: the `RUSTFLAGS` of your shell do not reach the build.
@@ -374,11 +377,13 @@ This is for people who change Framebind. Add the views crate and a `cdylib` crat
 
 ## 4. Views and layout
 
-`column(children)`, `row(children)` and `card(children)` (raised, padded) take a tuple of up to 12 views or a `Vec` of one type. Options: `gap`, `padding`, `padding_xy`, `align`, `justify`, `grow`, `wrap` (rows), `background`, `radius`, `shadow`, `aspect_ratio`, `safe_area`. `spacer()` takes the free space and `divider()` is a 1 dp line. Give a screen's root `.grow(1.0)`.
+`column(children)`, `row(children)` and `card(children)` (raised, padded) take a tuple of up to 12 views or a `Vec` of one type. Options: `gap`, `padding`, `padding_xy`, `align`, `justify`, `grow`, `width`, `min_width`, `max_width`, `centered`, `wrap` (rows), `background`, `radius`, `shadow`, `aspect_ratio`, `safe_area`. `spacer()` takes the free space and `divider()` is a 1 dp line. Give a screen's root `.grow(1.0)`.
 
 Use `SPACE` for gaps and padding (`xs` 4, `s` 8, `m` 12, `l` 16, `xl` 24 dp) and `RADIUS` for corners (`s` 8, `m` 12, `l` 16, `full` a pill).
 
-**Your own boxes.** When `Flex` lacks what you need (a fixed height, a maximum width, absolute placement), write a view closure, `|cx: &mut BuildCx|`, and bind a `LayoutStyle` with `cx.bind_layout`. Build it with `..LayoutStyle::default()`, since fields are added over time. The defaults: a column that does not wrap, `shrink: 1.0`, `align_items: Align::Stretch`, sizes `Dimension::Auto`. Attach children with `cx.set_children`. Widgets use the same [element layer](extending.md).
+**A readable width.** `column((title, body)).centered(640.0)` is a page of text in a wide window: it fills the column around it up to 640 dp and stands in the middle of a wider one. `width(dp)`, `min_width(dp)` and `max_width(dp)` give a fixed width and its bounds.
+
+**Your own boxes.** When `Flex` lacks what you need (a fixed height, absolute placement), write a view closure, `|cx: &mut BuildCx|`, and bind a `LayoutStyle` with `cx.bind_layout`. Build it with `..LayoutStyle::default()`, since fields are added over time. The defaults: a column that does not wrap, `shrink: 1.0`, `align_items: Align::Stretch`, sizes `Dimension::Auto`. Attach children with `cx.set_children`. Widgets use the same [element layer](extending.md).
 
 **Width classes.** `width_layout(make)` builds the view for the window's width class and again only when the class changes: `Compact` under 600 dp, `Medium` from 600, `Expanded` from 840, `Large` from 1,200, `ExtraLarge` from 1,600.
 
@@ -556,7 +561,7 @@ Your part:
 - Mark other secrets on screen: `text(..).sensitive()`, or `cx.mark_secret(e)` for a drawing, a picture or a copy. Glass bars then do not show them through, and an iPhone covers them while the screen is recorded, mirrored or shared. Mark the value, not the card around it, and give it a size that does not tell its length.
 - A snackbar or dialog that repeats a marked value is not marked. Close a secret you revealed when `Env::secrets_hidden` turns true.
 - Give each secret a copy button that needs no reveal: if iOS wrongly reports a capture, the field can be neither revealed nor copied from its menu.
-- `AppConfig::hide_in_capture(CaptureHiding::App)` hides the whole app on an iPhone in place of the marked things.
+- `AppConfig::hide_in_capture(CaptureHiding::App)` hides the whole app on an iPhone in place of the marked things. For a setting of your user, see [What a capture hides](#what-a-capture-hides).
 
 **Autofill.** `.autofill(AutofillHint::Username)` and `Password` (also `NewPassword`, `OneTimeCode`) let the user's password manager fill a sign-in form, on Android and on the iPhone, which also [needs your website](apple-signing-and-distribution.md#passwords-on-the-iphone-your-website). On Linux and Windows a password manager types, so put the password right after the user name. **Never hint a master password or a vault entry:** the hint lets the password manager write into the field. A lock or sheet you draw over a form needs `modal: true` in its `Semantics`, or the form behind it can still be filled. See [security](../security.md#autofill).
 
@@ -646,11 +651,40 @@ A child that is leaving still takes taps and focus until it has faded.
 | `foreground`, `lifecycle` | Whether the app is shown; `Active`, `Inactive` or `Background` |
 | `locale` | The device's language, as a checked tag |
 | `system_accent` | The platform's accent colour |
+| `screen_captured`, `secrets_hidden` | An iPhone's screen is recorded, mirrored or shared; the secrets are not drawn now. |
+| `hide_in_capture` | What is hidden then. The app writes it ([What a capture hides](#what-a-capture-hides)). |
 | `focus`, `press` | The focused element; the latest press |
 
 The framework has no translations: match `locale`'s `language()` and pick your own strings. `system_accent` changes a look only when you pass it on with `set_look(DEFAULT_LOOK.with_accent(..))`.
 
 The Android host sends `locale`, `lifecycle` and `system_accent` (from Android 12). The Apple and desktop hosts send none: `locale` stays `und`, `lifecycle` follows only the foreground.
+
+### Save when the window closes
+
+On Mac, Linux and Windows the program ends soon after its window closes, and cuts off what other threads still write. `on_window_close` is the last call before that:
+
+```rust
+use framebind_core::{EditBuffer, Signal, on_window_close, spawn};
+
+fn save_at_close(text: Signal<EditBuffer>, save: fn(String)) {
+    on_window_close(move |hold| {
+        let text = text.with(|text| text.text().to_owned());
+        spawn(
+            move || {
+                save(text);
+                drop(hold);
+            },
+            |()| {},
+        );
+    });
+}
+```
+
+- **The window waits while `hold` exists,** and closes 2 seconds after the call (`MAX_CLOSE_WAIT_MS`) whatever still runs. An app cannot refuse the close.
+- **Write the file in `spawn`, as here.** The handler itself runs on the UI thread, where your code has no time limit.
+- **On a phone it never runs:** Android and iOS end an app in the background without a word. So save when `env.foreground` turns false, which also comes before this call on a desktop, and use `on_window_close` only for the wait.
+- **After a panic that ends the app, a crash, a kill or a power cut there is no call.** Save while the user works too.
+- **In a test** `TestApp::close_window()` does the same.
 
 ### Files and folders
 
@@ -673,9 +707,60 @@ The Android host sends `locale`, `lifecycle` and `system_accent` (from Android 1
 
 - `Settings::open("app")` in the root's build; `Err(SettingsError::Corrupt)` can be followed by `open_empty`. An `UnknownVersion` file was written by a newer app: replace it only if the user may lose it.
 - Where there are no folders, `open` answers `NoFolders`; `open_in(folder, name)` takes your own. On an iPhone create that folder first.
-- A change is there at once and a thread writes the file. A change made as the app closes can be lost: for one that must not be, call `flush()` in a `spawn` job, never on the UI thread.
+- A change is there at once and a thread writes the file. A change made as the app closes can be lost: for one that must not be, call `flush()` in a `spawn` job when it is made, or [as the window closes](#save-when-the-window-closes), never on the UI thread.
 - Settings are not signals: keep what a view follows in a signal.
 - Limits: 512 settings, keys of 64 bytes (`a-z0-9._-`), texts of 4,096 bytes, a file of 64 KiB.
+
+### What a capture hides
+
+While an iPhone's screen is recorded, mirrored or shared, an app hides its secrets ([Forms](#10-forms)). To let your user choose, write `cx.env().hide_in_capture`:
+
+| Choice | What a capture shows |
+| --- | --- |
+| `CaptureHiding::Secrets` (the default) | The app, with a solid shape in place of each secret. |
+| `CaptureHiding::App` | An opaque cover, with the text of `captureCoverText` on it. |
+| `CaptureHiding::Nothing` | All of the app. |
+
+**Start strict and relax later, never the other way round.** The user's choice is known only once the app has read its settings, and a recording may run already. So the `app!` line passes the strictest choice you offer, and the root writes the user's when it is read:
+
+```rust
+use framebind_core::{BuildCx, CaptureHiding, ElementId, View};
+use framebind_widgets::switch_row;
+
+// In the `app!` line: AppConfig::new(root).hide_in_capture(CaptureHiding::App)
+
+fn hiding(whole_app: bool) -> CaptureHiding {
+    if whole_app { CaptureHiding::App } else { CaptureHiding::Secrets }
+}
+
+fn root() -> impl View {
+    move |cx: &mut BuildCx| -> ElementId {
+        let choice = cx.env().hide_in_capture;
+        let settings = open_settings().ok();
+        if let Some(settings) = &settings {
+            // Off until the user turns it on. With settings that cannot be read the app stays hidden.
+            choice.set(hiding(settings.bool("hide-app").unwrap_or(false)));
+        }
+        switch_row("Hide the whole app while the screen is recorded")
+            .toggled(move || choice.get() == CaptureHiding::App)
+            .on_change(move |on| {
+                choice.set(hiding(on));
+                if let Some(settings) = &settings {
+                    let _ = settings.set_bool("hide-app", on);
+                }
+            })
+            .build(cx)
+    }
+}
+```
+
+`open_settings` is yours ([Settings](#settings); on an iPhone it needs a folder of your own). An app that reads its settings later, after an unlock for one, writes the choice then: the cover is up until that moment if a recording runs, and the app is usable at once after it.
+
+- **When it holds.** A stricter choice holds from the next frame on, also in a capture that runs. From `App` to `Secrets` the cover goes after two frames.
+- **`Nothing` waits.** Chosen while a capture hides something, it holds once that capture has ended. Until then the secrets stay hidden: a caller who sees the screen could have asked the user for it. If you offer `Nothing`, say so where `Env::secrets_hidden` is true, for example "The secrets stay hidden until this recording or call has ended".
+- **A recording that runs when the app is opened** hides the secrets, also when the stored choice is `Nothing`. Who wants secrets in a recording opens the app first and then starts it. Only `AppConfig::hide_in_capture(CaptureHiding::Nothing)`, your own choice for every user, holds from the first frame.
+- **The framework stores nothing.** Keep the choice yourself, as above. It is no secret, so a plain settings file will do. Whoever holds the unlocked phone can change it; ask for the unlock first if that matters to your app.
+- **Other systems.** The code is the same everywhere. Android and Windows keep the window out of every capture and do not read the choice; a native Mac and Linux hide nothing. Show the setting on an iPhone only.
 
 ### Secrets
 
@@ -711,6 +796,26 @@ A Mac app without a profile gets `NotSigned` from every call, and a Linux sessio
 **A vault on Linux and Windows keeps no key that opens it by itself:** any program of the user could read it. Keep it encrypted under the user's password or PIN, or ask at each start.
 
 A secret can be gone (`None`) after a restore to another device, a change of app id, or another keyring or Windows profile. On an iPhone, deleting the file `secure-store-installed` in Application Support makes the next call erase every secret. An administrator's password reset on Windows gives `KeyLost`; an unusable Android key gives `Unavailable` until `clear`. Details: the [Apple](../../plugins/secure-store/apple/README.md) and [desktop](../../plugins/secure-store/desktop/README.md) READMEs and [security](../security.md#the-secure-store).
+
+#### When a `put` fails
+
+`error.may_have_stored()` says whether the secret may be in the store all the same: a `put` that ran out of time can still have finished. Then keep the app's own mark that there is a secret, and `delete` or `put` it later. Where it is false, nothing was written and the old secret is still there.
+
+#### Test it without a store
+
+`framebind_plugin_secure_store::testing::MemoryStore` keeps secrets in memory for a test. `answer_on` puts it behind the app's calls:
+
+```rust
+use framebind_plugin_secure_store::Readers;
+use framebind_plugin_secure_store::testing::MemoryStore;
+use framebind_test::TestApp;
+
+let store = MemoryStore::new(Readers::AppOnly);
+store.insert("token", b"old");
+let app = TestApp::with_native(my_root, |native| store.answer_on(native));
+```
+
+`refuse(Some(error))` makes each call fail, and `fail_after_storing(Some(error))` makes a `put` fail that did store. The module exists only in a build with debug assertions, so a release build that names it does not compile.
 
 #### Sign a Mac app for the store
 

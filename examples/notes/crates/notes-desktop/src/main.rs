@@ -16,5 +16,6 @@ const APP_ID: &str = "dev.framebind.notes";
 framebind_desktop::app!(|| {
     AppConfig::new(notes::app)
         .with_window_identity(WindowIdentity::new(notes::NAME, APP_ID))
+        .with_min_window_size(360, 480)
         .platform_half(SecureStoreHalf::new(APP_ID).expect("APP_ID has the form of an app id"))
 });

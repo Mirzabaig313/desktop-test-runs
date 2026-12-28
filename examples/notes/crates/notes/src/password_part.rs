@@ -16,8 +16,8 @@ use framebind_widgets::{
 use crate::App;
 use crate::note::{NoteId, Protection};
 use crate::passwords::{
-    Action, COPIED, LOST, MAX_PASSWORD_BYTES, NOT_A_PASSWORD, NOT_MARKED, NOT_VISIBLE,
-    may_have_stored, password_in, reason, refusal, secret_name, typed_bytes,
+    Action, COPIED, LOST, MAX_PASSWORD_BYTES, NOT_A_PASSWORD, NOT_MARKED, NOT_VISIBLE, password_in,
+    reason, refusal, secret_name, typed_bytes,
 };
 use crate::switched::switched;
 
@@ -151,7 +151,7 @@ impl PasswordPart {
                 self.typed.try_set(empty());
             }
             Err(error) => {
-                if !may_have_stored(error) {
+                if !error.may_have_stored() {
                     self.mark(before);
                 }
                 self.refuse(Action::Save, error);

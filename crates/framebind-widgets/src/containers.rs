@@ -86,6 +86,11 @@ pub struct Flex {
     justify: Justify,
     wrap: FlexWrap,
     grow: f32,
+    width: Dimension,
+    min_width: Dimension,
+    max_width: Dimension,
+    /// Overrides the parent's alignment.
+    align_self: Option<Align>,
     aspect_ratio: Option<f32>,
     background: Option<ColorRole>,
     material: Option<MaterialRole>,
@@ -107,6 +112,10 @@ impl Flex {
             justify: Justify::Start,
             wrap: FlexWrap::NoWrap,
             grow: 0.0,
+            width: Dimension::Auto,
+            min_width: Dimension::Auto,
+            max_width: Dimension::Auto,
+            align_self: None,
             aspect_ratio: None,
             background: None,
             material: None,
@@ -169,6 +178,50 @@ impl Flex {
         self
     }
 
+    /// The box's width in dp, its padding included. A parent narrower than that makes a box in a
+    /// [`row`] smaller; in a [`column`](fn@column) the box runs over its edge, so
+    /// [`max_width`](Self::max_width) or [`centered`](Self::centered) fits a page better.
+    ///
+    /// Here and in the other widths, a value that is negative or not finite sets no width.
+    pub fn width(mut self, dp: f32) -> Self {
+        self.width = side(dp);
+        self
+    }
+
+    /// The least width of the box in dp. It wins over a smaller [`max_width`](Self::max_width).
+    pub fn min_width(mut self, dp: f32) -> Self {
+        self.min_width = side(dp);
+        self
+    }
+
+    /// The largest width of the box in dp. A box that reaches it in a wider
+    /// [`column`](fn@column) stays at the column's left edge. [`centered`](Self::centered) puts it
+    /// in the middle.
+    pub fn max_width(mut self, dp: f32) -> Self {
+        self.max_width = side(dp);
+        self
+    }
+
+    /// Fills the width of the [`column`](fn@column) around it up to `max_width` dp, and stands in
+    /// the middle of a wider one. A page of text stays readable in a wide window with it. A
+    /// [`min_width`](Self::min_width) larger than the column makes it run over both edges.
+    ///
+    /// ```
+    /// use framebind_core::View;
+    /// use framebind_widgets::{SPACE, column, text};
+    ///
+    /// fn page() -> impl View {
+    ///     column((column((text("A long text"),)).padding(SPACE.l).centered(640.0),)).grow(1.0)
+    /// }
+    /// # framebind_test::TestApp::new(page);
+    /// ```
+    pub fn centered(mut self, max_width: f32) -> Self {
+        self.width = Dimension::Percent(100.0);
+        self.max_width = side(max_width);
+        self.align_self = Some(Align::Center);
+        self
+    }
+
     /// Sizes the box by `ratio`, its width over its height (`16.0 / 9.0`). When the layout sets one
     /// side, the other follows. The box is then not stretched across its parent.
     ///
@@ -216,6 +269,15 @@ impl Flex {
     }
 }
 
+/// A length that the layout would turn into 0 sets nothing.
+fn side(dp: f32) -> Dimension {
+    if dp.is_finite() && dp >= 0.0 {
+        Dimension::Dp(dp)
+    } else {
+        Dimension::Auto
+    }
+}
+
 impl View for Flex {
     fn build(self, cx: &mut BuildCx) -> ElementId {
         let source = theme_source(cx);
@@ -230,6 +292,10 @@ impl View for Flex {
             justify: self.justify,
             wrap: self.wrap,
             grow: self.grow,
+            width: self.width,
+            min_width: self.min_width,
+            max_width: self.max_width,
+            align_self: self.align_self,
             aspect_ratio: self.aspect_ratio,
             ..LayoutStyle::default()
         };

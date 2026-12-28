@@ -58,6 +58,7 @@ SecureStoreError::TooLarge: TooLarge
 SecureStoreError::TooWeak: TooWeak
 SecureStoreError::Unavailable: Unavailable
 SecureStoreError::UnknownVersion: UnknownVersion
+SecureStoreError::may_have_stored: pub const fn may_have_stored(self) -> bool
 StoreSecurity.key: pub key: KeyHolder
 StoreSecurity.readers: pub readers: Readers
 StoreSecurity: #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)] #[non_exhaustive] pub struct StoreSecurity
@@ -135,6 +136,17 @@ platform::UnlockCancel: impl fmt::Debug for UnlockCancel
 platform::UnlockCancel::is_cancelled: pub fn is_cancelled(&self) -> bool
 platform::UnlockCancel::on_cancel: pub fn on_cancel(&self, hook: impl FnOnce() + Send + 'static)
 platform::testing: pub mod testing
+testing: #[cfg(debug_assertions)] pub mod testing
+testing::MemoryStore: #[cfg(debug_assertions)] #[derive(Clone)] pub struct MemoryStore { .. }
+testing::MemoryStore: #[cfg(debug_assertions)] impl fmt::Debug for MemoryStore
+testing::MemoryStore::answer_on: #[cfg(debug_assertions)] pub fn answer_on(&self, native: &TestNative)
+testing::MemoryStore::fail_after_storing: #[cfg(debug_assertions)] pub fn fail_after_storing(&self, error: Option<SecureStoreError>)
+testing::MemoryStore::insert: #[cfg(debug_assertions)] pub fn insert(&self, name: &str, secret: &[u8])
+testing::MemoryStore::names: #[cfg(debug_assertions)] pub fn names(&self) -> Vec<String>
+testing::MemoryStore::new: #[cfg(debug_assertions)] pub fn new(readers: Readers) -> MemoryStore
+testing::MemoryStore::refuse: #[cfg(debug_assertions)] pub fn refuse(&self, error: Option<SecureStoreError>)
+testing::MemoryStore::remove: #[cfg(debug_assertions)] pub fn remove(&self, name: &str) -> bool
+testing::MemoryStore::secret: #[cfg(debug_assertions)] pub fn secret(&self, name: &str) -> Option<Secret>
 
 # For Framebind's own crates, outside the version promise.
 platform::testing::Bench: #[derive(Clone, Default)] pub struct Bench { .. }

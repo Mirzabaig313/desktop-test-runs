@@ -166,7 +166,8 @@ impl View for IconButton {
                 let edge = raised.edge(&theme.colors, surface.border());
                 surface.on(round.shadow(raised.shadow), edge)
             } else {
-                round.background(variant.container(&theme, pressed, hover))
+                let fill = round.background(variant.container(&theme, pressed, hover));
+                fill.border(variant.border(&theme.colors, theme.controls.border_width))
             };
             focus_ring(visual, &theme, theme.colors.surface)
         });

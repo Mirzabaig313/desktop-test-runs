@@ -14,6 +14,7 @@ use crate::project::properties;
 use crate::system::fake::{FakeSystem, RunMode};
 use crate::system::{Captured, Os, System};
 
+const LOCATE: [&str; 4] = ["locate-project", "--workspace", "--message-format", "plain"];
 const PKGID: [&str; 4] = ["pkgid", "--locked", "--offline", "framebind-android"];
 const CLASS: &str = "org.example.starrating.StarRatingPlugin";
 const DESCRIPTOR: &str = "plugin.crate = star-rating\nplugin.rust = rust\n\
@@ -326,6 +327,11 @@ fn a_rust_package_is_added_in_views_crate() {
     let cargo = project.cargo.clone();
     project
         .fake
+        .answer(
+            &cargo,
+            &LOCATE,
+            Captured::exited(0, "/work/hello/Cargo.toml\n", ""),
+        )
         .answer(&cargo, &["generate-lockfile"], ok())
         .answer(&cargo, &["add", "serde", "--features", "derive"], ok());
     let printed = project
@@ -345,6 +351,7 @@ fn a_rust_package_is_added_in_views_crate() {
     assert_eq!(
         project.runs(),
         [
+            ("/work/hello".to_owned(), LOCATE.map(str::to_owned).to_vec()),
             (
                 "/work/hello".to_owned(),
                 vec!["generate-lockfile".to_owned()]

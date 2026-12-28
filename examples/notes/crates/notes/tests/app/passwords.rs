@@ -259,6 +259,23 @@ fn an_open_unlock_does_not_keep_a_note_from_being_deleted() {
     store.wait_for_no_window();
 }
 
+#[test]
+fn a_closing_window_does_not_wait_for_an_open_unlock() {
+    let folder = Folder::new("unlock-close");
+    let store = phone_store();
+    store.ask_the_user();
+    store.refuse(Some(ErrorCode::Locked));
+    let mut screen = Screen::open(Some(&folder), &store);
+    write_note(&mut screen, "Router", "In the hall");
+    screen.type_into("Password", PASSWORD);
+    screen.press("Save password");
+    screen.wait_for("The password was not saved. The secure storage is locked.");
+    screen.press("Unlock");
+    screen.app.close_window();
+    // Nothing runs the app after the close, so only the close can end the unlock.
+    store.wait_for_no_window();
+}
+
 /// Such as a Linux session with no keyring. A mark would stay, since nothing could remove it.
 #[test]
 fn a_store_that_does_not_answer_leaves_no_mark() {

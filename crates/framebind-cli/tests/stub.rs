@@ -473,6 +473,7 @@ impl BuildMachine {
             &format!(
                 r#"echo "$PWD | $*" >>"$STUB_LOG/cargo"
 if [ "$1" = pkgid ]; then echo "path+file:///x#framebind-android@{version}"; fi
+if [ "$1" = locate-project ]; then echo "$PWD/Cargo.toml"; fi
 exit 0"#
             ),
         );
@@ -818,7 +819,7 @@ fn a_nested_module_and_no_lock_end_to_end() {
     assert_eq!(run.out, format!("APK: {}\n", apk.display()));
     assert!(
         run.log_of("cargo")
-            .starts_with(&format!("{} | generate-lockfile\n", nested.display())),
+            .contains(&format!("{} | generate-lockfile\n", nested.display())),
         "{}",
         run.log_of("cargo")
     );

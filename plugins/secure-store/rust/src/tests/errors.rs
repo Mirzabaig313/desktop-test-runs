@@ -82,3 +82,30 @@ fn an_error_never_shows_the_halfs_text() {
         assert!(std::error::Error::source(&error).is_none());
     }
 }
+
+#[test]
+fn a_failed_put_says_whether_it_may_have_stored() {
+    use SecureStoreError as E;
+    let either = [E::Unavailable, E::Io, E::TimedOut, E::Cancelled, E::Closed];
+    for error in either {
+        assert!(error.may_have_stored(), "{error:?}");
+    }
+    let not_stored = [
+        E::BadName,
+        E::Empty,
+        E::TooLarge,
+        E::Full,
+        E::KeyLost,
+        E::Corrupt,
+        E::NotSigned,
+        E::TooWeak,
+        E::NoHardware,
+        E::Locked,
+        E::Refused,
+        E::UnknownVersion,
+        E::Busy,
+    ];
+    for error in not_stored {
+        assert!(!error.may_have_stored(), "{error:?}");
+    }
+}

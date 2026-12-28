@@ -410,7 +410,11 @@ framebind_host_t framebind_host_create_lab(const FramebindFontEntry *fonts, size
 int32_t framebind_host_lab_tick(framebind_host_t host, int64_t time_ns);
 
 /* Stops the host and frees it. Call it before the view that owns the layer is released. A call for
- * an unknown host, or from inside another call for this host, frees nothing and is logged. */
+ * an unknown host, or from inside another call for this host, frees nothing and is logged.
+ *
+ * On a Mac it first runs the app's last code: the app moves to the background, can save, and its
+ * plugins close. The waits for that take up to about 2.5 seconds, and the app's own handlers have
+ * no limit. The wake hook can be called until it returns. */
 void framebind_host_destroy(framebind_host_t host);
 
 /* Starts drawing into layer, a CAMetalLayer, in place of an earlier one. Rust retains it until
@@ -687,6 +691,10 @@ int64_t framebind_host_ime_text(framebind_host_t host, int64_t start, int64_t en
  * an empty range. A secret field answers its row with x and w 0, whatever its text. False without a
  * focused field and before its first paint. */
 bool framebind_host_ime_rect(framebind_host_t host, int64_t start, int64_t end, FramebindRect *out);
+
+/* Writes the size that the app asked for its Mac window's content into *out, in points, with x and
+ * y 0: the size of a new window, or with smallest the least one. False when it asked for none. */
+bool framebind_host_window_size(framebind_host_t host, bool smallest, FramebindRect *out);
 
 /* The UTF-16 offset nearest to a point. A secret field answers its selection's end for every point.
  * -1 without a focused field and before its first paint. */

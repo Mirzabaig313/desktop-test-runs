@@ -186,6 +186,9 @@ CaptureHiding::Nothing: Nothing
 CaptureHiding::Secrets: #[default] Secrets
 CaretMotion: pub use framebind_text::CaretMotion
 ClassCost: pub use framebind_render::cost::ClassCost
+CloseHold: impl Drop for CloseHold
+CloseHold: impl fmt::Debug for CloseHold
+CloseHold: pub struct CloseHold { .. }
 Cursor: #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)] #[non_exhaustive] pub enum Cursor
 Cursor::Default: #[default] Default
 Cursor::NotAllowed: NotAllowed
@@ -732,6 +735,7 @@ Locale::region: pub fn region(&self) -> Option<&str>
 Locale::script: pub fn script(&self) -> Option<&str>
 Locale::tag: pub fn tag(&self) -> &str
 LockedMemory: pub use framebind_text::LockedMemory
+MAX_CLOSE_WAIT_MS: pub const MAX_CLOSE_WAIT_MS: u32 = 2_000
 MAX_DEVICE_TEXT_BYTES: pub const MAX_DEVICE_TEXT_BYTES: usize = 128
 MAX_DP: pub use framebind_layout::MAX_DP
 MAX_FOCUS_RING_DP: pub const MAX_FOCUS_RING_DP: f32 = 8.0
@@ -1191,6 +1195,7 @@ memo: pub fn memo<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Memo<T
 move_focus: pub fn move_focus(to: FocusTo)
 move_focus_or_else: pub fn move_focus_or_else(to: FocusTo, otherwise: impl FnOnce() + 'static)
 on_cleanup: pub fn on_cleanup(f: impl FnOnce() + 'static)
+on_window_close: pub fn on_window_close(handler: impl FnOnce(CloseHold) + 'static)
 open_app_settings: pub fn open_app_settings() -> Result<(), ActionError>
 open_url: pub fn open_url(url: &str) -> Result<(), ActionError>
 plugin: pub mod plugin
@@ -1478,6 +1483,7 @@ App::take_requests: pub fn take_requests(&mut self) -> Vec<PlatformRequest>
 App::take_window_requests: pub fn take_window_requests(&mut self) -> Vec<WindowRequest>
 App::text_painter_mut: pub fn text_painter_mut(&mut self) -> &mut TextPainter
 App::ticker_wake_due: pub fn ticker_wake_due(&self, now_ns: i64) -> bool
+App::window_closes: pub fn window_closes(&mut self)
 App::wipe_sensitive: pub fn wipe_sensitive(&mut self)
 App::wipe_text: pub fn wipe_text(&mut self)
 Scene: pub use framebind_render::scene::Scene

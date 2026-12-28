@@ -12,7 +12,7 @@
 //!
 //! Scales outside the limits are refused, and the last good one stays.
 
-use framebind_host::driver::{Configure, DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP, UNSCALED};
+use framebind_host::driver::{Configure, UNSCALED};
 use framebind_host::host::viewport::viewport_from_window;
 
 use crate::wayland::input::Batch;
@@ -45,6 +45,8 @@ pub(crate) struct ScaleStep {
 pub(crate) struct WindowScale {
     /// Whether the compositor offers `wp_viewporter`.
     viewporter: bool,
+    /// The app's size for a new window, in logical units.
+    start: (i32, i32),
     /// From `wp_fractional_scale_v1`, in 120ths.
     fractional: Option<u32>,
     /// From `wl_surface.preferred_buffer_scale`.
@@ -63,9 +65,10 @@ pub(crate) struct WindowScale {
 }
 
 impl WindowScale {
-    pub(crate) fn new(viewporter: bool) -> WindowScale {
+    pub(crate) fn new(viewporter: bool, start: (i32, i32)) -> WindowScale {
         WindowScale {
             viewporter,
+            start,
             fractional: None,
             preferred: None,
             entered: Batch::default(),
@@ -129,7 +132,7 @@ impl WindowScale {
     }
 
     /// Handles a toplevel configure. A side of 0 leaves the choice to the app, which keeps its last
-    /// side or takes the default. The driver would keep the last side in pixels, which is wrong
+    /// side or takes that of a new window. The driver would keep the last side in pixels, which is wrong
     /// after a new scale.
     ///
     /// If the size is invalid nothing changes here, and the driver refuses it too.
@@ -137,8 +140,8 @@ impl WindowScale {
         self.suspended = asked.suspended;
         let scale_120ths = self.scale_120ths(outputs);
         let last = self.logical;
-        let width = side(asked.width, last.map(|(w, _)| w), DEFAULT_WIDTH_DP);
-        let height = side(asked.height, last.map(|(_, h)| h), DEFAULT_HEIGHT_DP);
+        let width = side(asked.width, last.map(|(w, _)| w), self.start.0);
+        let height = side(asked.height, last.map(|(_, h)| h), self.start.1);
         let scale = if scale_120ths == SCALE_DENOMINATOR {
             UNSCALED
         } else {
@@ -184,11 +187,11 @@ impl WindowScale {
     }
 }
 
-fn side(given: i32, last: Option<i32>, default_dp: i32) -> i32 {
+fn side(given: i32, last: Option<i32>, start: i32) -> i32 {
     if given != 0 {
         return given;
     }
-    last.unwrap_or(default_dp)
+    last.unwrap_or(start)
 }
 
 /// A logical side in physical pixels, rounded half away from zero as the fractional scale protocol

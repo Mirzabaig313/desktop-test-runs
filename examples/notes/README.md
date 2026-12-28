@@ -8,7 +8,8 @@ Start with `crates/notes/src/lib.rs`. That crate holds the whole app. The others
 
 | On | Command | In |
 | --- | --- | --- |
-| Linux (Wayland), Windows | `cargo run -p framebind-notes-example-desktop` | the repository's folder |
+| Linux (Wayland) | `cargo run -p framebind-cli -- run linux` | `examples/notes` |
+| Windows | `cargo run -p framebind-notes-example-desktop` | the repository's folder |
 | Android | `scripts/build-android.sh debug --app examples/notes --codegen llvm`, then `adb install` the APK | the repository's folder |
 | Mac | `cargo run -p framebind-cli -- run mac` | `examples/notes` |
 | iPhone simulator | `cargo run -p framebind-cli -- run ios-sim` | `examples/notes` |
@@ -31,6 +32,6 @@ ln -s ../../../crates/framebind-cli/src/create/templates/apple/FramebindHost
 ## Limits
 
 - Screen readers cannot read the app on Linux.
-- Closing the window can cut off a save or a delete, and lose what you typed last.
+- A closing window waits up to 2 seconds for a save or a delete. One that takes longer is cut off.
 
 To start an app of your own, use `framebind create`.

@@ -49,6 +49,17 @@ fn a_restart_finds_the_notes_again() {
     screen.wait_for("Stored password");
 }
 
+/// Typed less than the editor's pause ago, so nothing is written yet when the window closes.
+#[test]
+fn closing_the_window_saves_what_was_typed_last() {
+    let folder = Folder::new("closed");
+    let mut screen = Screen::open(Some(&folder), &phone_store());
+    write_note(&mut screen, "Last words", "Buy a lamp");
+    assert!(folder.files_with("Buy a lamp").is_empty());
+    screen.app.close_window();
+    assert_eq!(folder.files_with("Buy a lamp").len(), 1);
+}
+
 #[test]
 fn a_blank_note_is_not_kept() {
     let folder = Folder::new("blank");

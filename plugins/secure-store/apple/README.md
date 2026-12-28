@@ -9,9 +9,6 @@ gets `NotSigned` from every call; the login keychain is never used in its place.
 mac` makes no such signature,** with or without `--sign`: sign the app that it built yourself, as
 "Signing a Mac app" below says.
 
-**The half has not run on an iPhone, or in a Mac app with a provisioning profile.** It has run
-in the iPhone simulator.
-
 ## Registering the half in an Apple app
 
 The app's crate depends on `framebind-plugin-secure-store` and on this crate, and its `app!` line

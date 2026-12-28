@@ -112,7 +112,10 @@ This is the whole list. A new wait needs a bound and a line here.
 | Linux, start | the first read of the system's settings | `FIRST_SETTINGS_WAIT` |
 | Linux, close | the D-Bus thread | `CLOSE_WAIT` |
 | Windows, close | the backend's release, while still answering messages that a graphics driver sends the window; then the vsync thread | `MAX_END_WAIT_MS` for the vsync thread |
+| desktops and Mac, close | the app's `CloseHold`s (`on_window_close`) | `MAX_CLOSE_WAIT_MS` for all together |
 | desktops and Mac, close | Rust plugin halves' `close()` | `MAX_HALF_CLOSE_WAIT_MS` for all together |
+
+Before the UI thread of a desktop or Mac app waits at its close for the platform halves, it waits once for the app: `App::window_closes` (`framebind-core/src/window_close/mod.rs`) runs the `on_window_close` handlers, then waits at most `MAX_CLOSE_WAIT_MS` (2 s, all holds together) until each `CloseHold` has dropped, and delivers the plugins' and `spawn`'s results every 5 ms meanwhile. The lock over the number of holds is held only to change or read it. There is no wait without a hold, in a second call, after the plugins closed, or where a panic of the app's code ends the program (Linux and Windows): the app's state is then not saved. `Driver::finish` calls it, `framebind_host_destroy` on macOS only, and the Windows host inside `WM_ENDSESSION`. A handler's own code has no limit, as every handler of the app.
 
 ### Re-entrancy
 
@@ -128,7 +131,7 @@ A view is built once. State lives in signals, and a change reruns only the bindi
 
 Files: `framebind-core/src/reactive/`.
 
-- **Handles.** `Signal<T>`, `Memo<T>` and `Scope` are `Copy` and `!Send`: ids into one generational arena. A handle to a freed slot is detectably dead. A handle used in another runtime panics, and so does a reactive call outside `Runtime::enter`.
+- **Handles.** `Signal<T>`, `Memo<T>` and `Scope` are `Copy` and `!Send`: ids into one generational arena. A handle to a freed slot is detectably dead. A handle used in another runtime panics, and so does a reactive call outside `Runtime::enter`. The arena's slots and the elements' lie in blocks of 128 (`blocks/`), so a growing arena copies nothing and holds at most one block that is not needed.
 - **Signals.** `get` and `with` inside an effect or memo subscribe it. `set` replaces the value, `update` changes it in place. Handlers and timers that may outlive the signal's scope use `try_*`, which do nothing on a dead signal.
 - **Memos** are lazy and tell their readers only when the value differs. They must be pure.
 - **Effects** run once at once, then at each flush after something they read changed. Each run collects its dependencies again.
@@ -147,7 +150,7 @@ Files: `framebind-core/src/view/`, `element/`, `style/`, `semantics/`.
 
 - A **`View`** is anything that builds one element: `fn build(self, cx: &mut BuildCx) -> ElementId`. Widgets are builder structs that implement it.
 - **`BuildCx`** makes elements (boxes, text, canvas, icon) in the current scope and binds their properties. Disposing that scope removes the element, its layout node and its handlers.
-- The **element tree** (`Tree`) is a generational arena. Each `Element` mirrors one layout node and holds its style, visual, transform, content, semantics and one slot per handler.
+- The **element tree** (`Tree`) is a generational arena. Each `Element` mirrors one layout node and holds its layout style, visual, translation and optional text. A canvas, an icon, an image, a glass style and the semantics are a box each. What few elements have (the handlers, the text input, the shortcuts, the rarer bindings) is in one box, `Rare` (`element/rare.rs`), made when the first of it is set. A new part that few elements have belongs in `Rare`.
 - A widget passes **closures, not values**. `bind_visual(e, || …)` becomes an effect that writes that one element.
 
 | What a binding or call changes | It costs |
@@ -172,7 +175,7 @@ A measured list knows a row's height only after laying it out, so it corrects it
 
 ### Modules of `framebind-core`
 
-From the bottom up: `input`, `style`, `unwind` import nothing of the crate. `reactive` sits on those, then `warnings`, `animation`, `plugin`, `ui_channel`. `element` and the features that attach to it (`gesture`, `canvas`, `editable`, `text_input`, `semantics`, `activation`, `scroll_input`) import each other, since an `Element` holds a slot typed by each. `view` (`BuildCx`), `paint` and `accessibility` come above them, and `app` imports nearly everything.
+From the bottom up: `input`, `style`, `unwind` import nothing of the crate. `reactive` sits on those, then `warnings`, `animation`, `plugin`, `ui_channel`. `element` and the features that attach to it (`gesture`, `canvas`, `editable`, `text_input`, `semantics`, `activation`, `scroll_input`) import each other, since an `Element` holds a field typed by each, some itself and the rest in its `Rare` box. `view` (`BuildCx`), `paint` and `accessibility` come above them, and `app` imports nearly everything.
 
 ## 5. Layout
 
@@ -213,7 +216,7 @@ Large system fonts are mapped read-only, and only from folders the host names (`
 
 ### Glyphs and atlases
 
-Glyphs are rasterised by the crate's own code (outlines, colour bitmaps, COLR paint graphs) into two atlases, grey and colour, each a shelf packer with eviction and a CPU copy. Changed regions travel with the next frame as uploads. Only `TextPainter` writes an atlas, and evicted pixels are wiped.
+Glyphs are rasterised by the crate's own code (outlines, colour bitmaps, COLR paint graphs) into two atlases, grey and colour, each a shelf packer with eviction and a CPU copy. Changed regions travel with the next frame as uploads. On Metal the CPU writes them into the atlas itself, once no frame that reads it runs, with no staging buffer in between. A new surface gets only the rows that hold glyphs, since a new texture is zero. Only `TextPainter` writes an atlas, and evicted pixels are wiped.
 
 A glyph is first drawn on the UI thread, in the frame that needs it, so a frame draws new ones **only up to a budget**. A line that needs one more is left out whole, since a line with holes can change a number or a meaning. The app then asks for frames until nothing is owed. If an atlas is full of glyphs in use, the line draws without the missing ones and the frames stop (`framebind-text/src/layout/first_draws/`, `room.rs`).
 
@@ -306,8 +309,8 @@ Three private modules of `framebind-render` are kept apart so they can be tested
 
 GPU memory holds glyph pixels, a shown password among them.
 
-- **Staging:** the bytes of an upload are wiped at that buffer's next use, and at swapchain teardown.
-- **Purge** (`purge/mod.rs`): after a lock or a move to the background the render thread uploads the cleared atlas, presents the masked scene into the swapchain images it gets back, waits for the device, then wipes the instance ring and staging, frees released pictures and glass images, and wipes the scenes it kept. Its order matters and is tested with a fake.
+- **Staging:** the bytes of an upload are wiped at that buffer's next use, and at swapchain teardown. On Metal only pictures pass through staging.
+- **Purge** (`purge/mod.rs`): after a lock or a move to the background the render thread uploads the cleared atlas, presents the masked scene into the swapchain images it gets back, waits for the device, then wipes the instance ring and staging, clears the atlases whose clear is still queued (on Metal the CPU does it in every purge; Vulkan only in the background on Linux; Direct3D not at all), frees released pictures and glass images, and wipes the scenes it kept. Its order matters and is tested with a fake.
 - **Atlas images** are cleared before their memory is freed.
 - **A failed idle wait** other than a lost device means the GPU may still read: nothing is destroyed, and the objects are leaked.
 
@@ -344,7 +347,7 @@ A frame happens only when something asks for one. There is no render loop.
 
 ### In a host
 
-The host's next wake is the earliest of the app's deadline, a held-back accessibility change and waiting plugin work. On Android, `HostActivity` posts one vsync callback when a frame is wanted, else one delayed callback at the deadline, else nothing. Desktops use `VsyncArm` (`framebind-host/src/vsync_arm/`): at most one tick is ever owed, and one timer. Apple's shell drives a `CADisplayLink`.
+The host's next wake is the earliest of the app's deadline, a held-back accessibility change and waiting plugin work. On Android, `HostActivity` posts one vsync callback when a frame is wanted, else one delayed callback at the deadline, else nothing. Desktops use `VsyncArm` (`framebind-host/src/vsync_arm/`): at most one tick is ever owed, and one timer. Apple's shell drives a `CADisplayLink`, and leaves it running when the next deadline is no later than its next tick, since a timer can fire late.
 
 **No frames in the background.** After the wipe, `HostCore::frame` draws nothing and reports no deadline, since a frame would fill the caches again. Plugin replies are still delivered and painted on the return. An app that keeps its text in the background (`AppConfig::keep_text_in_background`) has no such block.
 
@@ -409,7 +412,7 @@ Events reach the platform after the host's borrow of the app has ended, since th
 | `reduce_motion` (with `system_` and `_override`), `reduce_transparency`, `increase_contrast`, `power_saving`, `backdrop_blur_available` | what widgets and looks tone down. No framework host clears `backdrop_blur_available`: the glass blurs inside the app's own frame |
 | `glass_level`, `glass_level_override`, `glass_material` | the app's own choices for glass |
 | `foreground`, `lifecycle`, `window_active`, `window_focused`, `window_frame` | whether and how the app is on screen |
-| `screen_captured`, `secrets_hidden`, `secret_copies` | what may be shown or copied |
+| `screen_captured`, `secrets_hidden`, `hide_in_capture`, `secret_copies` | what may be shown or copied; `hide_in_capture` is the app's choice |
 | `focus`, `press`, `touch_input` | what the user is doing |
 | `density`, `caret_handle`, `fling` | how controls, text handles and flings behave on this platform |
 | `frame_stats`, `frame_report`, `show_frame_stats` | statistics, written at most once a second, only when shown and only on a frame drawn anyway |
@@ -484,7 +487,7 @@ A lab build (the feature `lab`) reads the system property `debug.framebind.rende
 - **Apple.** Every `framebind_host_*` call is for the main thread, asserted in debug builds; a host is named by a number, never an address. The host calls into Swift only through the log callback and the wake hook. An iPhone app is covered whenever it is not active, so the app switcher does not show it, and lets go of the GPU in the background.
 - **Desktops** share the `Driver` (`framebind-host/src/driver/`), which holds no OS object and is tested everywhere with a fake backend. The shell decodes OS events into plain numbers; the driver says when to ask for a tick and set the timer. Controls are compact and flings run in the framework.
 - **Linux.** Only the render thread makes requests on the `wl_surface`: a commit from the UI thread during a Vulkan present can be a fatal protocol error. A hidden window never presents twice, since the present can block without limit. Secret fields get no input method.
-- **Windows.** The window's client never calls Windows itself, since many calls run the window procedure again; the calls are made after it returns, with nothing borrowed. Secret fields get no text service.
+- **Windows.** The window's client never calls Windows itself, since many calls run the window procedure again; the calls are made after it returns, with nothing borrowed. Secret fields get no text service and no input method.
 
 ## 14. Limits and invariants
 
@@ -763,7 +766,7 @@ A lab build (the feature `lab`) reads the system property `debug.framebind.rende
 | `BUFFER_COUNT` | 2 | `framebind-render/src/d3d/flow/mod.rs` | a purge presents at most this minus one times, since the buffer on screen shows the kept scene already |
 | `MAX_INPUT_ELEMENTS` | 16 | `framebind-render/src/d3d/layout.rs` | the layout is refused with `Unsupported("d3d layout")` when the backend is made |
 | `QUERY_SETS` | 3 | `framebind-render/src/d3d/report.rs` | a result not ready after two frames is skipped, and the last GPU time stays |
-| `RING_BYTES`, `FRAMES_IN_FLIGHT` | 4 MiB, 2 | `framebind-render/src/frame/mod.rs` | Metal: as on Vulkan, instances past the ring are dropped with `RingOverflow` |
+| `RING_BYTES`, `FRAMES_IN_FLIGHT` | 4 MiB, 2 | `framebind-render/src/frame/mod.rs` | Metal: two frame slots, each with a buffer of its own that starts at 128 KiB (`FIRST_RING_BYTES`, `metal/render_core.rs`) and grows to at most half of `RING_BYTES`; the one it replaces is wiped. Instances past it are dropped with `RingOverflow`, as on Vulkan |
 | `REPORT_EVERY_FRAMES` | 600 | `framebind-render/src/warnings/mod.rs` | a warning is counted and reported later |
 | `MAX_STALE_REDRAWS` | 6 × 16 ms | `framebind-host/src/render_thread/mod.rs` | the redraws stop |
 | `MAX_LEAVE_MS` | 3,000 ms | `framebind-host/src/surface/mod.rs` | the renderer's waits in `SurfaceSlot::leave_screen` end; what it could not clear waits for the next renderer |
@@ -782,6 +785,8 @@ A lab build (the feature `lab`) reads the system property `debug.framebind.rende
 | `MAX_QUEUED` (control jobs) | 1,024 cancels waiting for the `framebind-plugin-control` thread | `framebind-host/src/plugin_native/mod.rs` | the cancel job is dropped and counted, but the half still sees `is_cancelled()`; a listen, unlisten or close always queues |
 | `MAX_HALF_THREADS` (public) | 8 threads per platform half; a half's `concurrency()` is 1 to it | `framebind-core/src/plugin/half.rs` | the half is refused at the host's start (`plugin_half_refused=concurrency`); its channel answers as one with no half |
 | `MAX_PLATFORM_HALVES` (public) | 32 platform halves per app | `framebind-host/src/app_config/mod.rs` | a further half is refused (`plugin_half_refused=too_many`); its channel answers as one with no half |
+| `MAX_CLOSE_WAIT_MS` (public) | 2 s the UI thread of a desktop or Mac app waits at its close for the `CloseHold`s of `on_window_close` | `framebind-core/src/window_close/mod.rs` | the window closes; the work that still runs ends with the process |
+| `MAX_WINDOW_SIDE_DP` (public) | 4,096 dp a side of the window that an app asks for | `framebind-host/src/app_config/mod.rs` | the side is this |
 | `MAX_HALF_CLOSE_WAIT_MS` (public) | 500 ms the UI thread of a desktop or Mac app waits at its close for the platform halves' `close()` | `framebind-host/src/plugin_halves/mod.rs` | the halves' thread is left to end on its own after `plugin_half_close=late`, or `plugin_half_close=refused` when there was no thread |
 | `HALF_KEEP_ALIVE_MS` (public) | 30 s; the twin of Kotlin's `IDLE_THREAD_KEEP_ALIVE_MS` | `framebind-host/src/plugin_halves/pool.rs` | the idle thread ends; the next call or job starts a new one |
 | `UI_CHANNEL_CAPACITY` (public) | 256 values waiting per `ui_channel` receiver between two deliveries | `framebind-core/src/ui_channel/mod.rs` | `UiSender::send` hands the value back in `UiSendError::Full(value)` |

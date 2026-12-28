@@ -695,3 +695,25 @@ fn focus_loss_masks_only_when_asked() {
     let asked = AppConfig::new(framebind_gallery::gallery).mask_on_focus_loss();
     assert!(asked.masks_on_focus_loss());
 }
+
+#[test]
+fn the_window_sizes_are_held_to_what_a_window_can_have() {
+    let config = || AppConfig::new(framebind_gallery::gallery);
+    assert_eq!(config().window_size_dp(), (1024, 720));
+    assert_eq!(config().min_window_size_dp(), None);
+    let odd = config()
+        .with_window_size(0, u32::MAX)
+        .with_min_window_size(0, 0);
+    assert_eq!(odd.window_size_dp(), (1, 4096));
+    assert_eq!(odd.min_window_size_dp(), Some((1, 1)));
+    let small_start = config()
+        .with_min_window_size(500, 400)
+        .with_window_size(300, 900);
+    assert_eq!(small_start.window_size_dp(), (500, 900));
+    let wide = config().with_min_window_size(2000, 400);
+    assert_eq!(wide.window_size_dp(), (2000, 720), "also over the default");
+    let or_mac = |config: AppConfig| config.__window_size_or((960, 720));
+    assert_eq!(or_mac(config()), None, "a window as without the option");
+    assert_eq!(or_mac(wide), Some((2000, 720)));
+    assert_eq!(or_mac(small_start), Some((500, 900)));
+}

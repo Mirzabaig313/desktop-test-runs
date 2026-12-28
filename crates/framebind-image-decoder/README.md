@@ -14,7 +14,7 @@ Files are not trusted:
   files themselves.
 - **Time.** A decode takes at most 10 s and can be cancelled. Only the decode of a lossy WebP cannot
   be stopped, so one that could take more than about 1 s is refused: any past 37 megapixels, 24
-  megapixels past 3.9 MB, and 12 past 7.4 MB. This was measured on one Linux machine, and a slower
+  megapixels past 3.9 MB, and 12 past 7.4 MB. A slower
   computer takes longer.
 - **Panics.** A panic in a decoding package is caught, and the file is refused as malformed.
 - **Metadata.** The packages see only the parts of a file that make the picture. This crate reads

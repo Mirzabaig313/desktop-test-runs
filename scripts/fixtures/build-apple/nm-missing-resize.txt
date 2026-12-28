@@ -60,3 +60,4 @@ framebind_apple-f7ef50165815c548.framebind_apple.e4be53a819090290-cgu.0.rcgu.o:
 0000000000006964 T _framebind_host_text_view
 000000000000966c T _framebind_host_touch
 0000000000009690 T _framebind_host_trackpad_back
+00000000000096d0 T _framebind_host_window_size

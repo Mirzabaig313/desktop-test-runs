@@ -76,6 +76,7 @@ pub(crate) struct DriverClient<W: SurfaceWindow, C> {
     shown: bool,
     /// Set once the app has to end: its start failed or the session ends.
     ends_with: Option<i32>,
+    has_panicked: bool,
 }
 
 impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
@@ -97,6 +98,7 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
             check,
             shown: false,
             ends_with: None,
+            has_panicked: false,
         }
     }
 
@@ -136,14 +138,15 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> DriverClient<W, C> {
             .set_background(to == AppMove::ToBackground, now_ns)
     }
 
-    /// Windows can end the process once this message is answered, so the plugins are closed now.
-    /// The rest of the close waits for the render thread without a limit. It runs from the loop,
-    /// which the deadline of 0 ms wakes.
+    /// Windows can end the process once this message is answered, so the app saves and the plugins
+    /// are closed now. The rest of the close waits for the render thread without a limit. It runs
+    /// from the loop, which the deadline of 0 ms wakes.
     fn session_ended(&mut self) -> Answer {
         // The mask, the wipe and the purge cannot wait either.
         if !self.driver.is_suspended() {
             self.driver.foreground(false);
         }
+        self.driver.core.window_closes();
         self.driver.core.close_plugins();
         self.ends_with.get_or_insert(CLOSED_EXIT_CODE);
         Answer::new(NextWake::Deadline { delay_ms: 0 }, WindowAsk::Nothing)
@@ -245,6 +248,10 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
         }
     }
 
+    fn panicked(&mut self) {
+        self.has_panicked = true;
+    }
+
     fn cursor(&self) -> Cursor {
         self.driver.core.cursor()
     }
@@ -318,11 +325,14 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
 
     /// Drops the backend on the render thread first (`crate::held_backend`). The driver then closes
     /// the plugins and stops the render thread.
+    ///
+    /// After a panic the app is told nothing more: it could save a half-changed state over a good
+    /// file.
     fn close(mut self: Box<Self>) -> i32 {
         // Mask, wipe and purge before anything else. A panic of the app's code goes on after the
         // rest is closed.
         let masked = catch_unwind(AssertUnwindSafe(|| {
-            if !self.driver.is_suspended() {
+            if !self.has_panicked && !self.driver.is_suspended() {
                 self.driver.foreground(false);
             }
         }));
@@ -332,8 +342,12 @@ impl<W: SurfaceWindow, C: ClientCalls<W>> WindowClient for DriverClient<W, C> {
             self.driver.core.surface_call(release.drop_call());
             self.calls.wait_released(&release);
         }
-        self.driver
-            .finish(self.ends_with.unwrap_or(CLOSED_EXIT_CODE));
+        if self.has_panicked || masked.is_err() {
+            self.driver.close_after_panic();
+        } else {
+            self.driver
+                .finish(self.ends_with.unwrap_or(CLOSED_EXIT_CODE));
+        }
         if let Err(panic) = masked {
             resume_unwind(panic);
         }

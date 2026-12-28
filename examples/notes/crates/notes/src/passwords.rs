@@ -83,7 +83,7 @@ pub(crate) enum Action {
 pub(crate) fn refusal(action: Action, error: SecureStoreError) -> String {
     let reason = reason(error);
     match action {
-        Action::Save if may_have_stored(error) => format!(
+        Action::Save if error.may_have_stored() => format!(
             "The password may not have been saved. {reason} Read it to check, or save it again."
         ),
         Action::FindStore | Action::Save => format!("The password was not saved. {reason}"),
@@ -91,27 +91,6 @@ pub(crate) fn refusal(action: Action, error: SecureStoreError) -> String {
         Action::Remove => format!("The password was not removed. {reason}"),
         Action::Unlock => format!("The secure storage was not unlocked. {reason}"),
     }
-}
-
-/// Whether a save that failed can have stored the password all the same. An error that a later
-/// version of the store adds counts as one.
-pub(crate) fn may_have_stored(error: SecureStoreError) -> bool {
-    !matches!(
-        error,
-        SecureStoreError::BadName
-            | SecureStoreError::Empty
-            | SecureStoreError::TooLarge
-            | SecureStoreError::Full
-            | SecureStoreError::KeyLost
-            | SecureStoreError::Corrupt
-            | SecureStoreError::NotSigned
-            | SecureStoreError::TooWeak
-            | SecureStoreError::NoHardware
-            | SecureStoreError::Locked
-            | SecureStoreError::Refused
-            | SecureStoreError::UnknownVersion
-            | SecureStoreError::Busy
-    )
 }
 
 pub(crate) fn reason(error: SecureStoreError) -> &'static str {

@@ -379,12 +379,19 @@ impl<W: SurfaceWindow, I: ShellInput, A: AccessibilitySync> Driver<W, I, A> {
         self.surface.release(&mut self.core);
     }
 
-    /// Ends the open input, closes the window and ends the event loop with `code`. The first code
-    /// wins. It is set before app code runs, so a panic there does not lose it.
+    /// Moves the app to the background, gives it its last call ([`HostCore::window_closes`]),
+    /// closes the window and ends the event loop with `code`. The first code wins. It is set before
+    /// app code runs, so a panic there does not lose it.
+    ///
+    /// Many apps save as they leave the foreground, and the masked frame hides their secrets, so
+    /// every way out goes through both.
     pub fn finish(&mut self, code: i32) {
         self.exit.get_or_insert(code);
         if !self.closed {
+            // The way to the background does not read the time.
+            self.set_background(true, 0);
             self.end_input();
+            self.core.window_closes();
         }
         self.close();
     }

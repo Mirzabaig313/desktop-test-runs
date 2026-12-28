@@ -60,7 +60,7 @@
 //!
 //! **A change made while the app closes can be lost.** The app does not wait for a save when it
 //! ends. For a change that must not be lost, call [`Settings::flush`] on a worker thread right
-//! after it.
+//! after it, or in a `spawn` job started by `framebind_core::on_window_close`.
 //!
 //! # Who can read the file
 //!

@@ -269,7 +269,9 @@ impl Folder {
     pub fn files_with(&self, part: &str) -> Vec<PathBuf> {
         let entries = fs::read_dir(self.notes()).into_iter().flatten().flatten();
         let paths = entries.map(|entry| entry.path());
+        // A file that the app still writes is about to get another name.
         paths
+            .filter(|path| path.extension().is_none_or(|end| end != "tmp"))
             .filter(|path| fs::read_to_string(path).is_ok_and(|text| text.contains(part)))
             .collect()
     }

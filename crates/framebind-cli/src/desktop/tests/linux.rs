@@ -102,7 +102,7 @@ fn what_is_missing_is_refused_before_any_tool() {
             |machine| {
                 machine.fake.remove(Path::new("/work/hello/Cargo.toml"));
             },
-            "has no Cargo.toml",
+            "no Cargo.toml in the folder of framebind-desktop.properties or above",
         ),
         (
             |machine| {
@@ -184,8 +184,103 @@ fn a_debug_build_makes_these_calls() {
 fn a_missing_lock_is_made_first() {
     let mut machine = Machine::new();
     machine.fake.remove(Path::new("/work/hello/Cargo.lock"));
+    located(&mut machine, "/work/hello");
     machine.builds(&options(Profile::Debug));
-    assert_eq!(machine.ran()[1], "/cargo/bin/cargo generate-lockfile");
+    assert_eq!(machine.ran()[1..3], [LOCATE, GENERATE]);
+}
+
+const LOCATE: &str = "/cargo/bin/cargo locate-project --workspace --message-format plain";
+const GENERATE: &str = "/cargo/bin/cargo generate-lockfile";
+
+/// Cargo names the manifest in `root` as the workspace's.
+fn located(machine: &mut Machine, root: &str) {
+    machine.fake.answer(
+        CARGO,
+        &["locate-project", "--workspace", "--message-format", "plain"],
+        Captured::exited(0, &format!("{root}/Cargo.toml\n"), ""),
+    );
+}
+
+/// The app's folder holds no `Cargo.toml`: its crates are members of a workspace above.
+#[test]
+fn an_app_inside_another_workspace_builds_with_that_ones_lock() {
+    let mut machine = Machine::new();
+    machine
+        .fake
+        .remove(Path::new("/work/hello/Cargo.toml"))
+        .remove(Path::new("/work/hello/Cargo.lock"))
+        .file(
+            Path::new("/work/Cargo.toml"),
+            b"[workspace]\nmembers = [\"hello/crates/*\"]\n",
+        )
+        .file(Path::new("/work/Cargo.lock"), b"version = 4\n");
+    located(&mut machine, "/work");
+    let console = machine.builds(&options(Profile::Debug));
+    let fetch = format!("/cargo/bin/cargo fetch --locked --target {TRIPLE}");
+    assert_eq!(
+        machine.ran()[1..3],
+        [LOCATE, fetch.as_str()],
+        "the lock above is there, so none is made"
+    );
+    assert!(
+        console
+            .out()
+            .ends_with(&format!("APP: /work/hello/{DEBUG}/hello\n")),
+        "the output stays in the app's folder"
+    );
+    machine.fake.remove(Path::new("/work/Cargo.lock"));
+    machine.builds(&options(Profile::Debug));
+    assert!(machine.ran().contains(&GENERATE.to_owned()));
+}
+
+/// The workspace above leaves the app out (`exclude`), and the app names none itself.
+fn excluded_app() -> Machine {
+    let mut machine = Machine::new();
+    machine
+        .fake
+        .file(Path::new("/work/hello/Cargo.toml"), b"[package]\n")
+        .file(
+            Path::new("/work/Cargo.toml"),
+            b"[workspace]\nexclude = [\"hello\"]\n",
+        );
+    machine
+}
+
+/// A new lock would move the versions that the app has locked.
+#[test]
+fn an_excluded_app_keeps_its_own_lock() {
+    let machine = excluded_app();
+    machine.builds(&options(Profile::Debug));
+    assert!(!machine.ran().contains(&GENERATE.to_owned()));
+}
+
+/// A lock above the app's own workspace is another project's.
+#[test]
+fn an_excluded_app_takes_no_lock_from_above() {
+    let mut machine = excluded_app();
+    machine
+        .fake
+        .remove(Path::new("/work/hello/Cargo.lock"))
+        .file(Path::new("/work/Cargo.lock"), b"version = 4\n");
+    located(&mut machine, "/work/hello");
+    machine.builds(&options(Profile::Debug));
+    assert_eq!(machine.ran()[1..3], [LOCATE, GENERATE]);
+}
+
+#[test]
+fn a_workspace_that_cargo_does_not_find_stops_the_build() {
+    let mut machine = Machine::new();
+    machine
+        .fake
+        .remove(Path::new("/work/hello/Cargo.lock"))
+        .answer(
+            CARGO,
+            &["locate-project", "--workspace", "--message-format", "plain"],
+            Captured::exited(101, "", ""),
+        );
+    let failure = machine.refuses(&options(Profile::Debug));
+    assert_eq!(failure.outcome(), Outcome::StepFailed);
+    assert_eq!(machine.ran().last().map(String::as_str), Some(LOCATE));
 }
 
 #[test]

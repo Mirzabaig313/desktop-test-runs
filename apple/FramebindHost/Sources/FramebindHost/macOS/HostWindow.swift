@@ -27,7 +27,8 @@ final class HostWindow: NSWindow, NSWindowDelegate {
     /// Starts as shown, as the host does.
     private var reportedShown = true
 
-    init(title: String) {
+    /// `start` and `smallest` are the content's sizes that the app asked for.
+    init(title: String, start: NSSize?, smallest: NSSize?) {
         super.init(
             contentRect: NSRect(origin: .zero, size: Self.initialContentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -35,6 +36,7 @@ final class HostWindow: NSWindow, NSWindowDelegate {
             defer: false)
         self.title = title
         contentMinSize = Self.smallestContentSize
+        if let start { setSizes(start: start, smallest: smallest) }
         collectionBehavior.insert(.fullScreenPrimary)
         // The app owns the window, so AppKit must not release it as well.
         isReleasedWhenClosed = false
@@ -88,6 +90,20 @@ final class HostWindow: NSWindow, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstReadDelaySeconds) { [weak self] in
             self?.reportShown()
         }
+    }
+
+    /// No size is larger than the screen's free area. A window that starts smaller than the usual
+    /// smallest size may stay as small.
+    private func setSizes(start: NSSize, smallest: NSSize?) {
+        let visible = (screen ?? NSScreen.main)?.visibleFrame
+        let free = visible.map { contentRect(forFrameRect: $0).size } ?? start
+        let fitted = Self.smaller(start, free)
+        contentMinSize = Self.smaller(smallest ?? Self.smallestContentSize, fitted)
+        setContentSize(fitted)
+    }
+
+    private static func smaller(_ one: NSSize, _ other: NSSize) -> NSSize {
+        NSSize(width: min(one.width, other.width), height: min(one.height, other.height))
     }
 
     private func reportShown() {

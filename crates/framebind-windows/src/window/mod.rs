@@ -70,7 +70,7 @@ pub(crate) const WM_TIMER: u32 = 0x0113;
 /// a running check take its next step early.
 pub(crate) const CHECK_TIMER_ID: usize = 1;
 
-/// Windows refused the window, its timer or its wait. The Linux host uses the same code.
+/// Windows refused the window, its timer or its wait, or the ticks ended. The Linux host uses the same code.
 pub(crate) const LOOP_FAILED_EXIT_CODE: i32 = 4;
 
 /// Logged when the event, the timer or the wait fails.
@@ -179,6 +179,9 @@ impl Answer {
 pub(crate) trait WindowClient {
     /// `event` happened at `now_ns` on the frame clock.
     fn event(&mut self, event: WindowEvent, now_ns: i64) -> Answer;
+
+    /// Told before [`close`](Self::close) after a panic, when the app's state cannot be trusted.
+    fn panicked(&mut self) {}
 
     /// The colour to paint before a frame covers the window. `None` paints nothing.
     fn background(&self) -> Option<Rgba> {

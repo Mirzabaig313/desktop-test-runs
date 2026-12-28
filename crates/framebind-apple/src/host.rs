@@ -96,6 +96,17 @@ impl SurfaceWindow for LayerWindow {
 
 type Accessibility = AppleAccessibility<PlatformPort>;
 
+/// A new Mac window's content where the app sets only the smallest size. The same as
+/// `initialContentSize` in `HostWindow.swift`.
+const MAC_WINDOW_DP: (u32, u32) = (960, 720);
+
+/// What the app asked for its Mac window's content, in dp. `None` leaves it to the shell.
+#[derive(Clone, Copy)]
+struct WindowSizes {
+    start: Option<(u32, u32)>,
+    smallest: Option<(u32, u32)>,
+}
+
 pub(crate) struct AppleHost {
     core: HostCore,
     surface: SurfaceSlot<LayerWindow>,
@@ -126,6 +137,7 @@ pub(crate) struct AppleHost {
     held_copy: Option<String>,
     /// `None` until `framebind_host_set_device`, which counts as not an iPhone.
     device_iphone: Option<bool>,
+    window: WindowSizes,
     #[cfg(any(test, feature = "lab"))]
     lab: Option<LabRun>,
     /// A test's answer to [`AppleHost::on_iphone`].
@@ -133,6 +145,17 @@ pub(crate) struct AppleHost {
     iphone_override: Option<bool>,
     info: Log,
     errors: Log,
+}
+
+#[cfg(target_os = "macos")]
+impl AppleHost {
+    /// The app quits: tells it that it is not shown any more, then gives it its last call
+    /// ([`HostCore::window_closes`]). A panic on the way there leaves that call out: the app could
+    /// save a half-changed state over a good file.
+    pub(crate) fn window_closes(&mut self) {
+        self.foreground(false);
+        self.core.window_closes();
+    }
 }
 
 impl Drop for AppleHost {
@@ -214,6 +237,10 @@ pub(crate) fn create_with(
         info("warning=FontWorkerUnavailable");
     }
     let curve = fling_curve(config.fling_curve());
+    let window = WindowSizes {
+        start: config.__window_size_or(MAC_WINDOW_DP),
+        smallest: config.min_window_size_dp(),
+    };
     let mut core = init_guarded(&errors, || {
         // The shell has no plugins of its own. A call on a channel with no platform half is
         // answered `Missing` at once.
@@ -247,6 +274,7 @@ pub(crate) fn create_with(
         traits: None,
         held_copy: None,
         device_iphone: None,
+        window,
         #[cfg(any(test, feature = "lab"))]
         lab: None,
         #[cfg(test)]
@@ -259,6 +287,22 @@ pub(crate) fn create_with(
 }
 
 impl AppleHost {
+    /// The start size of the window's content, or the smallest one, if the app asked for it.
+    pub(crate) fn window_size(&self, smallest: bool) -> Option<WireRect> {
+        let asked = if smallest {
+            self.window.smallest
+        } else {
+            self.window.start
+        };
+        // At most 4,096, which an `f32` holds exactly.
+        asked.map(|(width, height)| WireRect {
+            x: 0.0,
+            y: 0.0,
+            w: width as f32,
+            h: height as f32,
+        })
+    }
+
     pub(crate) fn log_error(&self, line: &str) {
         (self.errors)(line);
     }

@@ -26,6 +26,7 @@ use super::super::{CF_UNICODETEXT, CLIP_TIMER_ID, paste_text, paste_units};
 use crate::event_loop::run::run_turn;
 use crate::event_loop::waits::Waits;
 use crate::wake::WakeLatch;
+use crate::window::sizing::AskedSizes;
 use crate::window::win32::{Window, declare_dpi_awareness, post_close, post_timer};
 use crate::window::{Answer, WindowAsk, WindowClient, WindowEvent};
 
@@ -94,9 +95,13 @@ fn open() -> Rig {
     let apartment = crate::start::win32::Apartment::enter(&log);
     let script = Rc::new(RefCell::new(Script::default()));
     let kept = Rc::clone(&script);
-    let window = Window::open("framebind-clipboard-test", &waits, &log, |_| {
-        Box::new(Client { script: kept })
-    })
+    let window = Window::open(
+        "framebind-clipboard-test",
+        AskedSizes::UNASKED,
+        &waits,
+        &log,
+        |_| Box::new(Client { script: kept }),
+    )
     .unwrap_or_else(|failure| panic!("no window: {failure:?}"));
     Rig {
         window,

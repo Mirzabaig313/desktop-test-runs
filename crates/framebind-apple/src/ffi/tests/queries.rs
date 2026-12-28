@@ -5,6 +5,7 @@ use std::ptr::null_mut;
 use framebind_core::ImeText;
 
 use super::input::{commit, password_focused, send};
+use super::platform_halves::host_with;
 use super::*;
 use crate::codes::{EDIT_SET_SELECTION, MAX_IME_QUERY_UNITS};
 use crate::ime::{WireRect, wipes};
@@ -40,6 +41,42 @@ pub(super) fn rect_of(host: i64, start: i64, end: i64) -> Option<WireRect> {
     unsafe { framebind_host_ime_rect(host, start, end, &mut out) }.then_some(out)
 }
 
+fn window_size_of(host: i64, smallest: bool) -> Option<[f32; 4]> {
+    let mut out = blank_rect();
+    // SAFETY: `out` is a live, aligned `WireRect` for the call.
+    let asked = unsafe { framebind_host_window_size(host, smallest, &mut out) };
+    if !asked {
+        assert_eq!(fields(&out), fields(&blank_rect()), "nothing is written");
+    }
+    asked.then_some([out.x, out.y, out.w, out.h])
+}
+
+#[test]
+fn the_mac_window_gets_the_sizes_the_app_asked_for() {
+    let config = || AppConfig::new(framebind_gallery::gallery);
+    let size = |w, h| Some([0.0, 0.0, w, h]);
+    for (config, start, smallest) in [
+        (config(), None, None),
+        (
+            config().with_window_size(1200, 800),
+            size(1200.0, 800.0),
+            None,
+        ),
+        (
+            config().with_min_window_size(1000, 300),
+            size(1000.0, 720.0),
+            size(1000.0, 300.0),
+        ),
+    ] {
+        let host = host_with(config);
+        assert_eq!(window_size_of(host, false), start);
+        assert_eq!(window_size_of(host, true), smallest);
+        // SAFETY: a null `out` is refused before it is written.
+        assert!(!unsafe { framebind_host_window_size(host, false, null_mut()) });
+        framebind_host_destroy(host);
+    }
+}
+
 /// The Name field with "Sample", painted.
 fn sample_typed() -> (i64, Clock) {
     let (host, mut clock) = name_focused();
@@ -56,6 +93,7 @@ fn middle_of(host: i64, start: i64, end: i64) -> (f32, f32) {
 pub(super) fn queries_refuse_a_handle_that_names_no_host(host: i64) {
     assert_eq!(text_of(host, 0, 1, 4), None);
     assert!(rect_of(host, 0, 0).is_none());
+    assert!(window_size_of(host, false).is_none());
     assert_eq!(framebind_host_ime_offset_at(host, 1.0, 1.0), -1);
 }
 

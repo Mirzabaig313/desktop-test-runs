@@ -77,6 +77,7 @@ A window has one drawing surface, sized in px, with a known scale. `SurfaceSlot`
 - **The backend must be dropped before the platform frees the surface.** `SurfaceSlot::release` does it: it returns only after the render thread dropped the backend, and then releases the window. Do this from the platform's "surface destroyed" callback, before it returns.
 - A window that outlives its host is as wrong: destroy the host before the object that owns the surface.
 - Every size and scale from the OS must be checked before the app sees it. On desktops pass them through `viewport_from_window`: a side from 1 to `MAX_SURFACE_SIDE_PX` (16,384), a scale that is finite and from `MIN_DISPLAY_SCALE` to `MAX_DISPLAY_SCALE` (0.25 to 16). A refused value changes nothing.
+- A desktop host opens a new window at the app's start size (`AppConfig::window_size_dp`) and holds the user to its smallest size (`min_window_size_dp`), where the app set them and the platform allows. Windows and a Mac make both fit the screen's free area; a Linux compositor may ignore the smallest size.
 - Where the platform can hold a window back until its first frame, do so. Compare `HostCore::submitted_frames` with `presented_frames` (`u64::MAX` when no frame will come), and give up after a time limit.
 - A backend that does not start must show: tell the user, or exit with a `render_error=<kind>` line.
 
@@ -297,7 +298,7 @@ A host that does not serve a request drops it with `framebind_host::driver::drop
 - A field with `copy_allowed` false gives the platform no more of its text than the keyboard needs.
 - A read-only field takes no edit.
 
-A host whose text service or input method is a library in the app's process (Windows) keeps a secret field apart: it gets no text store, and nothing of it is told. The Linux host gives a secret field no input method at all. [Secret fields](security.md#secret-fields) says what each system's keyboard can still read.
+A host whose text service or input method is a library in the app's process (Windows) keeps a secret field apart: it gets no text store, and nothing of it is told. The Windows host also marks the context as closed to the keyboard, which turns the input methods off, and takes the input context from the window while such a field and the window have the focus; the default one is back once another field or none has the focus. An input method that watches keys with a hook of its own is not stopped. The Linux host gives a secret field no input method at all. [Secret fields](security.md#secret-fields) says what each system's keyboard can still read.
 
 ### The text service's own rules
 
@@ -400,7 +401,7 @@ Rules:
 - **Check what you read.** A value of the wrong type or out of range keeps the default and is not logged with its value.
 - Do not block the first frame on a slow source of settings. The Linux host waits at most 150 ms for the desktop portal, then draws the defaults and redraws when the values come.
 - `HostCore::page_color(dark)` gives the colour for a surface before a frame covers it. Keep no colour of your own.
-- A platform that reports a screen capture calls `screen_captured` and then draws a frame at once. What the app hides is `HostCore::capture_hiding`; for `CaptureHiding::App` the shell covers the whole app.
+- A platform that reports a screen capture calls `screen_captured` and then draws a frame at once. What the app hides is `HostCore::capture_hiding`; for `CaptureHiding::App` the shell covers the whole app. The app may change its choice (`Env::hide_in_capture`, which starts with `AppConfig::hide_in_capture`) in any call: read `capture_hiding` after each frame and whenever you decide about the cover, with the number of the last frame that had its secrets in it (`HostCore::last_unmasked_frame`). A choice that hides more counts as a capture that starts, and from `App` to `Secrets` the cover waits for frames without the secrets as well. When the call that chose asked for no frame, because it panicked or because no renderer draws, `next_deadline_ns` answers "now" once.
 - `window_active` is how the window looks (on a Mac the key or main window); `window_focused` is whether it has the keyboard.
 
 A desktop window whose frame the app draws also reports `window_frame`, sets a top inset for the header bar, and drains `App::take_window_requests` (move, resize, maximise, window menu) after every call.
@@ -492,9 +493,10 @@ Call `HostCore::clear_text_caches` (on Android `trim_memory(level)`, which ignor
 ### Destroy and exit
 
 - Stop platform flings, then shut plugins down, then destroy the host. Dropping `HostCore` closes the plugin queue and halves and waits for no thread.
-- A host whose process ends right after (the desktops, the Mac) calls `HostCore::close_plugins` first, which waits at most 500 ms for the halves' `close`.
+- A host whose process ends right after (the desktops, the Mac) first gives the app its last call, `HostCore::window_closes`: the handlers of `on_window_close`, and a wait of at most 2 s (`MAX_CLOSE_WAIT_MS`) for the work they started, with the plugins still open. The app is in the background by then. A host that closes after a panic leaves it out, and a phone's host never calls it. Then it calls `HostCore::close_plugins`, which waits at most 500 ms for the halves' `close`.
+- On Windows the end of the user's session gives the app the same call before the host answers it.
 - Release the surface before the window goes.
-- On Linux, `SIGTERM` and `SIGINT` take the same close path as the close button: the masked frame, the clipboard's clear, the plugins, the render thread.
+- On Linux, `SIGTERM` and `SIGINT` take the same close path as the close button: the masked frame, the app's last call, the clipboard's clear, the plugins, the render thread.
 
 The framework saves no state: a process the system killed starts fresh.
 
@@ -571,7 +573,7 @@ All run on the development machine without a device unless marked. `framebind_ho
 2. **Idle after the first frame**: no frame wanted, no deadline (`idle_after_the_first_frame`); with extra frames for a new surface, after those (`framebind-host/src/host/tests/new_surface.rs`).
 3. **No heap operation per steady frame**, on the UI thread and the render thread (`steady_frames_build_in_the_scene_the_renderer_gave_back`, `framebind-host/src/render_thread/tests/`).
 4. **Deadlines** follow timers and tickers and are `None` without a surface (`next_deadline_follows_the_app_timers_while_drawing`, `no_surface_means_no_frames_and_no_queued_uploads`).
-5. **Surface**: a new one redraws all and gets the whole atlas; frame numbers go on across surfaces (`a_new_surface_redraws_everything_and_gets_the_whole_atlas`, `frame_numbers_go_on_across_surfaces`).
+5. **Surface**: a new one redraws all and gets the rows of the atlas that hold glyphs; frame numbers go on across surfaces (`a_new_surface_redraws_everything_and_gets_every_glyph`, `frame_numbers_go_on_across_surfaces`).
 6. **Render thread**: newest packet wins and keeps uploads, stale redraws are bounded, errors stop or go on as in section 4 (`render_thread/tests/`).
 7. **Input**: ids bounded, a lost gesture does not block a new one, cancel ends every finger, times follow the clock rule, batched samples in order (`touch_routes_pointer_ids`, `a_new_gesture_is_never_blocked_by_a_lost_one`, `cancel_ends_every_fingers_gesture`, `touch_times_follow_the_clock_rule`). A host with scroll input also refuses unknown phases and values that are not finite, and maps a cancel to an end with no velocity (`framebind-apple/src/ffi/tests/`).
 8. **Back** is validated, root back is left to the platform, and a back gesture cancels a held press (`back_with_nothing_to_pop_is_the_platforms`, `back_gesture_cancels_a_held_press`).

@@ -1,7 +1,8 @@
 //! The window's class, its procedure, and the Win32 calls behind [`WindowCalls`].
 //!
-//! Messages can come from any process of the session, so an address in one is never followed:
-//! Windows copies what is there ([`WindowCalls::suggested_rect`]).
+//! Messages can come from any process of the session, so an address in one is not followed:
+//! Windows copies what is there ([`WindowCalls::suggested_rect`]). The one exception is
+//! `WM_GETMINMAXINFO` from this thread, which Windows itself sends.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -15,8 +16,11 @@ use framebind_host::boundary::guard_callback;
 use framebind_host::host::Log;
 use framebind_host::surface::SurfaceWindow;
 use framebind_render::color::Rgba;
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, HDC, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentProcess;
@@ -27,14 +31,15 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, IDC_ARROW,
-    IsIconic, LoadCursorW, MB_ICONERROR, MB_OK, MessageBoxW, PostMessageW, RegisterClassExW,
-    SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow,
-    WINDOW_EX_STYLE, WM_NCDESTROY, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    ISMEX_NOSEND, InSendMessageEx, IsIconic, LoadCursorW, MB_ICONERROR, MB_OK, MINMAXINFO,
+    MessageBoxW, PostMessageW, RegisterClassExW, SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_GETMINMAXINFO,
+    WM_NCDESTROY, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::input::{InputReads, Readings};
-use super::sizing::default_client_px;
+use super::sizing::{AskedSizes, client_px, fitted};
 use super::state::{WindowCalls, WindowState};
 use super::table::WindowTable;
 use super::{CHECK_TIMER_ID, ShowAs, WM_VSYNC, WindowClient, WindowEvent, colorref, show_command};
@@ -149,16 +154,18 @@ impl Window {
     /// What Windows refused. No window is left then.
     pub(crate) fn open(
         title: &str,
+        sizes: AskedSizes,
         waits: &Rc<Waits>,
         errors: &Log,
         client: impl FnOnce(WindowRef) -> Box<dyn WindowClient>,
     ) -> Result<Window, OpenFailure> {
         let module = window_class().ok_or(OpenFailure::Class)?;
-        let at = create_hidden(title, module).ok_or(OpenFailure::Window)?;
+        let at = create_hidden(title, module, sizes.start).ok_or(OpenFailure::Window)?;
         guard_window(at, errors);
         // From here on the drop of `calls` destroys the window if a step fails or panics.
         let calls = Win32Calls {
             at: Cell::new(Some(at)),
+            smallest: sizes.smallest,
             waits: Rc::clone(waits),
             vsync: RefCell::new(None),
             clipboard: Win32Clipboard::new(at.key()),
@@ -239,6 +246,8 @@ impl Drop for Window {
 pub(crate) struct Win32Calls {
     /// `None` once the window is destroyed.
     at: Cell<Option<WindowRef>>,
+    /// The smallest drawing area in dp, if the app set one.
+    smallest: Option<(i32, i32)>,
     waits: Rc<Waits>,
     /// Borrowed for one call at a time, none of which runs code of the window.
     vsync: RefCell<Option<VsyncSource>>,
@@ -473,6 +482,13 @@ extern "system" fn window_procedure(
 ) -> LRESULT {
     let answer = guard_callback(&write_line, PROCEDURE_ENTRY, None, || {
         let state = state_of(hwnd)?;
+        if msg == WM_GETMINMAXINFO {
+            return state
+                .calls
+                .smallest
+                .is_some_and(|smallest| tell_smallest(hwnd, lparam, smallest))
+                .then_some(0);
+        }
         let answer = state.guarded(PROCEDURE_ENTRY, |state| {
             state.message(msg, wparam.0, lparam.0)
         });
@@ -542,9 +558,81 @@ fn window_class() -> Option<NonZero<isize>> {
     })
 }
 
-/// Makes a hidden window with the default drawing area at its display's scale. It has no state yet,
-/// so Windows handles its messages.
-fn create_hidden(title: &str, hinstance: NonZero<isize>) -> Option<WindowRef> {
+/// Answers `WM_GETMINMAXINFO` with the smallest size of the window. False when it wrote nothing.
+///
+/// Its address is followed, unlike that of any other message, and so only when no other thread or
+/// process sent it. Windows lets nobody post this message, since it carries an address
+/// (`ERROR_MESSAGE_SYNC_ONLY`), so what is left is Windows' own code, as it sizes the window.
+fn tell_smallest(hwnd: HWND, lparam: LPARAM, smallest_dp: (i32, i32)) -> bool {
+    // SAFETY: the call only asks about the message that is being handled.
+    let from_this_thread = unsafe { InSendMessageEx(None) } == ISMEX_NOSEND;
+    let info: *mut MINMAXINFO = std::ptr::with_exposed_provenance_mut(lparam.0.cast_unsigned());
+    if !from_this_thread || info.is_null() || !info.is_aligned() {
+        return false;
+    }
+    // SAFETY: the window is live while it gets a message.
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let Some(window_px) = outer_px(client_px(smallest_dp, dpi), dpi) else {
+        return false;
+    };
+    // Else the window could not be made to fit its screen.
+    let (width_px, height_px) = fitted(window_px, free_px(hwnd));
+    let smallest = POINT {
+        x: width_px,
+        y: height_px,
+    };
+    // SAFETY: Windows sent the message itself, so the address is its filled-in `MINMAXINFO`, which
+    // lives until this returns and which nothing else uses meanwhile.
+    unsafe { (*info).ptMinTrackSize = smallest };
+    true
+}
+
+/// The size of a window with its frame. `None` when Windows refuses to say.
+fn outer_px((width_px, height_px): (i32, i32), dpi: u32) -> Option<(i32, i32)> {
+    let mut frame = RECT {
+        left: 0,
+        top: 0,
+        right: width_px,
+        bottom: height_px,
+    };
+    // SAFETY: `frame` outlives the call.
+    unsafe {
+        AdjustWindowRectExForDpi(
+            &mut frame,
+            WS_OVERLAPPEDWINDOW,
+            false,
+            WINDOW_EX_STYLE::default(),
+            dpi,
+        )
+    }
+    .ok()?;
+    Some((frame.right - frame.left, frame.bottom - frame.top))
+}
+
+/// The size of the screen around the window, without the taskbar.
+fn free_px(hwnd: HWND) -> Option<(i32, i32)> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the window is live, and `info` has its size filled in and outlives the call.
+    let is_known = unsafe {
+        let screen = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(screen, &mut info)
+    };
+    let free = info.rcWork;
+    is_known
+        .as_bool()
+        .then_some((free.right - free.left, free.bottom - free.top))
+}
+
+/// Makes a hidden window whose drawing area is `start_dp` at its display's scale. It has no state
+/// yet, so Windows handles its messages.
+fn create_hidden(
+    title: &str,
+    hinstance: NonZero<isize>,
+    start_dp: (i32, i32),
+) -> Option<WindowRef> {
     let module = std::ptr::with_exposed_provenance_mut(hinstance.get().cast_unsigned());
     // SAFETY: the class is registered, and the title outlives the call. The messages sent meanwhile
     // find no state.
@@ -571,26 +659,10 @@ fn create_hidden(title: &str, hinstance: NonZero<isize>) -> Option<WindowRef> {
     };
     // The display and its scale are known only now.
     let dpi = dpi_of(at);
-    let (width_px, height_px) = default_client_px(dpi);
-    let mut frame = RECT {
-        left: 0,
-        top: 0,
-        right: width_px,
-        bottom: height_px,
-    };
-    // SAFETY: `frame` outlives the call.
-    let framed = unsafe {
-        AdjustWindowRectExForDpi(
-            &mut frame,
-            WS_OVERLAPPEDWINDOW,
-            false,
-            WINDOW_EX_STYLE::default(),
-            dpi,
-        )
-    };
     // If refused, the window keeps the size Windows chose.
-    if framed.is_ok() {
-        set_outer_size(at, frame.right - frame.left, frame.bottom - frame.top);
+    if let Some(window_px) = outer_px(client_px(start_dp, dpi), dpi) {
+        let (width_px, height_px) = fitted(window_px, free_px(at.hwnd()));
+        set_outer_size(at, width_px, height_px);
     }
     Some(at)
 }

@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::rc::Rc;
 
 use framebind_core::plugin::{Channel, HalfCall, PlatformHalf};
-use framebind_core::{BuildCx, FlingCurve, Modifiers, Signal, View, effect};
+use framebind_core::{BuildCx, FlingCurve, Modifiers, Signal, View, effect, on_window_close};
 use framebind_host::AppConfig;
 use framebind_host::driver::BackendChoice;
 use framebind_host::driver::testing::{FRAME_NS, TestWindow};
@@ -319,6 +319,32 @@ fn the_sessions_end_waits_for_the_halves_once() {
     assert_eq!(rig.client.close(), 0);
     assert_eq!(late(&rig.logged), 1, "the close waits for nothing twice");
     drop(go);
+}
+
+/// Windows can end the process as soon as the message is answered.
+#[test]
+fn the_app_gets_its_last_call_before_the_sessions_end_is_answered() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let config = AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            let foreground = cx.env().foreground;
+            on_window_close(move |hold| {
+                let was_shown = foreground.get_untracked();
+                std::thread::spawn(move || {
+                    seen.lock().expect("no test panicked").push(was_shown);
+                    drop(hold);
+                });
+            });
+            cx.element()
+        }
+    });
+    let mut rig = rig_of(config, true, None);
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let _ = rig.client.event(WindowEvent::SessionEnded, AT);
+    assert_eq!(*calls.lock().expect("no test panicked"), [false]);
+    rig.client.close();
+    assert_eq!(calls.lock().expect("no test panicked").len(), 1);
 }
 
 /// The gallery, with its `Env::foreground` for the test to read.
@@ -651,6 +677,55 @@ fn a_panic_in_the_background_sequence_does_not_stop_the_close() {
         1,
         "the backend's drop waited for"
     );
+}
+
+/// An app that counts what it could save from: the move to the background and its last call.
+fn counts_saves(saves: &Rc<Cell<u32>>, panics_on_leave: bool) -> AppConfig {
+    let saves = Rc::clone(saves);
+    AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            let foreground = cx.env().foreground;
+            let left = Rc::clone(&saves);
+            effect(move || {
+                if !foreground.get() {
+                    assert!(!panics_on_leave, "the app's own panic");
+                    left.set(left.get() + 1);
+                }
+            });
+            on_window_close(move |_| saves.set(saves.get() + 1));
+            cx.element()
+        }
+    })
+}
+
+/// The app could save a half-changed state over a good file.
+#[test]
+fn a_panic_gives_no_last_call() {
+    for panicked in [false, true] {
+        let saves = Rc::new(Cell::new(0));
+        let mut rig = rig_of(counts_saves(&saves, false), true, None);
+        let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+        if panicked {
+            rig.client.panicked();
+        }
+        let code = rig.client.close();
+        let expected = if panicked {
+            (0, DISPATCH_PANIC_EXIT_CODE)
+        } else {
+            (2, 0)
+        };
+        assert_eq!((saves.get(), code), expected);
+    }
+}
+
+#[test]
+fn a_panic_on_the_way_out_gives_no_last_call() {
+    let saves = Rc::new(Cell::new(0));
+    let mut rig = rig_of(counts_saves(&saves, true), true, None);
+    let _ = rig.client.event(sized(1024, 720, 1.0), 0);
+    let closed = catch_unwind(AssertUnwindSafe(|| rig.client.close()));
+    assert!(closed.is_err());
+    assert_eq!(saves.get(), 0);
 }
 
 #[test]

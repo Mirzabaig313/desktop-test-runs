@@ -14,14 +14,18 @@ AppConfig::keep_pictures_in_background: pub fn keep_pictures_in_background(self)
 AppConfig::keep_text_in_background: pub fn keep_text_in_background(self) -> AppConfig
 AppConfig::mask_on_focus_loss: pub fn mask_on_focus_loss(self) -> AppConfig
 AppConfig::masks_on_focus_loss: pub fn masks_on_focus_loss(&self) -> bool
+AppConfig::min_window_size_dp: pub fn min_window_size_dp(&self) -> Option<(u32, u32)>
 AppConfig::new: pub fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> AppConfig
 AppConfig::platform_half: pub fn platform_half(self, half: impl PlatformHalf) -> AppConfig
 AppConfig::window_identity: pub fn window_identity(&self) -> Option<WindowIdentity>
+AppConfig::window_size_dp: pub fn window_size_dp(&self) -> (u32, u32)
 AppConfig::with_fling_curve: pub fn with_fling_curve(self, curve: FlingCurve) -> AppConfig
 AppConfig::with_host_values: pub fn with_host_values(self, values: HostValues) -> AppConfig
+AppConfig::with_min_window_size: pub fn with_min_window_size(self, width_dp: u32, height_dp: u32) -> AppConfig
 AppConfig::with_page_colors: pub fn with_page_colors(self, page_colors: fn(bool, Density) -> Rgba) -> AppConfig
 AppConfig::with_renderer: pub fn with_renderer(self, renderer: RendererConfig) -> AppConfig
 AppConfig::with_window_identity: pub fn with_window_identity(self, identity: WindowIdentity) -> AppConfig
+AppConfig::with_window_size: pub fn with_window_size(self, width_dp: u32, height_dp: u32) -> AppConfig
 AppConfig::zero_on_free: pub fn zero_on_free(&self) -> ZeroOnFreeChoice
 ZeroOnFree: impl<A> fmt::Debug for ZeroOnFree<A>
 ZeroOnFree: pub struct ZeroOnFree<A = System> { .. }
@@ -87,6 +91,7 @@ app_config::AppConfig: pub use crate::AppConfig
 app_config::LabScreen: #[cfg(any(test, feature = "lab"))] pub use crate::LabScreen
 app_config::MAX_APP_ID_BYTES: pub const MAX_APP_ID_BYTES: usize = 247
 app_config::MAX_PLATFORM_HALVES: pub const MAX_PLATFORM_HALVES: usize = 32
+app_config::MAX_WINDOW_SIDE_DP: pub const MAX_WINDOW_SIDE_DP: u32 = 4_096
 app_config::MAX_WINDOW_TITLE_BYTES: pub const MAX_WINDOW_TITLE_BYTES: usize = 50
 app_config::MIN_APP_ID_BYTES: pub const MIN_APP_ID_BYTES: usize = 3
 app_config::StartRefusal: #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum StartRefusal
@@ -346,6 +351,7 @@ host::HostCore::typing_field: pub fn typing_field(&self) -> Option<TypingField>
 host::HostCore::wait_for_purges: pub fn wait_for_purges(&self, timeout: Duration) -> bool
 host::HostCore::want_frame: pub fn want_frame(&mut self)
 host::HostCore::window_active: pub fn window_active(&mut self, active: bool) -> bool
+host::HostCore::window_closes: pub fn window_closes(&mut self)
 host::HostCore::window_focused: pub fn window_focused(&mut self, focused: bool) -> bool
 host::HostCore::window_frame: pub fn window_frame(&mut self, frame: WindowFrame) -> bool
 host::HostCore::with_shell_plugins: pub fn with_shell_plugins(fonts: FontCollection, log: Log, config: AppConfig, shell: ShellPlugins) -> HostCore
@@ -706,6 +712,7 @@ vsync_arm::VsyncArm::take_tick: pub fn take_tick(&mut self) -> bool
 
 # Hidden, outside the version promise: `#[doc(hidden)]` or a name that starts with `__`.
 AppConfig::__declared_by_app: pub fn __declared_by_app(self, zero_on_free: ZeroOnFreeChoice) -> AppConfig
+AppConfig::__window_size_or: pub fn __window_size_or(&self, default: (u32, u32)) -> Option<(u32, u32)>
 AppConfig::__with_declared_identity: pub fn __with_declared_identity(self, declared: Option<WindowIdentity>) -> AppConfig
 AppConfig::__with_image_decoder: pub fn __with_image_decoder(self, decoder: Arc<dyn ImageDecoder>) -> AppConfig
 AppConfig::apply_lab_property: #[cfg(any(test, feature = "lab"))] pub fn apply_lab_property(self, value: &[u8], info: &dyn Fn(&str)) -> AppConfig

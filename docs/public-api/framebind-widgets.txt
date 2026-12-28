@@ -248,15 +248,19 @@ Flex: pub struct Flex { .. }
 Flex::align: pub fn align(self, a: Align) -> Self
 Flex::aspect_ratio: pub fn aspect_ratio(self, ratio: f32) -> Self
 Flex::background: pub fn background(self, role: ColorRole) -> Self
+Flex::centered: pub fn centered(self, max_width: f32) -> Self
 Flex::gap: pub fn gap(self, dp: f32) -> Self
 Flex::grow: pub fn grow(self, g: f32) -> Self
 Flex::justify: pub fn justify(self, j: Justify) -> Self
 Flex::material: pub fn material(self, role: MaterialRole) -> Self
+Flex::max_width: pub fn max_width(self, dp: f32) -> Self
+Flex::min_width: pub fn min_width(self, dp: f32) -> Self
 Flex::padding: pub fn padding(self, dp: f32) -> Self
 Flex::padding_xy: pub fn padding_xy(self, horizontal: f32, vertical: f32) -> Self
 Flex::radius: pub fn radius(self, dp: f32) -> Self
 Flex::safe_area: pub fn safe_area(self) -> Self
 Flex::shadow: pub fn shadow(self) -> Self
+Flex::width: pub fn width(self, dp: f32) -> Self
 Flex::wrap: pub fn wrap(self) -> Self
 GlassTokens.anchors: pub anchors: [GlassStyle; 5]
 GlassTokens: #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct GlassTokens

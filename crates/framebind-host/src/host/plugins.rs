@@ -13,6 +13,16 @@ impl HostCore {
         Arc::clone(&self.plugins)
     }
 
+    /// The window is about to close for good: runs what the app registered with
+    /// [`on_window_close`](framebind_core::on_window_close) and waits, for a bounded time, for the
+    /// work it started. Call it on a desktop, before [`close_plugins`](Self::close_plugins), since
+    /// that work can need a plugin. After `close_plugins`, and on a second call, it does nothing.
+    pub fn window_closes(&mut self) {
+        if !self.plugins_closed {
+            self.app.window_closes();
+        }
+    }
+
     /// Closes the plugins when the process is about to end. After the queue and the halves are
     /// closed it waits up to [`MAX_HALF_CLOSE_WAIT_MS`] for each half's `close()`, so that a half
     /// can take what it shows outside the window off the screen. A half that takes longer is

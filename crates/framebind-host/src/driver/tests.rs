@@ -10,7 +10,7 @@ use framebind_core::image::ImageError;
 use framebind_core::plugin::{Channel, HalfCall, HalfReply, PlatformHalf, PluginError};
 use framebind_core::{
     BuildCx, Density, FieldKeyRules, FlingCurve, Image, ImageState, Key, KeyEvent, Lifecycle,
-    Modifiers, Signal, View, effect, signal,
+    Modifiers, Signal, View, effect, on_window_close, signal,
 };
 use framebind_render::backend::{RenderBackend, RenderError};
 use framebind_render::geometry::Size;
@@ -288,6 +288,63 @@ fn the_first_exit_code_wins() {
     fixture.driver.finish(4);
     fixture.driver.finish(0);
     assert_eq!(fixture.driver.exit_code(), Some(4));
+}
+
+/// The app saves in the background, then gets its last call while its plugins still answer.
+#[test]
+fn the_app_gets_its_last_call_before_the_plugins_close() {
+    struct Recording(Arc<Mutex<Vec<&'static str>>>);
+    impl PlatformHalf for Recording {
+        fn channel(&self) -> Channel {
+            Channel::plain("test.last_call")
+        }
+        fn call(&self, call: HalfCall) {
+            call.reply(Ok(Vec::new()));
+        }
+        fn close(&self) {
+            self.0.lock().expect("no test panicked").push("plugins");
+        }
+    }
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::clone(&order);
+    let config = AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            let foreground = cx.env().foreground;
+            on_window_close(move |hold| {
+                let call = if foreground.get_untracked() {
+                    "app, still shown"
+                } else {
+                    "app"
+                };
+                std::thread::spawn(move || {
+                    calls.lock().expect("no test panicked").push(call);
+                    drop(hold);
+                });
+            });
+            cx.element()
+        }
+    })
+    .platform_half(Recording(Arc::clone(&order)));
+    let mut fixture = fixture_of(config);
+    fixture.driver.finish(0);
+    fixture.driver.finish(0);
+    assert_eq!(*order.lock().expect("no test panicked"), ["app", "plugins"]);
+}
+
+/// After a panic the app's state cannot be trusted, so nothing is saved from it.
+#[test]
+fn a_panic_gives_no_last_call() {
+    let called = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&called);
+    let mut fixture = fixture_of(AppConfig::new(move || {
+        move |cx: &mut BuildCx| {
+            on_window_close(move |_| seen.set(true));
+            cx.element()
+        }
+    }));
+    guard_dispatch(&mut fixture.driver, |_| panic!("a handler panics"));
+    assert!(fixture.driver.is_closed());
+    assert!(!called.get());
 }
 
 #[test]

@@ -204,6 +204,8 @@ pub(crate) struct WindowState<C> {
     page: Cell<Option<Rgba>>,
     /// The process's exit code, once the window is closed.
     exit: Cell<Option<i32>>,
+    /// Set by a panic in the client's code. Its state is not trusted from then on.
+    has_panicked: Cell<bool>,
     cursor: Cell<CursorPlace>,
     /// The dark title bar the client asks for, and the one set last.
     title: Cell<(Option<bool>, Option<bool>)>,
@@ -241,6 +243,7 @@ impl<C: WindowCalls> WindowState<C> {
             background: RefCell::new(Background::new()),
             page: Cell::new(None),
             exit: Cell::new(None),
+            has_panicked: Cell::new(false),
             cursor: Cell::new(CursorPlace::new()),
             title: Cell::new((None, None)),
             energy_saver: Cell::new(EnergySaver::default()),
@@ -403,6 +406,7 @@ impl<C: WindowCalls> WindowState<C> {
     ) -> Option<T> {
         let done = guard_callback(&*self.errors, entry, None, || Some(body(self)));
         if done.is_none() {
+            self.has_panicked.set(true);
             guard_callback(&*self.errors, entry, (), || {
                 self.close_with(Some(DISPATCH_PANIC_EXIT_CODE));
             });
@@ -735,6 +739,7 @@ impl<C: WindowCalls> WindowState<C> {
     /// `E_FAIL`, and the window closes at its next message, not inside the text services' call.
     pub(crate) fn store_method(&self, body: impl FnOnce() -> i32) -> i32 {
         guard_callback(&*self.errors, STORE_ENTRY, None, || Some(body())).unwrap_or_else(|| {
+            self.has_panicked.set(true);
             self.close_later(DISPATCH_PANIC_EXIT_CODE);
             E_FAIL
         })
@@ -888,8 +893,8 @@ impl<C: WindowCalls> WindowState<C> {
                 self.pump();
                 self.deliver(WindowEvent::Tick);
             }
-            // No tick would ever come, so the window could not draw.
-            VsyncNews::Ended => self.close_with(Some(DISPATCH_PANIC_EXIT_CODE)),
+            // No tick would ever come, so the window could not draw. The app is sound and saves.
+            VsyncNews::Ended => self.close_with(Some(LOOP_FAILED_EXIT_CODE)),
         }
     }
 
@@ -1026,13 +1031,16 @@ impl<C: WindowCalls> WindowState<C> {
                 return false;
             }
         };
-        let Some(client) = taken else {
+        let Some(mut client) = taken else {
             return false;
         };
         if close.destroy {
             self.calls.show(ShowAs::Hidden);
         }
         let closed = guard_callback(&*self.errors, CLOSE_ENTRY, DISPATCH_PANIC_EXIT_CODE, || {
+            if self.has_panicked.get() {
+                client.panicked();
+            }
             client.close()
         });
         self.exit.set(Some(close.code.unwrap_or(closed)));

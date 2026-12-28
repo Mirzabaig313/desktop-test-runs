@@ -42,6 +42,8 @@ pub(crate) fn screen(app: App, id: NoteId) -> impl View {
             if !foreground.get() {
                 untrack(|| editor.save());
                 editor.password.forget_shown();
+                // A window that closes would wait for the user to unlock the store.
+                editor.password.cancel_unlock();
             }
         });
         on_cleanup(move || editor.close());

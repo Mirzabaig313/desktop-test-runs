@@ -13,7 +13,7 @@ use crate::exit::{Failure, Outcome};
 use crate::output::Console;
 use crate::project::desktop::{DESKTOP_FILE, DesktopSettings, read_desktop};
 use crate::project::platforms::Platforms;
-use crate::project::workspace::{Workspace, lock_and_fetch};
+use crate::project::workspace::{Workspace, has_manifest, lock_and_fetch};
 use crate::project::{self, version};
 use crate::system::{ErrorTo, Os, SharedMode, System, announce};
 use crate::tools::{self, rust_probe};
@@ -100,7 +100,7 @@ pub(super) struct CargoBuild<'a> {
 
 /// The app, and the cargo that builds it.
 pub(super) struct DesktopApp {
-    /// The app's root folder, which is also its Cargo workspace.
+    /// The app's root folder. Its Cargo workspace is this folder or one above.
     pub(super) folder: PathBuf,
     pub(super) settings: DesktopSettings,
     pub(super) assets: Option<Assets>,
@@ -131,9 +131,10 @@ pub(super) fn find_app(
             "desktop.platforms in {DESKTOP_FILE} has no {word}; add it to build for it"
         )));
     }
-    if !system.is_file(&folder.join("Cargo.toml")) {
+    if !has_manifest(system, &folder) {
         return Err(Failure::setup(format!(
-            "the folder of {DESKTOP_FILE} has no Cargo.toml, and it must be the app's workspace"
+            "no Cargo.toml in the folder of {DESKTOP_FILE} or above; the app must be in a Cargo \
+             workspace"
         )));
     }
     let cargo = tools::cargo(system).ok_or_else(|| {

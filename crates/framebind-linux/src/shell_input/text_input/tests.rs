@@ -707,7 +707,7 @@ fn the_caret_stays_put_at_fractional_scales() {
         .ime_rect(3, 3)
         .expect("its box");
     // The real scale step, for the default size at a fractional scale.
-    let mut window_scale = crate::wayland::scale::WindowScale::new(true);
+    let mut window_scale = crate::wayland::scale::WindowScale::new(true, (1024, 720));
     let outputs = crate::wayland::outputs::Outputs::default();
     for (step, scale_120ths) in [150_u32, 180].into_iter().enumerate() {
         assert!(window_scale.fractional_scale(scale_120ths));

@@ -247,7 +247,7 @@ Channel `com.example.battery`:
 
 No Android permission is needed.
 
-The example is written to sit inside the framework's repository, with its package `dev.framebind.plugin.battery` and `path` dependencies. **In your own plugin** use your own Kotlin package, channel and crate name (not `framebind-*`, not `framebind.*`), depend on the crates by version, and on `dev.framebind:host` instead of `project(":host")`. A plugin outside the framework's repository has not been tried.
+The example is written to sit inside the framework's repository, with its package `dev.framebind.plugin.battery` and `path` dependencies. **In your own plugin** use your own Kotlin package, channel and crate name (not `framebind-*`, not `framebind.*`), depend on the crates by version, and on `dev.framebind:host` instead of `project(":host")`.
 
 ### 5.1 Files
 
@@ -575,7 +575,7 @@ In an app with an Android half, `framebind add --plugin <folder>` adds the crate
    permission.android.permission.INTERNET = true
    ```
 
-The build adds no dependency from these keys. An app that requests `INTERNET` also needs a network security config and `usesCleartextTraffic="false"` ([requirements](../reference/framebind-android.md#manifest-requirements)). The activity lists `HttpsPlugin(setOf("api.example.com"))`; see [the plugin's README](../../plugins/https/rust/README.md). Registration from a Maven repository has not been tried.
+The build adds no dependency from these keys. An app that requests `INTERNET` also needs a network security config and `usesCleartextTraffic="false"` ([requirements](../reference/framebind-android.md#manifest-requirements)). The activity lists `HttpsPlugin(setOf("api.example.com"))`; see [the plugin's README](../../plugins/https/rust/README.md).
 
 ### 5.5 Use it from a screen
 

@@ -185,13 +185,15 @@ assert!(cost.overdraw() < 0.9, "{cost:?}");
 - **Announcements:** call `app.app_mut().set_accessibility_active(true)` first, or they are dropped. **Read `app.counts().pending_announcements` before any finder**: a finder builds the tree, which hands the announcements over. The same holds for `take_accessibility_change` and `accessibility_urgency`.
 - For a whole screen, walk the tree and check that each button and text input has a name, as `every_gallery_page_is_labelled` does.
 
-These tests do not replace listening to your app with a screen reader; the framework's tests include no TalkBack walk-through.
+These tests do not replace listening to your app with a screen reader.
 
 ## 8. Plugins
 
 Test a plugin's Rust half, and any view that calls one, with `TestNative` ([Writing a plugin](writing-a-plugin.md#8-testing-the-rust-half-with-testnative)).
 
 **The trap:** a call that the root's build makes is held until a native side is set, and the first frame answers it `Missing`. Use `TestApp::with_native(root, |native| native.answer(..))`, which installs before that frame. `app.install_native(..)` installs later: it answers calls made after it, draws one frame and returns the `Arc<TestNative>` whose `take` shows what was sent.
+
+**An app that keeps secrets** is tested with `framebind_plugin_secure_store::testing::MemoryStore`, a store in memory that wipes its values as they drop ([Building an app](building-an-app.md#test-it-without-a-store)). It exists only in builds with debug assertions.
 
 For a plugin crate's own tests, `framebind-test` has [plugin checks](../reference/framebind-test.md#plugin-checks):
 

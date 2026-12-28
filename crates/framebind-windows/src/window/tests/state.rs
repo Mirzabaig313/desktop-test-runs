@@ -52,6 +52,8 @@ struct Record {
     inside: Cell<Option<(u32, usize, isize)>>,
     panics: Cell<bool>,
     close_panics: Cell<bool>,
+    /// The client was told of a panic.
+    told_panic: Cell<bool>,
     news: Cell<VsyncNews>,
     timer_works: Cell<bool>,
     check_timer_works: Cell<bool>,
@@ -210,6 +212,10 @@ impl WindowClient for FakeClient {
         answers.remove(0)
     }
 
+    fn panicked(&mut self) {
+        self.0.told_panic.set(true);
+    }
+
     fn background(&self) -> Option<Rgba> {
         self.0.page.get()
     }
@@ -257,6 +263,7 @@ fn window() -> (Window, Rc<Record>, Arc<Mutex<Vec<String>>>) {
         inside: Cell::new(None),
         panics: Cell::new(false),
         close_panics: Cell::new(false),
+        told_panic: Cell::new(false),
         news: Cell::new(VsyncNews::Nothing),
         timer_works: Cell::new(true),
         check_timer_works: Cell::new(true),
@@ -499,7 +506,7 @@ fn an_end_while_the_client_runs_is_kept() {
     let mut expected = vec![Step::Event(WindowEvent::Wake)];
     expected.extend(CLOSED);
     assert_eq!(record.take(), expected);
-    assert_eq!(window.exit_code(), Some(DISPATCH_PANIC_EXIT_CODE));
+    assert_eq!(window.exit_code(), Some(LOOP_FAILED_EXIT_CODE));
 }
 
 #[test]
@@ -582,6 +589,7 @@ fn a_panic_in_a_handler_closes_once() {
     expected.extend(CLOSED);
     assert_eq!(record.take(), expected);
     assert_eq!(window.exit_code(), Some(DISPATCH_PANIC_EXIT_CODE));
+    assert!(record.told_panic.get(), "so that the app saves nothing");
     window.close();
     assert_eq!(record.take(), []);
 }
@@ -613,7 +621,8 @@ fn an_ended_vsync_thread_closes_the_window() {
     record.news.set(VsyncNews::Ended);
     window.message(WM_VSYNC, 0, 0);
     assert_eq!(record.take(), CLOSED);
-    assert_eq!(window.exit_code(), Some(DISPATCH_PANIC_EXIT_CODE));
+    assert_eq!(window.exit_code(), Some(LOOP_FAILED_EXIT_CODE));
+    assert!(!record.told_panic.get(), "the app is sound");
 }
 
 #[test]

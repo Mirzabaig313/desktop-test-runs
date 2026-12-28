@@ -434,6 +434,14 @@ final class HostSession {
         return out
     }
 
+    /// The size the app asked for its Mac window's content in points: of a new window, or the
+    /// smallest one. Nil when it asked for none.
+    func windowSize(smallest: Bool) -> CGSize? {
+        var out = FramebindRect()
+        guard framebind_host_window_size(handle, smallest, &out) else { return nil }
+        return CGSize(width: CGFloat(out.w), height: CGFloat(out.h))
+    }
+
     /// The UTF-16 offset nearest to a point.
     func imeOffset(xPixels: Float, yPixels: Float) -> Int? {
         let offset = framebind_host_ime_offset_at(handle, xPixels, yPixels)

@@ -12,6 +12,7 @@ use framebind_core::{
 use framebind_render::renderer_config::RendererConfig;
 use framebind_text::TextPainter;
 
+use crate::driver::{DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP};
 use crate::host::Log;
 use crate::host::init::init_guarded;
 
@@ -59,6 +60,8 @@ pub struct AppConfig {
     halves_past_bound: usize,
     host_values: HostValues,
     window_identity: Option<WindowIdentity>,
+    window_size_dp: Option<(u32, u32)>,
+    min_window_size_dp: Option<(u32, u32)>,
     image_decoder: Option<Arc<dyn ImageDecoder>>,
 }
 
@@ -66,12 +69,20 @@ pub struct AppConfig {
 /// the log line `plugin_half_refused=too_many`.
 pub const MAX_PLATFORM_HALVES: usize = 32;
 
+/// The largest side that an app can ask for its window, in dp ([`AppConfig::with_window_size`]).
+pub const MAX_WINDOW_SIDE_DP: u32 = 4_096;
+
 /// The platform halves, taken out of the config when the host starts.
 pub(crate) struct PlatformHalves {
     /// In the order given.
     pub(crate) halves: Vec<Arc<dyn PlatformHalf>>,
     /// How many were given past [`MAX_PLATFORM_HALVES`].
     pub(crate) past_bound: usize,
+}
+
+/// A side the window can have.
+fn window_side(dp: u32) -> u32 {
+    dp.clamp(1, MAX_WINDOW_SIDE_DP)
 }
 
 impl AppConfig {
@@ -98,6 +109,8 @@ impl AppConfig {
             halves_past_bound: 0,
             host_values: HostValues::new(),
             window_identity: None,
+            window_size_dp: None,
+            min_window_size_dp: None,
             image_decoder: None,
         }
     }
@@ -444,6 +457,68 @@ impl AppConfig {
     /// The window title and app id, if the app set them.
     pub fn window_identity(&self) -> Option<WindowIdentity> {
         self.window_identity
+    }
+
+    /// Sets the size of a new window's content on a Mac, Linux and Windows, in dp. The default is
+    /// 1024 × 720, and 960 × 720 on a Mac.
+    ///
+    /// Each side is held between 1 and [`MAX_WINDOW_SIDE_DP`] and is at least that of
+    /// [`with_min_window_size`](Self::with_min_window_size). A Mac and Windows make a window no
+    /// larger than the screen's free area. On Linux the desktop has the last word: a tiling one
+    /// gives the window its own size. A phone's app fills its screen.
+    ///
+    /// ```
+    /// use framebind_host::AppConfig;
+    ///
+    /// let config = AppConfig::new(framebind_gallery::gallery)
+    ///     .with_window_size(1200, 800)
+    ///     .with_min_window_size(480, 360);
+    /// assert_eq!(config.window_size_dp(), (1200, 800));
+    /// ```
+    #[must_use]
+    pub fn with_window_size(mut self, width_dp: u32, height_dp: u32) -> AppConfig {
+        self.window_size_dp = Some((window_side(width_dp), window_side(height_dp)));
+        self
+    }
+
+    /// Sets the smallest size to which the user can make the window's content on a Mac, Linux and
+    /// Windows, in dp. Without it a Mac's window gets no smaller than 360 × 480, and on Linux and
+    /// Windows the system decides.
+    ///
+    /// The app still has to lay itself out in less: a tiling desktop can give the window less, and
+    /// so can a small screen.
+    #[must_use]
+    pub fn with_min_window_size(mut self, width_dp: u32, height_dp: u32) -> AppConfig {
+        self.min_window_size_dp = Some((window_side(width_dp), window_side(height_dp)));
+        self
+    }
+
+    /// The size of a new window's content on Linux and Windows in dp, at least the smallest one. A
+    /// Mac's differs when the app set none.
+    pub fn window_size_dp(&self) -> (u32, u32) {
+        let default = (
+            DEFAULT_WIDTH_DP.unsigned_abs(),
+            DEFAULT_HEIGHT_DP.unsigned_abs(),
+        );
+        self.start_size_dp(default)
+    }
+
+    /// The smallest size of the window's content in dp, if the app set one.
+    pub fn min_window_size_dp(&self) -> Option<(u32, u32)> {
+        self.min_window_size_dp
+    }
+
+    /// The start size for a host with a default of its own. `None` when the app set no size.
+    #[doc(hidden)]
+    pub fn __window_size_or(&self, default: (u32, u32)) -> Option<(u32, u32)> {
+        let is_asked = self.window_size_dp.is_some() || self.min_window_size_dp.is_some();
+        is_asked.then(|| self.start_size_dp(default))
+    }
+
+    fn start_size_dp(&self, default: (u32, u32)) -> (u32, u32) {
+        let (width, height) = self.window_size_dp.unwrap_or(default);
+        let (least_width, least_height) = self.min_window_size_dp.unwrap_or((1, 1));
+        (width.max(least_width), height.max(least_height))
     }
 
     /// The identity that `framebind_desktop::app!` read at compile time. Used if the app set none.

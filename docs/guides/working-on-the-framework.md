@@ -49,7 +49,7 @@ scripts/build-desktop.sh linux --check
 
 `crates/framebind-gallery` is the sample app, and the Android, Apple and desktop crates beside it start it on each system. Its home screen has a counter, a theme control, a Reduce motion switch and the list of pages: List, Lists, Gestures, Motion, Text, Fields, Plugins, Drawing, Widgets, Lab, Desktop and Images. The Lab page holds the renderer's scene set and the frame report.
 
-Every control of the gallery has a role and a label, checked by automated tests, and works with Tab, the arrows, Enter and Space. No TalkBack walk-through was run.
+Every control of the gallery has a role and a label, checked by automated tests, and works with Tab, the arrows, Enter and Space.
 
 ## Checks
 

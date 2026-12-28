@@ -37,6 +37,7 @@ use crate::security::{ALLOW_SCREENSHOTS, CRASH_HEAP_LINE, start_lines};
 use crate::settings::Readings;
 use crate::wake::WakeLatch;
 use crate::window::adapter::{ClientCalls, DriverClient};
+use crate::window::sizing::AskedSizes;
 use crate::window::win32::{Window, WindowRef, declare_dpi_awareness, tell_start_failure};
 use crate::window::{LOOP_FAILED_EXIT_CODE, LOOP_FAILED_LINE, WindowClient};
 
@@ -138,6 +139,7 @@ pub(crate) fn run_window(
     let order = StartOrder::new(config.renderer().backend_preference(), lab_backend);
     let fling = config.fling_curve();
     let masks_on_focus_loss = config.masks_on_focus_loss();
+    let sizes = AskedSizes::of(&config);
     let Some(core) = start_core(fonts, errors, config) else {
         return failed(START_REFUSED_EXIT_CODE);
     };
@@ -159,7 +161,7 @@ pub(crate) fn run_window(
     // Do not open a second window. Two live Vulkan backends can crash in Vulkan loaders before
     // 1.4.345, and the lock against that can block this thread while it does not answer sent
     // messages.
-    let Ok(window) = Window::open(title, &waits, errors, client) else {
+    let Ok(window) = Window::open(title, sizes, &waits, errors, client) else {
         errors(LOOP_FAILED_LINE);
         return failed(LOOP_FAILED_EXIT_CODE);
     };

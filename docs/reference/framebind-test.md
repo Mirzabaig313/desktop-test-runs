@@ -95,6 +95,7 @@ counter's, which counts a thread), so two `TestApp`s on one thread are independe
 | `advance_ms(&mut self, ms: u32)` | Moves the clock without drawing. A timer that falls due fires at the next frame. | never |
 | `settle(&mut self) -> &Scene` | Frames until one says `wants_next == false` or none is drawn; returns the last scene. A timer or sleeping ticker whose time has not come does not keep it going. | After `MAX_SETTLE_FRAMES`: "the app never went idle: frames still wanted after 600 frames (10 s)". |
 | `settle_within(&mut self, max_frames: u32) -> &Scene` | `settle` with the caller's bound, for a long animation. | As `settle`, naming the bound. |
+| `close_window(&mut self)` | Closes the window as a desktop does: `Env::foreground` turns false, the `on_window_close` handlers run, and their holds are waited for up to `MAX_CLOSE_WAIT_MS`. The app stays, so the test can look at what was saved. | With the first panic of a handler. |
 | `now_ns(&self) -> i64` | The clock. | never |
 
 ## Pointer input

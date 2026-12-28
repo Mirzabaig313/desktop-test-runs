@@ -253,6 +253,16 @@ impl TestApp {
         &mut self.app
     }
 
+    /// Closes the window as a desktop does: [`Env::foreground`](framebind_core::Env::foreground)
+    /// turns false, then the handlers of [`on_window_close`](framebind_core::on_window_close) run
+    /// and their holds are waited for, up to
+    /// [`MAX_CLOSE_WAIT_MS`](framebind_core::MAX_CLOSE_WAIT_MS). The app stays, for the test to
+    /// look at what it saved.
+    pub fn close_window(&mut self) {
+        self.app.set_foreground(false);
+        self.app.window_closes();
+    }
+
     /// Runs `f` in the app's runtime, then flushes what it changed.
     pub fn update<R>(&mut self, f: impl FnOnce() -> R) -> R {
         self.app.update(f)

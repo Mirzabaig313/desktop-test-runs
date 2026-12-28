@@ -43,6 +43,7 @@ use crate::input::win32::{client_origin, take_mouse_as_pointer};
 use crate::start::win32::Apartment;
 use crate::wake::WakeLatch;
 use crate::window::WindowEvent;
+use crate::window::sizing::AskedSizes;
 use crate::window::win32::{Window, declare_dpi_awareness};
 
 /// Most turns of a pump. The deadline timer ends each one after 10 ms.
@@ -88,12 +89,18 @@ fn rig(kind: InputKind, text: &str) -> Rig {
     let waits = Rc::new(Waits::new().unwrap_or_else(|| panic!("no event or no timer")));
     let typist = Rc::new(RefCell::new(typist(config(kind), text)));
     let client_typist = Rc::clone(&typist);
-    let window = Window::open("framebind-tsf-test", &waits, &log.clone(), |_| {
-        Box::new(Client {
-            typist: client_typist,
-            record: Rc::new(Record::default()),
-        })
-    })
+    let window = Window::open(
+        "framebind-tsf-test",
+        AskedSizes::UNASKED,
+        &waits,
+        &log.clone(),
+        |_| {
+            Box::new(Client {
+                typist: client_typist,
+                record: Rc::new(Record::default()),
+            })
+        },
+    )
     .unwrap_or_else(|failure| panic!("no window: {failure:?}"));
     window.start();
     // SAFETY: no outer object. The thread is in the apartment entered above.

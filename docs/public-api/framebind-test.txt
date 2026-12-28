@@ -26,6 +26,7 @@ TestApp::app_mut: pub fn app_mut(&mut self) -> &mut App
 TestApp::assert_at_rest: pub fn assert_at_rest(&mut self)
 TestApp::assert_steady: pub fn assert_steady(&mut self)
 TestApp::bare: pub fn bare() -> TestApp
+TestApp::close_window: pub fn close_window(&mut self)
 TestApp::counts: pub fn counts(&self) -> AppCounts
 TestApp::deliver_plugins: pub fn deliver_plugins(&mut self)
 TestApp::double_tap: pub fn double_tap(&mut self, find: &Finder)

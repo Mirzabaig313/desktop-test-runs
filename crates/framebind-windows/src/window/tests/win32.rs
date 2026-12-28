@@ -10,6 +10,7 @@ use framebind_host::host::viewport::Viewport;
 use framebind_host::testing::{WAIT, lines, recording_log};
 use framebind_host::vsync_arm::NextWake;
 
+use super::super::sizing::{AskedSizes, client_px};
 use super::super::win32::{
     Window, WindowRef, client_size, declare_dpi_awareness, destroy_from_outside, forge_user_data,
     is_maximised, is_shown, is_window, maximise, post_close, send, set_outer_size,
@@ -122,6 +123,10 @@ struct Rig {
 }
 
 fn open(first: Option<WindowAsk>, ticks_left: Option<u32>) -> Rig {
+    open_with(AskedSizes::UNASKED, first, ticks_left)
+}
+
+fn open_with(sizes: AskedSizes, first: Option<WindowAsk>, ticks_left: Option<u32>) -> Rig {
     let alone = crate::window::one_at_a_time::real_window();
     // Before the first window of the process, whichever test makes it.
     assert!(declare_dpi_awareness(), "the process has another awareness");
@@ -137,7 +142,7 @@ fn open(first: Option<WindowAsk>, ticks_left: Option<u32>) -> Rig {
     let log: Log = Arc::new(log);
     let apartment = crate::start::win32::Apartment::enter(&log);
     let client_seen = Rc::clone(&seen);
-    let window = Window::open("framebind-test", &waits, &log, |window| {
+    let window = Window::open("framebind-test", sizes, &waits, &log, |window| {
         Box::new(Client {
             seen: client_seen,
             window,
@@ -256,6 +261,42 @@ fn a_shown_window_minimises_and_returns() {
     assert_eq!(moves(rig.events()), expected);
     rig.window.show(ShowAs::Hidden);
     assert!(!is_shown(at));
+}
+
+#[test]
+fn a_window_starts_at_the_apps_size_and_gets_no_smaller_than_its_smallest() {
+    // Fits any screen, and is larger than the smallest window that Windows allows by itself.
+    let sizes = AskedSizes {
+        start: (420, 340),
+        smallest: Some((400, 320)),
+    };
+    let rig = open_with(sizes, None, None);
+    let at = rig.window.window_ref();
+    rig.window.start();
+    let scale = rig.sizes()[0].scale;
+    let dpi = (scale * 96.0).round() as u32;
+    let client = || {
+        let (width_px, height_px) = client_size(at);
+        (width_px.cast_signed(), height_px.cast_signed())
+    };
+    assert_eq!(client(), client_px((420, 340), dpi));
+    set_outer_size(at, 50, 50);
+    assert_eq!(client(), client_px((400, 320), dpi));
+}
+
+/// Else the user could not see its edges.
+#[test]
+fn a_smallest_size_larger_than_the_screen_still_fits_it() {
+    let sizes = AskedSizes {
+        start: (4_096, 4_096),
+        smallest: Some((4_096, 4_096)),
+    };
+    let rig = open_with(sizes, None, None);
+    let at = rig.window.window_ref();
+    rig.window.start();
+    let started = client_size(at);
+    set_outer_size(at, 50, 50);
+    assert_eq!(client_size(at), started, "the free area of the screen");
 }
 
 #[test]

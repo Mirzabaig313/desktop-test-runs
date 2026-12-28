@@ -212,7 +212,14 @@ impl WindowState {
     /// Closes the window after the kernel refused to set a timer.
     fn timer_refused(&mut self) {
         (self.driver.errors())(NO_DESCRIPTORS_LINE);
-        self.driver.finish(NO_DISPLAY_EXIT_CODE);
+        self.finish(NO_DISPLAY_EXIT_CODE);
+    }
+
+    /// Every way out of a sound app. The masked frame of the driver's `finish` may not wait for a
+    /// window that the compositor no longer shows, so the frames are told first.
+    fn finish(&mut self, code: i32) {
+        self.frames.set_background(true);
+        self.driver.finish(code);
     }
 
     /// Draws the masked frame again for the first few ticks in the background.
@@ -263,7 +270,7 @@ impl WindowState {
             Err(error) => {
                 // A fixed word, without the error's code.
                 (self.driver.errors())(&format!("render_error={}", error_kind(&error)));
-                self.driver.finish(NO_DEVICE_EXIT_CODE);
+                self.finish(NO_DEVICE_EXIT_CODE);
             }
         }
     }
@@ -277,7 +284,7 @@ impl State {
         window.frames.set_background(true);
         window.driver.set_background(true, now_ns());
         self.clipboard_exit();
-        self.window.get_mut().driver.finish(CLOSED_EXIT_CODE);
+        self.window.get_mut().finish(CLOSED_EXIT_CODE);
     }
 
     fn check_fired(&mut self) {
@@ -293,7 +300,7 @@ impl State {
                     self.window.get_mut().timer_refused();
                 }
             }
-            CheckStep::Finish => driver.finish(CLOSED_EXIT_CODE),
+            CheckStep::Finish => self.window.get_mut().finish(CLOSED_EXIT_CODE),
         }
     }
 }
@@ -368,6 +375,8 @@ pub(crate) fn run(config: AppConfig, errors: &Log) -> i32 {
     let fling = config.fling_curve();
     let window = WindowChoices {
         identity: config.window_identity(),
+        size: signed(config.window_size_dp()),
+        smallest: config.min_window_size_dp().map(signed),
         background: Background::new(config.masks_on_focus_loss()),
     };
     let Some(mut core) = start_core(fonts, errors, config) else {
@@ -432,9 +441,17 @@ fn clip_keeping(globals: &GlobalList, accepts: bool) -> ClipKeeping {
     ClipKeeping::of(keeps, accepts)
 }
 
+/// The config holds each side to a size that fits.
+fn signed((width, height): (u32, u32)) -> (i32, i32) {
+    (width.cast_signed(), height.cast_signed())
+}
+
 /// What the app's config says about its window.
 struct WindowChoices {
     identity: Option<WindowIdentity>,
+    /// In logical units, as the next one.
+    size: (i32, i32),
+    smallest: Option<(i32, i32)>,
     background: Background,
 }
 
@@ -479,6 +496,9 @@ fn open_window(
     let (title, app_id) = window_names(choices.identity, std::env::current_exe().ok().as_deref());
     toplevel.set_title(title);
     toplevel.set_app_id(app_id);
+    if let Some((width, height)) = choices.smallest {
+        toplevel.set_min_size(width, height);
+    }
     let frame_toplevel = toplevel.clone();
     let decoration = decorations.map(|manager| {
         let decoration = manager.get_toplevel_decoration(&toplevel, &qh, id);
@@ -502,7 +522,7 @@ fn open_window(
             fractional,
         }),
         pending: Configure::default(),
-        scale: WindowScale::new(viewporter.is_some()),
+        scale: WindowScale::new(viewporter.is_some(), choices.size),
         decorations: Decorations::new(offered),
         background: choices.background,
         close_asked: false,
@@ -637,12 +657,12 @@ fn socket_step(result: Result<(), WaylandError>) -> SocketStep {
     }))
 }
 
-/// Closes after a lost connection. Guarded, because ending an open press runs the app's handlers.
+/// Closes after a lost connection. Guarded, because the close runs the app's code.
 fn lost(state: &mut State) -> i32 {
     guard_dispatch(state, |state| {
-        let driver = &mut state.window.get_mut().driver;
-        (driver.errors())(CONNECTION_LOST_LINE);
-        driver.finish(NO_DISPLAY_EXIT_CODE);
+        let window = state.window.get_mut();
+        (window.driver.errors())(CONNECTION_LOST_LINE);
+        window.finish(NO_DISPLAY_EXIT_CODE);
     });
     let code = state.window.get().driver.exit_code();
     code.unwrap_or(NO_DISPLAY_EXIT_CODE)

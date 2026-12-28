@@ -27,6 +27,7 @@ use crate::input::{FIELD_KEYS, WindowsInput};
 use crate::test_support::fonts;
 use crate::window::WindowClient;
 use crate::window::adapter::{ClientCalls, DriverClient};
+use crate::window::sizing::AskedSizes;
 use crate::window::win32::{Window, WindowRef, declare_dpi_awareness, send_null};
 use framebind_host::driver::check::CheckRun;
 
@@ -242,7 +243,14 @@ fn a_message_from_the_render_thread_does_not_hang_the_close() {
     let client = |at: WindowRef| -> Box<dyn WindowClient> {
         Box::new(DriverClient::new(driver, at, calls, order, None))
     };
-    let window = Window::open("framebind-test", &waits, &errors, client).expect("a window");
+    let window = Window::open(
+        "framebind-test",
+        AskedSizes::UNASKED,
+        &waits,
+        &errors,
+        client,
+    )
+    .expect("a window");
     window.start();
     let (ended, end) = channel::<()>();
     let guard = std::thread::spawn(move || {

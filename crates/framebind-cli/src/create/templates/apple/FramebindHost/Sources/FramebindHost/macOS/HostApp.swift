@@ -57,7 +57,10 @@ class HostApp: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let session = HostSession()
         self.session = session
-        let window = HostWindow(title: Self.appName)
+        let window = HostWindow(
+            title: Self.appName,
+            start: session.windowSize(smallest: false),
+            smallest: session.windowSize(smallest: true))
         self.window = window
         if session.hasHost {
             let view = makeHostView(session)
