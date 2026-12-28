@@ -1,7 +1,7 @@
 //! What a post says of a tap, what an app is told that it can hear, and the app that a tap starts.
 
 use framebind_plugin_notifications::platform::{ABILITIES, TAPPED};
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use super::fake::Keys;
 use super::fixture::Peer;
@@ -52,9 +52,9 @@ fn posted_keys(portal: &FakePortal, driver: &HalfDriver, id: u32) -> (Keys, Keys
 
 /// The two keys of notification `id` with the place 7, as GLib's own portal backend writes them.
 fn action_keys(id: u32) -> Keys {
-    let action = Value::from("app.framebind-notice");
-    let target = Value::from((id, 7_u32));
-    let shown = |value: Value<'_>| format!("{} {value}", value.value_signature());
+    let action = Variant::from("app.framebind-notice");
+    let target = Variant::from((id, 7_u32));
+    let shown = |value: Variant<'_>| format!("{} {value}", value.value_signature());
     assert_eq!(target.value_signature().to_string(), "(uu)");
     Keys::from([
         ("default-action".to_owned(), shown(action)),

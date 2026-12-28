@@ -1,7 +1,4 @@
-//! Decoded pixels and paths are wiped before their block is freed: when a `DecodedImage`
-//! drops, when one is refused, when the fake decoder's output drops, and when an `AssetPath`
-//! or a `FilePath` drops. The spy allocator is this binary's global allocator, so it is its own
-//! test binary; `watch` counts the blocks freed holding the marker.
+//! Decoded pixels and the paths of images are wiped before their memory is freed.
 
 use framebind_core::image::{
     AssetPath, DecodeAsk, DecodedImage, FilePath, ImageDecoder, ImageError, Zeroizing,
@@ -13,8 +10,7 @@ use framebind_test::images::FakeDecoder;
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The pixel bytes: 24 bytes, so 6 by 1 pixels. A `'static` literal: the heap copies of it
-/// are the image's.
+/// 24 bytes: 6 by 1 pixels.
 const MARKER: &str = "pixel-marker-row-4242-ab";
 
 #[test]
@@ -32,7 +28,6 @@ fn decoded_pixels_are_wiped_on_drop() {
     assert_eq!(freed, 0, "a refused buffer was freed unwiped");
 }
 
-/// The text both paths hold. `'static` literals: the heap copies are the paths' own.
 const PATH_MARKER: &str = "path-marker-4242-cd";
 const ASSET: &str = "images/path-marker-4242-cd.png";
 const FILE: &str = "/data/path-marker-4242-cd.png";
@@ -50,7 +45,7 @@ fn paths_are_wiped_on_drop() {
 
 #[test]
 fn the_fake_decoders_pixels_are_wiped_on_drop() {
-    // Straight (126, 126, 126, 127) premultiplies to (63, 63, 63, 127): '?', '?', '?', DEL.
+    // Premultiplies to (63, 63, 63, 127): `?`, `?`, `?`, DEL.
     let encoded = FakeDecoder::encode(16, 1, [126, 126, 126, 127]);
     let decoder = FakeDecoder::new();
     let image = decoder

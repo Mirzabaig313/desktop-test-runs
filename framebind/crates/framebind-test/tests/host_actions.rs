@@ -1,8 +1,5 @@
-//! A link or shared text the host never takes leaves no copy: the outbox keeps one pending
-//! request of each host action's kind, and the text of the one a newer request replaces, of
-//! one dropped on the move to the background, and of every request still waiting when the app
-//! drops (a copy's among them) is wiped before its block is freed. The spy allocator is this binary's global allocator, so it is its own test
-//! binary; `watch` counts the blocks freed holding the text.
+//! The text of a link, a share or a copy that the host never takes is wiped, whether a newer
+//! request replaces it, the app goes to the background, or the app drops.
 
 use framebind_core::reactive::Runtime;
 use framebind_core::{BuildCx, PlatformRequest, clipboard_copy, open_url, share_text};
@@ -12,10 +9,9 @@ use framebind_test::free_spy::{FreeSpy, watch};
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The first text. A `'static` literal: the only heap copy of it is the one the outbox keeps.
+/// A `'static` literal, so the only heap copy is the pending request's.
 const MARKER: &str = "hunter-marker-word";
 
-/// The first link, holding the marker. A `'static` literal, as [`MARKER`].
 const MARKED_LINK: &str = "https://example.org/?token=hunter-marker-word";
 
 fn app() -> TestApp {
@@ -56,9 +52,7 @@ fn a_replaced_link_is_wiped() {
     );
 }
 
-/// The watch sees this path: the same replacement with the wipe skipped frees the marker. A
-/// request taken by the host is dropped as a plain `String`, unwiped, so taking the first link
-/// and dropping it frees the marker's block.
+/// The control: the host's own request is a plain `String`, and the watch sees it freed.
 #[test]
 fn a_taken_link_dropped_unwiped_is_seen() {
     let mut app = app();
@@ -102,7 +96,6 @@ fn a_share_pending_at_the_background_is_wiped() {
     );
 }
 
-/// The outbox itself wipes what waits in it when it drops, also in a runtime with no app.
 #[test]
 fn a_copy_pending_in_a_bare_runtime_is_wiped() {
     let rt = Runtime::new();

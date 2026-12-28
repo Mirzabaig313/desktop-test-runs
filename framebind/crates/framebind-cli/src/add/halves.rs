@@ -14,10 +14,14 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use super::{ANDROID_SUFFIX, RUST_CRATE_KEY, VIEWS_CRATE, cargo_add, is_cargo_package};
+use super::plugins::{KotlinHalf, PLUGINS, Plugin};
+use super::{
+    ANDROID_SUFFIX, PLUGIN_HINT, RUST_CRATE_KEY, VIEWS_CRATE, cargo_add, is_cargo_package,
+};
 use crate::apk::{require_cargo, tidy};
 use crate::apple::check_stamp;
 use crate::exit::Failure;
+use crate::pins::FRAMEWORK_VERSION;
 use crate::project::apple::{APPLE_FILE, read_apple};
 use crate::project::desktop::{DESKTOP_FILE, read_desktop};
 use crate::project::{self, MANIFEST_FILE};
@@ -26,62 +30,16 @@ use crate::system::System;
 const APPLE_SUFFIX: &str = "-apple";
 const DESKTOP_SUFFIX: &str = "-desktop";
 
+/// Printed after the Rust half of a plugin that has no Apple half, in an app that has an Apple crate.
+const NO_APPLE_HALF: &str = "The plugin has no half for the iPhone and the Mac: each call answers \
+    Unavailable there.\n";
+
 /// A platform whose half of a plugin is a Rust crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Platform {
     Apple,
     Desktop,
 }
-
-/// One of Framebind's own plugins with an Apple and a desktop half.
-struct Plugin {
-    /// The crate of its Rust half.
-    rust: &'static str,
-    /// For each platform, what `.platform_half` takes, and what the developer changes or adds.
-    apple: (&'static str, &'static str),
-    desktop: (&'static str, &'static str),
-}
-
-const PLUGINS: [Plugin; 3] = [
-    Plugin {
-        rust: "framebind-plugin-connectivity",
-        apple: (
-            "framebind_plugin_connectivity_apple::ConnectivityHalf::new()",
-            "",
-        ),
-        desktop: (
-            "framebind_plugin_connectivity_desktop::ConnectivityHalf::new()",
-            "",
-        ),
-    },
-    Plugin {
-        rust: "framebind-plugin-file-picker",
-        apple: (
-            "framebind_plugin_file_picker_apple::FilePickerHalf::new()",
-            "",
-        ),
-        desktop: (
-            "framebind_plugin_file_picker_desktop::FilePickerHalf::new()",
-            "",
-        ),
-    },
-    Plugin {
-        rust: "framebind-plugin-https",
-        apple: (
-            "framebind_plugin_https_apple::HttpsHalf::from_info_plist(\
-             framebind_plugin_https_apple::DEFAULT_CONCURRENCY)",
-            "It reads the hosts the app may reach from the key \
-             dev.framebind.plugin.https.ALLOWED_HOSTS of the Info.plist files under apple/App: add \
-             it there, the hosts separated by commas. Without it every request is refused.\n",
-        ),
-        desktop: (
-            "framebind_plugin_https_desktop::HttpsHalf::new(&[\"api.example.com\"], \
-             framebind_plugin_https_desktop::DEFAULT_CONCURRENCY)\
-             .expect(\"each host is a name, or a name and a port\")",
-            "\"api.example.com\" stands for your app's own host: write each host the app may reach.\n",
-        ),
-    },
-];
 
 impl Platform {
     /// The platform whose crate takes the package `name` (`<crate>` or `<crate>@<version>`); none
@@ -317,48 +275,99 @@ pub(super) fn add_with_no_android_half(
 fn registration(platform: Platform, package: &str) -> String {
     let known = package
         .strip_suffix(platform.suffix())
-        .and_then(|base| PLUGINS.iter().find(|plugin| plugin.rust == base));
+        .and_then(own_plugin)
+        .and_then(|plugin| match platform {
+            Platform::Apple => plugin.apple.as_ref(),
+            Platform::Desktop => plugin.desktop.as_ref(),
+        });
     let what = platform.crate_name();
     let macro_name = platform.macro_name();
-    let Some(plugin) = known else {
+    let Some(half) = known else {
         return format!(
             "Added the package to the app's {what}. A plugin's half runs once it is registered: \
              add .platform_half(..) to the AppConfig of that crate's {macro_name} line, as the \
              package's README shows.\n"
         );
     };
-    let (half, note) = match platform {
-        Platform::Apple => plugin.apple,
-        Platform::Desktop => plugin.desktop,
-    };
     format!(
         "Added the plugin's half to the app's {what}. Register it: add this to the AppConfig of \
-         that crate's {macro_name} line.\n    .platform_half({half})\n{note}"
+         that crate's {macro_name} line.\n    .platform_half({})\n{}",
+        half.value, half.note
+    )
+}
+
+/// The plugin of Framebind's whose Rust half is the crate `package`.
+fn own_plugin(package: &str) -> Option<&'static Plugin> {
+    PLUGINS.iter().find(|plugin| plugin.rust == package)
+}
+
+/// What `add` prints once the package `name` is in the views crate of an app with an Android half:
+/// for one of Framebind's plugins how the app takes its Kotlin half, else the general hint.
+pub(super) fn added_to_android(name: &str) -> String {
+    match own_plugin(&split(name).0) {
+        Some(plugin) => kotlin_half(plugin.rust, &plugin.kotlin),
+        None => PLUGIN_HINT.to_owned(),
+    }
+}
+
+fn kotlin_half(rust: &str, half: &KotlinHalf) -> String {
+    let library = rust.strip_prefix("framebind-").unwrap_or(rust);
+    let KotlinHalf {
+        class,
+        arguments,
+        permissions,
+        note,
+    } = half;
+    let keys: String = permissions
+        .iter()
+        .map(|permission| format!("    permission.{permission} = true\n"))
+        .collect();
+    let review = if permissions.is_empty() {
+        ""
+    } else {
+        "The permission key is your consent: the build fails without it.\n"
+    };
+    format!(
+        "Added the plugin's Rust half to the app's views crate. An Android app needs its Kotlin \
+         half too, which framebind add does not write:\n\
+         In the dependencies of the app module's build.gradle.kts:\n    \
+         implementation(\"dev.framebind:{library}:{FRAMEWORK_VERSION}\")\n\
+         In {MANIFEST_FILE}:\n    \
+         plugin.{rust}.module = dev.framebind:{library}\n    \
+         plugin.{rust}.class = {class}\n{keys}\
+         In the plugins list of MainActivity.kt:\n    \
+         {class}{arguments}\n{review}{note}"
     )
 }
 
 /// What `add` prints after the Rust half of one of Framebind's plugins: the command for the half of
-/// each further platform the app has, at the version asked for; empty for any other package.
+/// each further platform the app has, at the version asked for, and where the plugin has none for the
+/// app's Apple crate, that; empty for any other package.
 pub(super) fn further_halves(system: &dyn System, name: &str) -> Result<String, Failure> {
     let (package, version) = split(name);
-    if !PLUGINS.iter().any(|plugin| plugin.rust == package) {
+    let Some(plugin) = own_plugin(&package) else {
         return Ok(String::new());
-    }
+    };
     let Some(app) = AppCrates::find(system)? else {
         return Ok(String::new());
     };
     let mut platforms = Vec::new();
+    let mut missing = "";
     if system.is_file(&app.root.join(APPLE_FILE)) {
-        platforms.push(Platform::Apple);
+        if plugin.apple.is_some() {
+            platforms.push(Platform::Apple);
+        } else {
+            missing = NO_APPLE_HALF;
+        }
     }
     // The package is added by now, so settings that cannot be read are no failure here.
-    if matches!(app.desktop(system), Ok(Some(_))) {
+    if plugin.desktop.is_some() && matches!(app.desktop(system), Ok(Some(_))) {
         platforms.push(Platform::Desktop);
     }
     // A shell reads some signs of a version requirement (`>`, `*`) as its own.
     let plain = |sign: char| sign.is_ascii_alphanumeric() || "@.=+-".contains(sign);
     let quote = if version.chars().all(plain) { "" } else { "\"" };
-    Ok(platforms
+    let commands: String = platforms
         .into_iter()
         .map(|platform| {
             format!(
@@ -368,5 +377,6 @@ pub(super) fn further_halves(system: &dyn System, name: &str) -> Result<String, 
                 platform.suffix()
             )
         })
-        .collect())
+        .collect();
+    Ok(format!("{commands}{missing}"))
 }

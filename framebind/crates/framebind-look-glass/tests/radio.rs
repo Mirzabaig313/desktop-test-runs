@@ -1,10 +1,8 @@
-//! The radio in the Glass look: the Mac's 16 dp ring with a 5 dp dot at `Compact`, and the same
-//! form at a touch size (22 dp, an 8 dp dot) at `Touch`, where iOS draws no radio. Both have the
-//! `OnSurfaceMuted` edge.
+//! The radio in the Glass look.
 
-use framebind_core::{Density, Rgba, signal, testing};
+use framebind_core::{Density, signal, testing};
 use framebind_look_glass::GLASS;
-use framebind_render::color::to_linear_premul;
+use framebind_render::color::to_linear_premul as premul;
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::{ColorRole, LookInput, Theme, column, radio, radio_group, set_look};
@@ -16,12 +14,7 @@ fn theme(dark: bool, density: Density) -> Theme {
     GLASS.theme(LookInput::new(dark, density))
 }
 
-fn premul(c: Rgba) -> [f32; 4] {
-    to_linear_premul(c)
-}
-
-/// A group of two radios in a column in the Glass look at `density`, in the dark theme when
-/// `dark`; the second is chosen.
+/// A group of two radios with the second one chosen.
 fn app(dark: bool, density: Density) -> TestApp {
     let mut app = TestApp::from_config(
         TestAppConfig {
@@ -45,7 +38,7 @@ fn app(dark: bool, density: Density) -> TestApp {
     app
 }
 
-/// The quads of `side` dp square, top to bottom.
+/// The square quads with a side of `side` dp, top to bottom.
 fn squares(app: &TestApp, side: f32) -> Vec<QuadInstance> {
     let mut found: Vec<_> = testing::instances(app.scene())
         .quads
@@ -56,8 +49,7 @@ fn squares(app: &TestApp, side: f32) -> Vec<QuadInstance> {
     found
 }
 
-/// The ring of `density` is `side` dp with a `dot` dp centre, drawn as its style says: the empty
-/// one with the `OnSurfaceMuted` edge, the chosen one in the look's accent with a white dot.
+/// Checks the empty and the chosen ring at `density`: `side` dp wide with a `dot` dp centre.
 fn assert_ring(density: Density, side: f32, dot: f32) {
     for dark in [false, true] {
         let mut app = app(dark, density);
@@ -90,8 +82,6 @@ fn assert_ring(density: Density, side: f32, dot: f32) {
 
 #[test]
 fn glass_compact_draws_the_ring_and_edge() {
-    // `NSButton`'s radio is 16 x 16 with a 5 dp dot on macOS 27.3; the edge is the
-    // checkbox's `OnSurfaceMuted`, not the edgeless look the capture shows.
     assert_ring(Density::Compact, 16.0, 5.0);
 }
 

@@ -1,5 +1,5 @@
-//! The edge of the Glass look's glass beside Apple's, drawn by the CPU reference over flat greys: the
-//! dark hairline just outside the surface, and the shadow under it.
+//! The outline and the shadow of the Glass look's glass over flat greys, drawn by the CPU reference
+//! and compared with Apple's pixels.
 
 use framebind_core::{
     BuildCx, Density, Dimension, ElementId, GlassLevel, GlassMaterial, GlassStyle, LayoutStyle,
@@ -12,10 +12,9 @@ use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{LookInput, Material, MaterialRole};
 
 const SCALE: f32 = 2.0;
-/// How far from the page's edges the surface lies, dp.
+/// How far the surface lies from the page's edges.
 const INSET_DP: f32 = 60.0;
 
-/// The style of `role`'s glass at the default level.
 fn style(dark: bool, material: GlassMaterial, role: MaterialRole) -> GlassStyle {
     let input = LookInput::new(dark, Density::Touch);
     let theme = GLASS.theme(input.with_glass_material(material));
@@ -25,8 +24,7 @@ fn style(dark: bool, material: GlassMaterial, role: MaterialRole) -> GlassStyle 
     tokens.at(GlassLevel::DEFAULT)
 }
 
-/// The grey of the pixel just outside the middle of the top, the bottom and the left side of `style`'s
-/// glass, `w` by `h` dp with corners of `radius`, over a page of the grey `ground`.
+/// The grey just above, below and left of a `w` by `h` dp surface, on a page of the grey `ground`.
 fn outside(style: GlassStyle, (w, h, radius): (f32, f32, f32), ground: u8) -> [i32; 3] {
     let px = |dp: f32| (dp * SCALE) as u32;
     let size = Size {
@@ -69,17 +67,17 @@ fn outside(style: GlassStyle, (w, h, radius): (f32, f32, f32), ground: u8) -> [i
         .map(|(x, y)| i32::from(image.pixel(x, y)[1]))
 }
 
-/// A capsule and a card of the captures.
+/// The shapes that Apple's glass was captured in: width, height and radius.
 const CAPSULE: (f32, f32, f32) = (127.0, 36.0, 18.0);
 const CARD: (f32, f32, f32) = (260.0, 150.0, 24.0);
 
-/// The farthest a pixel of the line may lie from Apple's, in levels. One black at one alpha draws
-/// the line over every grey, where Apple's grows stronger over a darker page.
+/// The largest difference from Apple's pixels, in levels. Our line has one alpha, while Apple's
+/// grows stronger over a darker page.
 const NEAR: i32 = 32;
 
 #[test]
 fn the_outline_is_near_apples() {
-    // Apple's own pixels (macOS 27.3, 2x, slider 0.5): above, below and left of the surface.
+    // Pixels of macOS 27.3 at 2x with the slider at 0.5.
     let regular = GlassMaterial::Regular;
     let clear = GlassMaterial::Clear;
     for (dark, material, shape, ground, apple) in [
@@ -92,7 +90,7 @@ fn the_outline_is_near_apples() {
         (true, regular, CARD, 64, [61, 57, 21]),
         (false, clear, CARD, 255, [255, 255, 191]),
         (true, clear, CARD, 128, [128, 128, 64]),
-        // Black stays black: the line is outside the surface, so it lightens nothing.
+        // The line is outside the surface, so black stays black.
         (false, regular, CARD, 0, [0, 0, 0]),
         (true, regular, CARD, 0, [0, 0, 0]),
     ] {

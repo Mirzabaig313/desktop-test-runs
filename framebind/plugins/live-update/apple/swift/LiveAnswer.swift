@@ -3,6 +3,10 @@ import os
 /// What became of a show or an end.
 enum LiveOutcome: Sendable {
     case failed, done, removed
+    /// A show: the app or the phone can start no Live Activity, and a later try would say the same.
+    case unavailable
+    /// An end: the system took its background task back, and it is not proven.
+    case outOfTime
 }
 
 /// A call's answer, given once: a second one does nothing, and one that every path dropped is a

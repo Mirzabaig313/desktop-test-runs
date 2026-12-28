@@ -102,8 +102,22 @@ fn placed(top: f32) -> LayoutStyle {
 
 /// Frame `n`, in which the app's code panics.
 fn lose(host: &mut TestHost, n: i64, sync: &mut impl AccessibilitySync) {
-    let framed = catch_unwind(AssertUnwindSafe(|| host.core.frame(n * FRAME_NS, sync)));
+    lose_at(host, n * FRAME_NS, sync);
+}
+
+/// The frame at `now_ns`, in which the app's code panics.
+fn lose_at(host: &mut TestHost, now_ns: i64, sync: &mut impl AccessibilitySync) {
+    let framed = catch_unwind(AssertUnwindSafe(|| host.core.frame(now_ns, sync)));
     assert!(framed.is_err(), "the panic goes on");
+}
+
+/// Waits until every frame handed over is counted as committed.
+fn committed(host: &TestHost) {
+    let since = std::time::Instant::now();
+    while host.core.presented_frames() < host.submitted_frames() {
+        assert!(since.elapsed() < WAIT, "the frame was presented");
+        std::thread::yield_now();
+    }
 }
 
 #[test]
@@ -197,13 +211,6 @@ fn a_panic_after_a_repaint_of_the_return_does_not_draw_another() {
     let page = Page::default();
     let mut host = page.host();
     let before = host.submitted_frames();
-    let committed = |host: &TestHost| {
-        let since = std::time::Instant::now();
-        while host.core.presented_frames() < host.submitted_frames() {
-            assert!(since.elapsed() < WAIT, "the frame was presented");
-            std::thread::yield_now();
-        }
-    };
     committed(&host);
     host.core.check_next_frames();
     lose(&mut host, 1, &mut PanickingSync::default());
@@ -216,4 +223,45 @@ fn a_panic_after_a_repaint_of_the_return_does_not_draw_another() {
     }
     let drawn = host.submitted_frames() - before;
     assert_eq!(drawn, u64::from(FAILED_FRAME_FOUND_BY));
+}
+
+/// `page` on a new surface that gets its two extra frames (`new_surface.rs`), after its first frame.
+fn on_a_new_surface(page: &Page) -> (TestHost, Probe) {
+    let mut host = page.host();
+    host.core.draw_again_on_new_surfaces();
+    let (fake, probe) = FakeBackend::new();
+    host.attach(Box::new(fake), SIZE);
+    host.frame(FRAME_NS);
+    committed(&host);
+    (host, probe)
+}
+
+#[test]
+fn a_lost_extra_frame_of_a_new_surface_is_drawn_at_once() {
+    let page = Page::default();
+    let (mut host, _probe) = on_a_new_surface(&page);
+    let before = host.submitted_frames();
+    let due = host.next_deadline_ns().expect("the first extra frame");
+    page.panics.set(Some(Step::Canvas));
+    lose_at(&mut host, due, &mut NoAccessibility);
+    assert_eq!(host.submitted_frames(), before, "lost");
+    assert_eq!(host.next_deadline_ns(), Some(due));
+    page.panics.set(None);
+    host.frame(due);
+    assert_eq!(host.submitted_frames(), before + 1, "drawn");
+}
+
+/// The first extra frame, its one more try, and the second extra frame: then the page rests.
+#[test]
+fn extra_frames_that_all_panic_end() {
+    let page = Page::default();
+    let (mut host, _probe) = on_a_new_surface(&page);
+    page.panics.set(Some(Step::Canvas));
+    let mut lost = 0;
+    while let Some(at) = host.next_deadline_ns() {
+        lose_at(&mut host, at, &mut NoAccessibility);
+        lost += 1;
+        assert!(lost < 10, "they end");
+    }
+    assert_eq!(lost, 3);
 }

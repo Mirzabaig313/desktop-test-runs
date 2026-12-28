@@ -21,7 +21,6 @@ fn leading_common_text_takes_the_next_script() {
 
 #[test]
 fn common_text_takes_the_script_before_it() {
-    // The comma, space and digits after the Latin word stay Latin, up to the Cyrillic.
     let (runs, _) = script_runs("Hi, 42 мир", None);
     assert_eq!(runs, vec![(0..7, LATN), (7..13, CYRL)]);
 }
@@ -36,16 +35,15 @@ fn text_with_no_script_is_one_common_run() {
 
 #[test]
 fn inherited_marks_stay_with_their_base() {
-    // A combining acute (Inherited) on a Cyrillic letter, then a Latin letter.
+    // The combining acute (Inherited) stays with its Cyrillic letter.
     let (runs, _) = script_runs("и\u{301}a", None);
     assert_eq!(runs, vec![(0..4, CYRL), (4..5, LATN)]);
-    // A mark with a script of its own (U+0610 is Arabic) on a Latin base stays in the
-    // base's run: a grapheme cluster is never split between runs.
+    // U+0610 is Arabic, but it stays with its Latin base.
     assert_eq!(harfrust::unicode::script(0x610), Script::ARABIC);
     let (runs, _) = script_runs("a\u{610}b", None);
     assert_eq!(runs, vec![(0..4, LATN)]);
-    // A cluster whose first character has no script takes the script before it, even when a
-    // later character of it has one: a digit with an Arabic mark after Cyrillic.
+    // A digit with an Arabic mark after Cyrillic: the first character has no script, so the cluster
+    // takes the one before it.
     let text = "мир 1\u{610}";
     let (runs, _) = script_runs(text, None);
     assert_eq!(runs, vec![(0..text.len(), CYRL)]);
@@ -71,15 +69,12 @@ fn emoji_between_scripts_go_with_the_text_before() {
 
 #[test]
 fn the_carry_continues_a_script_across_a_chunk() {
-    // Common text after a cut looks back to the script before it, as it does whole.
     let (runs, carry) = script_runs("42, Hi", Some(CYRL));
     assert_eq!(runs, vec![(0..4, CYRL), (4..6, LATN)]);
     assert_eq!(carry, Some(LATN));
-    // A chunk with no script of its own passes the carry on.
     let (runs, carry) = script_runs("42 ", Some(CYRL));
     assert_eq!(runs, vec![(0..3, CYRL)]);
     assert_eq!(carry, Some(CYRL));
-    // Whole and in two pieces: the same scripts.
     let text = "Hello, мир! 42 ok";
     let (whole, _) = script_runs(text, None);
     let cut = "Hello, мир! ".len();
@@ -114,7 +109,6 @@ fn empty_text_has_no_runs() {
     assert_eq!(script_runs("", Some(CYRL)), (vec![], Some(CYRL)));
 }
 
-/// Neighbouring runs of one script joined, as one piece of text would give them.
 fn merged(runs: Vec<(Range<usize>, Script)>) -> Vec<(Range<usize>, Script)> {
     let mut out: Vec<(Range<usize>, Script)> = Vec::new();
     for (r, s) in runs {

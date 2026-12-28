@@ -1,9 +1,8 @@
-//! Passes held to the box they can change: the pixels a whole-canvas pass gives, and what they
-//! cost.
+//! Passes held to the box they can change give the pixels of whole-canvas passes, for less work.
 
 use super::*;
 
-/// Each mode, by its number in the format, and one the format does not define.
+/// Each mode by its number in the format, and an undefined one.
 fn modes() -> [CompositeMode; 29] {
     std::array::from_fn(|n| CompositeMode::new(n as u8))
 }
@@ -14,9 +13,8 @@ fn hash(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811C_9DC5, mix)
 }
 
-/// Slanted outlines, so that every edge is antialiased: 1 most of the canvas, 2 a part of it that
-/// leaves it on the left and at the top, 3 one that meets 2, 4 one that does not; glyph 5 is off
-/// the canvas and glyph 0 has no outline.
+/// Slanted outlines, so that every edge is antialiased: 1 covers most of the canvas, 2 leaves it on
+/// the left and at the top, 3 meets 2, 4 does not, 5 is off the canvas, and 0 has no outline.
 fn slanted() -> Shapes {
     let shape = |points: &[(f32, f32)]| vec![points.to_vec()];
     Shapes(vec![
@@ -29,8 +27,8 @@ fn slanted() -> Shapes {
     ])
 }
 
-/// Two layers and a clip of an outline inside clips inside a layer, composited with `mode`, then
-/// the same inside an empty clip, over a canvas that is painted already.
+/// Two layers and a clip inside clips inside a layer, composited with `mode`, then the same inside
+/// an empty clip, over a painted canvas.
 fn nested(mode: CompositeMode, bottom_up: bool) -> Vec<u8> {
     let mut glyphs = slanted();
     let mut r = raster(24, 20, flip(20)).with_outlines(&mut glyphs);
@@ -55,12 +53,10 @@ fn nested(mode: CompositeMode, bottom_up: bool) -> Vec<u8> {
     r.push_clip_glyph(gid(1));
     for source in [3, 4, 5, 0] {
         r.push_layer(CompositeMode::SrcOver);
-        // The backdrop.
         r.push_clip_glyph(gid(2));
         r.paint_gradient(&rainbow([255, 40, 0]));
         r.pop_clip();
         r.push_layer(mode);
-        // The source: a part of the clip, and in it a layer of its own.
         r.push_clip_glyph(gid(source));
         r.fill(solid(204, 102, 51, 153));
         r.push_layer(mode);
@@ -77,7 +73,7 @@ fn nested(mode: CompositeMode, bottom_up: bool) -> Vec<u8> {
     r.finish()
 }
 
-/// What the painter gave when each pass went over the whole canvas.
+/// Hashes of the pixels when each pass went over the whole canvas.
 const WHOLE_CANVAS: [[u32; 2]; 29] = [
     [0x7010_168D, 0x466E_4759],
     [0xD180_7861, 0x5BF2_FA8B],
@@ -116,7 +112,7 @@ fn nested_clips_and_layers_keep_their_pixels() {
     assert_eq!(got, WHOLE_CANVAS, "{got:#010X?}");
 }
 
-/// The fixture's emoji at three sizes, painted when each pass went over the whole canvas.
+/// The same for the fixture's emoji at three sizes.
 const EMOJI: [u32; 3] = [0x843E_1662, 0x3554_F06E, 0x269E_F064];
 
 #[test]
@@ -140,9 +136,8 @@ fn emoji_keep_their_pixels() {
     assert_eq!(got, EMOJI, "{got:#010X?}");
 }
 
-/// The work of the passes a drawing on a 100 px canvas makes.
 fn passes(draw: impl FnOnce(&mut ColrRaster<'_>)) -> u64 {
-    // 1 the canvas, 2 a box of 4 x 5 px, 3 a box of 6 x 2 px that shares 1 x 2 px with it.
+    // 1 is the canvas, 2 a box of 4 x 5 px, 3 a box of 6 x 2 px that shares 1 x 2 px with it.
     let mut glyphs = Shapes::rects(&[
         (0.0, 0.0, 100.0, 100.0),
         (10.0, 10.0, 14.0, 15.0),
@@ -157,7 +152,6 @@ fn passes(draw: impl FnOnce(&mut ColrRaster<'_>)) -> u64 {
     u64::MAX - work.passes.left()
 }
 
-/// The units that many quarters take.
 fn quarters(quarters: u64) -> u64 {
     quarters.div_ceil(px_work::QUARTERS)
 }
@@ -177,8 +171,8 @@ fn small_clips_cost_their_own_pixels() {
     });
     let one = filled(20, 5);
     assert_eq!(clips, 1_000 * one);
-    // A large outline within a small clip costs the small one's pixels, and the part of two that
-    // meet costs theirs.
+    // A large outline within a small clip costs the small one's pixels, and two that meet cost
+    // those they share.
     let within = |inner| {
         let outer = passes(|r| r.push_clip_glyph(gid(2)));
         let both = passes(|r| {
@@ -189,7 +183,6 @@ fn small_clips_cost_their_own_pixels() {
     };
     assert_eq!(within(1), one);
     assert_eq!(within(3), filled(2, 2));
-    // Nothing is passed over in a clip that lets nothing through.
     let nothing = passes(|r| {
         r.push_clip_glyph(gid(0));
         r.fill_glyph(gid(1), None, red());
@@ -205,7 +198,7 @@ fn small_clips_cost_their_own_pixels() {
 fn layers_cost_their_clip_and_their_ink() {
     use px_work::{LAYER, ROW};
     let red = || solid(255, 0, 0, 255);
-    // A layer in the small clip, its ink the 1 x 2 px the third box shares with it.
+    // A layer in the small clip, whose ink is the 1 x 2 px that the third box shares with it.
     let layer = |mode, painted: bool| {
         let draw = |r: &mut ColrRaster<'_>, layered: bool| {
             r.fill_glyph(gid(1), None, red());
@@ -235,7 +228,7 @@ fn layers_cost_their_clip_and_their_ink() {
         layer(CompositeMode::Multiply, true),
         over(CompositeMode::Multiply, 2, 2)
     );
-    // `SrcIn` also changes what lies outside its source: here, all the canvas holds.
+    // `SrcIn` also changes what lies outside its source.
     let all = over(CompositeMode::SrcIn, 10_000, 100);
     assert_eq!(layer(CompositeMode::SrcIn, true), all);
     assert_eq!(layer(CompositeMode::SrcIn, false), all);
@@ -243,7 +236,6 @@ fn layers_cost_their_clip_and_their_ink() {
 
 #[test]
 fn an_outline_painted_again_is_read_once() {
-    // Each glyph's outline in turn, in a layer.
     let round = |r: &mut ColrRaster<'_>| {
         r.push_layer(CompositeMode::Xor);
         for glyph in [1, 2, 3, 4, 5, 0] {
@@ -269,7 +261,6 @@ fn an_outline_painted_again_is_read_once() {
     let both = draw(2, &twice);
     assert_ne!(first, both);
     assert_eq!(once.outlines.left(), twice.outlines.left());
-    // The second round's pixels are those of outlines read again.
     let mut glyphs = slanted();
     let mut r = raster(24, 20, flip(20)).with_outlines(&mut glyphs);
     round(&mut r);
@@ -291,7 +282,6 @@ fn masks_are_kept_up_to_their_bound() {
     let kept = (0..100).filter(|g| masks.find(key(*g)).is_some()).count();
     assert_eq!(kept, 51, "the first ones");
     assert_eq!(masks.find(key(50)), Some((area, &[50; 1_000][..])));
-    // Another place, another box and another outline are not it.
     let moved = Affine {
         e: 1.0,
         ..Affine::IDENTITY
@@ -304,7 +294,6 @@ fn masks_are_kept_up_to_their_bound() {
             .is_none()
     );
     assert!(masks.find(key(100)).is_none());
-    // A glyph of few paints keeps none.
     let mut masks = KeptMasks::new(MIN_PAINTS - 1, 20_000);
     masks.keep(key(0), area, &[1; 1_000]);
     assert!(masks.find(key(0)).is_none() && masks.held_bytes() == 0);

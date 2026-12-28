@@ -1,9 +1,8 @@
-//! The tab bar in the Glass look: a capsule of the `Bar` material's glass that floats above the
-//! bottom edge, with the label inside the chosen tab's lozenge, at both densities.
+//! The floating tab bar in the Glass look.
 
 use framebind_core::{Density, Edges, PointerEvent, PointerPhase, Rgba, signal, testing};
 use framebind_look_glass::GLASS;
-use framebind_render::color::to_linear_premul;
+use framebind_render::color::to_linear_premul as premul;
 use framebind_render::instances::{GlassInstance, QuadInstance};
 use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{
@@ -19,7 +18,7 @@ fn theme(dark: bool, density: Density) -> Theme {
     GLASS.theme(LookInput::new(dark, density))
 }
 
-/// `top` over the opaque `under`, as the renderer blends: in linear light.
+/// `top` over the opaque `under`, blended in linear light as the renderer does.
 fn over(top: Rgba, under: Rgba) -> Rgba {
     let (a, b) = (premul(top), premul(under));
     let mix = |n: usize| {
@@ -34,11 +33,7 @@ fn over(top: Rgba, under: Rgba) -> Rgba {
     Rgba(mix(0), mix(1), mix(2), 255)
 }
 
-fn premul(c: Rgba) -> [f32; 4] {
-    to_linear_premul(c)
-}
-
-/// A bar of four tabs at the bottom of a phone-sized window, in the Glass look at `density`.
+/// Four tabs at the bottom of a phone-sized window.
 fn app(dark: bool, density: Density, safe_bottom: f32) -> TestApp {
     let mut app = TestApp::from_config(
         TestAppConfig {
@@ -127,8 +122,7 @@ fn glass_bar_rests_above_a_larger_safe_area() {
     assert_eq!(bar.bounds[1] + bar.bounds[3], (HEIGHT_DP - 40.0) * SCALE);
 }
 
-/// A press on the chosen tab steps its lozenge to the card's own colour, on which the accent reads
-/// better still; it stays opaque.
+/// A press on the chosen tab gives its lozenge the card's colour.
 #[test]
 fn glass_pressed_choice_stays_opaque() {
     for dark in [false, true] {
@@ -188,7 +182,7 @@ fn glass_chosen_tab_is_a_fill_lozenge() {
                     .filter(|g| g.color == want)
                     .count()
             };
-            // "Home" is four letters and an icon in the accent; the other three tabs rest.
+            // "Home" is four letters and an icon.
             assert!(
                 count(ColorRole::Primary) >= 5,
                 "the chosen tab, {density:?}"

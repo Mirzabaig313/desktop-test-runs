@@ -1,12 +1,8 @@
-//! What a test looks for in the accessibility tree, and what it finds.
-
 use accesskit::{Node, NodeId, Rect, Role};
 
-/// What to look for in the accessibility tree: a label, a role, or both. A finder matches a node
-/// whose label equals the given one exactly and whose role is the given one.
+/// What to look for in the accessibility tree: an exact label, a role, or both.
 ///
-/// The role is the one the tree carries, an [`accesskit::Role`] (the harness re-exports
-/// `accesskit`).
+/// The role is an [`accesskit::Role`], which this crate re-exports.
 ///
 /// ```
 /// use framebind_test::Finder;
@@ -39,14 +35,13 @@ impl Finder {
         }
     }
 
-    /// Also requires this role: `Finder::label("Save").and_role(Role::Button)`.
+    /// Also requires this role.
     #[must_use]
     pub fn and_role(mut self, role: Role) -> Finder {
         self.role = Some(role);
         self
     }
 
-    /// Whether `node` has this finder's label and role.
     pub(crate) fn matches(&self, node: &Node) -> bool {
         self.label
             .as_deref()
@@ -54,17 +49,15 @@ impl Finder {
             && self.role.is_none_or(|r| node.role() == r)
     }
 
-    /// The finder's label, if it has one.
     pub(crate) fn wanted_label(&self) -> Option<&str> {
         self.label.as_deref()
     }
 
-    /// The finder's role, if it has one.
     pub(crate) fn wanted_role(&self) -> Option<Role> {
         self.role
     }
 
-    /// How a failure names the finder: `label "Save" and role Button`.
+    /// Names the finder in a failure message: `label "Save" and role Button`.
     pub(crate) fn describe(&self) -> String {
         match (&self.label, self.role) {
             (Some(label), Some(role)) => format!("label {label:?} and role {role:?}"),
@@ -77,8 +70,8 @@ impl Finder {
 
 /// A node a [`Finder`] found.
 ///
-/// It holds what a test needs to act on the node, and not its value: read that with
-/// `TestApp::value_of`, so a failure message never has to print it.
+/// It leaves out the node's value, so a failure message cannot print it. Read the value with
+/// [`TestApp::value_of`](crate::TestApp::value_of).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct FoundNode {
@@ -88,8 +81,8 @@ pub struct FoundNode {
     pub role: Role,
     /// The node's label.
     pub label: Option<String>,
-    /// The node's painted box in absolute dp, or an empty rectangle for a node with no size (an
-    /// announcement).
+    /// The node's painted box in absolute dp. Empty for a node with no size, such as an
+    /// announcement.
     pub bounds_dp: Rect,
     /// The node is shown but not usable.
     pub disabled: bool,

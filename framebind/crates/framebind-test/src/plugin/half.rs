@@ -1,6 +1,7 @@
-//! A driver that runs one [`PlatformHalf`] with no host and no app, for the tests of a plugin's
-//! platform half: [`HalfDriver`] gives the half the threads and the order a host gives it, and
-//! hands the test its answers ([`CallTicket`]) and its events ([`EventLog`]).
+//! Tests a plugin's [`PlatformHalf`] without a host or an app.
+//!
+//! [`HalfDriver`] calls the half on the threads and in the order a host uses. A [`CallTicket`]
+//! holds the answer to a call, and an [`EventLog`] the events.
 //!
 //! ```
 //! use std::sync::Arc;
@@ -24,39 +25,35 @@
 //! assert_eq!(driver.call(1, vec![7]).answer(), Ok(vec![7]));
 //! ```
 //!
-//! What it does as `framebind-host`'s router of halves (`plugin_halves`) does:
+//! # What it does like a host
 //!
-//! - `channel` and `concurrency` are read once each, on the thread that makes the driver. Calls
-//!   run on `concurrency` threads named `framebind-plugin`, taken in arrival order; `cancel`,
-//!   `listen`, `unlisten` and `close` run on one thread named `framebind-plugin-control`, in the
-//!   order the test asks for them. The driver's methods wait for neither, but the ones named
-//!   `wait_`.
-//! - A call, a reply or an event over the channel's limit is not passed on: the call and the
-//!   reply are answered [`PluginError::TooLarge`], the event is dropped.
-//! - A cancelled call that waits for a thread never reaches the half. One that runs has its flag
-//!   set before the half's `cancel`, and its answer is dropped.
-//! - An event goes to the test while the driver listens, whichever listen's
-//!   [`HalfEvents`] sent it: a half that sends an event of an ended listen is caught by the next
-//!   listen's log.
-//! - The close ends every pending call [`PluginError::HostGone`], then runs the running calls'
-//!   `cancel`, the half's `unrun` for each call that waited, and the half's `close`.
+//! - It reads `channel` and `concurrency` once. Calls run in arrival order on `concurrency` threads
+//!   named `framebind-plugin`. `cancel`, `listen`, `unlisten`, `unrun` and `close` run in order on
+//!   one thread named `framebind-plugin-control`.
+//! - A call or a reply over the channel's limit is answered [`PluginError::TooLarge`], and an event
+//!   over it is dropped.
+//! - A call cancelled in the queue never reaches the half. For a running one,
+//!   [`HalfCall::is_cancelled`] turns true, then the half's `cancel` runs, and its answer is
+//!   dropped.
+//! - An event is delivered while the driver listens, even if the half sent it through the
+//!   [`HalfEvents`] of an earlier `listen`.
+//! - The close answers every pending call with [`PluginError::HostGone`]. Then come `cancel` for
+//!   the running calls, `unrun` for the waiting ones, and `close`.
 //!
-//! What differs: the threads start with the driver and end with its close, so there is no idle
-//! end; no queue has a bound, so no call is answered `Busy`; an error's message is handed over
-//! whole; and a hook that panics fails the test's next [`HalfDriver::wait_for_hooks`], where a
-//! host ignores it. Three things a host does that the driver never shows, which a half allows for:
+//! # What differs
 //!
-//! - A host's thread ends after 30 s idle, so two calls, or two hooks, can run on different
-//!   threads even at a concurrency of 1. A half that sets a thread up once (COM on Windows) sets
-//!   up each thread it is called on.
-//! - A host drops a `cancel` when 1,024 of them wait, or when the OS refuses the control thread:
-//!   the half then sees only [`HalfCall::is_cancelled`].
-//! - When the OS refuses that thread at the close, the half's `close` never runs, and the half's
-//!   `Drop` is what ends its work.
+//! The queues have no limit, so no call is answered `Busy`, and an error's message is not
+//! shortened. A hook that panics fails the next [`HalfDriver::wait_for_hooks`], while a host
+//! ignores it.
 //!
-//! One lock guards the driver's state. No code of the half's runs under it and no call drops
-//! under it; an answer or an event goes to the test under it, so none arrives after the `cancel`,
-//! `unlisten` or `close` that ends it returned.
+//! A half must also allow for three things that the driver never does:
+//!
+//! - A host ends a thread that is idle for 30 s, so two calls can run on different threads even at
+//!   a concurrency of 1. Set up per-thread state, such as COM on Windows, on every thread.
+//! - A host drops a `cancel` when too many wait or when the system refuses a thread. The half then
+//!   sees only [`HalfCall::is_cancelled`].
+//! - If the system refuses a thread at the close, the half's `close` never runs, and its `Drop` has
+//!   to end its work.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -74,29 +71,28 @@ use framebind_text::unwind::drop_panic_payload;
 
 use super::CALL_TIMEOUT;
 
-/// The names a host gives its threads (`framebind-host`'s `plugin_halves`).
+/// The names a host gives its threads.
 const CALL_THREAD: &str = "framebind-plugin";
 const CONTROL_THREAD: &str = "framebind-plugin-control";
 
-/// What a half answered a call.
 type Answer = Result<Vec<u8>, PluginError>;
 
-/// Runs one [`PlatformHalf`] as a host does (see the module docs). Dropped, it closes the half, if
-/// the test did not, and waits for no thread, so a panic in that `close` fails no test: a test of
-/// the close calls [`close`](HalfDriver::close), then
-/// [`wait_for_hooks`](HalfDriver::wait_for_hooks). `Debug` shows counts only.
+/// Runs one [`PlatformHalf`] as a host does (see the [module docs](crate::plugin::half)).
+///
+/// Dropping it closes the half without waiting, so a panic in the half's `close` goes unnoticed. A
+/// test of the close calls [`close`](HalfDriver::close) and then
+/// [`wait_for_hooks`](HalfDriver::wait_for_hooks). `Debug` prints counts only.
 pub struct HalfDriver {
     shared: Arc<Shared>,
 }
 
 impl HalfDriver {
-    /// A driver of `half`, with its threads started. The test keeps a clone of the `Arc` to
-    /// reach the half's fakes.
+    /// Starts a driver for `half`. Keep a clone of the `Arc` to reach the half's fakes.
     ///
     /// # Panics
     ///
-    /// When the half's `concurrency` is outside 1 to [`MAX_HALF_THREADS`], which a host refuses,
-    /// or when the OS refuses a thread.
+    /// When the half's `concurrency` is not 1 to [`MAX_HALF_THREADS`], which a host refuses too, or
+    /// when the system refuses a thread.
     pub fn new(half: Arc<dyn PlatformHalf>) -> HalfDriver {
         let channel = half.channel();
         let concurrency = half.concurrency();
@@ -109,7 +105,7 @@ impl HalfDriver {
             state: Mutex::default(),
             changed: Condvar::new(),
         });
-        // Made first, so a refused thread start still ends the threads before it.
+        // Made first, so that its drop ends the threads if a later one does not start.
         let driver = HalfDriver {
             shared: Arc::clone(&shared),
         };
@@ -121,8 +117,7 @@ impl HalfDriver {
         driver
     }
 
-    /// Queues a call of `method` with `payload`, marked as the channel's flag says. The ticket
-    /// waits for its answer.
+    /// Queues a call of `method` with `payload`. The ticket gets its answer.
     pub fn call(&self, method: u32, payload: Vec<u8>) -> CallTicket {
         let (answer_to, answers) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -141,7 +136,7 @@ impl HalfDriver {
         if let Some(error) = refusal {
             drop(state);
             wipe(payload);
-            // The ticket holds the receiver, so the send reaches it.
+            // The ticket holds the receiver, so this cannot fail.
             let _ = answer_to.send(Err(error));
             return ticket;
         }
@@ -163,10 +158,10 @@ impl HalfDriver {
         ticket
     }
 
-    /// Cancels `ticket`'s call: one that waits for a thread never reaches the half, one the half
-    /// has gets the half's `cancel`, and one that was answered is left alone: its answer
-    /// stays in the ticket, where a host's bridge would drop it. No answer comes after this
-    /// returned.
+    /// Cancels `ticket`'s call. One that still waits never reaches the half, and one that the half
+    /// has gets the half's `cancel`. No answer comes after this returns.
+    ///
+    /// An answer that came earlier stays in the ticket.
     pub fn cancel(&self, ticket: &CallTicket) {
         let id = ticket.id;
         let mut state = self.shared.lock();
@@ -186,12 +181,12 @@ impl HalfDriver {
         drop(queued);
     }
 
-    /// The first listener arrived: queues the half's `listen`, and records its events from now
-    /// on. After the close it records nothing.
+    /// Queues the half's `listen`, as when the app's first listener arrives, and records the events
+    /// from now on. After the close it does nothing.
     ///
     /// # Panics
     ///
-    /// When the driver listens already: a host runs `listen` once until the last listener left.
+    /// When the driver already listens. A host calls `listen` once, until the last listener leaves.
     pub fn listen(&self) -> EventLog {
         let (event_to, events) = mpsc::channel();
         let log = EventLog { events };
@@ -212,8 +207,8 @@ impl HalfDriver {
         log
     }
 
-    /// The last listener left: queues the half's `unlisten`; events from now on are dropped.
-    /// After the close it does nothing.
+    /// Queues the half's `unlisten`, as when the app's last listener leaves. Later events are
+    /// dropped. After the close it does nothing.
     ///
     /// # Panics
     ///
@@ -232,9 +227,9 @@ impl HalfDriver {
         self.shared.changed.notify_all();
     }
 
-    /// The host closed: every pending call ends [`PluginError::HostGone`]; then the half gets
-    /// `cancel` for each call it has, `unrun` for each that no thread took, and `close`, once. A
-    /// driver that listens sends no `unlisten` first, as a host sends none.
+    /// Closes the half as a host that ends does. Pending calls are answered
+    /// [`PluginError::HostGone`]. The half gets `cancel` for each call it has, `unrun` for each
+    /// that no thread took, and then `close`. As with a host, no `unlisten` comes first.
     pub fn close(&self) {
         let mut state = self.shared.lock();
         if state.closed {
@@ -261,12 +256,12 @@ impl HalfDriver {
         }
     }
 
-    /// Waits until every call left the queue and the half's `call` returned for each. A reply
-    /// the half kept can still come after it.
+    /// Waits until the half's `call` has returned for every call. A reply that the half kept can
+    /// still come later.
     ///
     /// # Panics
     ///
-    /// After 10 s, a hang guard.
+    /// After 10 s.
     pub fn wait_for_calls(&self) {
         drop(self.shared.wait_while(
             |state| !state.queue.is_empty() || state.running > 0,
@@ -274,12 +269,11 @@ impl HalfDriver {
         ));
     }
 
-    /// Waits until every `cancel`, `listen`, `unlisten`, `unrun` and `close` asked for has
-    /// returned.
+    /// Waits until every queued `cancel`, `listen`, `unlisten`, `unrun` and `close` has returned.
     ///
     /// # Panics
     ///
-    /// When one of them panicked since the last wait, naming it, and after 10 s, a hang guard.
+    /// When one of them panicked since the last wait, and after 10 s.
     pub fn wait_for_hooks(&self) {
         let mut state = self.shared.wait_while(
             |state| !state.hooks.is_empty() || state.in_hook,
@@ -311,7 +305,7 @@ impl fmt::Debug for HalfDriver {
     }
 }
 
-/// One call given to the half, and the end its answer arrives at.
+/// A call given to the half, which receives its answer.
 #[derive(Debug)]
 pub struct CallTicket {
     id: u64,
@@ -319,18 +313,17 @@ pub struct CallTicket {
 }
 
 impl CallTicket {
-    /// The call's id, which the half's `cancel` names.
+    /// The call's id, as the half's `cancel` gets it.
     pub fn id(&self) -> u64 {
         self.id
     }
 
-    /// Waits for the call's answer. On a sensitive channel the test wipes the bytes it gets, if
-    /// it counts blocks freed unwiped.
+    /// Waits for the answer. A test that counts unwiped blocks wipes the bytes of a sensitive
+    /// channel itself.
     ///
     /// # Panics
     ///
-    /// When the call was cancelled, when its answer was taken already, and after 10 s, a hang
-    /// guard.
+    /// When the call was cancelled, when the answer was already taken, and after 10 s.
     pub fn answer(&self) -> Result<Vec<u8>, PluginError> {
         match self.answers.recv_timeout(CALL_TIMEOUT) {
             Ok(answer) => answer,
@@ -341,14 +334,14 @@ impl CallTicket {
         }
     }
 
-    /// The call's answer if it came and was not taken, with no wait: `None` for a cancelled call.
+    /// The answer if it is there, without waiting. `None` for a cancelled call.
     pub fn try_answer(&self) -> Option<Result<Vec<u8>, PluginError>> {
         self.answers.try_recv().ok()
     }
 }
 
-/// The events the half sent since one [`HalfDriver::listen`], in the order they came, until the
-/// driver's `unlisten` or close.
+/// The events the half sent since one [`HalfDriver::listen`], in order, until the driver's
+/// `unlisten` or close.
 #[derive(Debug)]
 pub struct EventLog {
     events: Receiver<SentEvent>,
@@ -359,20 +352,20 @@ impl EventLog {
     ///
     /// # Panics
     ///
-    /// When the driver stopped listening with no event left, and after 10 s, a hang guard.
+    /// When the driver stopped listening and no event is left, and after 10 s.
     pub fn wait_next(&self) -> SentEvent {
         self.events
             .recv_timeout(CALL_TIMEOUT)
             .expect("the half sends an event")
     }
 
-    /// Takes out every event that came so far, with no wait.
+    /// Takes every event that has come so far, without waiting.
     pub fn take(&self) -> Vec<SentEvent> {
         self.events.try_iter().collect()
     }
 }
 
-/// One event a half sent. `Debug` shows the payload's length, never its bytes.
+/// One event of a half. `Debug` shows the payload's length, never its bytes.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SentEvent {
@@ -383,7 +376,7 @@ pub struct SentEvent {
 }
 
 impl SentEvent {
-    /// The event `event` with `payload`, for a test to compare with.
+    /// An event to compare with.
     pub const fn new(event: u32, payload: Vec<u8>) -> SentEvent {
         SentEvent { event, payload }
     }
@@ -399,41 +392,43 @@ impl fmt::Debug for SentEvent {
 }
 
 /// What the driver, its threads, and the half's replies and events share. It holds no half, so a
-/// half that keeps a reply or its events' sender does not keep itself alive.
+/// half that keeps a reply does not keep itself alive.
+///
+/// None of the half's code runs under the lock. Answers and events are sent under it, so none
+/// arrives after the `cancel`, `unlisten` or `close` that ends it has returned.
 struct Shared {
     channel: Channel,
     state: Mutex<State>,
-    /// Told of every change of `state`.
+    /// Notified of every change of `state`.
     changed: Condvar,
 }
 
 #[derive(Default)]
 struct State {
     last_id: u64,
-    /// The calls no thread took.
+    /// The calls that no thread has taken.
     queue: VecDeque<HalfCall>,
-    /// The calls that have no answer, no cancel and no close.
+    /// The calls not yet answered, cancelled or closed.
     pending: HashMap<u64, Pending>,
-    /// How many of the half's `call`s run now.
+    /// How many of the half's `call`s are running.
     running: usize,
     hooks: VecDeque<Hook>,
-    /// The control thread runs a hook now.
     in_hook: bool,
     /// The first hook that panicked since the last wait.
     failed_hook: Option<&'static str>,
-    /// Where events go while the driver listens.
+    /// Set while the driver listens.
     log: Option<Sender<SentEvent>>,
     closed: bool,
 }
 
 struct Pending {
     cancelled: Arc<AtomicBool>,
-    /// A thread took the call out of the queue: the half has it.
+    /// A thread took the call out of the queue.
     is_taken: bool,
     answer_to: Sender<Answer>,
 }
 
-/// A hook of the half's for the control thread.
+/// Work for the control thread.
 enum Hook {
     Cancel(u64),
     Listen(HalfEvents),
@@ -465,12 +460,12 @@ impl Hook {
 }
 
 impl Shared {
-    /// A poisoned lock is taken over: no code of the half's runs under it, so its state is whole.
+    /// None of the half's code runs under the lock, so the state behind a poisoned one is whole.
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits while `busy`, at most the hang guard, then fails with `hung`.
+    /// Waits while `busy`, then panics with `hung` after [`CALL_TIMEOUT`].
     fn wait_while(&self, busy: impl Fn(&State) -> bool, hung: &str) -> MutexGuard<'_, State> {
         let (state, waited) = self
             .changed
@@ -483,10 +478,10 @@ impl Shared {
         state
     }
 
-    /// A call thread's life: the queue's calls in order, until the close.
+    /// Runs the calls in order until the close.
     fn run_calls(&self, half: &dyn PlatformHalf) {
         while let Some(call) = self.next_call() {
-            // A panic drops the call as it unwinds, and its reply answers `HALF_FAILED_CODE`.
+            // A panic drops the call, and its reply answers `HALF_FAILED_CODE`.
             if let Err(panic) = catch_unwind(AssertUnwindSafe(|| half.call(call))) {
                 drop_panic_payload(panic);
             }
@@ -495,7 +490,6 @@ impl Shared {
         }
     }
 
-    /// The next call, now the half's; `None` once the driver closed.
     fn next_call(&self) -> Option<HalfCall> {
         let mut state = self
             .changed
@@ -509,7 +503,7 @@ impl Shared {
         Some(call)
     }
 
-    /// The control thread's life: the hooks in order, until the close's last one.
+    /// Runs the hooks in order, up to the close's.
     fn run_hooks(&self, half: &dyn PlatformHalf) {
         while let Some(hook) = self.next_hook() {
             let name = hook.name();
@@ -528,7 +522,7 @@ impl Shared {
         }
     }
 
-    /// The next hook; `None` once the driver closed and every hook ran.
+    /// `None` when the driver has closed and every hook has run.
     fn next_hook(&self) -> Option<Hook> {
         let mut state = self
             .changed
@@ -539,8 +533,7 @@ impl Shared {
         Some(hook)
     }
 
-    /// The half's answer to call `id`: to its ticket, or wiped when the call was cancelled, the
-    /// driver closed or the ticket is gone.
+    /// Sends the answer to its ticket, or wipes it if nobody waits for it.
     fn answer(&self, id: u64, result: Answer) {
         let result = match result {
             Ok(bytes) if bytes.len() > self.channel.message_limit() => {
@@ -560,7 +553,7 @@ impl Shared {
         }
     }
 
-    /// An event of the half's: to the log while the driver listens, or wiped.
+    /// Sends the event to the log, or wipes it if nobody listens.
     fn emit(&self, event: u32, payload: Vec<u8>) {
         let sent = SentEvent { event, payload };
         let is_over = sent.payload.len() > self.channel.message_limit();
@@ -576,7 +569,7 @@ impl Shared {
     }
 }
 
-/// Starts a detached thread: it ends once the driver closed.
+/// Starts a detached thread. It ends after the driver's close.
 fn start_thread(name: &str, body: impl FnOnce() + Send + 'static) {
     thread::Builder::new()
         .name(name.to_owned())
@@ -584,8 +577,8 @@ fn start_thread(name: &str, body: impl FnOnce() + Send + 'static) {
         .expect("the OS starts a test's thread");
 }
 
-/// Wipes bytes that reach nobody, whatever the channel's flag, as a host does: core wipes a
-/// sensitive call's payload when the call drops, and a cancelled call's reply answers nothing.
+/// Wipes bytes that nobody receives, whatever the channel's flag, as a host does. Core wipes the
+/// payload of a sensitive call when the call drops, so this drops one.
 fn wipe(bytes: Vec<u8>) {
     let cancelled = Arc::new(AtomicBool::new(true));
     let reply = HalfReply::new(0, true, cancelled, Arc::new(|_, _| {}));

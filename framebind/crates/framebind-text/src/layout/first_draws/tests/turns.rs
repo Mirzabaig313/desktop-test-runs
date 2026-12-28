@@ -17,8 +17,8 @@ impl Label {
     }
 }
 
-/// The glyphs each of `labels` shows in one frame that draws them over `page`. Neither budget is
-/// passed by more than a glyph.
+/// Draws `labels` over `page` in one frame and returns how many glyphs each shows. Neither budget
+/// is passed by more than a glyph.
 fn over(p: &mut TextPainter, page: &TextLayout, labels: &mut [Label]) -> Vec<usize> {
     let mut scene = Scene::default();
     p.begin_frame(FirstDraws::Frame);
@@ -35,8 +35,7 @@ fn over(p: &mut TextPainter, page: &TextLayout, labels: &mut [Label]) -> Vec<usi
     shown
 }
 
-/// 60 crafted glyphs take 20 frames. The texts over them come one a frame, from the last, and one
-/// whose letters change is not away for a frame.
+/// The 60 crafted glyphs take 20 frames.
 #[test]
 fn texts_over_a_crafted_page_come_one_a_frame() {
     let text = kanji(60);
@@ -60,8 +59,6 @@ fn texts_over_a_crafted_page_come_one_a_frame() {
     assert!((15..=21).contains(&count), "{count} frames");
 }
 
-/// What the texts that go first spend together ends at a budget of its own, and a long text that
-/// was on screen does not go first.
 #[test]
 fn going_first_has_an_end() {
     let text = kanji(12);
@@ -71,7 +68,7 @@ fn going_first_has_an_end() {
     let nothing = p.layout("a", &TextStyle::new(30.0), None);
     let mut labels = ["aa", "bb"].map(|text| Label::new(&mut p, text));
     assert_eq!(over(&mut p, &nothing, &mut labels), [2, 2]);
-    // Both turn into crafted letters as the page comes: one is paid for, and the other waits.
+    // Both turn into crafted letters as the page comes. One is paid for, and the other waits.
     for (label, letter) in labels.iter_mut().zip(&crafted[10..]) {
         label.layout = p.layout(letter, &TextStyle::new(32.0), None);
     }
@@ -93,8 +90,6 @@ fn going_first_has_an_end() {
     }
 }
 
-/// While lines wait, a letter that the atlas has at another position leaves them the budget, and
-/// gets its own when none waits.
 #[test]
 fn a_stand_in_leaves_the_budget_to_lines() {
     let mut p = TextPainter::new(font());
@@ -120,8 +115,6 @@ fn a_stand_in_leaves_the_budget_to_lines() {
     assert!(own > 3 && own == last, "{counts:?}");
 }
 
-/// A page of more emoji without room than the painter keeps whatever their age is drawn once, and
-/// a text behind it comes, whoever draws it.
 #[test]
 fn a_page_without_room_keeps_no_text_away() {
     let count = room::UNPACKABLE_KEPT + 400;

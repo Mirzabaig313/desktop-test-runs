@@ -1,9 +1,8 @@
-//! The switch in the Glass look: green and a 61 x 28 track with a pill knob on the iPhone, the
-//! 36 x 16 mini switch of a grouped form on the Mac.
+//! The switch in the Glass look.
 
 use framebind_core::{Density, Rgba, signal, testing};
 use framebind_look_glass::GLASS;
-use framebind_render::color::to_linear_premul;
+use framebind_render::color::to_linear_premul as premul;
 use framebind_render::instances::QuadInstance;
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::{LookInput, Theme, column, set_look, switch};
@@ -15,11 +14,7 @@ fn theme(dark: bool, density: Density) -> Theme {
     GLASS.theme(LookInput::new(dark, density))
 }
 
-fn premul(c: Rgba) -> [f32; 4] {
-    to_linear_premul(c)
-}
-
-/// A switch, off, in a column in the Glass look at `density`, in the dark theme when `dark`.
+/// A switch that is off.
 fn app(dark: bool, density: Density) -> TestApp {
     let mut app = TestApp::from_config(
         TestAppConfig {

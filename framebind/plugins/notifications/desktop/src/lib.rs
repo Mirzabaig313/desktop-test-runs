@@ -84,8 +84,9 @@
 //!
 //! # On Windows
 //!
-//! The crate's tests pass on Windows Server 2022 and 2025 and on a Windows 11 on Arm (2026-12-27).
-//! **No person has looked at it:** a banner, the locked screen, a real click and the window in front,
+//! The crate's tests pass on Windows Server 2022 and 2025 and on a Windows 11 on Arm (2026-12-27), and
+//! there an app of Framebind's posted a notification and heard a click on it, made by a program
+//! (2026-12-28). **No person has looked at it:** a banner, the locked screen, a real click and the window in front,
 //! a Windows 10 and a Windows 11 on x64 are open. The README has the list.
 //!
 //! **Lock screen.** No property of a toast keeps it off a locked screen; the user's settings decide.

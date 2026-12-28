@@ -16,15 +16,17 @@ use std::sync::Arc;
 
 use framebind_core::plugin::PluginError;
 use framebind_plugin_file_picker::platform::{ErrorCode, PickCancel, PickerSource, Shown};
-use framebind_portal::{Bus, PORTAL_PATH, connect, drive, end_connection, portal_object, within};
+use framebind_portal::{
+    Bus, Connection, PORTAL_PATH, block_on, connect, drive, end_connection, error_name,
+    portal_object, within,
+};
 use framebind_text::unwind::drop_panic_payload;
 use futures_lite::stream::Stream;
 use futures_lite::{FutureExt, StreamExt, future};
 use zbus::message::Message;
 use zbus::names::UniqueName;
 use zbus::proxy::{OwnerChangedStream, SignalStream};
-use zbus::zvariant::OwnedObjectPath;
-use zbus::{Connection, Proxy};
+use zbus::{OwnedObjectPath, Proxy};
 
 use crate::picked_path::PickedPath;
 
@@ -179,7 +181,7 @@ impl PickerSource for PortalSource {
 /// Runs `step` on this thread. A panic in it is a fault under this crate, in `zbus`, and reads as
 /// unreadable (guideline 53).
 fn run<T>(step: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
-    catch_unwind(AssertUnwindSafe(|| zbus::block_on(step))).unwrap_or_else(|payload| {
+    catch_unwind(AssertUnwindSafe(|| block_on(step))).unwrap_or_else(|payload| {
         drop_panic_payload(payload);
         Err(Failure::Unreadable)
     })
@@ -247,16 +249,16 @@ async fn open(
     let arguments = open_arguments(types, token);
     Ok(match chooser.call_method("OpenFile", &arguments).await {
         Ok(reply) => read_opened(&reply).ok_or(Failure::Unreadable),
-        Err(zbus::Error::MethodError(name, _, _)) if NO_FILE_CHOOSER.contains(&name.as_str()) => {
-            Err(Failure::NoPicker)
-        }
-        Err(zbus::Error::MethodError(name, _, _))
-            if CANNOT_START.iter().any(|start| name.starts_with(start)) =>
-        {
+        Err(error) if error_name(&error).as_deref().is_some_and(says_no_picker) => {
             Err(Failure::NoPicker)
         }
         Err(_) => Err(Failure::Unreadable),
     })
+}
+
+/// Whether the error `name` says that there is no portal, or none with a file dialog.
+fn says_no_picker(name: &str) -> bool {
+    NO_FILE_CHOOSER.contains(&name) || CANNOT_START.iter().any(|start| name.starts_with(start))
 }
 
 fn read_opened(reply: &Message) -> Option<Opened> {

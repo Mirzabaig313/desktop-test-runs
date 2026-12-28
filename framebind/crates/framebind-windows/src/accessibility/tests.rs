@@ -294,6 +294,32 @@ fn actions_past_the_bound_are_dropped() {
     assert_eq!(actions.queue.take().len(), MAX_ACTIONS);
 }
 
+/// Actions the window could not run yet go before those that came since, in their order, and the
+/// bound holds: past it the newest go.
+#[test]
+fn actions_put_back_go_first() {
+    let of = |id| ActionRequest {
+        target_node: NodeId(id),
+        ..request()
+    };
+    let ids = |queue: &ActionQueue| -> Vec<u64> {
+        let all = queue.take();
+        all.iter().map(|request| request.target_node.0).collect()
+    };
+    let queue = ActionQueue::default();
+    assert!(queue.push(of(3)));
+    queue.put_back(vec![of(1), of(2)]);
+    assert_eq!(ids(&queue), [1, 2, 3]);
+
+    for id in 0..MAX_ACTIONS as u64 {
+        assert!(queue.push(of(id)));
+    }
+    queue.put_back(vec![of(900), of(901)]);
+    let kept = ids(&queue);
+    assert_eq!(kept.len(), MAX_ACTIONS);
+    assert_eq!(kept[..3], [900, 901, 0]);
+}
+
 /// The plan's `a_panic_in_the_provider_returns_e_fail`: the providers are `accesskit_windows`'s,
 /// and the only code of ours they run is this handler, whose panic stays inside the guard.
 #[test]

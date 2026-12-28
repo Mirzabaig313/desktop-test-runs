@@ -16,6 +16,7 @@ exclude = ["tests/"]
 # Linux only; on any other target the crate is empty, so an app that names a plugin's desktop half
 # builds everywhere.
 [target.'cfg(target_os = "linux")'.dependencies]
+async-executor.workspace = true
 async-io.workspace = true
 futures-lite.workspace = true
 zbus.workspace = true
@@ -24,6 +25,10 @@ zeroize.workspace = true
 
 [dev-dependencies]
 framebind-test = { path = "../framebind-test" }
+
+# A message with a file descriptor, and a bus whose queue of new connections is full.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true

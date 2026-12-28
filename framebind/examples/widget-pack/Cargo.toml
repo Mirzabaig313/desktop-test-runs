@@ -6,25 +6,20 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# A widget pack written as an outside author would write one: custom widgets and a plugin
-# wrapper built from the public API of framebind-core, framebind-widgets and framebind-plugin-demo only (see
-# docs/component-contract.md). Nothing here may reach into a framework crate's private items.
+# Only the public API of the framework, as in a widget crate outside this repository.
 [dependencies]
 framebind-core = { path = "../../crates/framebind-core", version = "=0.1.0" }
 framebind-widgets = { path = "../../crates/framebind-widgets", version = "=0.1.0" }
 framebind-plugin-demo = { path = "../../plugins/demo/rust", version = "=0.1.0" }
 
-# The dev-dependencies the component contract names for a widget crate's tests: the tree, the
-# scene's colours and a font.
 [dev-dependencies]
-# The accessibility tree (`App::accessibility_tree`).
+# Reads the accessibility tree.
 accesskit.workspace = true
-# `to_linear_premul`, to compare the scene's colours with the theme's.
+# Converts the theme's colours to the scene's.
 framebind-render = { path = "../../crates/framebind-render" }
-# A `Font` for the test's `TextPainter`.
+# Loads the font for the tests' `TextPainter`.
 framebind-text = { path = "../../crates/framebind-text" }
-# The test harness, which carries its own font and reads the tree: `src/tests/harness.rs` is a
-# test written with it, as an outside author would.
+# A test harness with a font of its own: see `src/tests/harness.rs`.
 framebind-test = { path = "../../crates/framebind-test" }
 
 [lints]

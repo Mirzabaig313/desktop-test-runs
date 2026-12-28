@@ -31,8 +31,10 @@ fn the_sweep_leaves_another_processs_file() {
     clearing.on_step(|_| Ok(()));
     assert_eq!(clearing.clear(), Err(ErrorCode::Io), "a clear says so");
     assert!(path.exists());
+    assert_eq!(clearing.delete("token"), Ok(false), "a delete too");
+    assert!(path.exists(), "the put goes on");
     drop(open);
-    assert_eq!(files(&base).kind("token"), Ok(None));
+    assert_eq!(clearing.delete("token"), Ok(false));
     assert!(!path.exists(), "nobody holds it");
 }
 

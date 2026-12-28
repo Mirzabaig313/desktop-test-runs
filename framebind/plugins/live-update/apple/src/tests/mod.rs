@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use framebind_core::plugin::{PluginError, Writer};
+use framebind_notice_center::testing::{self, FakeCenter};
 use framebind_plugin_live_update::platform::{END, END_ALL, SHOW};
 use framebind_test::plugin::half::{CallTicket, HalfDriver};
 
 use crate::half::LiveUpdateHalf;
-use crate::notifier::{Notifier, Posts};
+use crate::notice::{LiveOwner, NAMES};
 use crate::surface::AppleSurface;
-use fake::{FakeActivities, FakeCenter};
+use fake::FakeActivities;
 
 mod activity;
 pub(crate) mod fake;
@@ -30,14 +31,15 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// A surface over these fakes, which waits for them no longer than `wait`.
-fn surface(
+pub(crate) fn surface(
     center: &Arc<FakeCenter>,
     activities: Option<&Arc<FakeActivities>>,
     wait: Duration,
 ) -> AppleSurface {
-    let notifier = Notifier::new(Arc::clone(center) as _, Arc::new(Posts::new(RUN)));
+    let notices = testing::notices(center, NAMES, Arc::new(LiveOwner), wait);
+    let notices = notices.expect("the center's one plugin");
     let activities = activities.map(|activities| Arc::clone(activities) as _);
-    AppleSurface::new(notifier.with_wait(wait), activities).with_shim_wait(wait)
+    AppleSurface::new(notices, activities).with_shim_wait(wait)
 }
 
 fn driver_within(
@@ -53,9 +55,6 @@ fn driver_within(
 fn driver(center: &Arc<FakeCenter>, activities: Option<&Arc<FakeActivities>>) -> HalfDriver {
     driver_within(center, activities, LONG)
 }
-
-/// The run of the app that the tests post in.
-pub(crate) const RUN: u64 = 5;
 
 const HIDDEN: &[u8] = &[0];
 /// `ShownUnlessUserHidesContent` with the public title "P".

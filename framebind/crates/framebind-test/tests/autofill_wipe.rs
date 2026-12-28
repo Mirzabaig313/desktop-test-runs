@@ -1,8 +1,5 @@
-//! A filled password leaves no copy behind: not when it goes in, not when the field refuses it, not
-//! when the field's edit filter changes it or panics, and not when the next fill replaces it. The
-//! spy allocator is this binary's global allocator, so it is its own test binary; `watch` counts the
-//! blocks freed holding the text. The text a host hands over is the host's to wipe, so it is a
-//! `'static` literal here.
+//! A password that autofill puts in leaves no unwiped copy. The text a host hands over is the
+//! host's to wipe, so it is a `'static` literal here.
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -20,7 +17,7 @@ use framebind_test::free_spy::{FreeSpy, watch};
 static SPY: FreeSpy = FreeSpy;
 
 const MARKER: &str = "hunter-marker-word";
-/// The marker with a character the filters below refuse in front.
+/// The marker behind a character that the filters below refuse.
 const REFUSED: &str = "!hunter-marker-word";
 
 const HIDDEN: InputKind = InputKind::Secret { revealed: false };
@@ -32,7 +29,7 @@ struct Field {
     id: AutofillId,
 }
 
-/// One hinted field of `kind` over `start`, with `filter`, not focused.
+/// One unfocused field of `kind` over `start`, with an autofill hint and `filter`.
 fn field(kind: InputKind, start: EditBuffer, filter: EditFilter) -> Field {
     let out: Rc<Cell<Option<Signal<EditBuffer>>>> = Rc::default();
     let given = Rc::clone(&out);
@@ -74,8 +71,8 @@ fn field(kind: InputKind, start: EditBuffer, filter: EditFilter) -> Field {
 }
 
 impl Field {
-    /// Fills `text`, draws two frames, then lets the app and all it holds go, while watching for
-    /// the marker. Whether the text went in and the blocks freed holding it.
+    /// Fills in `text`, draws two frames and drops the app. Returns whether the text went in, and
+    /// the blocks freed with the marker in them.
     fn fill_watched(mut self, text: &'static str) -> (bool, u32) {
         let id = self.id;
         watch(MARKER, move || {
@@ -93,7 +90,7 @@ fn a_filled_secret_is_never_freed_unwiped() {
     assert_eq!(f.fill_watched(MARKER), (true, 0));
 }
 
-/// The app made the buffer plain; the fill turns it secret before the text goes in.
+/// The app made the buffer plain. The fill must turn it secret before the text goes in.
 #[test]
 fn a_fill_over_a_plain_buffer_leaves_none() {
     let f = field(HIDDEN, EditBuffer::new(""), EditFilter::new());
@@ -107,7 +104,7 @@ fn a_filtered_fill_leaves_none() {
     assert_eq!(f.fill_watched(REFUSED), (true, 0));
 }
 
-/// The filter copies the text without the refused character, then the limit leaves nothing of it.
+/// The filter copies the text without the refused character, then the limit drops it all.
 #[test]
 fn a_refused_fill_leaves_none() {
     let filter = EditFilter::new()
@@ -117,7 +114,7 @@ fn a_refused_fill_leaves_none() {
     assert_eq!(f.fill_watched(REFUSED), (false, 0));
 }
 
-/// The filter refuses the first character, so the app copies the rest, and panics at its end.
+/// The filter refuses the first character, so the rest is copied, and panics near the end.
 #[test]
 fn a_filters_panic_leaves_none() {
     let seen = Cell::new(0);
@@ -137,7 +134,6 @@ fn a_filters_panic_leaves_none() {
     assert!(f.app.update(move || buffer.with(|b| b.text().is_empty())));
 }
 
-/// The next fill wipes the text it replaces.
 #[test]
 fn a_replaced_fill_leaves_none() {
     let mut f = field(HIDDEN, EditBuffer::new_secret(), EditFilter::new());
@@ -154,7 +150,7 @@ fn a_replaced_fill_leaves_none() {
     assert_eq!(freed, 0);
 }
 
-/// The control: a plain field frees what it replaces, and the watch sees it.
+/// The control: the watch sees what a plain field frees.
 #[test]
 fn a_plain_field_frees_its_text_unwiped() {
     let mut f = field(InputKind::Text, EditBuffer::new(""), EditFilter::new());

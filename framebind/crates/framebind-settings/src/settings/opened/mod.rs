@@ -1,13 +1,11 @@
-//! The settings files that are open in this process, so that a second open of a file shares the
-//! state of the first.
+//! The settings files open in this process, so that every open of a file shares one state.
 //!
-//! One `Mutex` holds a map from each file's resolved path to its state, held weakly: a state lives
-//! while a handle or its saver does. It is held for a look or a change of the map only, never for
-//! file work, and never together with a state's own lock.
+//! The map holds each state weakly: it lives as long as a handle or its saver. The lock is never
+//! held during file work or together with a state's own lock.
 //!
-//! Two opens at once may both read the file. The first to come back makes the state, and the other
-//! takes it. When that state was made, saved and dropped before the other came back, what the
-//! other read may be old, so it reads again.
+//! Two opens can read the same file at once. The first to finish makes the state and the other
+//! takes it. If that state was saved and dropped in the meantime, the other's read may be old, so
+//! it reads again.
 
 #[cfg(test)]
 mod tests;
@@ -21,23 +19,23 @@ use crate::SettingsError;
 use crate::folder::SettingsFile;
 use crate::format::Entries;
 
-/// How often one open reads its file. It reads again only when others opened the same file, and
-/// dropped it, during the read; past this it answers [`SettingsError::Io`].
+/// How often one open reads its file. It reads again only when another open made and dropped a
+/// state during the read.
 const MAX_OPEN_TRIES: usize = 8;
 
 static OPENED: Mutex<BTreeMap<PathBuf, Opened>> = Mutex::new(BTreeMap::new());
 
-/// One file of the map. It goes when its state is gone and no open reads the file.
+/// Kept while the state lives or an open reads the file.
 #[derive(Default)]
 struct Opened {
     shared: Weak<Shared>,
-    /// How many states the file has had since this entry was made.
+    /// How many states this entry has had.
     states: u64,
-    /// How many opens read the file now.
+    /// How many opens are reading the file.
     readers: usize,
 }
 
-/// No code of an app runs under the lock, so its state is whole when a thread panicked.
+/// A panic under the lock leaves the map whole, so a poisoned lock is used as it is.
 fn lock() -> MutexGuard<'static, BTreeMap<PathBuf, Opened>> {
     OPENED.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -46,7 +44,7 @@ fn remove_ended(files: &mut BTreeMap<PathBuf, Opened>) {
     files.retain(|_, opened| opened.readers > 0 || opened.shared.strong_count() > 0);
 }
 
-/// One open that reads the file at `path`; its drop ends that, also when the open unwinds.
+/// Counts as a reader of the file at the path until it drops, also when the open unwinds.
 struct Reading<'a>(&'a Path);
 
 impl Drop for Reading<'_> {
@@ -59,24 +57,21 @@ impl Drop for Reading<'_> {
     }
 }
 
-/// The state of a file, and whether this open made it.
 pub(super) enum Found {
-    /// The file was open already.
+    /// The file was already open.
     Live(Arc<Shared>),
-    /// The state is new, with what the open loaded.
+    /// This open made the state.
     New(Arc<Shared>),
 }
 
-/// What a new state starts with.
 pub(super) enum Loaded {
-    /// The settings that the file holds.
     Saved(Entries),
     /// No settings, over a file that may hold some.
     Unsaved,
 }
 
-/// The one state of `file` in this process: the live one, or a new one with what `load` answers.
-/// `load` runs with no lock held.
+/// The state of `file` in this process, or a new one from what `load` returns. `load` runs without
+/// the lock.
 pub(super) fn open(
     file: SettingsFile,
     load: impl Fn(&SettingsFile) -> Result<Loaded, SettingsError>,

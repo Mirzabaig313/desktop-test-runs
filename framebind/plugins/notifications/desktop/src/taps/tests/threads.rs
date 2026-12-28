@@ -361,7 +361,7 @@ fn a_stop_ends_the_wait_of_a_post() {
 #[test]
 fn a_stop_is_looked_at_first() {
     let folder = TestFolder::new("stop");
-    let [address, ..] = addresses_of_no_bus(&folder);
+    let address = addresses_of_no_bus(&folder).swap_remove(0);
     let taps = taps_on(Bus::At(address), 1_000, false);
     assert_eq!(taps.shared.until_stopped(async { 7 }), Err(End::Stopped));
 }
@@ -371,7 +371,7 @@ fn a_stop_is_looked_at_first() {
 fn few_messages_wait_for_the_thread() {
     let bus = startable_bus();
     let connection = bounded(line::connect(&bus.bus())).expect("the bus takes it");
-    assert_eq!(connection.max_queued(), MAX_QUEUED_CALLS);
+    assert_eq!(connection.max_queued().get(), MAX_QUEUED_CALLS);
     bounded(framebind_portal::end_connection(connection));
 }
 

@@ -14,9 +14,7 @@ fn no_source_file_prints_or_logs() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let files = assert_no_logging(&src, &SYSTEM_LOG);
     assert!(
-        files
-            .iter()
-            .any(|path| path.ends_with("src/notices/mod.rs")),
+        files.iter().any(|path| path.ends_with("src/shim/mod.rs")),
         "the walk reads the crate's nested sources: {files:?}"
     );
 }

@@ -68,6 +68,14 @@ final class ShowTests: XCTestCase {
         XCTAssertEqual(show.all, [.failed])
     }
 
+    func testAnAppWithNoActivitiesIsTold() {
+        let calls = Calls()
+        calls.system.refuseRequests(with: LiveUnavailable())
+        let show = calls.show("T")
+        arrives(show.first)
+        XCTAssertEqual(show.all, [.unavailable])
+    }
+
     func testAStateOver4KBFailsAtOnce() {
         let calls = Calls()
         let answers = Answers()
@@ -149,7 +157,7 @@ final class ShowTests: XCTestCase {
         let calls = Calls()
         let ended = Answers()
         let activities = calls.activities
-        calls.system.beforeRequest { activities.end([0], ended.answer()) }
+        calls.system.beforeRequest { activities.end([0], holdsApp: true, ended.answer()) }
         let show = calls.show("late")
         arrives(show.first, ended.first)
         XCTAssertEqual([show.all, ended.all], [[.done], [.done]])

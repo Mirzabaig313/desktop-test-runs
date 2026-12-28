@@ -1035,12 +1035,13 @@ fn the_plugins_page_holds_the_card() {
     let u = scroll_to_the_card(&mut p);
     one(&u, Role::Button, "Start");
     one(&u, Role::Label, "Live update");
-    // Opening the page asks no plugin anything but the Connectivity card's first ask.
+    // Opening the page asks no plugin anything but the Connectivity card's first ask and what the
+    // system can do with a notification.
     let calls = plugin_calls(&native);
     assert!(
         calls
             .iter()
-            .all(|call| call.channel == "framebind.connectivity"),
+            .all(|call| [super::CONNECTIVITY, super::NOTIFICATIONS].contains(&call.channel)),
         "{calls:?}"
     );
 }

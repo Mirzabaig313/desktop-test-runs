@@ -1,180 +1,13 @@
-//! A notification center and Live Activities with no system behind them. Each answers at once,
-//! inside the call, unless the test holds that answer back.
+//! Live Activities with no system behind them. They answer at once, inside the call, unless the test
+//! holds that answer back. The notification center's fake is the shared crate's.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
+use framebind_notice_center::wait::Done;
+
 use crate::activity::{ACCESS_ON, ANSWER_DONE, Activities, ActivityContent, Forget, Mark};
-use crate::notifier::{Center, Notice, NoticeId, PostAnswer};
 use crate::tests::{LONG, lock};
-use crate::wait::Done;
-
-/// What a half asked its fake, in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Asked {
-    Status,
-    Authorization,
-    Delegate,
-    Post,
-    List,
-    Remove,
-}
-
-/// A notification as it was posted.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Posted {
-    pub(crate) slot: usize,
-    pub(crate) is_first: bool,
-    pub(crate) title: String,
-    pub(crate) body: Option<String>,
-}
-
-pub(crate) struct CenterState {
-    pub(crate) is_available: bool,
-    pub(crate) status: isize,
-    pub(crate) post_answer: PostAnswer,
-    /// The one question whose answers are held back, and those answers.
-    pub(crate) holds: Option<Asked>,
-    held: Vec<Box<dyn FnOnce() + Send>>,
-    /// How many removals the system takes until it carries one out.
-    pub(crate) removals_ignored: usize,
-    pub(crate) list: Vec<NoticeId>,
-    pub(crate) asked: Vec<Asked>,
-    pub(crate) posted: Vec<Posted>,
-    pub(crate) removed: Vec<Vec<usize>>,
-}
-
-pub(crate) struct FakeCenter {
-    state: Mutex<CenterState>,
-    changed: Condvar,
-}
-
-impl FakeCenter {
-    /// A center of an app that may post.
-    pub(crate) fn new() -> FakeCenter {
-        FakeCenter::with(|_| {})
-    }
-
-    pub(crate) fn with(change: impl FnOnce(&mut CenterState)) -> FakeCenter {
-        let mut state = CenterState {
-            is_available: true,
-            status: 2,
-            post_answer: PostAnswer::Posted,
-            holds: None,
-            held: Vec::new(),
-            removals_ignored: 0,
-            list: Vec::new(),
-            asked: Vec::new(),
-            posted: Vec::new(),
-            removed: Vec::new(),
-        };
-        change(&mut state);
-        FakeCenter {
-            state: Mutex::new(state),
-            changed: Condvar::new(),
-        }
-    }
-
-    pub(crate) fn read<T>(&self, read: impl FnOnce(&mut CenterState) -> T) -> T {
-        read(&mut lock(&self.state))
-    }
-
-    /// The system answers what it held back.
-    pub(crate) fn release(&self) {
-        let held = self.read(|state| {
-            state.holds = None;
-            std::mem::take(&mut state.held)
-        });
-        for answer in held {
-            answer();
-        }
-    }
-
-    /// The system drops what it held back, unanswered.
-    pub(crate) fn drop_held(&self) {
-        let held = self.read(|state| std::mem::take(&mut state.held));
-        drop(held);
-    }
-
-    pub(crate) fn wait_until(&self, is_so: impl Fn(&CenterState) -> bool) {
-        let state = lock(&self.state);
-        let waited = self
-            .changed
-            .wait_timeout_while(state, LONG, |state| !is_so(state));
-        let (_state, timeout) = waited.expect("the fake's lock");
-        assert!(!timeout.timed_out(), "the half does it");
-    }
-
-    /// Records the question, and answers it now or, when it is held, at `release`.
-    fn answer(&self, asked: Asked, answer: impl FnOnce() + Send + 'static) {
-        let mut state = lock(&self.state);
-        state.asked.push(asked);
-        if state.holds == Some(asked) {
-            state.held.push(Box::new(answer));
-            drop(state);
-            self.changed.notify_all();
-            return;
-        }
-        drop(state);
-        self.changed.notify_all();
-        answer();
-    }
-}
-
-impl Center for FakeCenter {
-    fn is_available(&self) -> bool {
-        self.read(|state| state.is_available)
-    }
-
-    fn read_status(&self, done: Done<isize>) {
-        let status = self.read(|state| state.status);
-        self.answer(Asked::Status, move || done(status));
-    }
-
-    fn request_authorization(&self, done: Done<()>) {
-        self.answer(Asked::Authorization, move || done(()));
-    }
-
-    fn install_delegate(&self, done: Done<()>) {
-        self.answer(Asked::Delegate, move || done(()));
-    }
-
-    fn post(&self, notice: &Notice<'_>, done: Done<PostAnswer>) {
-        let answer = self.read(|state| {
-            state.posted.push(Posted {
-                slot: notice.id.slot,
-                is_first: notice.is_first,
-                title: notice.title.to_owned(),
-                body: notice.body.map(str::to_owned),
-            });
-            if state.post_answer == PostAnswer::Posted {
-                state.list.retain(|id| id.slot != notice.id.slot);
-                state.list.push(notice.id);
-            }
-            state.post_answer
-        });
-        self.answer(Asked::Post, move || done(answer));
-    }
-
-    fn list(&self, done: Done<Vec<NoticeId>>) {
-        let list = self.read(|state| state.list.clone());
-        self.answer(Asked::List, move || done(list));
-    }
-
-    fn remove(&self, slots: &[usize]) {
-        self.read(|state| {
-            state.removed.push(slots.to_vec());
-            if state.removals_ignored > 0 {
-                state.removals_ignored -= 1;
-            } else {
-                state.list.retain(|id| !slots.contains(&id.slot));
-            }
-        });
-        self.answer(Asked::Remove, || {});
-    }
-
-    fn pause(&self, _millis: u32) {}
-}
 
 /// The content of an activity as it was shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,6 +28,8 @@ pub(crate) struct ShownActivity {
 
 pub(crate) struct ActivitiesState {
     pub(crate) access: i32,
+    /// What it is from the first show on.
+    pub(crate) access_after_a_show: Option<i32>,
     pub(crate) show_answer: i32,
     pub(crate) end_answer: i32,
     /// Whether the answers to shows are held back.
@@ -207,6 +42,8 @@ pub(crate) struct ActivitiesState {
     pub(crate) shown: Vec<ShownActivity>,
     /// The slots that were ended; `None` for every one.
     pub(crate) ended: Vec<Option<usize>>,
+    /// Whether each of them was given a background task.
+    pub(crate) held_app: Vec<bool>,
     pub(crate) settings_opened: usize,
 }
 
@@ -220,6 +57,7 @@ impl FakeActivities {
     pub(crate) fn with(change: impl FnOnce(&mut ActivitiesState)) -> FakeActivities {
         let mut state = ActivitiesState {
             access: ACCESS_ON,
+            access_after_a_show: None,
             show_answer: ANSWER_DONE,
             end_answer: ANSWER_DONE,
             holds_shows: false,
@@ -228,6 +66,7 @@ impl FakeActivities {
             held: Vec::new(),
             shown: Vec::new(),
             ended: Vec::new(),
+            held_app: Vec::new(),
             settings_opened: 0,
         };
         change(&mut state);
@@ -250,9 +89,10 @@ impl FakeActivities {
         assert!(!timeout.timed_out(), "the half does it");
     }
 
-    fn end_of(&self, slot: Option<usize>, done: Done<i32>) -> Forget {
+    fn end_of(&self, slot: Option<usize>, holds_app: bool, done: Done<i32>) -> Forget {
         let mut state = lock(&self.state);
         state.ended.push(slot);
+        state.held_app.push(holds_app);
         let answer = state.end_answer;
         let forgotten = Arc::clone(&state.forgotten);
         let done = if state.holds_ends {
@@ -283,6 +123,7 @@ impl Activities for FakeActivities {
 
     fn show(&self, slot: usize, is_first: bool, content: &ActivityContent<'_>, done: Done<i32>) {
         let mut state = lock(&self.state);
+        state.access = state.access_after_a_show.unwrap_or(state.access);
         state.shown.push(ShownActivity {
             slot,
             is_first,
@@ -309,12 +150,12 @@ impl Activities for FakeActivities {
         done(answer);
     }
 
-    fn end(&self, slot: usize, done: Done<i32>) -> Forget {
-        self.end_of(Some(slot), done)
+    fn end(&self, slot: usize, holds_app: bool, done: Done<i32>) -> Forget {
+        self.end_of(Some(slot), holds_app, done)
     }
 
-    fn end_all(&self, done: Done<i32>) -> Forget {
-        self.end_of(None, done)
+    fn end_all(&self, holds_app: bool, done: Done<i32>) -> Forget {
+        self.end_of(None, holds_app, done)
     }
 
     fn open_settings(&self) {

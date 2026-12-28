@@ -297,6 +297,7 @@ host::HostCore::cursor: pub fn cursor(&self) -> Cursor
 host::HostCore::deliver_plugin: pub fn deliver_plugin(&mut self) -> bool
 host::HostCore::density: pub fn density(&self) -> f32
 host::HostCore::detach: pub fn detach(&mut self)
+host::HostCore::draw_again_on_new_surfaces: pub fn draw_again_on_new_surfaces(&mut self)
 host::HostCore::field_key_rules: pub fn field_key_rules(&mut self, rules: FieldKeyRules)
 host::HostCore::focused_element: pub fn focused_element(&self) -> Option<ElementId>
 host::HostCore::foreground: pub fn foreground(&mut self, foreground: bool, accessibility: &mut impl AccessibilitySync)

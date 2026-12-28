@@ -1,21 +1,24 @@
-//! A settings file on disk: its folder, the read, and the save that leaves the old file or the new
-//! one.
+//! A settings file on disk.
 //!
-//! A save writes `<name>.settings.<process id>-<random>-<count>.tmp`, made with "must not exist",
-//! syncs it, and renames it over `<name>.settings`. The name is new each time, so a file left by a
-//! killed process stops no later save, two processes never write into one file, and a link that
-//! lies in the place of a temporary file is not followed. The random part is one for the process:
-//! two sandboxes that share a folder can have the same process id.
+//! A save creates `<name>.settings.<process id>-<random>-<count>.tmp`, syncs it and renames it over
+//! `<name>.settings`. The name is new each time and opened with `create_new`, so a leftover file
+//! blocks no save and a planted link is not followed. The random part tells apart two sandboxes
+//! that share a folder and have the same process id.
 //!
-//! Opening the settings removes the temporary files of other processes. When that takes away the
-//! file another process is about to rename, that process finds it gone and saves once more.
+//! An open removes the temporary files of other processes. A process that loses its file this way
+//! writes it once more.
 
+// Also built for tests on the Mac, which has the same flags.
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod reach_by_open;
+#[cfg(not(target_os = "ios"))]
+mod reach_by_status;
 #[cfg(test)]
 mod tests;
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsStr;
-use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -23,67 +26,65 @@ use std::process;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(target_os = "ios")]
+use reach_by_open as reach;
+#[cfg(not(target_os = "ios"))]
+use reach_by_status as reach;
+
 use crate::SettingsError;
 use crate::format::{Entries, MAX_SETTINGS_FILE_BYTES};
 use crate::names::is_file_name;
 
-/// How often one save writes its file: again when the file was gone at the rename.
+/// How often one save writes its file. The second try is for a file that was gone at the rename.
 const MAX_RENAME_TRIES: usize = 2;
 
-/// How many names one write tries for its temporary file. A name is taken only when someone
-/// put something there.
+/// How many names one write tries for its temporary file.
 const MAX_TEMPORARY_NAMES: usize = 16;
 
-/// How many entries of the folder one open looks at for old temporary files. The rest wait for a
-/// later open; they stop no save.
+/// How many folder entries one open checks for old temporary files.
 const MAX_SWEPT_ENTRIES: usize = 1_024;
 
-/// The start of this process's temporary names, after the file's own: its id and 64 random bits.
+/// How this process's temporary files start after `<name>.settings.`: its id and 64 random bits.
 static OWN_NAMES: LazyLock<String> = LazyLock::new(|| {
     let random = RandomState::new().build_hasher().finish();
     format!("{}-{random:016x}-", process::id())
 });
 
-/// The count in the next temporary file's name, one for the process.
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
-/// A point of a save where a test may end the process or make the save fail.
+/// A point of a save where a test can end the process or fail the save.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
     /// The temporary file exists and is empty.
     Created,
-    /// The temporary file has its bytes, not synced.
     Written,
-    /// The system answered the sync of the temporary file; an error here is that answer.
+    /// The sync returned. An error from the hook stands in for the system's.
     SyncAnswered,
-    /// The temporary file is synced and closed.
     Synced,
-    /// The new file has the settings file's name.
     Renamed,
 }
 
 #[cfg(test)]
 type Hook = std::sync::Arc<dyn Fn(Step) -> io::Result<()> + Send + Sync>;
 
-/// One settings file. It has no `Debug`: its paths are never printed.
+/// One settings file. No `Debug`, so its paths are never printed.
 pub(crate) struct SettingsFile {
     folder: PathBuf,
-    /// `<name>.settings`.
     file_name: String,
     #[cfg(test)]
     hook: std::sync::Mutex<Option<Hook>>,
 }
 
 impl SettingsFile {
-    /// The file `name` of `folder`. Touches no disk.
+    /// The file `name` in `folder`. Does not touch the disk.
     pub(crate) fn new(folder: &Path, name: &str) -> Result<SettingsFile, SettingsError> {
         if !is_file_name(name) {
             return Err(SettingsError::BadName);
         }
         let folder = std::path::absolute(folder).map_err(|_| SettingsError::Io)?;
         Ok(SettingsFile {
-            // Without a slash at the end, which would make `symlink_metadata` follow a link.
+            // Drops a trailing slash, which would make `symlink_metadata` follow a link.
             folder: folder.components().collect(),
             file_name: format!("{name}.settings"),
             #[cfg(test)]
@@ -95,8 +96,8 @@ impl SettingsFile {
         self.folder.join(&self.file_name)
     }
 
-    /// The file's path with every link above it followed, so two ways to one file have one path.
-    /// It is the same before and after a save makes the folders that are missing.
+    /// The file's path with links resolved, so two routes to one file compare equal. The path stays
+    /// the same when a save makes the missing folders.
     pub(crate) fn resolved_path(&self) -> PathBuf {
         let resolved = self.folder.ancestors().find_map(|above| {
             let missing = self.folder.strip_prefix(above).ok()?;
@@ -107,40 +108,26 @@ impl SettingsFile {
             .join(&self.file_name)
     }
 
-    /// Refuses a folder that is a link or not the user's own. A missing one is good: a save makes
-    /// it.
+    /// Refuses a folder that is a link or another user's. A missing folder is fine.
     pub(crate) fn check(&self) -> Result<(), SettingsError> {
-        match fs::symlink_metadata(&self.folder) {
-            Ok(folder) => check_folder(&folder),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(SettingsError::Io),
-        }
+        reach::check_folder_at(&self.folder)
     }
 
-    /// The settings in the file; none when there is no file.
+    /// The settings in the file, or none when there is no file.
     pub(crate) fn read(&self) -> Result<Entries, SettingsError> {
-        let path = self.path();
-        match fs::symlink_metadata(&path) {
-            // A link, a folder or a pipe is not what a save leaves, and opening a pipe can wait
-            // for ever.
-            Ok(file) if !file.is_file() => return Err(SettingsError::Corrupt),
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Entries::default()),
-            Err(_) => return Err(SettingsError::Io),
-        }
+        let Some(file) = reach::open_to_read(&self.path())? else {
+            return Ok(Entries::default());
+        };
         let mut bytes = Vec::new();
-        File::open(&path)
-            // One byte more than a file may have shows the reader that the file is too large.
-            .and_then(|file| {
-                file.take(MAX_SETTINGS_FILE_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-            })
-            .map_err(|_| SettingsError::Io)?;
+        // One byte past the limit, so `decode` sees that the file is too large.
+        file.take(MAX_SETTINGS_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(reach::as_read_error)?;
         Entries::decode(&bytes)
     }
 
-    /// Puts `bytes` in the place of the file, whole or not at all. When it answers `Ok`, the file
-    /// and its name are on disk, where the file system can sync them.
+    /// Replaces the file with `bytes`, whole or not at all. After `Ok` the file and its name are
+    /// synced, where the file system can sync.
     pub(crate) fn replace(&self, bytes: &[u8]) -> Result<(), SettingsError> {
         for _ in 1..MAX_RENAME_TRIES {
             match self.replace_once(bytes) {
@@ -152,8 +139,7 @@ impl SettingsFile {
     }
 
     fn replace_once(&self, bytes: &[u8]) -> io::Result<()> {
-        make_folder(&self.folder)?;
-        check_folder(&fs::symlink_metadata(&self.folder)?).map_err(io::Error::other)?;
+        reach::prepare_folder(&self.folder)?;
         let (temporary, mut file) = self.create_temporary()?;
         #[cfg(test)]
         self.reach(Step::Created)?;
@@ -173,7 +159,6 @@ impl SettingsFile {
         sync_folder(&self.folder)
     }
 
-    /// A new, empty file with a name that nothing had.
     fn create_temporary(&self) -> io::Result<(Temporary, File)> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -196,8 +181,8 @@ impl SettingsFile {
         format!("{}.{}{count}.tmp", self.file_name, *OWN_NAMES)
     }
 
-    /// Removes the temporary files that other processes left. One that cannot be removed stays:
-    /// it stops no save.
+    /// Removes the temporary files that other processes left. One that cannot be removed does no
+    /// harm.
     pub(crate) fn remove_old_temporaries(&self) {
         let Ok(entries) = fs::read_dir(&self.folder) else {
             return;
@@ -209,8 +194,7 @@ impl SettingsFile {
         }
     }
 
-    /// Whether `name` is `<name>.settings.<digits>-<16 hex digits>-<digits>.tmp` of this file, and
-    /// not of this process, which may be about to rename it.
+    /// Whether `name` is a temporary file of these settings from another process.
     fn is_temporary(&self, name: &OsStr) -> bool {
         let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
         let is_random = |text: &str| {
@@ -248,7 +232,7 @@ impl SettingsFile {
     }
 }
 
-/// A temporary file's path. Its drop removes the file, which after the rename is gone already.
+/// Removes the file on drop. After the rename there is nothing left to remove.
 struct Temporary(PathBuf);
 
 impl Drop for Temporary {
@@ -257,7 +241,7 @@ impl Drop for Temporary {
     }
 }
 
-/// The settings error that a failed save answers: a refused folder keeps its own.
+/// A refused folder keeps its own error through `io::Error`.
 fn as_settings_error(error: io::Error) -> SettingsError {
     error
         .get_ref()
@@ -266,47 +250,7 @@ fn as_settings_error(error: io::Error) -> SettingsError {
         .unwrap_or(SettingsError::Io)
 }
 
-/// Makes `folder` and the folders above it that are missing, each for its owner only on Unix
-/// systems. A folder that is there stays as it is.
-fn make_folder(folder: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(folder)
-}
-
-/// Refuses a folder that is a link, that is no folder, or that belongs to another user. `folder`
-/// is what the path itself names, no link followed.
-fn check_folder(folder: &Metadata) -> Result<(), SettingsError> {
-    if !folder.is_dir() {
-        return Err(SettingsError::FolderRefused);
-    }
-    #[cfg(unix)]
-    check_owner(folder, own_user_id().map_err(|_| SettingsError::Io)?)?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn check_owner(folder: &Metadata, user_id: u32) -> Result<(), SettingsError> {
-    if std::os::unix::fs::MetadataExt::uid(folder) == user_id {
-        Ok(())
-    } else {
-        Err(SettingsError::FolderRefused)
-    }
-}
-
-/// The user this process makes files as. The standard library has no call for it, so this reads
-/// the owner of a pipe the process just made.
-#[cfg(unix)]
-fn own_user_id() -> io::Result<u32> {
-    let (reader, _writer) = io::pipe()?;
-    let pipe = File::from(std::os::fd::OwnedFd::from(reader)).metadata()?;
-    Ok(std::os::unix::fs::MetadataExt::uid(&pipe))
-}
-
-/// The `answer` to a sync. A file system that cannot sync says so (a Mac's network home, for a
-/// file), and then the save is as safe as that file system makes it.
+/// Accepts a file system that cannot sync, such as a network home on a Mac.
 fn synced_where_possible(answer: io::Result<()>) -> io::Result<()> {
     match answer {
         Err(error)
@@ -321,13 +265,13 @@ fn synced_where_possible(answer: io::Result<()>) -> io::Result<()> {
     }
 }
 
-/// Brings a rename in `folder` to the disk.
+/// Syncs a rename in `folder`.
 #[cfg(unix)]
 fn sync_folder(folder: &Path) -> io::Result<()> {
     synced_where_possible(File::open(folder)?.sync_all())
 }
 
-/// Windows opens no folder as a file, so there is nothing to sync.
+/// Windows does not open a folder as a file.
 #[cfg(not(unix))]
 fn sync_folder(_folder: &Path) -> io::Result<()> {
     Ok(())

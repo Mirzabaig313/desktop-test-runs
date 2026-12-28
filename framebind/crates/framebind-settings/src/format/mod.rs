@@ -11,29 +11,19 @@
 //! | | 2 | the value's length `V` |
 //! | | `V` | the value |
 //!
-//! Numbers have the lowest byte first. A bool is one byte, `00` or `01`; an `i64` is 8 bytes in
-//! two's complement; an `f64` is the 8 bytes of a finite IEEE 754 number; a text is UTF-8 of at
-//! most [`MAX_SETTING_TEXT_BYTES`]. The keys are in rising byte order, none twice, and the file
-//! ends with its last entry. So one set of settings has one file, and a file that is read is
-//! written back as the same bytes. The file has no checksum: a save is whole or absent, since it
-//! is a rename.
+//! Numbers are little-endian. An `i64` is 8 bytes, an `f64` the 8 bytes of a finite number, and a
+//! text is UTF-8 of at most [`MAX_SETTING_TEXT_BYTES`]. Keys are in strictly rising byte order and
+//! nothing follows the last entry, so equal settings give equal files. There is no checksum: the
+//! rename in a save keeps out half-written files.
 //!
-//! # What the reader says of a file it refuses
+//! The marker and the place of the version byte never change. A higher version is
+//! [`SettingsError::UnknownVersion`], whatever follows it. Every other fault is
+//! [`SettingsError::Corrupt`].
 //!
-//! A file with no marker, or with version 0, is damaged ([`SettingsError::Corrupt`]). A file with
-//! the marker and a version above 1 is another version's ([`SettingsError::UnknownVersion`]),
-//! whatever its size and its other bytes are. Every other fault is damage, and so is a file of
-//! version 1 with more than [`MAX_SETTINGS_FILE_BYTES`].
+//! A new type or a higher limit needs a new version. A writer uses the lowest version that holds
+//! the content, so that older apps can read it.
 //!
-//! # How the format grows
-//!
-//! The marker and the place of the version byte are the same in every version. The four types and
-//! the four limits (the key's length, the text's length, the number of entries, the size of the
-//! file) belong to version 1: its readers refuse everything else. So a new type or a higher limit
-//! needs a new version byte. A writer uses the lowest version that holds the content, so an older
-//! app reads the file for as long as it can.
-//!
-//! `file-vectors.txt` holds example files, read by the tests and by the fuzz target's seed script.
+//! `file-vectors.txt` has example files for the tests and the fuzz seeds.
 
 #[cfg(test)]
 mod tests;
@@ -43,19 +33,17 @@ use std::collections::BTreeMap;
 use crate::SettingsError;
 use crate::names::is_key;
 
-/// The most settings one file holds. A new key past it is refused with [`SettingsError::Full`].
+/// The most settings in one file. One more is refused with [`SettingsError::Full`].
 pub const MAX_SETTINGS: usize = 512;
 
 /// The longest text of one setting, in UTF-8 bytes. A longer one is refused with
 /// [`SettingsError::TooLarge`].
 pub const MAX_SETTING_TEXT_BYTES: usize = 4_096;
 
-/// The largest settings file, in bytes. A change that would make a larger one is refused with
-/// [`SettingsError::Full`]. A larger file is refused with [`SettingsError::Corrupt`] and read no
-/// further than one byte past this size.
+/// The largest settings file, in bytes. A change past it is refused with [`SettingsError::Full`],
+/// and a larger file with [`SettingsError::Corrupt`].
 pub const MAX_SETTINGS_FILE_BYTES: usize = 65_536;
 
-/// What every settings file starts with, whatever its version.
 const MARKER: &[u8; 3] = b"FBS";
 const VERSION: u8 = 1;
 const BOOL: u8 = 1;
@@ -63,12 +51,12 @@ const I64: u8 = 2;
 const F64: u8 = 3;
 const TEXT: u8 = 4;
 
-/// The marker, the version byte and the count.
+/// The marker, the version and the count.
 const HEADER_BYTES: usize = MARKER.len() + 3;
-/// An entry's bytes beside its key and its value: the key's length, the type, the value's length.
+/// The key's length, the type and the value's length.
 const ENTRY_FRAME_BYTES: usize = 4;
 
-/// One setting's value. It has no `Debug`: a value is the user's and is never printed.
+/// No `Debug`: a value is the user's and is never printed.
 #[derive(Clone)]
 pub(crate) enum Value {
     Bool(bool),
@@ -77,7 +65,7 @@ pub(crate) enum Value {
     Text(String),
 }
 
-/// Whether two values are the same bytes in a file. So `0.0` and `-0.0` differ.
+/// Compares the bytes in the file, so `0.0` and `-0.0` differ.
 impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
         match (self, other) {
@@ -99,7 +87,6 @@ impl Value {
         }
     }
 
-    /// Refuses a value that no file holds.
     fn check(&self) -> Result<(), SettingsError> {
         match self {
             Value::F64(number) if !number.is_finite() => Err(SettingsError::NotFinite),
@@ -111,7 +98,7 @@ impl Value {
     }
 }
 
-/// The settings of one file, in the order of their keys. Every way in checks what it adds, so
+/// The settings of one file in key order. `set` and `decode` check every entry, so
 /// [`Entries::encode`] always gives a file that [`Entries::decode`] reads.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Entries(BTreeMap<String, Value>);
@@ -125,7 +112,7 @@ impl Entries {
         self.0.get(key)
     }
 
-    /// Sets `key` to `value` and says whether that changed anything. A refusal changes nothing.
+    /// Returns whether anything changed. A refusal changes nothing.
     pub(crate) fn set(&mut self, key: &str, value: Value) -> Result<bool, SettingsError> {
         if !is_key(key) {
             return Err(SettingsError::BadKey);
@@ -146,7 +133,7 @@ impl Entries {
         Ok(true)
     }
 
-    /// Removes `key` and says whether it was there.
+    /// Returns whether `key` was there.
     pub(crate) fn remove(&mut self, key: &str) -> Result<bool, SettingsError> {
         if !is_key(key) {
             return Err(SettingsError::BadKey);
@@ -154,7 +141,7 @@ impl Entries {
         Ok(self.0.remove(key).is_some())
     }
 
-    /// Removes every entry and says whether there was one.
+    /// Returns whether there was an entry.
     pub(crate) fn clear(&mut self) -> bool {
         let had_entries = !self.0.is_empty();
         self.0.clear();
@@ -172,7 +159,7 @@ impl Entries {
         bytes.push(VERSION);
         push_u16(&mut bytes, self.0.len());
         for (key, value) in &self.0 {
-            // A key is at most 64 bytes long (`set` and `decode` check it).
+            // `is_key` keeps a key within 64 bytes.
             bytes.push(key.len() as u8);
             bytes.extend_from_slice(key.as_bytes());
             bytes.push(match value {
@@ -192,7 +179,6 @@ impl Entries {
         bytes
     }
 
-    /// Reads a whole file, or refuses it whole.
     pub(crate) fn decode(bytes: &[u8]) -> Result<Entries, SettingsError> {
         let mut reader = Reader(bytes);
         if reader.array()? != *MARKER {
@@ -201,7 +187,7 @@ impl Entries {
         match reader.byte()? {
             0 => return Err(SettingsError::Corrupt),
             VERSION => {}
-            // Before the size: a later version may hold more.
+            // Checked before the size, because a later version may allow larger files.
             _ => return Err(SettingsError::UnknownVersion),
         }
         if bytes.len() > MAX_SETTINGS_FILE_BYTES {
@@ -214,7 +200,7 @@ impl Entries {
         let mut entries = BTreeMap::new();
         for _ in 0..count {
             let (key, value) = reader.entry()?;
-            // One comparison for the order and for a key that comes twice.
+            // Also refuses a key that comes twice.
             if entries
                 .last_key_value()
                 .is_some_and(|(last, _)| *last >= key)
@@ -234,12 +220,12 @@ fn entry_len(key: &str, value: &Value) -> usize {
     ENTRY_FRAME_BYTES + key.len() + value.len()
 }
 
-/// Appends a count or a length. Both are far under `u16::MAX` by the limits above.
+/// The limits keep every count and length under `u16::MAX`.
 fn push_u16(bytes: &mut Vec<u8>, number: usize) {
     bytes.extend_from_slice(&(number as u16).to_le_bytes());
 }
 
-/// The bytes that are left to read. Every read that does not fit is [`SettingsError::Corrupt`].
+/// The bytes left to read. Reading past them is [`SettingsError::Corrupt`].
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -287,7 +273,7 @@ impl<'a> Reader<'a> {
             (TEXT, len) => Value::Text(self.text(len)?),
             _ => return Err(SettingsError::Corrupt),
         };
-        // A value the writer refuses is damage in a file, whatever the writer calls it.
+        // In a file, a value that `set` refuses is damage.
         value.check().map_err(|_| SettingsError::Corrupt)?;
         Ok((key, value))
     }

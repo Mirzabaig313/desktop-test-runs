@@ -5,26 +5,25 @@ use crate::raster::tests::with_glyphs;
 use crate::raster::work::Work;
 use crate::test_support::{colr_table, cpal_table, latin_bytes, latin_num_glyphs, with_table};
 
-/// What a hostile glyph is made of: its paint, `n` times over, and the outlines it names.
+/// A hostile glyph: its paint, repeated, and the outlines it names.
 pub(super) struct Hostile {
     what: &'static str,
     /// "O" and "I", as `glyf` glyphs.
     outlines: [Vec<u8>; 2],
     paint: Paint,
-    /// The box of the glyph in font units; without one the bounds pass finds it.
+    /// In font units. Without one the bounds pass finds it.
     clip_box: Option<[i16; 4]>,
 }
 
-/// What is repeated.
 enum Paint {
-    /// A paint of version 1, with the paints it holds.
+    /// A version 1 paint and its children.
     Graph(Vec<u8>),
     /// A version 0 layer: "O", given to every glyph, so that the layers' glyphs differ.
     Layers,
 }
 
 impl Hostile {
-    /// A paint graph that fills "O", as large as the em, with `color`.
+    /// A paint graph that fills the whole em with `color`.
     pub(super) fn em(what: &'static str, color: &[u8]) -> Self {
         let em = || square(0, 0, 1000, 1000);
         Hostile {
@@ -35,7 +34,6 @@ impl Hostile {
         }
     }
 
-    /// The same with the em as the glyph's box.
     pub(super) fn boxed(self) -> Self {
         Hostile {
             clip_box: Some([0, 0, 1000, 1000]),
@@ -43,12 +41,12 @@ impl Hostile {
         }
     }
 
-    /// The font whose "H" paints it `n` times: from its version 1 graph, or its version 0 layers.
+    /// The font whose "H" paints it `n` times.
     pub(super) fn font(&self, n: usize) -> Model {
         self.font_over(&latin_bytes(), n)
     }
 
-    /// [`Hostile::font`] made from `base`, a font of the Latin fixture's glyphs.
+    /// `base` must have the Latin fixture's glyphs.
     pub(super) fn font_over(&self, base: &[u8], n: usize) -> Model {
         let [o, i] = &self.outlines;
         let colr = match &self.paint {
@@ -68,7 +66,6 @@ impl Hostile {
         model(&with_table(&base, b"COLR", &colr))
     }
 
-    /// Whether the glyph has no more paints than one may have.
     fn is_walked(&self, n: usize) -> bool {
         let root = match self.paint {
             Paint::Graph(_) => Root::Graph,
@@ -86,11 +83,11 @@ impl Hostile {
     }
 }
 
-/// A colour that is neither solid nor clear, so that no channel is 0 or 1.
+/// Neither solid nor clear, so that no channel is 0 or 1.
 const INK: [u8; 4] = [200, 120, 40, 128];
 
-/// A `COLR` table of version 1 whose "H" is `paint` `n` times over, as layers, each moved to a place
-/// of its own: an outline drawn twice in one place is drawn once.
+/// A version 1 `COLR` table whose "H" is `paint` `n` times over, as layers. Each is moved to a
+/// place of its own, because an outline drawn twice in one place is drawn once.
 fn graph(paint: &[u8], n: usize, clip_box: Option<[i16; 4]>) -> Vec<u8> {
     const MOST: usize = 255;
     let runs = n.div_ceil(MOST);
@@ -123,7 +120,7 @@ fn graph(paint: &[u8], n: usize, clip_box: Option<[i16; 4]>) -> Vec<u8> {
     let layer_list = base_list + 10;
     let clip_list = layer_list + 4 + 4 * (runs + n) as u32;
     let clip_bytes = clip_box.map_or(Vec::new(), |sides| {
-        // Format 1, one record: from "H" to "H", its box 12 bytes in; the box, of format 1.
+        // Format 1, one record from "H" to "H", then its box in format 1.
         let mut c = vec![1, 0, 0, 0, 1];
         c.extend(latin_glyph('H').to_be_bytes());
         c.extend(latin_glyph('H').to_be_bytes());
@@ -150,7 +147,7 @@ fn graph(paint: &[u8], n: usize, clip_box: Option<[i16; 4]>) -> Vec<u8> {
     t
 }
 
-/// A `glyf` glyph of one contour through `points`, every second one off the curve when `curved`.
+/// A `glyf` glyph of one contour, every second point off the curve when `curved`.
 fn contour(points: &[(i16, i16)], curved: bool) -> Vec<u8> {
     let side = |low: bool, of: fn(&(i16, i16)) -> i16| {
         let values = points.iter().map(of);
@@ -186,7 +183,7 @@ fn square(left: i16, bottom: i16, right: i16, top: i16) -> Vec<u8> {
     )
 }
 
-/// `n` points that go up and down the em, from its left side to its right one.
+/// `n` points that go up and down the em, from left to right.
 fn zigzag(n: i16, curved: bool) -> Vec<u8> {
     let x = |i: i16| (i32::from(i) * 1000 / i32::from(n)) as i16;
     let points: Vec<_> = (0..n).map(|i| (x(i), i % 2 * 1000)).collect();
@@ -201,7 +198,7 @@ fn over(c: char, child: &[u8]) -> Vec<u8> {
     p
 }
 
-/// PaintComposite of `source` onto `backdrop` in `mode`.
+/// PaintComposite of `source` onto `backdrop`.
 fn composite(source: &[u8], mode: CompositeMode, backdrop: &[u8]) -> Vec<u8> {
     let mut p = vec![32, 0, 0, 8, mode as u8];
     p.extend(&(8 + source.len() as u32).to_be_bytes()[1..]);
@@ -221,7 +218,7 @@ fn enlarged(by: i32, child: &[u8]) -> Vec<u8> {
     p
 }
 
-/// A gradient of `format` with `stops` stops over the first part of its color line, repeated.
+/// A gradient whose stops all lie in the first part of its repeated colour line.
 fn gradient(format: u8, fields: &[i16], extend: u8, stops: u16) -> Vec<u8> {
     let mut p = vec![format, 0, 0, 4 + 2 * fields.len() as u8];
     p.extend(fields.iter().flat_map(|f| f.to_be_bytes()));
@@ -252,9 +249,9 @@ pub(super) fn linear(stops: u16) -> Vec<u8> {
     gradient(4, &[100, 100, 220, 170, 90, 260], REPEAT, stops)
 }
 
-/// Every way to make a colour glyph cost much at `px`.
+/// Every way to make a colour glyph costly at `px`.
 fn hostiles(px: f32) -> Vec<Hostile> {
-    // A box far past the em: 300 px a side.
+    // 300 px a side, far past the em.
     let vast = (300_000.0 / px).max(1_000.0) as i16;
     let em = || square(0, 0, 1000, 1000);
     let graph = |what, outline: Vec<u8>, paint: Vec<u8>| Hostile {
@@ -275,7 +272,7 @@ fn hostiles(px: f32) -> Vec<Hostile> {
         graph("clips a pixel wide", square(500, 0, 501, 1000), solid()).boxed(),
         graph("clips a pixel high", square(0, 500, 1000, 501), solid()).boxed(),
         graph("clips within a clip", em(), over('I', &solid())),
-        // Most of what they are drawn as lies above the clip around them, or beside it.
+        // Most of the drawing lies above the clip around it, or beside it.
         Hostile {
             outlines: [zigzag(1_000, true), square(0, 0, 1000, 20)],
             ..graph("curves across a low clip", em(), over('I', &solid()))
@@ -329,8 +326,8 @@ fn hostiles(px: f32) -> Vec<Hostile> {
     all
 }
 
-/// Whether `hostile` draws `n` times over at `px` within the budgets of a glyph, and the larger
-/// share it takes of the two: it fits them up to 1.
+/// Whether `hostile` draws `n` times over within a glyph's budgets, and the larger share of the two
+/// that it takes.
 fn draws(hostile: &Hostile, n: usize, px: f32) -> (bool, f64) {
     let mut scratch = OutlineScratch::default();
     let (font, glyph) = (hostile.font(n), latin_glyph('H'));
@@ -349,19 +346,17 @@ fn draws(hostile: &Hostile, n: usize, px: f32) -> (bool, f64) {
     (drawn, outlines.max(passes))
 }
 
-/// The last count of each kind within its budgets draws, and the next one does not: the glyph is
-/// then drawn from its outline.
 #[test]
 fn a_color_glyph_draws_up_to_its_budgets() {
     const PX: f32 = 32.0;
     let mut checked = 0;
-    // The ones that draw nothing to see are left out: they fail whatever they cost.
+    // Those that draw nothing visible fail whatever they cost.
     let seen = |h: &Hostile| !h.what.contains("Clear") && !h.what.contains("far off");
     for hostile in hostiles(PX).iter().filter(|h| seen(h)) {
         let at = |n| draws(hostile, n, PX);
         let mut most = (1, at(1));
         assert!(most.1.0, "{}: one draws", hostile.what);
-        // Twice as many until they are refused; some kinds reach the limit on paints first.
+        // Some kinds reach the limit on paints first.
         let mut past = most;
         while past.1.0 && hostile.is_walked(2 * past.0) {
             most = past;
@@ -389,10 +384,8 @@ fn a_color_glyph_draws_up_to_its_budgets() {
     assert!(checked > 15, "{checked} kinds reached a budget");
 }
 
-/// Prints the longest one hostile glyph of each kind takes to draw, over many counts of what it
-/// does, and how many nanoseconds each unit of its work took there: a kind far above 1 is charged
-/// too little. Run it in release: `cargo test -p framebind-text --release --lib
-/// worst_color_glyph_times -- --ignored --nocapture`.
+/// Prints the longest time one hostile glyph of each kind takes, and the nanoseconds per unit of
+/// its work. A kind far above 1 is charged too little.
 #[test]
 #[ignore = "a measurement: run in release with --nocapture"]
 fn worst_color_glyph_times() {

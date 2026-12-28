@@ -309,6 +309,8 @@ impl AppleHost {
         if self.surface.is_away() {
             return false;
         }
+        // iPhones and Macs can lose the last of a new layer's first frames.
+        self.core.draw_again_on_new_surfaces();
         self.cover.attaching();
         let (info, errors) = (&self.info, &self.errors);
         let made = self.surface.create(

@@ -1,14 +1,13 @@
 //! The half itself: its channel, its order, and what it is with no system.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-use framebind_core::plugin::{PlatformHalf, PluginError};
+use framebind_core::plugin::{HalfCall, HalfReply, PlatformHalf, PluginError};
+use framebind_notice_center::testing::{FakeCenter, FakeNotice};
 use framebind_plugin_live_update::CHANNEL;
-use framebind_plugin_live_update::platform::{ACCESS, SHOW};
+use framebind_plugin_live_update::platform::{ACCESS, END_ALL, SHOW};
 use framebind_test::plugin::half::HalfDriver;
 
-use super::fake::FakeCenter;
 use super::{SHOWN, end_all, full, post, surface};
 use crate::half::LiveUpdateHalf;
 use crate::tests::LONG;
@@ -53,16 +52,32 @@ fn a_close_and_a_drop_are_told_at_once() {
     let center = Arc::new(FakeCenter::new());
     for closes in [true, false] {
         let surface = surface(&center, None, LONG);
-        let closing = surface.closing();
+        let notices = Arc::clone(&surface.notices);
         let half = LiveUpdateHalf::with_surface(Some(surface));
-        assert!(!closing.load(Ordering::SeqCst));
+        assert!(!notices.is_closing());
         if closes {
             half.close();
         } else {
             drop(half);
         }
-        assert!(closing.load(Ordering::SeqCst));
+        assert!(notices.is_closing());
     }
+}
+
+/// The host hands an end that no thread took to the half at its close, with no call. What an earlier
+/// run left goes with it.
+#[test]
+fn an_end_that_waits_at_the_close_is_made() {
+    let center = Arc::new(FakeCenter::with(|state| {
+        state
+            .list
+            .push(FakeNotice::named("dev.framebind.live_update.3"));
+    }));
+    let half = LiveUpdateHalf::with_surface(Some(surface(&center, None, LONG)));
+    let reply = HalfReply::new(1, true, Arc::default(), Arc::new(|_, _| {}));
+    half.unrun(HalfCall::new(1, END_ALL, true, Vec::new(), reply));
+    half.close();
+    center.wait_until(|state| state.list.is_empty());
 }
 
 #[test]

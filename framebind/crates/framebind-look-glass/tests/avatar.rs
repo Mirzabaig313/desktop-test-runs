@@ -1,9 +1,8 @@
-//! The avatar in the Glass look: the look's 40 and 22 dp circle with its hairline, and the accent
-//! circle with a white check when selected.
+//! The avatar in the Glass look.
 
-use framebind_core::{Density, Rgba, signal, testing};
+use framebind_core::{Density, signal, testing};
 use framebind_look_glass::GLASS;
-use framebind_render::color::to_linear_premul;
+use framebind_render::color::to_linear_premul as premul;
 use framebind_render::instances::QuadInstance;
 use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{LookInput, Theme, avatar, column, set_look};
@@ -12,10 +11,6 @@ const SCALE: f32 = 2.0;
 
 fn theme(dark: bool, density: Density) -> Theme {
     GLASS.theme(LookInput::new(dark, density))
-}
-
-fn premul(c: Rgba) -> [f32; 4] {
-    to_linear_premul(c)
 }
 
 fn app(dark: bool, density: Density, chosen: bool) -> TestApp {

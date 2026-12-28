@@ -1,6 +1,7 @@
 use super::*;
 use crate::fallback::Hint;
 use crate::font::{MAX_COLLECTION_FACES, find_postscript};
+use crate::raster::png::tests::fonts::tables;
 use crate::test_support::{Reads, full_bytes, latin_bytes};
 use crate::{Font, TextPainter};
 use framebind_render::color::Rgba;
@@ -10,32 +11,7 @@ use std::sync::{Arc, Mutex};
 
 type Tables = Vec<([u8; 4], Vec<u8>)>;
 
-fn be16(at: &[u8], i: usize) -> usize {
-    usize::from(u16::from_be_bytes([at[i], at[i + 1]]))
-}
-
-fn be32(at: &[u8], i: usize) -> usize {
-    u32::from_be_bytes([at[i], at[i + 1], at[i + 2], at[i + 3]]) as usize
-}
-
-/// The tables of face 0 of a plain sfnt file.
-fn tables_of(font: &[u8]) -> Tables {
-    (0..be16(font, 4))
-        .map(|i| {
-            let record = 12 + 16 * i;
-            let (at, len) = (be32(font, record + 8), be32(font, record + 12));
-            let tag = [
-                font[record],
-                font[record + 1],
-                font[record + 2],
-                font[record + 3],
-            ];
-            (tag, font[at..at + len].to_vec())
-        })
-        .collect()
-}
-
-/// `tables` with the table `tag` set to `data`, in tag order as a table directory needs.
+/// In tag order, as a table directory needs.
 fn with_table(mut tables: Tables, tag: &[u8; 4], data: Vec<u8>) -> Tables {
     tables.retain(|(t, _)| t != tag);
     tables.push((*tag, data));
@@ -43,8 +19,8 @@ fn with_table(mut tables: Tables, tag: &[u8; 4], data: Vec<u8>) -> Tables {
     tables
 }
 
-/// A `name` table (format 0) of (platform, name id, text): platform 3 is written as UTF-16BE
-/// and platform 1 as one byte per character.
+/// A format 0 `name` table of (platform, name id, text). Platform 3 is UTF-16BE, platform 1 one
+/// byte per character.
 fn name_table(names: &[(u16, u16, &str)]) -> Vec<u8> {
     let mut storage = Vec::new();
     let mut records = Vec::new();
@@ -77,8 +53,7 @@ fn name_table(names: &[(u16, u16, &str)]) -> Vec<u8> {
     table
 }
 
-/// An `fvar` table with one weight axis and instances of (subfamily name id, PostScript name
-/// id).
+/// An `fvar` table with one weight axis and instances of (subfamily name id, PostScript name id).
 fn fvar_table(instances: &[(u16, u16)]) -> Vec<u8> {
     let mut table = Vec::new();
     for field in [1, 0, 16, 2, 1, 20, instances.len() as u16, 10] {
@@ -98,8 +73,7 @@ fn fvar_table(instances: &[(u16, u16)]) -> Vec<u8> {
     table
 }
 
-/// A font collection file whose faces have these tables. The directories come first and the
-/// tables after them, each face keeping its own copy.
+/// A font collection file. Each face keeps its own copy of its tables.
 fn collection(faces: &[Tables]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(*b"ttcf");
@@ -136,12 +110,12 @@ fn collection(faces: &[Tables]) -> Vec<u8> {
     out
 }
 
-/// A face of the Latin fixture font, or of the full one that has Japanese, named `name`.
+/// A face of `font` with these names.
 fn face_of(font: &[u8], names: &[(u16, u16, &str)]) -> Tables {
-    with_table(tables_of(font), b"name", name_table(names))
+    with_table(tables(font), b"name", name_table(names))
 }
 
-/// Two faces: the Latin font called "Face-A", and the full font called "Face-B".
+/// The Latin font as "Face-A" and the full font as "Face-B".
 fn two_faces() -> Vec<u8> {
     collection(&[
         face_of(&latin_bytes(), &[(3, 6, "Face-A")]),
@@ -149,7 +123,7 @@ fn two_faces() -> Vec<u8> {
     ])
 }
 
-/// A loader that serves these files and logs the files it was asked for.
+/// A loader that serves these files, and its log.
 fn serving(files: Vec<(&'static str, Vec<u8>)>) -> (Reads, impl FnMut(&str) -> Option<Vec<u8>>) {
     let reads: Reads = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&reads);
@@ -177,7 +151,6 @@ fn named(file: &str, name: &str, langs: &[&str]) -> ChainFont {
     font
 }
 
-/// The Latin font as every file the chain names.
 fn latin_chain(
     primary: ChainFont,
     fallbacks: Vec<ChainFont>,
@@ -212,12 +185,10 @@ fn duplicates_merge_their_tags() {
         entry("a", &["und-Zsye"]),
     ];
     let c = latin_chain(entry("p", &[]), fallbacks, None);
-    // One slot for "a", in its first place, with the tag of the later entry.
     assert_eq!(files(&c), ["p", "a", "b"]);
     assert!(c.slots[1].is_emoji());
     assert!(c.slots[2].fits(Hint::CJK));
-    // The same file with another face is no duplicate, and nor is the same index of a file
-    // named by its PostScript name.
+    // The same file with another face, or a PostScript name instead of an index, is no duplicate.
     let fallbacks = vec![
         entry("a", &[]),
         ChainFont::new("a".to_owned(), FaceName::Index(1), vec![]),
@@ -236,7 +207,7 @@ fn a_fallback_equal_to_the_primary_is_dropped() {
     let c = latin_chain(entry("p", &[]), fallbacks, None);
     assert_eq!(files(&c), ["p", "p", "a"]);
     assert_eq!(c.slots[1].index, 1);
-    // A primary named by PostScript is dropped from the fallbacks by its name and by its face.
+    // Dropped by its name and by its index.
     let loader = |_: &str| Some(two_faces());
     let fallbacks = vec![
         named("p", "Face-B", &[]),
@@ -249,7 +220,7 @@ fn a_fallback_equal_to_the_primary_is_dropped() {
     assert_eq!(c.slots[1].index, 0);
 }
 
-/// The files of the chain of one tagged entry per language, after two untagged ones.
+/// The files of a chain with one entry per language after two untagged ones.
 fn language_files(prefer_lang: Option<&str>) -> Vec<String> {
     let fallbacks = vec![
         entry("u1", &[]),
@@ -268,13 +239,12 @@ fn language_files(prefer_lang: Option<&str>) -> Vec<String> {
 fn prefer_lang_moves_its_language_first() {
     let given = ["u1", "ja", "hans", "hant", "hk", "ko", "u2"];
     assert_eq!(language_files(None), given);
-    // No language matches "en" or "und", and a language the chain lacks changes nothing.
     for lang in ["en", "und", "", "fr-FR"] {
         assert_eq!(language_files(Some(lang)), given, "{lang}");
     }
     let ja = ["ja", "u1", "hans", "hant", "hk", "ko", "u2"];
     assert_eq!(language_files(Some("ja-JP")), ja);
-    // Chinese: the script first, then the other script of the language, then the rest.
+    // The script first, then the other script of the language, then the rest.
     let hans = ["hans", "hant", "hk", "u1", "ja", "ko", "u2"];
     assert_eq!(language_files(Some("zh-Hans")), hans);
     assert_eq!(language_files(Some("zh-CN")), hans);
@@ -292,8 +262,7 @@ fn a_postscript_face_is_found() {
     let (_, load) = serving(vec![("p", latin_bytes()), ("faces", two_faces())]);
     let fallbacks = vec![named("faces", "Face-B", &[])];
     let mut c = FontCollection::from_chain(entry("p", &[]), fallbacks, None, load).expect("chain");
-    // Face 1 of the file is the one with Japanese: the Latin face 0 would leave "日" to the
-    // primary font.
+    // Face 1 has Japanese. The Latin face 0 would leave "日" to the primary font.
     assert_eq!(c.itemise("日"), vec![(0..3, 1)]);
     assert!(c.font(1).is_some());
 }
@@ -308,7 +277,6 @@ fn a_postscript_face_is_found_on_the_worker() {
         let _ = ready.send(());
     })
     .expect("the worker starts");
-    // The primary font has no "日", so the cluster waits for the worker's answer.
     assert_eq!(c.itemise("日"), vec![(0..3, 0)]);
     notified
         .recv_timeout(std::time::Duration::from_secs(30))
@@ -323,7 +291,6 @@ fn a_postscript_primary_is_resolved() {
     let c = FontCollection::from_chain(named("faces", "Face-B", &[]), vec![], None, load)
         .expect("chain");
     assert_eq!(c.slots[0].index, 1);
-    // The primary font is face 1: it has "日" itself.
     assert!(c.coverage(0).is_some_and(|c| c.has('日')));
 }
 
@@ -363,7 +330,6 @@ fn a_face_name_beats_an_instance_name() {
         face_of(&full_bytes(), &[(3, 6, "Shared")]),
     ]);
     assert_eq!(find_postscript(&ttc, "Shared"), Some(1));
-    // A name only an instance carries gives that instance's face.
     assert_eq!(find_postscript(&ttc, "Only-Instance"), Some(0));
 }
 
@@ -387,8 +353,7 @@ fn a_macintosh_name_matches_too() {
         face_of(&latin_bytes(), &[(1, 4, "Mac-B"), (1, 6, "Mac-B-Face")]),
     ]);
     assert_eq!(find_postscript(&ttc, "Mac-B-Face"), Some(1));
-    // Only the PostScript name (id 6) names a face; another name id with the same text does
-    // not.
+    // Only the PostScript name (id 6) names a face.
     assert_eq!(find_postscript(&ttc, "Mac-B"), None);
 }
 
@@ -401,7 +366,6 @@ fn a_single_face_file_has_one_face() {
     assert_eq!(find_postscript(&ttf, ""), None);
 }
 
-/// A plain sfnt file of `tables`.
 fn single(tables: &Tables) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(0x0001_0000u32.to_be_bytes());
@@ -427,7 +391,6 @@ fn a_missing_name_makes_the_slot_missing() {
     let (_, load) = serving(vec![("p", latin_bytes()), ("faces", two_faces())]);
     let fallbacks = vec![named("faces", "Face-C", &[]), entry("none", &[])];
     let mut c = FontCollection::from_chain(entry("p", &[]), fallbacks, None, load).expect("chain");
-    // The lookup reads every fallback that could have "日": neither does.
     assert_eq!(c.itemise("日"), vec![(0..3, 0)]);
     assert!(matches!(c.slots[1].state, State::Missing));
     assert!(matches!(c.slots[2].state, State::Missing));
@@ -455,12 +418,11 @@ fn a_primary_that_cannot_be_used_is_refused() {
         refused(entry("junk", &[])),
         Some(TextError::BadFont)
     ));
-    // A face index past the file's faces does not parse.
     let past = ChainFont::new("faces".to_owned(), FaceName::Index(9), vec![]);
     assert!(matches!(refused(past), Some(TextError::BadFont)));
 }
 
-/// A collection of `count` faces that hold a `name` table only, face `i` called `Edge-<i>`.
+/// A collection whose face `i` holds only a `name` table, with the name `Edge-<i>`.
 fn many_faces(count: u32) -> Vec<u8> {
     let faces: Vec<Tables> = (0..count)
         .map(|i| vec![(*b"name", name_table(&[(3, 6, &format!("Edge-{i}"))]))])
@@ -473,11 +435,9 @@ fn the_face_scan_stops_at_its_bound() {
     let ttc = many_faces(MAX_COLLECTION_FACES + 40);
     let last = MAX_COLLECTION_FACES - 1;
     assert_eq!(find_postscript(&ttc, &format!("Edge-{last}")), Some(last));
-    // The next face is in the file and carries its name, and is not read.
+    // The next face carries its name but is not read.
     let beyond = format!("Edge-{MAX_COLLECTION_FACES}");
     assert_eq!(find_postscript(&ttc, &beyond), None);
-    // The same through a chain: a primary with that name is refused, and a fallback with it
-    // is a missing slot.
     let (_, load) = serving(vec![("many", ttc.clone())]);
     let primary = named("many", &beyond, &[]);
     let refused = FontCollection::from_chain(primary, vec![], None, load).err();
@@ -507,22 +467,20 @@ fn damaged_tables_never_panic() {
         let names = [(3, 6, "Other"), (3, 300, "Wanted")];
         collection(&[with_table(face_of(&latin_bytes(), &names), b"fvar", fvar)])
     };
-    // An fvar that claims 65,535 instances and holds one: that one is read.
+    // An `fvar` that claims 65,535 instances and holds one.
     let mut claims_many = fvar_table(&[(256, 300)]);
     claims_many[12..14].copy_from_slice(&[0xFF; 2]);
     assert_eq!(find_postscript(&named_face(claims_many), "Wanted"), Some(0));
-    // Axes that start past the table end, and instances of a size too small to name a
-    // PostScript name, name nothing.
+    // Axes past the table's end, and instances too small to hold a PostScript name.
     let mut axes_past_end = fvar_table(&[(256, 300)]);
     axes_past_end[4..6].copy_from_slice(&[0xFF; 2]);
     assert_eq!(find_postscript(&named_face(axes_past_end), "Wanted"), None);
     let mut too_small = fvar_table(&[(256, 300)]);
     too_small[14..16].copy_from_slice(&[0, 8]);
     assert_eq!(find_postscript(&named_face(too_small), "Wanted"), None);
-    // A name table cut short, and files that are not fonts.
     let mut cut = name_table(&[(3, 6, "Cut-Name")]);
     cut.truncate(10);
-    let ttc = collection(&[with_table(tables_of(&latin_bytes()), b"name", cut)]);
+    let ttc = collection(&[with_table(tables(&latin_bytes()), b"name", cut)]);
     assert_eq!(find_postscript(&ttc, "Cut-Name"), None);
     for junk in [
         &b""[..],
@@ -551,8 +509,7 @@ fn lang_tags_steer_cjk_and_emoji() {
         let c = FontCollection::from_chain(entry("p", &[]), fallbacks, None, load).expect("chain");
         (c, reads)
     };
-    // A kana reads the file tagged Japanese and no other; an emoji, the one tagged for emoji
-    // (the Latin font stands in: it has the copyright sign, an emoji with VS16).
+    // The Latin font stands in for the emoji font: it has "©", which is an emoji with VS16.
     let (mut c, reads) = chain();
     assert_eq!(c.itemise("か"), vec![(0..3, 3)]);
     assert_eq!(*reads.lock().expect("log"), ["p", "cjk"]);
@@ -582,8 +539,7 @@ fn face_name_debug_hides_the_name() {
     );
 }
 
-/// The bytes of a file of this Mac's system fonts; `None`, with one printed line, where the
-/// file is absent (another machine).
+/// The bytes of a macOS system font, or `None` with a printed line where it does not exist.
 fn system_font(path: &str) -> Option<Vec<u8>> {
     let bytes = std::fs::read(path).ok();
     if bytes.is_none() {
@@ -608,7 +564,7 @@ fn pingfang_sc_is_an_instance_of_face_zero() {
     let Some(bytes) = system_font(path) else {
         return;
     };
-    // Face 0's own name is the "Default" one; "Regular" is one of its named instances.
+    // "Regular" is one of face 0's named instances.
     assert_eq!(
         find_postscript(&bytes, ".PingFangUITextSC-Default"),
         Some(0)
@@ -617,7 +573,7 @@ fn pingfang_sc_is_an_instance_of_face_zero() {
         find_postscript(&bytes, ".PingFangUITextSC-Regular"),
         Some(0)
     );
-    // Traditional and Hong Kong follow as faces 1 and 2, in the same form.
+    // Traditional Chinese and Hong Kong are faces 1 and 2.
     assert_eq!(
         find_postscript(&bytes, ".PingFangUITextTC-Regular"),
         Some(1)
@@ -659,7 +615,7 @@ fn emoji_ui_font() -> Option<Font> {
     Some(Font::from_bytes(bytes, 1).expect("the UI face"))
 }
 
-/// The (color, grey) glyph instances drawn for `text` with `font` as the only font.
+/// The (colour, grey) glyphs drawn for `text`.
 fn drawn_glyphs(font: Font, text: &str) -> (usize, usize) {
     let mut painter = TextPainter::new(font);
     let mut scene = Scene::default();
@@ -674,9 +630,7 @@ fn drawn_glyphs(font: Font, text: &str) -> (usize, usize) {
     (instances.color_glyphs.len(), instances.glyphs.len())
 }
 
-/// A family of three joined by ZWJ, a flag of two regional indicators and a thumb with a skin
-/// tone: sequences Apple Color Emoji forms with its `morx` table, which the file has in place
-/// of a `GSUB` table.
+/// Sequences that Apple Color Emoji forms with a `morx` table, since it has no `GSUB`.
 #[test]
 #[ignore = "reads a large system font file"]
 fn emoji_zwj_sequences_form_one_glyph() {
@@ -689,7 +643,6 @@ fn emoji_zwj_sequences_form_one_glyph() {
         let Some(font) = emoji_ui_font() else {
             return;
         };
-        // One colour glyph and no grey one: the shaper applies `morx`.
         assert_eq!(drawn_glyphs(font, text), (1, 0), "{text:?}");
     }
 }
@@ -703,8 +656,7 @@ fn the_emoji_ui_face_is_face_one() {
     assert_eq!(find_postscript(&bytes, ".AppleColorEmojiUI"), Some(1));
 }
 
-/// What a glyph the colour path cannot draw would fall back to: the `glyf` table holds a
-/// non-empty outline for each of these emoji.
+/// A colour glyph that cannot be drawn falls back to its `glyf` outline.
 #[test]
 #[ignore = "reads a large system font file"]
 fn emoji_outline_fallback_is_recorded() {
@@ -730,7 +682,7 @@ fn emoji_outline_fallback_is_recorded() {
     }
 }
 
-/// The system faces the chain tests name, as (file, face index).
+/// As (file, face index).
 fn system_faces() -> [(String, u32); 10] {
     let reserved = "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved";
     let hiragino = "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc";
@@ -748,11 +700,8 @@ fn system_faces() -> [(String, u32); 10] {
     ]
 }
 
-/// The [`system_faces`], with what their `cmap` covers (the ranges' count, their code points
-/// and their hash, `fallback::tests::coverage_summary`'s line) and their colour format, or
-/// `None` where the face does not open. Recorded on macOS 27.3; SFIndia's two faces are variable
-/// `CFF2` faces, recorded when they began to open (they were `None` while the pre-pass refused
-/// such a face).
+/// The count, code points and hash of what each [`system_faces`] face covers (`coverage_summary`)
+/// and its colour format, recorded on macOS 27.3. `None` where the face does not open.
 #[test]
 #[ignore = "reads large system font files"]
 fn system_face_coverage_is_pinned() {
@@ -789,7 +738,6 @@ fn system_face_coverage_is_pinned() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Each [`system_faces`] face that opens covers exactly the code points the shaper maps.
 #[test]
 #[ignore = "reads large system font files"]
 fn system_face_coverage_is_what_the_shaper_maps() {

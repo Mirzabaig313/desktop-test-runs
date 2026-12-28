@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use framebind_portal::Connection;
 use framebind_portal::notification::Notices;
 use framebind_portal::notification::testing::lose_connection;
 use framebind_portal::{PORTAL, PORTAL_PATH};
+use zbus::Address;
+use zbus::Variant;
 use zbus::fdo::DBusProxy;
 use zbus::message::Message;
-use zbus::zvariant::Value;
-use zbus::{Address, Connection};
 
 use super::super::SLOTS;
 use super::fixture::{LONG, Peer, PortalService, bounded, lock};
@@ -371,7 +372,7 @@ impl Desk {
 fn read_post(message: &Message) -> (String, Keys) {
     let body = message.body();
     let (name, keys) = body
-        .deserialize::<(String, HashMap<String, Value<'_>>)>()
+        .deserialize::<(String, HashMap<String, Variant<'_>>)>()
         .expect("`AddNotification` has the published arguments");
     let printed = keys.iter().map(|(key, value)| {
         let value = format!("{} {value}", value.value_signature());
@@ -599,7 +600,7 @@ async fn send_reply(connection: &Connection, reply: Reply) {
     let header = reply.message.header();
     let _ = match reply.answer {
         Answer::Done => connection.reply(&header, &()).await,
-        Answer::Version(version) => connection.reply(&header, &Value::from(version)).await,
+        Answer::Version(version) => connection.reply(&header, &Variant::from(version)).await,
         Answer::Error(name) => {
             let text = "a test's error";
             connection.reply_error(&header, name, &text).await

@@ -1,6 +1,5 @@
-//! How well the tab bar's labels and icons read in the Glass look, on the CPU reference's pixels: at
-//! every material and slider step, over flat colours and over a strip of colours, each fully covered
-//! pixel of a label or an icon against the pixel drawn there without it.
+//! The contrast of the tab bar's labels and icons in the Glass look, for every material and slider
+//! step. Each fully covered pixel is compared with the same pixel drawn without the ink.
 
 use std::fmt::Write as _;
 
@@ -19,17 +18,17 @@ use framebind_widgets::{
 const SCALE: f32 = 2.0;
 const WIDTH_DP: f32 = 402.0;
 const HEIGHT_DP: f32 = 116.0;
-/// The bar: 21 dp from the sides, 62 dp tall, 26 dp above the window's bottom edge.
+/// Where the look puts the bar in the window.
 const BAR_X_DP: f32 = 21.0;
 const BAR_Y_DP: f32 = 28.0;
 const BAR_HEIGHT_DP: f32 = 62.0;
 const TABS: usize = 4;
 
-/// WCAG 2.2's least contrast for an icon and for large text, which the bold labels are held to.
+/// WCAG's minimum for icons and large text. The bold labels are held to it too.
 const LEAST: f32 = 3.0;
 
-/// Glass with an app's own label colour in the dark theme: a grey that reads better on dark than on
-/// light, though its luminance (0.36) is under the middle.
+/// An app's own label colour in dark: a grey with a luminance of 0.36, under the middle, that still
+/// reads better on dark than on light.
 const GREY_IN_DARK: Look = GLASS.with_adjust(|input, mut theme| {
     if input.dark {
         theme.colors.on_surface = Rgba(161, 161, 170, 255);
@@ -37,7 +36,7 @@ const GREY_IN_DARK: Look = GLASS.with_adjust(|input, mut theme| {
     theme
 });
 
-/// Glass with an app's own label colour in the light theme: a grey that a hover fill comes close to.
+/// An app's own label colour in light: a grey close to a hover's fill.
 const GREY_IN_LIGHT: Look = GLASS.with_adjust(|input, mut theme| {
     if !input.dark {
         theme.colors.on_surface = Rgba(82, 82, 91, 255);
@@ -45,7 +44,7 @@ const GREY_IN_LIGHT: Look = GLASS.with_adjust(|input, mut theme| {
     theme
 });
 
-/// The gallery's strip.
+/// The strip in the gallery.
 const BANDS: [ColorRole; 5] = [
     ColorRole::TileBlue,
     ColorRole::TileOrange,
@@ -54,11 +53,11 @@ const BANDS: [ColorRole; 5] = [
     ColorRole::TileIndigo,
 ];
 
-/// What lies under the bar: five bands side by side, a flat colour being five of one.
+/// Five bands side by side under the bar. A flat colour is five of the same.
 type Page = [Rgba; 5];
 
-/// The flat colours (the ends of every channel, two greys and Apple's colours) and the strip, both
-/// ways round.
+/// Flat colours (the corners of the colour cube, two greys and Apple's colours) and the strip in
+/// both directions.
 fn pages(dark: bool) -> Vec<(String, Page)> {
     let colors = GLASS.theme(LookInput::new(dark, Density::Touch)).colors;
     let strip = BANDS.map(|role| colors.get(role));
@@ -89,7 +88,6 @@ fn pages(dark: bool) -> Vec<(String, Page)> {
     pages
 }
 
-/// The page of five bands, over the whole window.
 fn bands(page: Signal<Page>) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let root = cx.element();
@@ -120,7 +118,7 @@ fn bands(page: Signal<Page>) -> impl View {
     }
 }
 
-/// The bar over a page, with its labels and icons or with none.
+/// The bar over a page, with or without labels and icons.
 struct Bar {
     app: TestApp,
     env: Env,
@@ -207,7 +205,7 @@ fn to_light(c: u8) -> f32 {
     }
 }
 
-/// `ink` at full coverage over the opaque `under`, as the renderer blends it.
+/// `ink` over the opaque `under`, blended as the renderer does.
 fn inked(ink: Rgba, under: [u8; 4]) -> [u8; 3] {
     let share = f32::from(ink.3) / 255.0;
     let mix = |top: u8, below: u8| {
@@ -226,15 +224,14 @@ fn inked(ink: Rgba, under: [u8; 4]) -> [u8; 3] {
     ]
 }
 
-/// The least contrast of `ink`'s fully covered pixels in tab `index`: `with` is the bar's picture and
-/// `without` the same with no label and no icon. A pixel where the ink cannot be told from what lies
-/// under it counts, at the 1:1 it has.
+/// The least contrast of the fully covered pixels in tab `index`. `without` is the picture with no
+/// labels and icons. A pixel whose ink cannot be told from its background counts as 1:1.
 fn least(with: &Image, without: &Image, index: usize, ink: Rgba) -> f32 {
     let px = |dp: f32| (dp * SCALE) as u32;
     let tab = (WIDTH_DP - 2.0 * BAR_X_DP) / TABS as f32;
     let left = BAR_X_DP + tab * index as f32;
     let (mut worst, mut covered) = (f32::INFINITY, 0);
-    // Clear of the rim's light: the labels and icons lie 8 dp and more inside.
+    // Clear of the rim's light.
     for y in px(BAR_Y_DP + 8.0)..px(BAR_Y_DP + BAR_HEIGHT_DP - 8.0) {
         for x in px(left + 16.0)..px(left + tab - 16.0) {
             let (p, under) = (with.pixel(x, y), without.pixel(x, y));
@@ -250,8 +247,8 @@ fn least(with: &Image, without: &Image, index: usize, ink: Rgba) -> f32 {
     worst
 }
 
-/// The least contrast of one material and step over every page: the chosen tab's and the others',
-/// each with the page it was found on.
+/// The least contrast over all pages and the page that has it, for the chosen tab and for the
+/// others.
 type Row = [(f32, String); 2];
 
 fn row(bars: &mut [Bar; 2], inks: [Rgba; 2], dark: bool, at: (GlassMaterial, f32)) -> Row {
@@ -281,7 +278,6 @@ fn check_look(look: Look, density: Density, dark: bool, setup: fn(&mut TestApp))
     for bar in &mut bars {
         setup(&mut bar.app);
     }
-    // An inactive window has labels of its own.
     let window_active = bars[0].env.window_active;
     let window_active = bars[0].app.update(move || window_active.get_untracked());
     let input = LookInput::new(dark, density);
@@ -344,7 +340,6 @@ fn a_mid_grey_label_reads_in_dark() {
     }
 }
 
-/// Puts a mouse pointer over the second tab.
 fn hover_a_tab(app: &mut TestApp) {
     let tab = (WIDTH_DP - 2.0 * BAR_X_DP) / TABS as f32;
     app.hover(BAR_X_DP + tab * 1.5, BAR_Y_DP + BAR_HEIGHT_DP / 2.0);

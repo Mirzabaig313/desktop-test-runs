@@ -104,7 +104,7 @@ fn the_gallery_allows_a_lab_start() {
     assert!(renderer.wants_frame_report(), "on without a lab start");
 }
 
-/// The host refuses a second half for a channel, so five taken halves are five plugins'.
+/// The host refuses a second half for a channel, so seven taken halves are seven plugins'.
 #[test]
 fn the_app_line_registers_the_plugins_halves() {
     let (lines, log) = recording_log();
@@ -121,7 +121,7 @@ fn the_app_line_registers_the_plugins_halves() {
         .into_iter()
         .filter(|line| line.starts_with("plugin_hal"))
         .collect();
-    assert_eq!(halves, ["plugin_halves=5"], "none refused as a duplicate");
+    assert_eq!(halves, ["plugin_halves=7"], "none refused as a duplicate");
 }
 
 /// The HTTPS half of an ordinary build reads its allowed hosts from the bundle, so a host in either

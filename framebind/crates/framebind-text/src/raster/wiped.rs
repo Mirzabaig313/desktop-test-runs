@@ -1,23 +1,19 @@
-//! A byte buffer that is wiped when it is dropped: the decoded and scaled pixels of a strike
-//! bitmap live in one until the bitmap is made, and the coverage of a colour glyph's clip for as
-//! long as the clip does, so no copy of them is left to the allocator on any path out, an early
-//! return or an unwind included.
+//! A byte buffer for glyph pixels, which tell what text was shown. Wiped on drop, so no early
+//! return or unwind leaves them to the allocator.
 
 use std::ops::{Deref, DerefMut};
 
 use crate::atlas::wipe;
 
-/// Bytes that are zeroed ([`wipe`]) when dropped. It never grows past the length it
-/// was made for, so no block holding its bytes is freed by a reallocation; only the bytes
-/// written are wiped, as the room past them was never written.
+/// Bytes that are zeroed when dropped. The buffer never grows past the length it was made for, so
+/// no reallocation frees a block with pixels in it.
 pub(crate) struct WipedBytes {
     bytes: Vec<u8>,
-    /// The most bytes it holds: the room asked for (a `Vec` may have more).
+    /// The length asked for. A `Vec` may have more room.
     limit: usize,
 }
 
 impl WipedBytes {
-    /// An empty buffer for `len` bytes and no more.
     pub(crate) fn with_capacity(len: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(len),
@@ -25,7 +21,6 @@ impl WipedBytes {
         }
     }
 
-    /// `len` zero bytes.
     pub(crate) fn zeroed(len: usize) -> Self {
         Self {
             bytes: vec![0; len],
@@ -33,8 +28,8 @@ impl WipedBytes {
         }
     }
 
-    /// `len` zero bytes, in the block of `zeros` when it has room for them. `zeros` holds nothing
-    /// but zeros ([`WipedBytes::into_zeros`]).
+    /// `len` zero bytes, in the block of `zeros` when it has room. `zeros` must hold nothing but
+    /// zeros.
     pub(crate) fn zeroed_in(mut zeros: Vec<u8>, len: usize) -> Self {
         debug_assert!(zeros.iter().all(|b| *b == 0), "the block was not wiped");
         if zeros.capacity() < len {
@@ -47,26 +42,25 @@ impl WipedBytes {
         }
     }
 
-    /// A copy of `bytes`, in the block of `zeros` when it has room for them.
+    /// A copy of `bytes`, in the block of `zeros` when it has room.
     pub(crate) fn copy_in(zeros: Vec<u8>, bytes: &[u8]) -> Self {
         let mut copy = Self::zeroed_in(zeros, bytes.len());
         copy.copy_from_slice(bytes);
         copy
     }
 
-    /// A copy of `bytes`.
     #[cfg(test)]
     pub(crate) fn copy_of(bytes: &[u8]) -> Self {
         Self::copy_in(Vec::new(), bytes)
     }
 
-    /// Wipes the bytes and gives their block, all zeros, for the next buffer.
+    /// Wipes the bytes and returns their block for the next buffer.
     pub(crate) fn into_zeros(mut self) -> Vec<u8> {
         wipe(&mut self.bytes);
         std::mem::take(&mut self.bytes)
     }
 
-    /// Appends `bytes`; `false`, and nothing written, when they do not fit.
+    /// Appends `bytes`. Returns false and writes nothing when they do not fit.
     pub(crate) fn extend(&mut self, bytes: &[u8]) -> bool {
         if self.limit - self.bytes.len() < bytes.len() {
             return false;
@@ -75,8 +69,7 @@ impl WipedBytes {
         true
     }
 
-    /// Keeps the first `len` bytes: those past them are wiped first, then dropped (the room
-    /// stays, as `Vec::truncate` keeps it).
+    /// Keeps the first `len` bytes and wipes the rest.
     pub(crate) fn truncate(&mut self, len: usize) {
         if let Some(tail) = self.bytes.get_mut(len..) {
             wipe(tail);
@@ -84,8 +77,8 @@ impl WipedBytes {
         self.bytes.truncate(len);
     }
 
-    /// The bytes, handed on unwiped: the caller keeps them (a bitmap, which the atlas wipes
-    /// when it evicts it).
+    /// Hands the bytes on unwiped. The caller has to wipe them, as the atlas does when it evicts a
+    /// bitmap.
     pub(crate) fn into_vec(mut self) -> Vec<u8> {
         std::mem::take(&mut self.bytes)
     }

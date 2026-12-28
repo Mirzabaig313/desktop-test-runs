@@ -4,7 +4,7 @@ use super::encode::{self, Deflate, Spec};
 use super::{chunks_of, decoded, grey_rgba, pattern_rgba, png_of, spec};
 use crate::raster::png::PngError;
 
-/// A 2 x 2 grey image of 4s, as chunks.
+/// A 2 x 2 grey image of 4s.
 fn small() -> Vec<([u8; 4], Vec<u8>)> {
     chunks_of(&encode::png(&spec(2, 2, 0, 8, &[4; 4])))
 }
@@ -21,7 +21,7 @@ fn a_bad_signature_is_refused() {
 fn every_chunks_crc_is_checked() {
     let good = png_of(&small());
     assert_eq!(decoded(&good, 2, 2), Ok(grey_rgba(2, 2, 4)));
-    // The last byte of each chunk's CRC: the header's, the image data's and the end's.
+    // The last byte of each chunk's CRC.
     let mut ends = Vec::new();
     let mut at = 8;
     for (_, data) in small() {
@@ -37,7 +37,6 @@ fn every_chunks_crc_is_checked() {
             "the CRC ending at {end}"
         );
     }
-    // A skipped chunk's CRC is checked too.
     let mut chunks = small();
     chunks.insert(1, (*b"tEXt", b"Comment\0x".to_vec()));
     let mut png = png_of(&chunks);
@@ -103,8 +102,6 @@ fn chunks_out_of_order_are_refused() {
     }
 }
 
-/// The image data may be split over several `IDAT` chunks, even inside a code; they must
-/// follow one another.
 #[test]
 fn image_data_split_over_chunks_decodes() {
     let rgba = pattern_rgba(9, 7);
@@ -131,8 +128,7 @@ fn image_data_split_over_chunks_decodes() {
     assert_eq!(decoded(&png_of(&chunks), 9, 7), Err(PngError::Chunk));
 }
 
-/// An unknown chunk whose first letter is upper case is critical: the image cannot be read
-/// without it.
+/// An unknown chunk whose first letter is upper case is critical.
 #[test]
 fn unknown_critical_chunks_are_refused() {
     let mut chunks = small();
@@ -140,8 +136,6 @@ fn unknown_critical_chunks_are_refused() {
     assert_eq!(decoded(&png_of(&chunks), 2, 2), Err(PngError::Chunk));
 }
 
-/// Ancillary chunks are skipped: colour space chunks, text, and an animated PNG's frames
-/// (its default image is drawn).
 #[test]
 fn ancillary_chunks_are_skipped() {
     let mut chunks = small();
@@ -163,7 +157,6 @@ fn ancillary_chunks_are_skipped() {
     assert_eq!(decoded(&png_of(&chunks), 2, 2), Ok(grey_rgba(2, 2, 4)));
 }
 
-/// What follows the end chunk is not read.
 #[test]
 fn bytes_after_the_end_are_ignored() {
     let mut png = png_of(&small());

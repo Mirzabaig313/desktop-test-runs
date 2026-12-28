@@ -1,5 +1,4 @@
-//! The meter through `framebind-test`: a widget author's test needs none of the helpers the
-//! pack's other tests copy.
+//! The same meter tested with `framebind-test`, which needs no helpers of your own.
 
 use framebind_core::{BuildCx, View};
 use framebind_test::accesskit::Role;

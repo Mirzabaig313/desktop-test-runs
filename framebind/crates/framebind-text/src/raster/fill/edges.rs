@@ -18,43 +18,36 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
-//! A path's edges, walked pixel by pixel into the grid. Points are taken in 24.8 fixed point,
-//! curves are split in halves until a chord is close enough, and each line adds what it covers
-//! to every pixel it crosses. The arithmetic is zeno's, so its rounding is too (see
-//! [`super`]).
+//! Walks a path's edges pixel by pixel into the grid, in 24.8 fixed point. The arithmetic and so
+//! the rounding are zeno's.
 //!
 //! No input makes it panic, overflow or run on:
-//! - A point is held to [`MAX_FIXED`] each way (a NaN becomes 0), then the mask's origin is taken
-//!   from it, which moves every point alike: a line spans less than 2^24 each way. A walk's
-//!   products are taken in 64 bits: a line's two spans times a pixel can pass 2^31. Below that they
-//!   are zeno's, whose 32 bits wrap.
-//! - A line is walked by the sign of exact products, which moves it to the next pixel it
-//!   crosses each time, so it ends after as many steps as there are pixels between its ends.
-//! - Each split of a curve divides its distance from the chord by four, so the splits are
-//!   bounded ([`MAX_CUBIC_SPLITS`]).
+//! - A point is held to [`MAX_FIXED`] each way (NaN becomes 0) before the mask's origin is taken
+//!   from it, so a line spans less than 2^24 each way. A walk's products can pass 2^31 and are
+//!   64-bit.
+//! - A line's walk moves to the next pixel each time, so it ends after as many steps as there are
+//!   pixels between its ends.
+//! - Each split of a curve divides its distance from the chord by four, which bounds the splits
+//!   ([`MAX_CUBIC_SPLITS`]).
 
 use zeno::{PathBuilder, Point, Vector};
 
 use super::{CURVE_WORK, FillGrid, LINE_WORK, MAX_FILL_SIDE_PX, STEP_WORK};
 
-/// The fraction bits of a coordinate.
 pub(super) const PX_BITS: i32 = 8;
 
-/// One pixel in fixed point.
 pub(super) const ONE_PX: i32 = 1 << PX_BITS;
 
-/// The furthest a point may lie from the mask's origin, in fixed point.
+/// The furthest a point may lie from the origin, in fixed point.
 const MAX_FIXED: i32 = (MAX_FILL_SIDE_PX as i32 + 1) * ONE_PX - 1;
 
-/// The most times a quadratic is halved. The deviation tested is below 2^25, and 2^6 or less
-/// draws a chord: at most 10 halvings.
+/// Most times a quadratic is halved. The deviation is below 2^25, and 2^6 or less draws a chord.
 const MAX_QUAD_SPLITS: usize = 10;
 
-/// The most times a cubic is halved. The deviations tested are below 2^26, and 2^7 or less
-/// draws a chord: at most 10 halvings, and the halves' rounding can add a few more.
+/// Most times a cubic is halved. The deviations are below 2^26, and 2^7 or less draws a chord: 10
+/// halvings, and a few more for the rounding of the halves.
 const MAX_CUBIC_SPLITS: usize = 16;
 
-/// A point in fixed point.
 #[derive(Clone, Copy, Default)]
 struct Fixed {
     x: i32,
@@ -75,19 +68,17 @@ fn to_fixed(v: f32) -> i32 {
     ((v * ONE_PX as f32) as i32).clamp(-MAX_FIXED, MAX_FIXED)
 }
 
-/// The pixel a coordinate lies in.
 #[inline]
 fn pixel(v: i32) -> i32 {
     v >> PX_BITS
 }
 
-/// How far into its pixel a coordinate lies.
 #[inline]
 fn fraction(v: i32) -> i32 {
     v & (ONE_PX - 1)
 }
 
-/// Where a line's walk is: the pixel, and the point in it, each part from 0 to [`ONE_PX`].
+/// A pixel and the point in it, each part from 0 to [`ONE_PX`].
 #[derive(Clone, Copy)]
 struct Spot {
     column: i32,
@@ -111,24 +102,23 @@ impl Spot {
     }
 }
 
-/// The path being filled: what [`FillGrid::fill`] lends the code that draws it. Points are in
-/// px on the mask, less the shift the fill was given. A contour left open is closed.
+/// The path being filled, lent to the code that draws it. Points are in px on the mask, before the
+/// fill's shift. A contour left open is closed.
 pub(crate) struct Edges<'a> {
     grid: &'a mut FillGrid,
     width: i32,
     height: i32,
     shift: Vector,
-    /// The mask's first pixel, taken from every point.
+    /// The mask's first pixel, subtracted from every point.
     origin: Fixed,
-    /// Where the contour started.
     start: Fixed,
     closed: bool,
-    /// Where the pen is, and that point as it was given.
+    /// The pen in fixed point, and the same point as it was given.
     pen: Fixed,
     current: Point,
-    /// The pixel the pen is in, and what the edges added to it since they entered it. It is above
-    /// the mask until the first contour starts, so what is drawn before is left out until it
-    /// reaches the next pixel, as zeno does.
+    /// The pen's pixel and what the edges added to it since they entered it. It starts above the
+    /// mask, so what is drawn before the first contour is dropped until it reaches the next pixel,
+    /// as in zeno.
     column: i32,
     row: i32,
     cover: i32,
@@ -182,14 +172,13 @@ impl<'a> Edges<'a> {
         }
     }
 
-    /// Adds what the pixel left behind gathered to its cell.
+    /// Adds what the current pixel gathered to its cell.
     #[inline]
     fn flush(&mut self) {
         self.put(self.column, self.row, self.cover, self.area);
     }
 
-    /// Adds to the cell of the pixel at `column` and `row`, when it has one: it lies on the mask,
-    /// or left of it, where all pixels are one.
+    /// Adds to a pixel's cell when it is on the mask. All pixels left of the mask share one cell.
     #[inline]
     fn put(&mut self, column: i32, row: i32, cover: i32, area: i32) {
         let on_grid = (0..self.height).contains(&row) && column < self.width;
@@ -199,7 +188,6 @@ impl<'a> Edges<'a> {
         }
     }
 
-    /// Moves on to the pixel at `column` and `row`.
     #[inline]
     fn enter(&mut self, column: i32, row: i32) {
         self.flush();
@@ -209,7 +197,7 @@ impl<'a> Edges<'a> {
         self.row = row;
     }
 
-    /// Adds an edge within one pixel, from `from` to (`x`, `y`) in it.
+    /// Adds an edge within one pixel, from `from` to (`x`, `y`).
     #[inline]
     fn add(&mut self, from: &Spot, x: i32, y: i32) {
         let cover = y - from.y;
@@ -217,22 +205,21 @@ impl<'a> Edges<'a> {
         self.area = self.area.wrapping_add(cover * (from.x + x));
     }
 
-    /// Whether every one of `points` lies above the mask, or every one below it: what they
-    /// draw covers nothing.
+    /// Whether all `points` lie above the mask, or all below it, where they cover nothing.
     fn misses(&self, points: &[Fixed]) -> bool {
         points.iter().all(|p| pixel(p.y) >= self.height) || points.iter().all(|p| p.y < 0)
     }
 
     fn line(&mut self, to: Fixed) {
         let from = std::mem::replace(&mut self.pen, to);
-        // Free: it takes a few comparisons, less than reading its point or splitting its curve did.
+        // Not charged: it costs less than reading the point did.
         if self.misses(&[from, to]) {
             return;
         }
         let (mut at, end) = (Spot::new(from), Spot::new(to));
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         let steps = at.column.abs_diff(end.column) + at.row.abs_diff(end.row);
-        // A level line adds nothing to the pixels it passes: it is one step.
+        // A level line adds nothing to the pixels it passes, so it is one step.
         let steps = if dy == 0 { steps.min(1) } else { steps };
         let units = LINE_WORK + u64::from(steps) * STEP_WORK;
         if !self.grid.allowance.pay(units) {
@@ -252,7 +239,6 @@ impl<'a> Edges<'a> {
         self.add(&at, end.x, end.y);
     }
 
-    /// Walks an upright line from `at` to the row `end`.
     fn walk_upright(&mut self, at: &mut Spot, end: i32) {
         let (step, leave, arrive) = if end > at.row {
             (1, ONE_PX, 0)
@@ -260,7 +246,7 @@ impl<'a> Edges<'a> {
             (-1, 0, ONE_PX)
         };
         self.add(at, at.x, leave);
-        // The rows of the mask it runs all the way through.
+        // The mask's rows that it runs all the way through.
         let (first, last) = (at.row.min(end) + 1, at.row.max(end));
         if at.column < self.width {
             let (cover, area) = (step * ONE_PX, step * ONE_PX * 2 * at.x);
@@ -275,7 +261,7 @@ impl<'a> Edges<'a> {
 
     /// Walks a line of slope (`dx`, `dy`), neither zero, from `at` to the pixel of `end`.
     fn walk(&mut self, at: &mut Spot, end: &Spot, dx: i32, dy: i32) {
-        // The spans' reciprocals, so that a crossing takes a multiplication and not a division.
+        // Reciprocals of the spans, so that a crossing takes no division.
         let columns = at.column.abs_diff(end.column);
         let rows = at.row.abs_diff(end.row);
         let per_dx = if columns > 0 {
@@ -284,9 +270,8 @@ impl<'a> Edges<'a> {
             0
         };
         let per_dy = if rows > 0 { RECIPROCAL / dy.abs() } else { 0 };
-        // The side a line leaves a pixel by is told by the sign of the cross product of the
-        // line with the corner between the two sides it can leave by. `product` is the one of the
-        // corner at (0, 0).
+        // The sign of the cross product of the line and the corner between the two sides it can
+        // leave by tells the side. `product` is the one for the corner at (0, 0).
         let (wide_dx, wide_dy) = (i64::from(dx), i64::from(dy));
         let mut product = wide_dx * i64::from(at.y) - wide_dy * i64::from(at.x);
         let (across, down) = (wide_dx << PX_BITS, wide_dy << PX_BITS);
@@ -391,20 +376,18 @@ impl<'a> Edges<'a> {
     }
 }
 
-/// The fraction bits of a span's reciprocal.
 const RECIPROCAL_BITS: i32 = 24;
 
-/// One, less the last bit, as a span's reciprocal is a fraction of it.
+/// One less the last bit.
 const RECIPROCAL: i32 = (1 << RECIPROCAL_BITS) - 1;
 
-/// Where a line crosses a pixel's side: `product` over a span, given the span's reciprocal.
-/// Neither is negative.
+/// `product` over a span, given the span's reciprocal. Neither may be negative.
 #[inline]
 fn crossing(product: i64, reciprocal: i32) -> i32 {
     ((product * i64::from(reciprocal)) >> RECIPROCAL_BITS) as i32
 }
 
-/// Whether the cubic `piece` starts with is too far from its chord to be drawn as one line.
+/// Whether the cubic in the first 4 points is too far from its chord to be drawn as one line.
 #[inline]
 fn bends(piece: &[Fixed; 7]) -> bool {
     let off = |a: i32, b: i32, c: i32| (2 * a - 3 * b + c).abs() > ONE_PX / 2;
@@ -412,7 +395,7 @@ fn bends(piece: &[Fixed; 7]) -> bool {
     off(p0.x, p1.x, p3.x) || off(p0.y, p1.y, p3.y) || off(p3.x, p2.x, p0.x) || off(p3.y, p2.y, p0.y)
 }
 
-/// Splits the quadratic of the first 3 of `arc` into two, in the first 5.
+/// Splits the quadratic in the first 3 points into two, in the first 5.
 fn split_quad(arc: &mut [Fixed]) {
     let halves = |p0: i32, p1: i32, p2: i32| {
         let (a, b) = (p0 + p1, p1 + p2);
@@ -426,7 +409,7 @@ fn split_quad(arc: &mut [Fixed]) {
     arc[4] = p2;
 }
 
-/// Splits the cubic of the first 4 of `arc` into two, in all 7.
+/// Splits the cubic in the first 4 points into two, in all 7.
 fn split_cubic(arc: &mut [Fixed; 7]) {
     let halves = |p0: i32, p1: i32, p2: i32, p3: i32| {
         let (a, b, c) = (p0 + p1, p1 + p2, p2 + p3);

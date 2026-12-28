@@ -1,14 +1,11 @@
 //! The font fallback chain: the primary font, then fallback fonts tried in order.
 //!
-//! Fallback fonts are read lazily. A font is first read when a character is not in any font
-//! before it; its coverage (the code points its `cmap` maps) is kept from then on. When it
-//! covers the character it stays loaded; otherwise its bytes are dropped at once, so a
-//! character that no font has costs one read of each remaining file, once, and not the
-//! memory of every font on the system.
+//! A fallback font is read when a character is in no font before it. Its coverage is kept from then
+//! on. Its bytes are kept only when it covers the character, so a character that no font has costs
+//! one read of each remaining file, once, and little memory.
 //!
-//! Those reads happen on the thread that lays text out, unless
-//! [`FontCollection::read_in_background`] hands them to a worker thread; text then draws with
-//! the primary font until the worker answers, and is laid out again.
+//! The reads happen on the thread that lays text out, unless [`FontCollection::read_in_background`]
+//! moves them to a worker.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
@@ -18,7 +15,7 @@ use read_fonts::types::GlyphId;
 use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroize;
 
-use crate::font::{Font, FontData, TextError, find_postscript};
+use crate::font::{Font, FontData, TextError, be16, be32, find_postscript};
 use crate::unwind::drop_panic_payload;
 
 mod chain;
@@ -31,8 +28,7 @@ pub(crate) use script::{Carry, TextRun, script_settled_from};
 
 pub use chain::{ChainFont, FaceName};
 
-/// Reads a font file named by a [`ChainFont`], by its file name as written there; `None` when the
-/// file is missing or unreadable. The caller decides where files live and which names it accepts.
+/// Reads the file of a [`ChainFont`]. `None` when it is missing, unreadable or refused.
 type FontLoader = Box<dyn FnMut(&str) -> Option<FontData> + Send>;
 
 /// Sorted, disjoint, inclusive ranges of the code points a font maps to a real glyph.
@@ -41,38 +37,21 @@ struct Coverage(Vec<(u32, u32)>);
 /// One past the last Unicode scalar value.
 const CODE_SPACE: usize = 0x11_0000;
 
-/// The most code points looked up per format 0, 6 or 10 subtable: formats 0 and 6 name at most
-/// 65,536 and stay within it.
+/// Most code points looked up in a format 0, 6 or 10 subtable. Formats 0 and 6 name at most 65,536.
 const MAX_LOOKUPS: usize = 1 << 17;
 
 impl Coverage {
-    /// Collects into one fixed bitset of 136 KiB, two when the font has a `DMAP` table, freed on
-    /// return; code points above U+10FFFF are ignored. The `cmap` is read from the font's model,
-    /// in its panic boundary: a panic retires the font, and a retired font covers nothing.
+    /// The code points that the shaper maps to a glyph other than `.notdef`, so that the fallback
+    /// never picks a font that draws `.notdef`. A `DMAP` table's subtable comes before the
+    /// `cmap`'s. Empty for a retired font.
     ///
-    /// A code point is covered when the shaper maps it to a glyph other than `.notdef`, so the
-    /// fallback never picks a font for a character it draws as `.notdef`: harfrust maps every
-    /// character through the one subtable read-fonts' `best_subtable` chooses
-    /// ([`cmap::mark_chosen`]), with the symbol subtable's retry at U+F000 more for U+0000 to
-    /// U+00FF and a Mac Roman subtable's lookup by Mac Roman byte, and through a `DMAP` table's
-    /// chosen subtable first, falling back to the `cmap`'s where it maps no glyph. Coverage is
-    /// smaller than what the shaper maps, never larger, in four cases: groups or segments that
-    /// are not sorted and disjoint cover nothing, glyph ids above 0xFFFF are no glyph, a format
-    /// 10 subtable covers only its first [`MAX_LOOKUPS`] code points, and harfrust's own
-    /// remapping of the Arabic letters of a legacy symbol font (an `OS/2` version 0 table with
-    /// page 0xB2 or 0xB3) is not read.
+    /// Coverage is smaller than what the shaper maps, never larger, in four cases: groups or
+    /// segments that are not sorted and disjoint cover nothing, glyph ids above 0xFFFF do not
+    /// count, a format 10 subtable covers only its first [`MAX_LOOKUPS`] code points, and
+    /// harfrust's remapping of legacy Arabic symbol fonts is not followed.
     ///
-    /// The work is bounded by the table's length, whatever it holds: one subtable of each
-    /// table is read, its groups and segments fit in the table, and its lookups stay within
-    /// the 16-bit range or [`MAX_LOOKUPS`].
-    ///
-    /// Formats 12 and 13 are read here, group by group, and never looked up one code point at
-    /// a time: one group from 0 to 0xFFFFFFFF in a hostile font would be four billion lookups
-    /// on the UI thread. A group becomes one range, clamped to Unicode and to glyph ids
-    /// 1..=0xFFFF. Format 4's segments are read here too (32,767 segments may each span the
-    /// 16-bit range), and each code point of a segment is looked up through read-fonts'
-    /// `Cmap4`, as the shaper looks it up. Formats 0, 6 and 10 are looked up through
-    /// read-fonts' types.
+    /// The work is bounded by the table's length. Formats 12 and 13 are read group by group,
+    /// because one group of a hostile font can span four billion code points.
     fn of(font: &Font) -> Coverage {
         font.call(|model| {
             use read_fonts::TableProvider;
@@ -81,7 +60,7 @@ impl Coverage {
             if let Ok(cmap) = tables.cmap() {
                 cmap::mark_chosen(&cmap, &mut bits);
             }
-            // The symbol rule of each table reads back only that table's bits.
+            // Separate bits, because the symbol rule reads back only its own table's.
             if let Ok(dmap) = tables.dmap() {
                 let mut first = vec![0u64; CODE_SPACE / 64];
                 cmap::mark_chosen(&dmap.as_cmap(), &mut first);
@@ -100,19 +79,16 @@ impl Coverage {
         self.0.get(i).is_some_and(|r| r.0 <= c)
     }
 
-    /// Whether the font has every character of `cluster` that needs a glyph.
     fn has_all(&self, cluster: &str) -> bool {
         needed(cluster).all(|c| self.has(c))
     }
 }
 
-/// A coverage holds code point ranges only, nothing of the model that read them.
 impl crate::font::Detached for Coverage {}
 
-/// Sets the bits of the code points the subtable `sub`, read at `offset` in the `cmap` table
-/// `raw`, maps to a real glyph, within the bounds [`Coverage::of`] states.
+/// Sets the bits of the code points that `sub`, at `offset` in the raw `cmap` table, maps to a real
+/// glyph.
 fn mark_subtable(raw: &[u8], offset: usize, sub: Subtable<'_>, bits: &mut [u64]) {
-    // One lookup: `c`'s bit is set when it maps to a glyph other than 0.
     let mut mark = |c: u32, glyph: Option<GlyphId>| {
         cmap_work(1);
         if (c as usize) < CODE_SPACE && glyph.is_some_and(|g| g.to_u32() != 0) {
@@ -128,8 +104,6 @@ fn mark_subtable(raw: &[u8], offset: usize, sub: Subtable<'_>, bits: &mut [u64])
                 }
             }
         }
-        // The code points each names, at most MAX_LOOKUPS: format 0 those with a glyph other
-        // than 0, format 6 those within 16 bits, format 10 those within 32.
         Subtable::Bytes(table) => {
             let glyphs = table.glyph_id_array().iter();
             let named = glyphs.enumerate().filter(|&(_, &g)| g != 0);
@@ -157,24 +131,9 @@ fn mark_subtable(raw: &[u8], offset: usize, sub: Subtable<'_>, bits: &mut [u64])
     }
 }
 
-/// The big-endian `u16` at `at` in `t`, if it is there.
-fn be16(t: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_be_bytes(
-        t.get(at..at.checked_add(2)?)?.try_into().ok()?,
-    ))
-}
-
-/// The big-endian `u32` at `at` in `t`, if it is there.
-fn be32(t: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(
-        t.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
-}
-
-/// Sets the bits of the code points with a real glyph in the format 12 (`many_to_one` false)
-/// or 13 subtable at `start` in the raw `cmap` table, clamped to Unicode and to glyph ids
-/// 1..=0xFFFF (a shaped run keeps 16-bit glyph ids; a larger one is no glyph). Sets none when
-/// the subtable's groups run past the table, or are not in ascending order without overlaps.
+/// Sets the bits for the format 12 or 13 (`many_to_one`) subtable at `start`, clamped to Unicode
+/// and to glyph ids 1..=0xFFFF. Sets none when the groups run past the table or are not sorted and
+/// disjoint.
 fn cmap_groups(cmap: &[u8], start: usize, many_to_one: bool, bits: &mut [u64]) {
     let Some(count) = start
         .checked_add(12)
@@ -193,8 +152,7 @@ fn cmap_groups(cmap: &[u8], start: usize, many_to_one: bool, bits: &mut [u64]) {
     }
     const LAST: u64 = CODE_SPACE as u64 - 1;
     const MAX_GLYPH: u64 = 0xFFFF;
-    // Lookups binary-search the groups: unless they are sorted and disjoint, the coverage
-    // read here would not be what a lookup finds, so such a subtable covers nothing.
+    // Lookups binary-search the groups, so in other groups they would not find what is read here.
     let mut prev_end: Option<u32> = None;
     for g in 0..count {
         cmap_work(1);
@@ -223,26 +181,22 @@ fn cmap_groups(cmap: &[u8], start: usize, many_to_one: bool, bits: &mut [u64]) {
             }
             (lo, hi)
         } else {
-            // Code point `lo + k` maps to `glyph + k`: keep k where that is 1..=0xFFFF.
+            // Code point `lo + k` maps to `glyph + k`, which must be in 1..=0xFFFF.
             if glyph > MAX_GLYPH {
                 continue;
             }
             (lo + u64::from(glyph == 0), hi.min(lo + (MAX_GLYPH - glyph)))
         };
         let hi = hi.min(LAST);
-        // Both fit in u32 now: `lo <= hi <= LAST`. The groups are disjoint, so the words set
-        // add up to at most the bitset plus one per group.
+        // Both fit in `u32`, because `lo <= hi <= LAST`.
         if lo <= hi {
             set_bits(bits, lo as u32, hi as u32);
         }
     }
 }
 
-/// The (start, end) code point pairs of the format 4 subtable at `start` in the raw `cmap`
-/// table, read from its `startCode` and `endCode` arrays. Empty when they run past the table,
-/// or unless every segment is in order and comes after the one before: lookups binary-search
-/// the segments, so, as for format 12 groups, others would cover what a lookup cannot find.
-/// Disjoint segments within 16 bits add up to at most 65,536 code points.
+/// The (start, end) code points of the format 4 subtable at `start`. Empty when the arrays run past
+/// the table or the segments are not sorted and disjoint, because lookups binary-search them.
 fn format4_segments(cmap: &[u8], start: usize) -> impl Iterator<Item = (u32, u32)> {
     let count = start
         .checked_add(6)
@@ -277,9 +231,7 @@ fn format4_segments(cmap: &[u8], start: usize) -> impl Iterator<Item = (u32, u32
     (0..if ok { count } else { 0 }).filter_map(segment)
 }
 
-/// Counts a unit of work reading a `cmap` (the chosen subtable, a group or segment, a lookup),
-/// for tests of its bound; nothing outside tests. The walk over the encoding records is
-/// read-fonts' own `best_subtable`, bounded by the pre-pass's record limit.
+/// Counts work done reading a `cmap`, in tests only.
 fn cmap_work(n: u64) {
     #[cfg(test)]
     CMAP_WORK.with(|w| w.set(w.get() + n));
@@ -289,27 +241,22 @@ fn cmap_work(n: u64) {
 
 #[cfg(test)]
 thread_local! {
-    /// The work [`Coverage::of`] has done on this thread (see [`cmap_work`]).
     static CMAP_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Whether bit `c` (below [`CODE_SPACE`]) is set.
 fn has_bit(bits: &[u64], c: u32) -> bool {
     bits[c as usize / 64] & (1 << (c % 64)) != 0
 }
 
-/// Sets bits `lo..=hi` (`hi` below [`CODE_SPACE`]) a word at a time.
 fn set_bits(bits: &mut [u64], lo: u32, hi: u32) {
     let (lo, hi) = (lo as usize, hi as usize);
     for (w, word) in bits.iter_mut().enumerate().take(hi / 64 + 1).skip(lo / 64) {
         let from = if w == lo / 64 { lo % 64 } else { 0 };
         let to = if w == hi / 64 { hi % 64 } else { 63 };
-        // Bits `from..=to` of the word.
         *word |= (u64::MAX >> (63 - to)) & (u64::MAX << from);
     }
 }
 
-/// The inclusive runs of set bits, bit `n` being code point `n`.
 fn ranges_from_bits(bits: &[u64]) -> Vec<(u32, u32)> {
     let mut ranges: Vec<(u32, u32)> = Vec::new();
     for (w, &word) in bits.iter().enumerate() {
@@ -328,17 +275,16 @@ fn ranges_from_bits(bits: &[u64]) -> Vec<(u32, u32)> {
 }
 
 enum State {
-    /// The primary font, kept in [`FontCollection::primary`].
+    /// The font itself is in [`FontCollection::primary`].
     Primary(Coverage),
-    /// Not read yet.
     Unread,
-    /// Asked of the worker (see [`FontCollection::read_in_background`]), not answered yet.
+    /// Asked of the worker and not answered yet.
     Pending,
-    /// The file is missing or is not a usable font; never read again.
+    /// Missing or not a usable font. Never read again.
     Missing,
-    /// Read once for its coverage; its bytes were dropped because nothing needed it.
+    /// Read for its coverage. The bytes were dropped because nothing needed them.
     Probed(Coverage),
-    /// Probed, and now being read again on the worker because a cluster needs it.
+    /// Probed, and being read again on the worker because a cluster needs it.
     Loading(Coverage),
     Loaded(Font, Coverage),
 }
@@ -347,16 +293,14 @@ pub(crate) struct Slot {
     pub file: String,
     /// The face of `file`. Meaningless while `name` is set.
     pub index: u32,
-    /// The PostScript name of the face (see [`FaceName::PostScript`]), found in `file` when it
-    /// is first read.
+    /// The PostScript name of the face, found in `file` when it is first read.
     name: Option<String>,
-    /// The script hints the family's `lang` tags give (see [`Hint`]), worked out once when the
-    /// chain is built: a lookup tests them for every character the primary font lacks.
+    /// From the family's `lang` tags. Computed once, because a lookup tests them for every
+    /// character the primary font lacks.
     hints: Hint,
     state: State,
-    /// Known, from a read, to have no color glyphs that can be drawn (see
-    /// [`crate::font::ColorFormat::has_color`]); such an emoji font is used only when no color
-    /// one has the emoji.
+    /// Known from a read to have no colour glyphs that can be drawn. Such an emoji font is used
+    /// only when no colour one has the emoji.
     outline_only: bool,
 }
 
@@ -386,7 +330,7 @@ impl Slot {
         self.hints.0 & hint.0 != 0
     }
 
-    /// What the slot's font covers; nothing once a loaded font is retired.
+    /// `None` when it is not known, or the font is retired.
     fn coverage(&self) -> Option<&Coverage> {
         match &self.state {
             State::Loaded(font, _) if font.is_retired() => None,
@@ -405,13 +349,11 @@ impl Slot {
         }
     }
 
-    /// Whether the slot holds a font that a panic in a call into its model retired.
     fn is_retired(&self) -> bool {
         matches!(&self.state, State::Loaded(font, _) if font.is_retired())
     }
 
-    /// Makes a slot whose font is retired missing, dropping the font and its bytes: it is
-    /// never read again (a primary font is not in a slot's state, and stays).
+    /// Drops a retired font and its bytes. It is never read again. A retired primary font stays.
     fn forget_if_retired(&mut self) {
         if self.is_retired() {
             self.state = State::Missing;
@@ -422,8 +364,7 @@ impl Slot {
         self.fits(Hint::EMOJI)
     }
 
-    /// Drops a loaded font's bytes, keeping its coverage; a retired font's slot becomes
-    /// missing instead, so it is not read again.
+    /// Drops a loaded font's bytes and keeps its coverage. A retired font's slot becomes missing.
     fn release(&mut self) {
         if let State::Loaded(font, c) = std::mem::replace(&mut self.state, State::Missing)
             && !font.is_retired()
@@ -438,13 +379,12 @@ impl Slot {
 enum Found {
     Font(u32),
     None,
-    /// A font earlier in the order has not been read yet; the worker is reading it.
+    /// The worker is reading a font that comes earlier in the order.
     Pending,
 }
 
-/// Where fallback font files are read.
 enum Source {
-    /// Nowhere: [`FontCollection::single`].
+    /// [`FontCollection::single`] has no fallbacks.
     None,
     /// On the thread that lays text out, when a lookup first needs the file.
     Inline(FontLoader),
@@ -452,18 +392,15 @@ enum Source {
     Worker(Worker),
 }
 
-/// The UI side of the font reading thread.
 struct Worker {
     scans: mpsc::Sender<Scan>,
     results: mpsc::Receiver<Vec<(usize, Outcome)>>,
 }
 
-/// A run of slots for the worker to read in order, as a lookup on the UI thread would: the
-/// first that has every character of `need` (with `color`, and can draw in color) is kept
-/// loaded, the ones before it are kept as coverage only, and the ones after it are not read.
-/// An empty `need` keeps the first readable slot (a font whose coverage is already known).
-/// Without `keep` nothing is kept loaded: every slot is read for its coverage only (for a
-/// sensitive text, whose characters never go to the worker).
+/// Slots for the worker to read in order. The first that has every character of `need` (and draws
+/// in colour, with `color`) is kept loaded, the ones before it as coverage only, and the ones after
+/// it are not read. An empty `need` keeps the first readable slot. Without `keep`, every slot is
+/// read for its coverage only.
 struct Scan {
     slots: Vec<Wanted>,
     need: String,
@@ -476,21 +413,21 @@ struct Wanted {
     file: String,
     index: u32,
     name: Option<String>,
-    /// The file's bytes, when the UI side already holds them (another face of a loaded `.ttc`).
+    /// The file's bytes, when another face of the file is loaded.
     shared: Option<FontData>,
 }
 
 enum Outcome {
-    /// Its coverage, and whether it is outline-only.
+    /// The last field says whether the font is outline-only, here and in `Probed`.
     Loaded(Font, Coverage, bool),
     Probed(Coverage, bool),
     Missing,
-    /// Not read: a slot before it was the one.
+    /// Not read, because a slot before it was the one.
     Skipped,
 }
 
-/// The bytes of `file`: `shared`, else the file read last, else from the loader (letting the
-/// file read last go first, so at most one large file is in memory at a time).
+/// The bytes of `file`: `shared`, else the file read last, else from the loader. The file read last
+/// is dropped before a load, so at most one large file is in memory.
 fn fetch(
     load: &mut FontLoader,
     recent: &mut Option<(String, FontData)>,
@@ -512,9 +449,8 @@ fn fetch(
     Some(bytes)
 }
 
-/// A face of `bytes` (the one called `name` when that is given, else face `index`), its
-/// coverage and whether it is outline-only. `None` when no face has the name or the face does
-/// not open.
+/// Opens the face called `name`, or face `index`, and reads its coverage and whether it is
+/// outline-only.
 fn open(bytes: FontData, index: u32, name: Option<&str>) -> Option<(Font, Coverage, bool)> {
     let index = match name {
         Some(name) => find_postscript(&bytes, name)?,
@@ -526,13 +462,11 @@ fn open(bytes: FontData, index: u32, name: Option<&str>) -> Option<(Font, Covera
     Some((font, coverage, outline_only))
 }
 
-/// How long the worker keeps the file it read last while no scan comes: long enough for the
-/// next scan of one lookup (the bytes of a face it just probed), short enough not to hold a
-/// 32 MB file for the rest of the session.
+/// How long the worker keeps the last file while no scan comes. The next scan of a lookup often
+/// needs the same file, which can be 32 MB.
 const RECENT_HOLD: Duration = Duration::from_secs(2);
 
-/// The worker thread: answers scans until the collection (and its sender) is gone. It keeps
-/// the file it read last for `hold` ([`RECENT_HOLD`] outside tests).
+/// The worker thread. It answers scans until the collection is gone.
 fn work(
     mut load: FontLoader,
     hold: Duration,
@@ -542,8 +476,8 @@ fn work(
 ) {
     let mut recent: Option<(String, FontData)> = None;
     loop {
-        // Wake after the hold only to let go of a held file; with nothing held, sleep until
-        // the next scan (an idle app does not wake this thread every two seconds).
+        // With no file held, sleep until the next scan, so that an idle app does not wake this
+        // thread.
         let next = if recent.is_some() {
             scans.recv_timeout(hold)
         } else {
@@ -583,10 +517,9 @@ fn work(
             };
             out.push((w.slot, outcome));
         }
-        // The characters looked up are text the user wrote: not kept past their scan.
+        // Text the user wrote is not kept past its scan.
         scan.need.zeroize();
-        // `recent` stays for the next scan (see RECENT_HOLD): it holds font bytes, not user
-        // data, and at most one file.
+        // `recent` stays for the next scan. It holds font bytes, not user data.
         if results.send(out).is_err() {
             return;
         }
@@ -594,47 +527,45 @@ fn work(
     }
 }
 
-/// An ordered font list: the primary font (id 0), then the fallbacks. Text is split into runs,
-/// and each grapheme cluster goes to the first font that has all of its characters (see
-/// `FontCollection::itemise`).
+/// An ordered font list: the primary font, then the fallbacks. Each grapheme cluster goes to the
+/// first font that has all of its characters.
 pub struct FontCollection {
     primary: Font,
-    /// Slot 0 is the primary font; a glyph's font id is its slot index.
+    /// A glyph's font id is its slot index. Slot 0 is the primary font.
     pub(crate) slots: Vec<Slot>,
     source: Source,
-    /// Paragraphs shaped by line layout, and slots looked at by fallback lookups (test
-    /// diagnostics for the cost of laying out long text).
+    /// Paragraphs shaped by line layout, and slots looked at by fallback lookups.
     #[cfg(test)]
     pub(crate) paragraphs_shaped: usize,
     #[cfg(test)]
     pub(crate) slot_checks: usize,
-    /// The layout in progress is of sensitive text (see [`crate::TextStyle::sensitive`]):
-    /// scans carry none of its characters.
+    /// The layout in progress is of sensitive text ([`crate::TextStyle::sensitive`]), so scans
+    /// carry none of its characters.
     sensitive: bool,
-    /// A font retired while it shaped or was rasterised, and no [`FontCollection::poll`] has
-    /// answered for it since: text laid out with it lost that font's glyphs and is laid out
-    /// again.
+    /// A font retired and no [`FontCollection::poll`] has reported it yet. Text laid out with it
+    /// has to be laid out again.
     retired_unseen: bool,
-    /// The `need` of every scan sent (a test diagnostic).
+    /// The `need` of every scan sent.
     #[cfg(test)]
     pub(crate) asked: Vec<String>,
 }
 
 impl FontCollection {
-    /// One font and no fallback: characters it lacks are its `.notdef`.
+    /// One font and no fallback. Characters it lacks draw as `.notdef`.
     pub fn single(font: Font) -> Self {
         let coverage = Coverage::of(&font);
         let outline_only = !font.color_format().has_color();
+        let primary = State::Primary(coverage);
+        let slot = Slot::new("", &FaceName::Index(0), &[], primary, outline_only);
+        FontCollection::of_slots(font, vec![slot], Source::None)
+    }
+
+    /// `slots` starts with the slot of `primary`.
+    fn of_slots(primary: Font, slots: Vec<Slot>, source: Source) -> Self {
         FontCollection {
-            primary: font,
-            slots: vec![Slot::new(
-                "",
-                &FaceName::Index(0),
-                &[],
-                State::Primary(coverage),
-                outline_only,
-            )],
-            source: Source::None,
+            primary,
+            slots,
+            source,
             #[cfg(test)]
             paragraphs_shaped: 0,
             #[cfg(test)]
@@ -646,29 +577,23 @@ impl FontCollection {
         }
     }
 
-    /// Reads fallback fonts on a worker thread from now on, so the UI thread never waits for
-    /// a font file (the CJK collection alone is about 32 MB, and a character no font has reads
-    /// every remaining file once).
+    /// Reads fallback fonts on a worker thread from now on, so that the UI thread never waits for a
+    /// font file.
     ///
-    /// A lookup that needs a file not read yet asks the worker for it, in chain order, and
-    /// meanwhile gives the cluster to the primary font, which draws it (or its `.notdef`). The
-    /// worker calls `notify` (on its own thread) after each answer; the host then calls
-    /// [`FontCollection::poll`] (through [`crate::TextPainter::poll_fonts`]) on the UI thread,
-    /// and when that is true lays every text out again. While [`FontCollection::is_pending`],
-    /// an answer is still to come.
+    /// A lookup that needs an unread file asks the worker for it and gives the cluster to the
+    /// primary font meanwhile. The worker calls `notify` on its own thread after each answer. The
+    /// host then calls [`FontCollection::poll`] (through [`crate::TextPainter::poll_fonts`]) on the
+    /// UI thread, and lays every text out again when that returns true.
     ///
-    /// The worker is sent the characters it must find a font for, so it can keep the font that
-    /// has them; for a [`TextStyle::sensitive`](crate::TextStyle::sensitive) text it is sent
-    /// none, only which files to scan for coverage. The thread is named `font-reader` and runs
-    /// until the collection is dropped, or until the loader or `notify` panics: that panic is
-    /// caught on the worker, not re-raised, and ends it, and [`FontCollection::poll`] then
-    /// counts the fonts it owed as missing.
+    /// The worker is sent the characters it must find a font for, but none of a
+    /// [`TextStyle::sensitive`](crate::TextStyle::sensitive) text. A panic in the loader or in
+    /// `notify` ends the worker, and the fonts it owed then count as missing.
     ///
     /// Does nothing for a [`FontCollection::single`], or when called twice.
     ///
     /// # Errors
-    /// [`TextError::Io`] when the thread cannot be started. The loader is gone then, and
-    /// fallback fonts are never read: text the primary font lacks draws as `.notdef`.
+    /// [`TextError::Io`] when the thread cannot be started. The loader is gone then, and text the
+    /// primary font lacks draws as `.notdef`.
     pub fn read_in_background(
         &mut self,
         notify: impl Fn() + Send + 'static,
@@ -676,8 +601,8 @@ impl FontCollection {
         self.read_in_background_holding(notify, RECENT_HOLD)
     }
 
-    /// [`FontCollection::read_in_background`] with the worker keeping the file it read last for
-    /// `hold`: tests that count file reads pass a hold no slow machine outlasts.
+    /// `hold` is how long the worker keeps the file it read last. Tests that count file reads pass
+    /// a long one.
     fn read_in_background_holding(
         &mut self,
         notify: impl Fn() + Send + 'static,
@@ -694,8 +619,8 @@ impl FontCollection {
         std::thread::Builder::new()
             .name("font-reader".to_owned())
             .spawn(move || {
-                // `load` and `notify` are the host's code: a panic in either ends the worker,
-                // and its payload is dropped here, never left in the thread's result.
+                // `load` and `notify` are the host's code. The payload of a panic is dropped here
+                // and not left in the thread's result.
                 let worked = catch_unwind(AssertUnwindSafe(|| {
                     work(load, hold, &scan_rx, &result_tx, &notify);
                 }));
@@ -708,11 +633,8 @@ impl FontCollection {
         Ok(())
     }
 
-    /// Takes the worker's answers. True when any arrived, or when a font retired while it
-    /// shaped or was rasterised since the last call (a panic in a call into its model retires
-    /// a font, and its text goes to the next font from then on): lookups may now give other
-    /// fonts, so every text should be laid out again. Cheap when there is nothing; false
-    /// without a worker or a retirement.
+    /// Takes the worker's answers. Returns true when any arrived, or when a font retired since the
+    /// last call. Lookups may then give other fonts, so every text should be laid out again.
     pub fn poll(&mut self) -> bool {
         let retired = std::mem::take(&mut self.retired_unseen);
         let Source::Worker(worker) = &self.source else {
@@ -728,7 +650,7 @@ impl FontCollection {
                             continue;
                         };
                         slot.state = match outcome {
-                            // Retired between its read and now: never used.
+                            // Retired between its read and now.
                             Outcome::Loaded(font, ..) if font.is_retired() => State::Missing,
                             Outcome::Loaded(font, coverage, outline_only) => {
                                 slot.outline_only = outline_only;
@@ -745,8 +667,8 @@ impl FontCollection {
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    // The worker is gone (it panicked): nothing pending will be answered, so
-                    // those fonts count as missing, and nothing more is asked.
+                    // The worker panicked. What is pending counts as missing, and nothing more is
+                    // asked.
                     for slot in &mut self.slots {
                         slot.state = match std::mem::replace(&mut slot.state, State::Missing) {
                             State::Pending => State::Missing,
@@ -762,18 +684,16 @@ impl FontCollection {
         changed
     }
 
-    /// Notes that a font retired while it shaped or was rasterised: the next
-    /// [`FontCollection::poll`] answers true.
+    /// Makes the next [`FontCollection::poll`] return true.
     pub(crate) fn note_retired(&mut self) {
         self.retired_unseen = true;
     }
 
-    /// Whether [`FontCollection::poll`] owes a true for a retired font.
     pub(crate) fn has_unseen_retirement(&self) -> bool {
         self.retired_unseen
     }
 
-    /// Whether the worker still owes an answer (see [`FontCollection::read_in_background`]).
+    /// Whether the worker still owes an answer.
     pub fn is_pending(&self) -> bool {
         self.slots
             .iter()
@@ -784,8 +704,7 @@ impl FontCollection {
         &self.primary
     }
 
-    /// Drops the shape plans of every font: which scripts a font kept plans for tells what
-    /// kinds of text it shaped.
+    /// Drops every font's shape plans, which tell what kinds of text it shaped.
     pub(crate) fn clear_shape_plans(&self) {
         self.primary.shape_plans().clear();
         for slot in &self.slots {
@@ -795,7 +714,7 @@ impl FontCollection {
         }
     }
 
-    /// Parses the model of every font again (see `Font::renew_model`).
+    /// See [`Font::renew_model`].
     pub(crate) fn renew_models(&self) {
         self.primary.renew_model();
         for slot in &self.slots {
@@ -805,14 +724,13 @@ impl FontCollection {
         }
     }
 
-    /// Whether the font with this id is a fallback font that a panic retired.
     pub(crate) fn is_retired(&self, id: u32) -> bool {
         let slot = usize::try_from(id).ok().and_then(|i| self.slots.get(i));
         slot.is_some_and(Slot::is_retired)
     }
 
-    /// The font with this id, if it is loaded and not retired. Every font that shaping picked
-    /// stays loaded, unless a panic in a call into its model retires it.
+    /// The font with this id, if it is loaded and not retired. Fonts that shaping picked stay
+    /// loaded.
     pub(crate) fn font(&self, id: u32) -> Option<&Font> {
         match &self.slots.get(usize::try_from(id).ok()?)?.state {
             State::Primary(_) => Some(&self.primary),
@@ -821,29 +739,19 @@ impl FontCollection {
         }
     }
 
-    /// Splits `text` into runs of one font and one script each ([`TextRun`]), in text order
-    /// and covering all of `text`.
+    /// Splits `text` into runs of one font and one script each, in text order.
     ///
-    /// Each grapheme cluster goes to the first font that has a glyph for every character in it
-    /// (default-ignorable characters such as ZWJ and variation selectors are not checked), so
-    /// a cluster is never split between fonts. When no font has them all, the cluster goes to
-    /// the first font that has its first character, and else to the primary font, which draws
-    /// `.notdef`. A cluster the primary font lacks first tries the font of the text before it,
-    /// so a long Japanese note asks the chain once, not once per character. White space and
-    /// common punctuation stay in the run before them (at the start, the run after them) when
-    /// that font has them, so "日本、 " is one run. Next to an emoji they go with the text
-    /// instead (the text before the emoji, else the text after it), so the space in
-    /// "Hi 😀 there" is the text font's; only between emoji with no text around do they stay
-    /// in the emoji font.
+    /// A grapheme cluster goes to the first font that has all of its characters, ignoring
+    /// default-ignorable ones, so it is never split between fonts. When no font has them all, it
+    /// goes to the first font that has its first character, else to the primary font. A cluster the
+    /// primary font lacks first tries the font of the text before it, so a long Japanese note asks
+    /// the chain once.
     ///
-    /// Each font run is then split where the script changes, by the rule of [`script`]: each
-    /// grapheme cluster gets a script, and neighbouring clusters with the same font and script
-    /// make one run.
+    /// White space and common punctuation stay in the run before them (at the start, the run after
+    /// them) when that font has them. Next to an emoji they go with the text around it.
     ///
-    /// Text that follows other text in the same paragraph (a chunk of a long one, see
-    /// `wrap::chunk_ends`) passes the `carry` that text left: itemised in one go, those would
-    /// have been the fonts and the script before it. Returns the runs and the carry after
-    /// `text`.
+    /// Font runs are then split by script, by the rule of [`script`]. `carry` is what the text
+    /// before this one in the same paragraph left, and the returned carry is for the text after it.
     pub(crate) fn itemise_after(&mut self, text: &str, carry: Carry) -> (Vec<TextRun>, Carry) {
         if text.is_empty() {
             return (Vec::new(), carry);
@@ -865,7 +773,7 @@ impl FontCollection {
             return (runs, all);
         }
         let mut clusters: Vec<(usize, &str, Option<u32>)> = Vec::new();
-        // The font of the last text (not neutral, not emoji) cluster so far.
+        // The font of the last cluster that is neither neutral nor emoji.
         let mut last_text = carry.text;
         for (i, g) in text.grapheme_indices(true) {
             let picked = (!is_neutral(g)).then(|| self.font_for(g, last_text));
@@ -877,7 +785,7 @@ impl FontCollection {
             clusters.push((i, g, picked));
         }
         let first = clusters.iter().find_map(|c| c.2);
-        // For each cluster, the font of the next text (not neutral, not emoji) cluster after it.
+        // For each cluster, the font of the next cluster that is neither neutral nor emoji.
         let mut next_text = vec![None; clusters.len()];
         let mut after = None;
         for (n, c) in clusters.iter().enumerate().rev() {
@@ -930,13 +838,9 @@ impl FontCollection {
             .is_some_and(Slot::is_emoji)
     }
 
-    /// The emoji family for an emoji cluster: the first that has all of it and can draw it in
-    /// color, else the first that has it at all (its outlines then draw in one color).
-    ///
-    /// An emoji family read here and found outline-only (a `COLR` table that cannot be
-    /// painted) is passed over while a later one may have color, and its bytes are let go
-    /// again when one does. Android 13 and later list the COLRv1 Noto Color Emoji before any
-    /// CBDT one; it has color, so it is the one used.
+    /// The emoji family for a cluster: the first that has it in colour, else the first that has it
+    /// at all. An outline-only family that was read for this lookup is released again when a colour
+    /// one is found.
     fn emoji_font_for(&mut self, recent: &mut Option<(String, FontData)>, cluster: &str) -> Found {
         let loaded_before: Vec<bool> = self.slots.iter().map(Slot::is_loaded).collect();
         let mut passed: Vec<usize> = Vec::new();
@@ -951,7 +855,7 @@ impl FontCollection {
             };
             let i = id as usize;
             if !self.slots[i].outline_only {
-                // Fonts read only for this lookup and passed over hold no glyph anyone uses.
+                // Read only for this lookup and not used.
                 for p in passed {
                     if !loaded_before[p] {
                         self.slots[p].release();
@@ -964,18 +868,14 @@ impl FontCollection {
         self.first_covering(recent, Slot::is_emoji, cluster, false)
     }
 
-    /// The font for one grapheme cluster, reading fallbacks as needed; `prev` is the font of
-    /// the text cluster before it, if any. With a worker, a font still being read gives the
-    /// primary font until it is read.
+    /// The font for one grapheme cluster. `prev` is the font of the text cluster before it. While
+    /// the worker still reads a font, the answer is the primary one.
     ///
-    /// Script hints come before the plain chain scan, so the first Japanese character does
-    /// not read every Arabic, Hebrew, Thai ... font listed before the CJK families just to learn
-    /// they lack it. Hinted families are still tried in chain order, so `prefer_lang` keeps
-    /// choosing between the ja, zh and ko faces. An emoji cluster tries the emoji family even
-    /// before the primary font (it asks for emoji presentation); the font before it and a
-    /// script hint apply only when the primary font lacks the cluster.
+    /// Script hints come before the plain scan of the chain, so the first Japanese character does
+    /// not read every Arabic, Hebrew or Thai font listed before the CJK families. An emoji cluster
+    /// tries the emoji families even before the primary font.
     fn font_for(&mut self, cluster: &str, prev: Option<u32>) -> u32 {
-        // The bytes of the file read last, so the faces of one .ttc are read once per lookup.
+        // The file read last, so that the faces of one `.ttc` are read once per lookup.
         let mut recent: Option<(String, FontData)> = None;
         let mut found = Found::None;
         if is_emoji_cluster(cluster) {
@@ -1011,10 +911,10 @@ impl FontCollection {
         }
     }
 
-    /// The first font, in order among the slots `pick` accepts, that has every character of
-    /// `need`; it is loaded on return. With a worker, [`Found::Pending`] when that depends on
-    /// a file not read yet (the worker is then asked for it); `color` tells the worker that
-    /// only a font that can draw in color counts (`pick` cannot know before the read).
+    /// The first font, among the slots `pick` accepts, that has every character of `need`. It is
+    /// loaded on return. With a worker the answer can be [`Found::Pending`]. `color` tells the
+    /// worker that only a font that can draw in colour counts, which `pick` cannot know before the
+    /// read.
     fn first_covering(
         &mut self,
         recent: &mut Option<(String, FontData)>,
@@ -1052,7 +952,7 @@ impl FontCollection {
                     }
                 }
                 (State::Loaded(..), false) if fresh => {
-                    // Read only to learn its coverage: keep that, drop the bytes.
+                    // Read only to learn its coverage.
                     if let State::Loaded(_, c) = std::mem::replace(&mut slot.state, State::Missing)
                     {
                         slot.state = State::Probed(c);
@@ -1064,10 +964,8 @@ impl FontCollection {
         Found::None
     }
 
-    /// [`Self::first_covering`] with a worker: known coverage answers at once; the first
-    /// unread slot sends the worker every unread slot from there up to the next one known to
-    /// cover, in one scan, so a character no font has costs one round trip. For sensitive text
-    /// the scan is that one slot alone.
+    /// [`Self::first_covering`] with a worker. The first unread slot sends every unread slot up to
+    /// the next one known to cover in one scan, so a character no font has costs one round trip.
     fn first_covering_in_background(
         &mut self,
         pick: impl Fn(&Slot) -> bool,
@@ -1090,18 +988,16 @@ impl FontCollection {
                     return u32::try_from(i).map_or(Found::None, Found::Font);
                 }
                 State::Probed(_) if covers(slot) => {
-                    // Known to have it: read its bytes.
+                    // Known to have it, so only its bytes are read.
                     self.ask(vec![i], "", false);
                     return Found::Pending;
                 }
                 State::Loading(_) if covers(slot) => return Found::Pending,
                 State::Pending => return Found::Pending,
                 State::Unread if self.sensitive => {
-                    // Without the characters the worker cannot tell where to stop, so it gets
-                    // one file at a time (with the file's other faces that come next in the
-                    // chain, which cost no more reads) and this thread checks each coverage:
-                    // the same files are read as for any other text, at a round trip each.
-                    // The grouping follows the chain alone, never the text.
+                    // Without the characters the worker cannot tell where to stop, so it gets one
+                    // file at a time, with the file's next faces in the chain. The grouping depends
+                    // on the chain, never on the text.
                     let mut batch = vec![i];
                     for (j, s) in self.slots.iter().enumerate().skip(i + 1) {
                         if !pick(s) {
@@ -1137,15 +1033,13 @@ impl FontCollection {
         Found::None
     }
 
-    /// Marks the layouts that follow as of sensitive text, or not.
     pub(crate) fn set_sensitive(&mut self, sensitive: bool) {
         self.sensitive = sensitive;
     }
 
-    /// Sends the worker a scan of `slots` (see [`Scan`]) and marks them as waiting for it. For
-    /// sensitive text the scan carries no characters and keeps nothing loaded: it only learns
-    /// coverage, and a later lookup loads the font that has the cluster (an empty `need`
-    /// with `keep`).
+    /// Sends the worker a scan of `slots` and marks them as waiting. For sensitive text the scan
+    /// carries no characters and only learns coverage. A later lookup loads the font that has the
+    /// cluster.
     fn ask(&mut self, slots: Vec<usize>, need: &str, color: bool) {
         let (need, keep) = if self.sensitive && !need.is_empty() {
             ("", false)
@@ -1174,7 +1068,7 @@ impl FontCollection {
             keep,
         };
         if worker.scans.send(scan).is_err() {
-            // The worker is gone; the next poll finds out and gives up on it.
+            // The next poll finds that the worker is gone.
             return;
         }
         for i in slots {
@@ -1186,7 +1080,7 @@ impl FontCollection {
         }
     }
 
-    /// The bytes of `file` when a loaded slot (or the primary font) already holds them.
+    /// The bytes of `file`, when a loaded font already holds them.
     fn loaded_bytes(&self, file: &str) -> Option<FontData> {
         self.slots.iter().find_map(|s| match &s.state {
             State::Loaded(font, _) if s.file == file => Some(font.shared_bytes().clone()),
@@ -1195,12 +1089,10 @@ impl FontCollection {
         })
     }
 
-    /// Reads slot `i`'s file and leaves it `Loaded` or `Missing`. Bytes come from `recent`, or
-    /// from a loaded face of the same file, before the loader is asked.
+    /// Reads slot `i`'s file and leaves it `Loaded` or `Missing`.
     fn read(&mut self, i: usize, recent: &mut Option<(String, FontData)>) {
         let (file, index) = (self.slots[i].file.clone(), self.slots[i].index);
         let name = self.slots[i].name.clone();
-        // `recent` first: fetch takes `shared` first, and a recent copy is the same bytes.
         let shared = recent
             .as_ref()
             .filter(|(f, _)| *f == file)
@@ -1221,7 +1113,7 @@ impl FontCollection {
     }
 }
 
-/// The language subtag of a locale tag ("ja" from "ja-JP" or "ja_JP"); none for "und" or "".
+/// The language subtag of a locale tag ("ja" from "ja-JP" or "ja_JP"). `None` for "und" and "".
 fn language(tag: &str) -> Option<&str> {
     let lang = tag.split(['-', '_']).next()?.trim();
     (!lang.is_empty() && !lang.eq_ignore_ascii_case("und")).then_some(lang)
@@ -1234,10 +1126,9 @@ fn script(tag: &str) -> Option<&str> {
         .find(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
-/// What the system locale asks of the fallback order.
 struct LocalePref<'a> {
     lang: &'a str,
-    /// For Chinese only: "Hant" or "Hans".
+    /// "Hant" or "Hans", for Chinese only.
     script: Option<&'static str>,
 }
 
@@ -1257,8 +1148,8 @@ impl<'a> LocalePref<'a> {
         Some(LocalePref { lang, script })
     }
 
-    /// 0: the language (and, for Chinese, the script); 1: the language in another script;
-    /// 2: anything else.
+    /// 0 for the language (and, for Chinese, the script), 1 for the language in another script, 2
+    /// for anything else.
     fn rank(&self, langs: &[String]) -> u8 {
         let mut best = 2;
         for tag in langs {
@@ -1276,13 +1167,12 @@ impl<'a> LocalePref<'a> {
     }
 }
 
-/// Which families to try first for a character, by its script: a set of bits, one for CJK
-/// and one per script subtag in [`SCRIPTS`].
+/// The families to try first for a character: a bit for CJK and one for each of [`SCRIPTS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Hint(u16);
 
-/// The script subtags (as in `und-Arab`) of the scripts with their own fallback families on
-/// Android; bit `1 + i` of a [`Hint`] is `SCRIPTS[i]`.
+/// The scripts with their own fallback families on Android. Bit `1 + i` of a [`Hint`] is
+/// `SCRIPTS[i]`.
 const SCRIPTS: [&str; 9] = [
     "Grek", "Cyrl", "Armn", "Hebr", "Arab", "Deva", "Beng", "Thai", "Zsye",
 ];
@@ -1305,8 +1195,6 @@ impl Hint {
         Hint(2 << i)
     }
 
-    /// The hints a family's `lang` tags give: CJK for a ja, zh or ko language, and each known
-    /// script subtag.
     fn of_langs(langs: &[String]) -> Hint {
         let mut bits = 0;
         for tag in langs {
@@ -1325,8 +1213,8 @@ impl Hint {
     }
 }
 
-/// The script hint for a cluster's first character. Ranges only: the blocks of the scripts
-/// that have their own fallback families on Android.
+/// The hint for a cluster's first character, by the blocks of the scripts that have their own
+/// fallback families on Android.
 fn script_hint(c: char) -> Option<Hint> {
     let hint = match c {
         '\u{1100}'..='\u{11FF}'
@@ -1361,9 +1249,7 @@ fn script_hint(c: char) -> Option<Hint> {
     Some(hint)
 }
 
-/// A cluster that asks for an emoji: it has an Emoji_Presentation character, a regional
-/// indicator, VS16, a ZWJ or a skin-tone modifier. Text-presentation symbols (★, ♥, © without
-/// VS16) are not emoji clusters and follow the chain.
+/// Whether a cluster asks for an emoji. Text-presentation symbols (★, ♥, © without VS16) do not.
 pub(crate) fn is_emoji_cluster(cluster: &str) -> bool {
     cluster.chars().any(|c| {
         matches!(c, '\u{FE0F}' | '\u{20E3}' | '\u{200D}' | '\u{1F1E6}'..='\u{1F1FF}' | '\u{1F3FB}'..='\u{1F3FF}')
@@ -1371,7 +1257,7 @@ pub(crate) fn is_emoji_cluster(cluster: &str) -> bool {
     })
 }
 
-/// Unicode 16's Emoji_Presentation property, as ranges.
+/// Unicode 16's Emoji_Presentation property.
 fn is_emoji_presentation(c: char) -> bool {
     matches!(c,
         '\u{231A}'..='\u{231B}' | '\u{23E9}'..='\u{23EC}' | '\u{23F0}' | '\u{23F3}'
@@ -1404,8 +1290,8 @@ fn needed(cluster: &str) -> impl Iterator<Item = char> + '_ {
     cluster.chars().filter(|&c| !is_default_ignorable(c))
 }
 
-/// Unicode's Default_Ignorable_Code_Point: joiners, variation selectors, bidi controls, tags
-/// and the like. Shapers hide them, so a font need not have them.
+/// Unicode's Default_Ignorable_Code_Point. Shapers hide these characters, so a font need not have
+/// them.
 fn is_default_ignorable(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
@@ -1415,8 +1301,8 @@ fn is_default_ignorable(c: char) -> bool {
         | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
-/// White space and punctuation that every script uses, which should not start a font run of
-/// their own (a space between Japanese words stays in the Japanese font).
+/// White space and punctuation that every script uses, which should not start a font run of their
+/// own.
 pub(crate) fn is_neutral(cluster: &str) -> bool {
     needed(cluster).all(|c| {
         c.is_whitespace()

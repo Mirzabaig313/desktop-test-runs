@@ -46,6 +46,7 @@ mod hover_input;
 pub mod init;
 mod key_input;
 mod lost_frame;
+mod new_surface;
 mod pictures;
 mod plugins;
 mod return_check;
@@ -294,6 +295,10 @@ pub struct HostCore {
     plugins_closed: bool,
     /// A lock's purge waits for its frame, its request taken by the text-kept move.
     lock_purge_owed: bool,
+    /// Whether a new surface's newest picture is drawn again ([`HostCore::draw_again_on_new_surfaces`]).
+    draws_again: bool,
+    /// The attached surface while it counts as new (`new_surface.rs`).
+    new_surface: Option<new_surface::NewSurface>,
     /// The full repaints after a return to the screen (`return_check.rs`); `None` when none is owed.
     return_check: Option<return_check::ReturnCheck>,
     /// The frame after one in which the app's code panicked (`lost_frame.rs`).
@@ -306,6 +311,17 @@ pub struct HostCore {
     /// Every pointer event given to the app, in order.
     #[cfg(test)]
     pub(crate) sent: Vec<PointerEvent>,
+}
+
+/// Makes the wake of `queue` the wake hook of `app` and of the router to its platform halves, and returns it.
+fn wake_with_queue(app: &mut App, queue: &Arc<QueueNative>, halves: Option<&Halves>) -> Wake {
+    let queue = Arc::clone(queue);
+    let wake: Wake = Arc::new(move || queue.wake());
+    if let Some(halves) = halves {
+        halves.set_wake(Arc::clone(&wake));
+    }
+    app.set_wake(Arc::clone(&wake));
+    wake
 }
 
 /// Wipes the text of an edit that goes to no field: it may be a password.
@@ -379,16 +395,8 @@ impl HostCore {
                 .set_native(Arc::clone(&halves) as Arc<dyn NativeSide>);
             Some(halves)
         };
-        let mut app_wake = None;
-        if shell == ShellPlugins::Queue {
-            let wake = Arc::clone(&plugins);
-            let wake: Wake = Arc::new(move || wake.wake());
-            if let Some(halves) = &halves {
-                halves.set_wake(Arc::clone(&wake));
-            }
-            app.set_wake(Arc::clone(&wake));
-            app_wake = Some(wake);
-        }
+        let queue = (shell == ShellPlugins::Queue).then_some(&plugins);
+        let app_wake = queue.map(|queue| wake_with_queue(&mut app, queue, halves.as_deref()));
         HostCore {
             app,
             render: None,
@@ -437,6 +445,8 @@ impl HostCore {
             wake: app_wake,
             plugins_closed: false,
             lock_purge_owed: false,
+            draws_again: false,
+            new_surface: None,
             return_check: None,
             retry: lost_frame::Retry::No,
             obscured,
@@ -511,6 +521,7 @@ impl HostCore {
         );
         render.set_wake(self.wake.clone());
         self.render = Some(render);
+        self.new_surface = self.draws_again.then(new_surface::NewSurface::default);
     }
 
     pub fn resize(&mut self, size: Size) {
@@ -572,6 +583,7 @@ impl HostCore {
             render.stop();
         }
         self.return_check = None;
+        self.new_surface = None;
         self.reset_stats();
     }
 
@@ -1152,8 +1164,9 @@ impl HostCore {
     }
 
     /// When the app next needs a frame for a timer, a sleeping ticker's next step
-    /// ([`Ticker::sleep`](framebind_core::Ticker::sleep): a stepped animation), or an accessibility
-    /// change held back while things moved ([`AccessibilitySync::deadline_ns`]), in ns on the frame clock
+    /// ([`Ticker::sleep`](framebind_core::Ticker::sleep): a stepped animation), an accessibility
+    /// change held back while things moved ([`AccessibilitySync::deadline_ns`]), or an extra frame of a new
+    /// surface ([`HostCore::draw_again_on_new_surfaces`]), in ns on the frame clock
     /// (the platform's input and frame clock), or `None`. The host schedules a frame for
     /// it whenever [`HostCore::frame`] or [`HostCore::touch`] wanted none: a timer due within a frame
     /// already makes those return true, but a sleeping ticker and the delay of a press inside a
@@ -1175,7 +1188,8 @@ impl HostCore {
         if !self.frames_come() {
             return None;
         }
-        let timer = self.app.next_deadline_ns();
+        let timers = [self.app.next_deadline_ns(), self.draw_again_ns()];
+        let timer = timers.into_iter().flatten().min();
         let a11y = accessibility.deadline_ns(&self.app);
         let plugin = self
             .app
@@ -1231,11 +1245,13 @@ impl HostCore {
         if self.in_background {
             return false;
         }
+        self.draw_again_when_due(now_ns);
         self.continue_return_check(now_ns);
         let handed_over = self.submitted_frames();
         let drawn = self.try_frame(now_ns, accessibility, desired_present_ns);
         // Also after a panic: the frame may have been handed over before it.
         let checks = self.note_return_check(handed_over);
+        self.note_new_surface(now_ns, handed_over);
         self.send_lock_purge(self.submitted_frames() != handed_over, accessibility);
         match drawn {
             Ok(wanted) => wanted || checks,

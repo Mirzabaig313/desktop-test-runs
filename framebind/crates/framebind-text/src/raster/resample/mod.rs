@@ -18,15 +18,13 @@
 // OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
-//! A strike bitmap scaled to the size drawn, as swash scaled it, so a scaled emoji keeps the
-//! pixels it had: the Mitchell filter (B = C = 1/3, its weights taken as absolute values), across
-//! then down, the values between the two as bytes over 255, each channel truncated to a byte. Colour
-//! is weighted by alpha, so the transparent edge of an image does not darken its colours.
+//! Scales a strike bitmap as swash does: the Mitchell filter (B = C = 1/3, weights as absolute
+//! values), across then down, with every value truncated to a byte in between. Colour is weighted
+//! by alpha, so transparent edges do not darken it.
 //!
-//! The rows go through both passes one after another: a source row is scaled across when the
-//! first output row reads it, and kept, as floats, only while an output row still does. Clear
-//! pixels add nothing to any sum, so both passes leave out the clear ends of each row. Every sum is
-//! made in swash's order of `f32` operations, so the bytes are swash's.
+//! A source row is scaled across when the first output row needs it and kept while one still does.
+//! Both passes skip the clear ends of a row. The order of the `f32` operations is swash's, so the
+//! bytes are the same.
 
 use std::ops::Range;
 
@@ -34,39 +32,32 @@ use super::png::{Stage, stage};
 use crate::atlas::wipe;
 use crate::raster::wiped::WipedBytes;
 
-/// The filter reaches this many source pixels on each side, at a scale of 1 or more.
+/// The filter's reach in source pixels on each side, at a scale of 1 or more.
 const SUPPORT: f32 = 2.0;
 
-/// The most source pixels one output pixel reads in a pass; swash trims a wider window evenly
-/// from both ends.
+/// Most source pixels per output pixel in a pass. A wider window is trimmed evenly from both ends.
 const MAX_WEIGHTS: usize = 64;
 
-/// What a pixel a pass writes costs, in the units of [`crate::raster::work`].
+/// Cost of a pixel that a pass writes, in units of [`crate::raster::work`].
 const WRITTEN_PX_WORK: u64 = 2;
 
-/// What each source pixel read for it costs.
+/// Cost of each source pixel read for it.
 const READ_PX_WORK: u64 = 1;
 
-/// A byte value times this is its share of 255, as swash works it out.
 const BYTE_UNIT: f32 = 1.0 / 255.0;
 
-/// The pixels in a [`Block`].
 const LANES: usize = 4;
 
-/// The pixels one step of [`weighted_sum`] adds; every window has a multiple of it.
+/// The pixels that one step of [`weighted_sum`] adds. The room of a window is a multiple of it.
 const STEP: usize = 4;
 
-/// Pixels side by side, a channel after the other (red, green, blue, alpha): what one step of the
-/// loops over a row works on, so that a compiler sees one operation for all of them.
+/// Four pixels as planes (red, green, blue, alpha), so that the loops over a row vectorise.
 type Block = [[f32; LANES]; 4];
 
-/// A source pixel, each channel over 255, and what each is weighted by: the pixel's alpha three
-/// times, and 1.
+/// A source pixel over 255, and what each channel is weighted by: the alpha three times, and 1.
 type Source = [[f32; 4]; 2];
 
-/// `image`, `w` by `h` pixels of straight RGBA, scaled to `to_w` by `to_h` (each at least 1),
-/// as straight RGBA. The rows between the two passes are wiped when they are dropped, as the
-/// result is.
+/// Scales `image`, `w` by `h` pixels of straight RGBA, to `to_w` by `to_h` (each at least 1).
 pub(super) fn mitchell(image: &[u8], w: u32, h: u32, to_w: u32, to_h: u32) -> WipedBytes {
     let across = Windows::new(w, to_w);
     let other = (w, to_w) != (h, to_h);
@@ -104,8 +95,7 @@ pub(super) fn mitchell(image: &[u8], w: u32, h: u32, to_w: u32, to_h: u32) -> Wi
     out
 }
 
-/// What [`mitchell`] costs for these sizes, in the units of [`crate::raster::work`]: each pixel a
-/// pass writes, and each source pixel it reads for it.
+/// The cost of [`mitchell`] for these sizes, in units of [`crate::raster::work`].
 pub(super) fn mitchell_work(w: u32, h: u32, to_w: u32, to_h: u32) -> u64 {
     let pass = |from: u32, to: u32, lines: u32| {
         let reach = (2.0 * SUPPORT * (from as f32 / to as f32).max(1.0)).ceil() as u64;
@@ -115,7 +105,7 @@ pub(super) fn mitchell_work(w: u32, h: u32, to_w: u32, to_h: u32) -> u64 {
     pass(w, to_w, h) + pass(h, to_h, to_w)
 }
 
-/// Floats made of pixels, zeroed ([`wipe`]) when dropped.
+/// Floats made of pixels, zeroed when dropped.
 struct Floats(Vec<f32>);
 
 impl Drop for Floats {
@@ -124,21 +114,20 @@ impl Drop for Floats {
     }
 }
 
-/// The source pixels each output pixel of a pass reads, and their weights. Both ends of a window
-/// are at or past those of the one before.
+/// The source pixels each output pixel of a pass reads, and their weights. The ends of the windows
+/// never go back.
 struct Windows {
     each: Vec<Range<usize>>,
-    /// The windows' weights, `room` for each, with zeros after a window's last, and behind them
-    /// [`over_sums`](Self::over_sums): one list for both.
+    /// `room` weights for each window, zeros after its last one, and then the
+    /// [`over_sums`](Self::over_sums).
     weights: Vec<f32>,
     /// The most source pixels a window reads: 1 to [`MAX_WEIGHTS`].
     longest: usize,
-    /// `longest`, up to a multiple of [`STEP`].
+    /// `longest`, rounded up to a multiple of [`STEP`].
     room: usize,
 }
 
 impl Windows {
-    /// The windows that take `width` pixels to `new_width`, as swash's `sample_dir` has them.
     fn new(width: u32, new_width: u32) -> Self {
         let ratio = width as f32 / new_width as f32;
         let sratio = ratio.max(1.0);
@@ -181,14 +170,13 @@ impl Windows {
         }
     }
 
-    /// 1 over the sum of each window's weights; zeros after the last, up to a whole [`Block`].
+    /// 1 over the sum of each window's weights, padded with zeros to a whole [`Block`].
     fn over_sums(&self) -> &[f32] {
         &self.weights[self.each.len() * self.room..]
     }
 
-    /// The windows that read a pixel of `pixels`, looked for from `near` on: those of the row
-    /// before, whose painted part is seldom far from this one's. None (an empty or a backward
-    /// range) for pixels that windows cut to [`MAX_WEIGHTS`] leave out.
+    /// The windows that read a pixel of `pixels`, searched from `near`, the result for the row
+    /// before. Empty or backward when only trimmed windows lie there.
     fn reading(&self, pixels: Range<usize>, near: Range<usize>) -> Range<usize> {
         let (mut from, mut to) = (near.start, near.end);
         while from > 0 && self.each[from - 1].end > pixels.start {
@@ -207,19 +195,17 @@ impl Windows {
     }
 }
 
-/// The source rows scaled across, as many as an output row reads.
 struct Rows<'a> {
     across: &'a Windows,
-    /// The source row being scaled, and clear pixels after it, so that every window has `room`
-    /// pixels to read.
+    /// The source row being scaled, padded with clear pixels so that every window has `room` pixels
+    /// to read.
     source: &'a mut [Source],
-    /// The pixels of the last row scaled that may be painted.
+    /// The output pixels of the last row that may be painted.
     scaled: Range<usize>,
-    /// The sums of the row being scaled.
     sums: &'a mut [[f32; 4]],
-    /// The rows kept, source row `y` at place `y % held`, each of `blocks` blocks.
+    /// The rows kept. Source row `y` is at place `y % held`, with `blocks` blocks each.
     kept: &'a mut [Block],
-    /// Of each row kept, the blocks that may not be clear; what `kept` holds of the others is not
+    /// The blocks of each kept row that may be painted. The others hold stale values and are not
     /// read.
     drawn: [Range<usize>; MAX_WEIGHTS],
     held: usize,
@@ -227,7 +213,7 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    /// Scales the source row `y`, the bytes `row`, across, in the place of the row `held` before.
+    /// Scales the source row `y` across, into the place of the row `held` before it.
     fn scale(&mut self, y: usize, row: &[u8]) {
         let pixels = row.as_chunks::<4>().0;
         let place = y % self.held;
@@ -241,7 +227,7 @@ impl Rows<'_> {
             return;
         }
         let (windows, room) = (&self.across.each, self.across.room);
-        // What those windows read; of the pixels past the row's end, which are clear, nothing.
+        // Pixels past the row's end are clear and are not read.
         let read = windows[from].start..(windows[to - 1].start + room).min(pixels.len());
         for (source, pixel) in self.source[read.clone()].iter_mut().zip(&pixels[read]) {
             let [red, green, blue, alpha] = pixel.map(|byte| f32::from(byte) * BYTE_UNIT);
@@ -267,8 +253,8 @@ impl Rows<'_> {
         self.drawn[place] = drawn;
     }
 
-    /// The output row of `window`: the rows it reads, all of them kept, summed under `weights` in
-    /// `sums` (a row of blocks) and written to `out`, which is clear.
+    /// Sums the kept rows of `window` into `sums` and writes the output row to `out`, which must be
+    /// clear.
     fn blend(
         &self,
         window: &Range<usize>,
@@ -294,17 +280,16 @@ impl Rows<'_> {
         for (pixels, sums) in whole.iter_mut().zip(&sums[all.clone()]) {
             pixels.copy_from_slice(bytes(sums).as_flattened());
         }
-        // The last block, where the row ends in it.
+        // The last block may end past the row.
         if let Some(sums) = sums[all].get(whole.len()) {
             rest.copy_from_slice(&bytes(sums).as_flattened()[..rest.len()]);
         }
     }
 }
 
-/// The part of `row` that holds all its painted pixels, in whole steps of four; `None` when every
+/// The part of `row` that holds all its painted pixels, in steps of four, or `None` when every
 /// pixel is clear.
 fn painted(row: &[u8]) -> Option<Range<usize>> {
-    /// The alphas of four pixels.
     const ALPHAS: [u8; 16] = [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
     let paints = |four: &[u8; 16]| u128::from_ne_bytes(*four) & u128::from_ne_bytes(ALPHAS) != 0;
     let (fours, rest) = row.as_chunks::<16>();
@@ -319,8 +304,7 @@ fn painted(row: &[u8]) -> Option<Range<usize>> {
     Some(start..end)
 }
 
-/// The sum of `pixels`, each channel times its pixel's weight and then what it is weighted by; as
-/// many pixels as weights, a multiple of [`STEP`].
+/// The weighted sum of `pixels`. There are as many pixels as weights, a multiple of [`STEP`].
 #[inline(always)]
 fn weighted_sum(pixels: &[Source], weights: &[f32]) -> [f32; 4] {
     let steps = pixels.as_chunks::<STEP>().0.iter();
@@ -336,7 +320,7 @@ fn weighted_sum(pixels: &[Source], weights: &[f32]) -> [f32; 4] {
     sum
 }
 
-/// Adds the pixels `row` to `sums`: colour times `weight` times alpha, and alpha times `weight`.
+/// Adds colour times `weight` times alpha, and alpha times `weight`.
 fn add_weighted(sums: &mut [Block], row: &[Block], weight: f32) {
     for (sum, row) in sums.iter_mut().zip(row) {
         let color = |c: usize| -> [f32; LANES] {
@@ -347,15 +331,14 @@ fn add_weighted(sums: &mut [Block], row: &[Block], weight: f32) {
     }
 }
 
-/// 1 over each sum of alphas; 0 for a clear pixel, whose sums are all 0.
+/// 1 over each sum of alphas, and 0 for a clear pixel.
 #[inline(always)]
 fn over_alphas(alphas: &[f32; LANES]) -> [f32; LANES] {
     alphas.map(|alpha| if alpha != 0.0 { 1.0 / alpha } else { 0.0 })
 }
 
-/// The pixels of `sums`, of the first pass: colour over the sum of the alphas, and that over the
-/// sum of the weights (`over_sums` has 1 over each), truncated to a byte (a value past 1
-/// saturates) and over 255 again.
+/// The first pass's pixels: colour over the sum of the alphas, alpha over the sum of the weights,
+/// both truncated to a byte and divided by 255 again. A value past 1 saturates.
 #[inline(always)]
 fn scaled_across(sums: &[[f32; 4]; LANES], over_sums: &[f32; LANES]) -> Block {
     let plane = |c: usize| [sums[0][c], sums[1][c], sums[2][c], sums[3][c]];
@@ -369,7 +352,7 @@ fn scaled_across(sums: &[[f32; 4]; LANES], over_sums: &[f32; LANES]) -> Block {
     ]
 }
 
-/// The pixels of `sums`, of the second pass, as [`scaled_across`] makes them, in bytes.
+/// The second pass's pixels, computed as in [`scaled_across`], as bytes.
 #[inline(always)]
 fn to_bytes(sums: &Block, over_sum: f32) -> [[u8; 4]; LANES] {
     let over = over_alphas(&sums[3]);
@@ -380,7 +363,6 @@ fn to_bytes(sums: &Block, over_sum: f32) -> [[u8; 4]; LANES] {
     std::array::from_fn(|i| [red[i], green[i], blue[i], alpha[i]])
 }
 
-/// Each of `sums` times `over`, as a byte.
 #[inline(always)]
 fn truncated(sums: &[f32; LANES], over: &[f32; LANES]) -> [u8; LANES] {
     std::array::from_fn(|i| (sums[i] * over[i] * 255.0) as u8)

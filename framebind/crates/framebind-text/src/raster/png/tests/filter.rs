@@ -1,10 +1,7 @@
-//! The row filters against the specification's own words, a byte at a time.
-
 use crate::raster::png::PngError;
 use crate::raster::png::filter::unfilter;
 
-/// `rows` with their filters undone as the specification says (9.2): each byte from the ones to
-/// the left, above and above that one, 0 off the image.
+/// Undoes the filters one byte at a time, as the specification says (9.2).
 fn by_byte(rows: &[u8], pitch: usize, step: usize) -> Vec<u8> {
     let mut out = rows.to_vec();
     let stride = pitch + 1;
@@ -44,9 +41,8 @@ fn by_byte(rows: &[u8], pitch: usize, step: usize) -> Vec<u8> {
     out
 }
 
-/// Rows of every filter, with stretches of zeros as clear pixels have them (at the start, in the
-/// middle and at the end of rows, over clear and over painted ones), of widths that are and are
-/// not a multiple of four pixels.
+/// Rows of every filter, with stretches of clear pixels, of widths that are and are not a multiple
+/// of four pixels.
 #[test]
 fn filters_are_undone_as_the_specification_says() {
     let mut state = 1u32;

@@ -1,6 +1,4 @@
-//! The recorded public surface of `framebind-text`, as `framebind-core`'s `public_api` test records that
-//! crate's: a later change to it is a conscious one. `framebind-core` re-exports some of its types, so
-//! their fields, variants and methods are part of the framework's API.
+//! Compares the public API with its recorded list, so that no change to it goes unnoticed.
 
 #[path = "../../framebind-core/tests/surface/mod.rs"]
 mod surface;

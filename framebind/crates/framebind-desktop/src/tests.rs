@@ -1,13 +1,11 @@
-//! The `zero_on_free = off` check of `framebind-app.toml`, the window identity an `app!` line
-//! reads at compile time, and the facade's re-exports.
+//! Tests of the `zero_on_free = off` check, the window identity and the re-exports.
 
 use crate::{
     AppConfig, MAX_ZERO_ON_FREE_REASON_CHARS, ZeroOnFreeChoice, holds_zero_on_free_reason,
     require_zero_on_free_reason,
 };
 
-/// The check passes in const context, where `app!`'s expansion runs it: a failing check here
-/// would stop this test crate from building.
+/// The check passes in a const context, where `app!` runs it.
 const _: () = require_zero_on_free_reason("security.off.zero-on-free = \"a test fixture\"\n");
 
 #[test]
@@ -69,7 +67,7 @@ fn a_comment_as_the_value_is_refused() {
 
 #[test]
 fn a_key_under_a_table_is_refused() {
-    // Under `[app]` the line's key is `app.security.off.zero-on-free`, not the acknowledgement.
+    // The key is `app.security.off.zero-on-free` here.
     assert!(!holds_zero_on_free_reason(
         "[app]\nsecurity.off.zero-on-free = \"a reason\"\n"
     ));
@@ -83,7 +81,7 @@ fn an_unclosed_or_escaped_value_is_refused() {
     assert!(!holds_zero_on_free_reason(
         "security.off.zero-on-free = \"a \\\" reason\"\n"
     ));
-    // TOML reads `\b` and `\u0020` as escapes; the check takes no escape at all.
+    // The check takes no TOML escapes.
     assert!(!holds_zero_on_free_reason(
         "security.off.zero-on-free = \"a\\b\"\n"
     ));
@@ -103,7 +101,7 @@ fn a_control_character_in_the_reason_is_refused() {
     assert!(!holds_zero_on_free_reason(
         "security.off.zero-on-free = \"a\u{7f}reason\"\n"
     ));
-    // U+0085, a C1 control, as UTF-8.
+    // A C1 control character.
     assert!(!holds_zero_on_free_reason(
         "security.off.zero-on-free = \"a\u{85}reason\"\n"
     ));
@@ -132,7 +130,6 @@ fn a_byte_order_mark_before_the_line_passes() {
 
 #[test]
 fn a_table_after_a_byte_order_mark_is_refused() {
-    // In TOML the key is `t.security.off.zero-on-free`.
     assert!(!holds_zero_on_free_reason(&format!(
         "\u{FEFF}[t]\n{REASON_LINE}"
     )));
@@ -156,11 +153,10 @@ fn a_line_inside_a_multi_line_array_is_refused() {
     assert!(!holds_zero_on_free_reason(&format!(
         "list = [[1, 2],\n{REASON_LINE}]\n"
     )));
-    // An inline table across lines (TOML 1.1) is read the same way.
+    // TOML 1.1 allows an inline table across lines.
     assert!(!holds_zero_on_free_reason(&format!(
         "table = {{\n{REASON_LINE}}}\n"
     )));
-    // A one-line array closes on its own line.
     assert!(holds_zero_on_free_reason(&format!(
         "list = [1, [2]]\n{REASON_LINE}"
     )));
@@ -182,7 +178,7 @@ fn a_second_definition_of_the_key_is_refused() {
         "{REASON_LINE}{REASON_LINE}"
     )));
     assert!(!holds_zero_on_free_reason(&format!("{REASON_LINE}{empty}")));
-    // A dotted key under it makes the key a table as well.
+    // This makes the key a table.
     assert!(!holds_zero_on_free_reason(&format!(
         "{REASON_LINE}security.off.zero-on-free.why = 1\n"
     )));
@@ -190,8 +186,6 @@ fn a_second_definition_of_the_key_is_refused() {
 
 #[test]
 fn the_key_under_a_later_table_is_another_key() {
-    // Under `[app]` the key is `app.security.off.zero-on-free`, so the top-level line is the
-    // only acknowledgement, and lines of any kind may follow a header.
     assert!(holds_zero_on_free_reason(&format!(
         "{REASON_LINE}[app]\n{REASON_LINE}description = \"\"\"\nfree text\n\"\"\"\n"
     )));
@@ -205,8 +199,6 @@ fn the_refusal_names_the_file_and_the_key() {
 
 #[test]
 fn the_facade_reexports_one_host_per_target() {
-    // The one `run` the target has: the Linux host's, the Windows host's, or the facade's own
-    // on any other target.
     let run: fn(fn() -> AppConfig, ZeroOnFreeChoice) -> i32 = crate::run;
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -222,8 +214,7 @@ fn the_facade_reexports_one_host_per_target() {
     let _ = run;
 }
 
-/// An `app!` line built with both identity variables set: its expansion with the values given,
-/// as `app!` passes `option_env!`'s.
+/// An `app!` line built with both identity variables set.
 #[expect(dead_code, reason = "the line's `fn main` runs only in a binary")]
 mod declared_app {
     use crate::{AppConfig, WindowIdentity, ZeroOnFreeChoice};
@@ -249,7 +240,7 @@ mod declared_app {
     }
 }
 
-/// An `app!` line whose app names its own identity, built with both variables set.
+/// An `app!` line whose app sets its own identity too.
 #[expect(dead_code, reason = "the line's `fn main` runs only in a binary")]
 mod own_identity {
     use crate::{AppConfig, WindowIdentity, ZeroOnFreeChoice};
@@ -269,7 +260,7 @@ mod own_identity {
     }
 }
 
-/// An `app!` line built with neither variable set: a plain `cargo build`.
+/// An `app!` line built by a plain `cargo build`.
 #[expect(dead_code, reason = "the line's `fn main` runs only in a binary")]
 mod no_variables {
     use crate::{AppConfig, ZeroOnFreeChoice};
@@ -323,17 +314,15 @@ fn a_bad_variable_is_refused_without_its_value() {
 
 #[test]
 fn the_variable_names_are_the_build_tools() {
-    // The names `framebind build` sets: a misspelt name here reads
-    // no variable, and every app then builds with no identity.
+    // `framebind build` sets these names. With another name here, every app would build without an
+    // identity.
     assert_eq!(crate::__title_variable!(), "FRAMEBIND_DESKTOP_TITLE");
     assert_eq!(crate::__app_id_variable!(), "FRAMEBIND_DESKTOP_APP_ID");
 }
 
 #[test]
 fn the_app_line_reads_the_title_first() {
-    // `__app_main!` takes the title, then the app id. A test build sets neither variable, so
-    // the order is checked in the macro's text: a swapped read would give the title's value
-    // the app id's check, and the compositor a title as app id.
+    // A test build sets neither variable, so the order is checked in the source text.
     let source = include_str!("lib.rs");
     let title = source
         .find("option_env!($crate::__title_variable!())")

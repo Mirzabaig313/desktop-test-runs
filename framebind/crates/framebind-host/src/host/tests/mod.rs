@@ -33,6 +33,7 @@ mod ime_replace;
 mod key_input;
 mod keyboard;
 mod lost_frame;
+mod new_surface;
 mod pictures;
 mod present_time;
 mod purge;

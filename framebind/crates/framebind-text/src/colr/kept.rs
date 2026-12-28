@@ -1,30 +1,27 @@
-//! The coverage of the outlines a glyph has painted, kept until the glyph is drawn. The costliest
-//! emoji blend a drawing with a gradient cut to the same drawing, so they paint each of its outlines
-//! twice, in the same order; the second time its coverage is copied from here.
+//! Keeps the coverage of a glyph's outlines until the glyph is drawn. The costliest emoji paint
+//! each of their outlines twice, in the same order.
 
 use super::Affine;
 use super::area::Area;
 use crate::raster::outline::wipe_list;
 use crate::wrap::reserve_wiped;
 
-/// The paints a glyph has at least for its masks to be kept: fewer cost little, painted twice or not.
+/// The fewest paints of a glyph whose masks are kept.
 pub(super) const MIN_PAINTS: u64 = 512;
 
-/// The bytes that may be kept for each paint of the glyph, fewer than counting them took
-/// ([`super::budget`]) and gave back. A real emoji of 542 different outlines keeps 19 KB at 32 px and
-/// 58 KB at 100 px.
+/// Bytes that may be kept for each paint of the glyph, less than counting the paints took
+/// ([`super::budget`]).
 pub(super) const KEPT_PAINT_BYTES: usize = 24;
 
-/// The bytes that may be kept besides for each pixel of the glyph's canvas, an eighth of what one
-/// layer holds there. Their list may have room for twice as many.
+/// Bytes that may be kept in addition for each pixel of the canvas, an eighth of what a layer
+/// takes.
 pub(super) const KEPT_PX_BYTES: usize = 2;
 
-/// The places a mask is looked up at, by its key.
 const SLOTS: usize = 512;
 
-/// What the coverage of an outline follows from: the outline, the transform it is drawn under and
-/// the box it is cut to, mixed into 64 bits. Two that mix to the same would show one's shape for the
-/// other: by chance one time in 2^64, and a font made for it spoils its own glyph alone.
+/// A 64-bit hash of what decides an outline's coverage: the outline, its transform and the box it
+/// is cut to. A collision shows one shape for another. A font made to cause one spoils only its own
+/// glyph.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct MaskKey(u64);
 
@@ -49,9 +46,8 @@ impl MaskKey {
 #[derive(Clone, Copy)]
 struct Kept {
     key: MaskKey,
-    /// Where its bytes start.
     start: u32,
-    /// Its box, whose sides are within a canvas's: left, right, top and bottom.
+    /// Left, right, top and bottom.
     sides: [u16; 4],
 }
 
@@ -68,21 +64,21 @@ impl Kept {
     }
 }
 
-/// The masks kept, in the order they were made. They are kept until the glyph is drawn; past the
-/// most bytes no more are. Their shapes tell what text was shown, so all of it is wiped.
+/// The masks kept, in the order they were made. Their shapes tell what text was shown, so they are
+/// wiped.
 pub(super) struct KeptMasks {
     kept: Vec<Kept>,
     bytes: Vec<u8>,
-    /// For each slot, one more than the index of the first mask whose key has it, or 0. A later one
-    /// is found by the order alone.
+    /// For each slot, the index plus one of the first mask with that slot, or 0. Later masks of the
+    /// slot are found only by the order.
     slots: Vec<u16>,
-    /// The mask after the last one found: the next one asked for, when a drawing is repeated.
+    /// The mask after the last one found, which is the next one asked for when a drawing repeats.
     next: usize,
     most_bytes: usize,
 }
 
 impl KeptMasks {
-    /// For a glyph of `paints` paints with a canvas of `pixels`.
+    /// For a glyph of `paints` paints on a canvas of `pixels`.
     pub(super) fn new(paints: u64, pixels: usize) -> Self {
         let most_bytes = if paints < MIN_PAINTS {
             0
@@ -98,7 +94,6 @@ impl KeptMasks {
         }
     }
 
-    /// The box and the coverage kept for `key`.
     pub(super) fn find(&mut self, key: MaskKey) -> Option<(Area, &[u8])> {
         let is_key = |at: &usize| self.kept.get(*at).is_some_and(|kept| kept.key == key);
         let by_slot = || {
@@ -111,7 +106,7 @@ impl KeptMasks {
         Some((area, &self.bytes[start..start + area.pixels()]))
     }
 
-    /// Keeps `mask`, the coverage of `area`, for `key`, while there is room.
+    /// Keeps `mask`, the coverage of `area`, while there is room.
     pub(super) fn keep(&mut self, key: MaskKey, area: Area, mask: &[u8]) {
         let bytes = self.bytes.len() + mask.len();
         let index = self.kept.len() + 1;
@@ -134,14 +129,12 @@ impl KeptMasks {
         }
     }
 
-    /// The bytes held.
     #[cfg(test)]
     pub(super) fn held_bytes(&self) -> usize {
         self.kept.len() * size_of::<Kept>() + self.bytes.len()
     }
 
-    /// The bytes of the three lists' blocks, spare room included: the records, the coverage and the
-    /// slots.
+    /// The bytes allocated for the records, the coverage and the slots.
     #[cfg(test)]
     pub(super) fn room_bytes(&self) -> [usize; 3] {
         [

@@ -16,7 +16,7 @@ use framebind_plugin_connectivity::platform::{CHANGED, NetworkSource, STATE};
 use framebind_portal::Bus;
 use framebind_test::plugin::half::HalfDriver;
 use zbus::Address;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use super::{MAX_STATUS_CALL_MS, PortalSource};
 use crate::half::ConnectivityHalf;
@@ -31,8 +31,8 @@ use fake::{
     Answer, FakePortal, bus_that_starts_a_portal, full_status, has_started_portal, signal_change_as,
 };
 use fixture::{
-    LONG, Peer, SilentBus, TestBus, TestFolder, addresses_of_no_bus, is_alone, lock, open_sockets,
-    thread_names, wait_closed,
+    LONG, Peer, SilentBus, TestBus, TestFolder, addresses_of_no_bus, is_alone, is_thread_of_zbus,
+    lock, open_sockets, thread_names, wait_closed,
 };
 
 const BOUND: Duration = Duration::from_millis(MAX_STATUS_CALL_MS as u64);
@@ -194,7 +194,7 @@ fn a_portal_of_version_2_is_read() {
 
 /// Answers of `GetStatus` that tell no state.
 fn broken_answers() -> Vec<Answer> {
-    let with = |key: &'static str, value: Value<'static>| {
+    let with = |key: &'static str, value: Variant<'static>| {
         let Answer::Status(mut status) = online() else {
             unreachable!("a status is made of its values");
         };
@@ -210,14 +210,14 @@ fn broken_answers() -> Vec<Answer> {
         Answer::Status(status)
     };
     vec![
-        with("available", Value::U32(1)),
-        with("metered", Value::from("yes")),
-        with("connectivity", Value::I32(4)),
-        with("connectivity", Value::U64(4)),
-        with("connectivity", Value::Value(Box::new(Value::U32(4)))),
-        with("connectivity", Value::U32(0)),
-        with("connectivity", Value::U32(5)),
-        with("available", Value::Bool(false)),
+        with("available", Variant::U32(1)),
+        with("metered", Variant::from("yes")),
+        with("connectivity", Variant::I32(4)),
+        with("connectivity", Variant::U64(4)),
+        with("connectivity", Variant::Variant(Box::new(Variant::U32(4)))),
+        with("connectivity", Variant::U32(0)),
+        with("connectivity", Variant::U32(5)),
+        with("available", Variant::Bool(false)),
         without("available"),
         without("metered"),
         without("connectivity"),
@@ -452,7 +452,7 @@ fn no_executor_thread_of_zbus_runs() {
     portal.wait_call();
     let reading = thread_names();
     for name in watching.iter().chain(&reading) {
-        assert!(!name.starts_with("zbus"), "an executor of zbus's: {name}");
+        assert!(!is_thread_of_zbus(name), "a thread of zbus's: {name}");
     }
     assert_eq!(read.answer(), Err(PluginError::Missing));
 }

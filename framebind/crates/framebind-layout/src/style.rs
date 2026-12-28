@@ -1,8 +1,7 @@
-//! Style types for the flexbox subset. All lengths are logical pixels (dp).
+//! Style types. All lengths are logical pixels (dp).
 
-/// A length. `Percent` is 0..=100 of the parent's content box; it is `Auto` when that size is
-/// not known. A `Dp` is held to 0..=[`MAX_DP`](crate::MAX_DP) and a `Percent` to 0..=100 (NaN
-/// and infinite values become 0).
+/// A length. A `Dp` is held to 0..=[`MAX_DP`](crate::MAX_DP) and a `Percent` to 0..=100. NaN and
+/// infinite values become 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub enum Dimension {
@@ -11,7 +10,8 @@ pub enum Dimension {
     Auto,
     /// A fixed length in dp.
     Dp(f32),
-    /// A share, 0..=100, of the parent's content box on the same axis.
+    /// A share, 0..=100, of the parent's content box on the same axis. Counts as `Auto` when the
+    /// parent's size is not known.
     Percent(f32),
 }
 
@@ -36,19 +36,16 @@ pub enum Align {
     Center,
     /// At the cross-axis end.
     End,
-    /// Filling the cross axis (less the child's cross margins, within its min and max), when
-    /// the child has no size of its own there (`Auto`, or a percentage of an unknown size);
-    /// a child with one is placed at the start, as with `Start`.
+    /// Fills the cross axis, less the child's margins and within its min and max. A child with a
+    /// cross size of its own is placed as with `Start`.
     #[default]
     Stretch,
 }
 
 /// Main-axis distribution of free space.
 ///
-/// When the children overflow the line (negative free space), every variant
-/// starts at the line start, like CSS `safe` alignment: content never moves
-/// off the start edge where it could not be scrolled back. (Plain CSS centres
-/// `Center`, `SpaceAround` and `SpaceEvenly` there.)
+/// Children that overflow the line start at the line start with every variant, like CSS `safe`
+/// alignment, so that scrolling can reach all of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Justify {
@@ -59,9 +56,9 @@ pub enum Justify {
     Center,
     /// Packed at the line end.
     End,
-    /// The free space between the children; none before the first or after the last.
+    /// The free space goes between the children, none at the ends.
     SpaceBetween,
-    /// An equal share around each child (half of it at the line's ends).
+    /// An equal share around each child, so half a share at the ends.
     SpaceAround,
     /// Equal gaps between the children and at both ends of the line.
     SpaceEvenly,
@@ -69,29 +66,21 @@ pub enum Justify {
 
 /// Whether a row's children may wrap onto further lines (CSS `flex-wrap`).
 ///
-/// With [`FlexWrap::Wrap`] a row's children are placed in order on a line until the next one
-/// would not fit the row's content width; it starts a new line below. A child wider than the
-/// line has a line of its own, and shrinks or overflows there as it would without wrap. The
-/// container's `gap` applies between the children on a line and between lines. Each line is
-/// as tall as its tallest child, and `align_items` / `align_self` place the children within
-/// their line; `grow`, `shrink` and `justify` apply to each line on its own. A row that wraps
-/// is as tall as its lines and the gaps between them, so its height depends on its width, as
-/// wrapped text's does. When the container is taller than its lines (a definite height), the
-/// spare height is shared equally between the lines, as CSS's default `align-content` does.
+/// Lines are filled in order. A child that does not fit the rest of the line starts a new one, and
+/// a child wider than the line gets a line of its own. `gap` applies between children and between
+/// lines. `grow`, `shrink`, `justify` and the alignment work within each line.
 ///
-/// A row whose children fit on one line is measured and laid out exactly as without wrap. With
-/// no width of its own, that means: on one line at its content width (percentages count as
-/// `Auto` there, as in CSS) and at the width offered to it. Otherwise it fills the width
-/// offered, takes its children's percentages of it, and breaks its lines there.
+/// A line is as tall as its tallest child. In a row taller than its lines, the lines share the
+/// spare height equally.
 ///
-/// Columns do not wrap: a column with `Wrap` is laid out as with `NoWrap`.
+/// A wrapping row whose children fit on one line is laid out as without wrap. Columns never wrap.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FlexWrap {
-    /// One line: children that do not fit shrink, or overflow from the line start.
+    /// One line. Children that do not fit shrink, or overflow from the line start.
     #[default]
     NoWrap,
-    /// A row's children wrap onto further lines when they do not fit (see the type's docs).
+    /// A row's children wrap onto further lines when they do not fit.
     Wrap,
 }
 
@@ -102,25 +91,25 @@ pub enum Position {
     /// Placed by the flex flow.
     #[default]
     Relative,
-    /// Placed by `inset` within the parent's padding box (here its border box: there are no
-    /// borders); ignored by the flex flow. `start` wins over `end` and `top` over `bottom`;
-    /// with neither set on an axis it sits at the start. With both set and no size of its own
-    /// on that axis, it is stretched between them. Its percentages are of the parent's border
-    /// box.
+    /// Placed by `inset` within the parent's border box, outside the flex flow. Percentages are of
+    /// that box.
+    ///
+    /// `start` wins over `end` and `top` over `bottom`. With neither set on an axis the child sits
+    /// at the start. With both set and no size of its own on that axis, it is stretched between
+    /// them.
     Absolute,
 }
 
-/// Lengths for the four sides of a box (padding or margin), in dp. Negative, NaN and
-/// infinite sides count as 0 in a layout.
+/// Lengths for the four sides of a box, in dp. Negative, NaN and infinite sides count as 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Edges {
     /// The top side.
     pub top: f32,
-    /// The end side: the right side, as the layout does not mirror for right-to-left text (D-LAYOUT-05, R-CORE-18).
+    /// Right. The layout does not mirror for right-to-left text.
     pub end: f32,
     /// The bottom side.
     pub bottom: f32,
-    /// The start side: the left side, as the layout does not mirror for right-to-left text (D-LAYOUT-05, R-CORE-18).
+    /// Left. The layout does not mirror for right-to-left text.
     pub start: f32,
 }
 
@@ -139,30 +128,27 @@ impl Edges {
     }
 }
 
-/// Offsets for absolute children, in dp; `None` means unset, as in CSS. A negative, NaN or
-/// infinite offset counts as 0 (see [`Position::Absolute`]).
+/// Offsets for absolute children, in dp. `None` is unset. Negative, NaN and infinite offsets count
+/// as 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Offsets {
-    /// Distance from the parent's top padding edge.
+    /// Distance from the parent's top edge.
     pub top: Option<f32>,
-    /// The end side: the right side, as the layout does not mirror for right-to-left text (D-LAYOUT-05, R-CORE-18).
+    /// Distance from the parent's right edge. The layout does not mirror for right-to-left text.
     pub end: Option<f32>,
-    /// Distance from the parent's bottom padding edge.
+    /// Distance from the parent's bottom edge.
     pub bottom: Option<f32>,
-    /// The start side: the left side, as the layout does not mirror for right-to-left text (D-LAYOUT-05, R-CORE-18).
+    /// Distance from the parent's left edge. The layout does not mirror for right-to-left text.
     pub start: Option<f32>,
 }
 
-/// A node's layout style: the CSS flexbox properties this crate supports. Build one with
-/// struct-update syntax from the default, `LayoutStyle { grow: 1.0, ..LayoutStyle::default() }`,
-/// so a property added later takes its default and existing code keeps compiling.
+/// A node's layout style. Build one with `LayoutStyle { grow: 1.0, ..LayoutStyle::default() }`,
+/// which keeps compiling when a property is added.
 ///
-/// A style is cleaned when it reaches the tree ([`LayoutTree::new_node`](crate::LayoutTree::new_node),
-/// [`LayoutTree::set_style`](crate::LayoutTree::set_style)): every length, gap, padding,
-/// margin, inset, `grow` and `shrink` that is negative, NaN or infinite becomes 0, and one over
-/// [`MAX_DP`](crate::MAX_DP) becomes `MAX_DP`; a percentage is held to 0..=100. An
-/// `aspect_ratio` that is not finite or not above 0 becomes `None`. There are no
-/// negative margins or insets.
+/// [`LayoutTree::new_node`](crate::LayoutTree::new_node) and
+/// [`LayoutTree::set_style`](crate::LayoutTree::set_style) clean the style: negative, NaN and
+/// infinite values become 0, lengths are capped at [`MAX_DP`](crate::MAX_DP) and percentages at
+/// 100. Negative margins and insets are not supported.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutStyle {
     /// The main axis of the children (`flex-direction`).
@@ -171,28 +157,27 @@ pub struct LayoutStyle {
     pub wrap: FlexWrap,
     /// Space between adjacent children on the main axis, and between wrapped lines, in dp.
     pub gap: f32,
-    /// Space inside the border box, around the children.
+    /// Space inside the border box, around the children. The box is never smaller than its padding.
     pub padding: Edges,
-    /// Space outside the border box. No `auto` margins and no margin collapsing.
+    /// Space outside the border box. There are no `auto` margins and margins do not collapse.
     pub margin: Edges,
     /// Border-box width.
     pub width: Dimension,
     /// Border-box height.
     pub height: Dimension,
-    /// Lower bound on the width. The padding is a lower bound too: a box is never narrower
-    /// than its left and right padding. When it is larger than `max_width`, it wins.
+    /// Lower bound on the width. It wins over a smaller `max_width`.
     pub min_width: Dimension,
-    /// Lower bound on the height, as `min_width` for the top and bottom padding.
+    /// Lower bound on the height. It wins over a smaller `max_height`.
     pub min_height: Dimension,
-    /// Upper bound on the width (`Auto`: [`MAX_DP`](crate::MAX_DP)).
+    /// Upper bound on the width. `Auto` is [`MAX_DP`](crate::MAX_DP).
     pub max_width: Dimension,
-    /// Upper bound on the height (`Auto`: [`MAX_DP`](crate::MAX_DP)).
+    /// Upper bound on the height. `Auto` is [`MAX_DP`](crate::MAX_DP).
     pub max_height: Dimension,
     /// Share of the line's free space this node takes (`flex-grow`).
     pub grow: f32,
     /// Share of the line's overflow this node gives up (`flex-shrink`), weighted by its basis.
     pub shrink: f32,
-    /// Main-axis size before grow and shrink (`flex-basis`); `Auto` uses the width or height.
+    /// Main-axis size before grow and shrink (`flex-basis`). `Auto` uses the width or height.
     pub basis: Dimension,
     /// Cross-axis alignment of the children.
     pub align_items: Align,
@@ -202,20 +187,18 @@ pub struct LayoutStyle {
     pub justify: Justify,
     /// In the flex flow, or placed by `inset`.
     pub position: Position,
-    /// Absolute only.
+    /// Offsets of an [`Absolute`](Position::Absolute) node.
     pub inset: Offsets,
-    /// Width over height (`16.0 / 9.0` for a 16:9 box), or `None`. When one side is definite
-    /// (set, a percentage of a definite size, or given by the flex flow) and the other is
-    /// `Auto`, the other is that side over or times the ratio, then held to its own min and
-    /// max. A box with a ratio and an `Auto` main size and basis, aligned `Stretch`, takes the
-    /// cross space offered to it (less its margins, held to its cross limits) as its cross
-    /// size, and its main size from that. After the flow its cross size follows its main size
-    /// by the ratio: it is never stretched to its line. This differs from CSS flexbox, where a
-    /// stretched item keeps its line's cross size and ignores its ratio. With both sides
-    /// definite the ratio is ignored; with neither, the width is found as without a ratio and
-    /// the height follows it. The side the ratio gives may be larger than the parent's, and
-    /// the box then overflows its parent. A ratio that is not finite or not above 0 is cleaned
-    /// to `None`.
+    /// Width over height, `16.0 / 9.0` for a 16:9 box. Values that are not finite or not above 0
+    /// become `None`.
+    ///
+    /// When one side is definite and the other is `Auto`, the other follows from the ratio, within
+    /// its own min and max. It may overflow the parent. With both sides definite the ratio is
+    /// ignored. With neither, the content gives the width and the height follows.
+    ///
+    /// Unlike in CSS, a stretched box keeps its ratio. With an `Auto` main size and basis it takes
+    /// the cross space offered to it and gets its main size from that. After grow and shrink its
+    /// cross size follows its main size.
     pub aspect_ratio: Option<f32>,
 }
 

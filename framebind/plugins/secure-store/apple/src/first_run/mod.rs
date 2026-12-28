@@ -46,6 +46,12 @@
 
 #[cfg(any(all(target_os = "ios", not(target_abi = "macabi")), all(test, unix)))]
 pub(crate) mod folder;
+#[cfg(any(
+    all(target_os = "ios", not(target_abi = "macabi")),
+    all(test, target_vendor = "apple")
+))]
+#[expect(unsafe_code, reason = "`mkdir`, declared by hand")]
+mod make_one;
 
 use std::io::ErrorKind;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

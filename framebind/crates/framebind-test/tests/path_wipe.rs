@@ -1,10 +1,6 @@
-//! A `Path`'s points are wiped before their block is freed: when the path drops, when it grows
-//! past its capacity, and when a clone and the path both drop. The spy allocator is this
-//! binary's global allocator, so it is its own test binary; `watch` counts the blocks freed
-//! holding the marker.
-//!
-//! The marker is the points' bytes, so it shows only the point list: the verbs, the caller's
-//! own copies of the points and the command list a canvas maps from the path are not watched.
+//! A `Path` wipes its points before their memory is freed: when it drops, when it grows, and in a
+//! clone. The marker is the bytes of the points, so these tests do not see the path's verbs or what
+//! a canvas makes from the path.
 
 use framebind_core::{MAX_DP, PaintRect, Path};
 use framebind_test::free_spy::{FreeSpy, watch};
@@ -12,14 +8,11 @@ use framebind_test::free_spy::{FreeSpy, watch};
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// The bytes of four points `(v, v)`, each `v` one little-endian `f32` of four printable
-/// bytes, written twice: the block holds the marker whichever order a tuple keeps its fields
-/// in. Each fourth byte (an `f32`'s top byte) is a digit, so every `v` is a small, finite,
-/// positive number that the path keeps as it is (checked in `the_marker_points_are_kept_exactly`).
-/// A `'static` literal: the heap copies of it are the path's own.
+/// The bytes of four points `(v, v)`. Each `v` is a little-endian `f32` of four printable bytes,
+/// whose last one is a digit, so `v` is a small positive number.
 const MARKER: &str = "Sig1Sig1nat2nat2ure3ure3Pth4Pth4";
 
-/// The `i`th of the marker's four points, read from the literal, so no heap copy is made.
+/// The `i`th of the marker's points, read from the literal so that no heap copy is made.
 fn point(i: usize) -> (f32, f32) {
     let at = 8 * (i % 4);
     let bytes = &MARKER.as_bytes()[at..at + 4];
@@ -27,8 +20,7 @@ fn point(i: usize) -> (f32, f32) {
     (v, v)
 }
 
-/// A path of a move and lines through the marker's points, `points` in all, in order, so
-/// each run of four holds the marker.
+/// A path through `points` points that repeat the marker's four in order.
 fn marked(points: usize) -> Path {
     let mut path = Path::new();
     path.move_to(point(0));
@@ -62,8 +54,7 @@ fn a_dropped_path_frees_no_marker() {
 
 #[test]
 fn a_growing_path_frees_no_marker() {
-    // 64 points: the point list passes capacities of 4, 8, 16 and 32 points, each a block
-    // that holds the marker when the list moves to a larger one.
+    // With 64 points the list grows several times and leaves a block with the marker each time.
     let (path, freed) = watch(MARKER, || marked(64));
     assert_eq!(freed, 0, "a block left behind by growth held the points");
     let ((), freed) = watch(MARKER, || drop(path));

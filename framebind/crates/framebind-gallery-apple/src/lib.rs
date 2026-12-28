@@ -90,6 +90,8 @@ framebind_apple::app!(|| {
     use framebind_plugin_demo_apple::DemoHalf;
     use framebind_plugin_file_picker_apple::FilePickerHalf;
     use framebind_plugin_live_update_apple::LiveUpdateHalf;
+    use framebind_plugin_notifications_apple::NotificationsHalf;
+    use framebind_plugin_secure_store_apple::SecureStoreHalf;
 
     // The gallery is the lab app: its Lab page shows the frame report's render time, scene cost
     // and GPU time, so the backend makes one. Every frame pays for it (a `Scene::cost_routed`
@@ -109,4 +111,6 @@ framebind_apple::app!(|| {
         .platform_half(FilePickerHalf::new())
         .platform_half(DemoHalf::new())
         .platform_half(LiveUpdateHalf::new())
+        .platform_half(NotificationsHalf::new())
+        .platform_half(SecureStoreHalf::new())
 });

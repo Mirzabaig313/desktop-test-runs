@@ -12,6 +12,8 @@
 	<string>FramebindLiveUpdate</string>
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
+	<key>FramebindLiveUpdates</key>
+	<true/>
 	<key>MinimumOSVersion</key>
 	<string>16.1</string>
 	<key>NSExtension</key>

@@ -1,5 +1,3 @@
-//! `TestApp`'s fake native side.
-
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -7,41 +5,33 @@ use framebind_core::plugin::{NativeSide, Outgoing, TestNative};
 
 use crate::app::TestApp;
 
-/// The most deliveries [`TestApp::deliver_plugins`] makes before it gives up.
+/// The most deliveries of [`TestApp::deliver_plugins`]. `STILL_WAITING` names it.
 const MAX_PLUGIN_DELIVERIES: u32 = 32;
 
-/// What `install_announcing_native` panics with when the app sent its native side something as
-/// it was installed.
 const NOT_QUIET: &str = "install_announcing_native needs an app with no held call and no listener";
 
-/// What `deliver_plugins` panics with when work still waits after `MAX_PLUGIN_DELIVERIES`.
 const STILL_WAITING: &str = "deliveries still waiting after 32 of them";
 
 impl TestApp {
-    /// Installs a [`TestNative`] as the app's native side, with `set_answers` called on it
-    /// first, and draws one frame so the answers are delivered. A call made from now on, by a
-    /// handler say, is sent to it at once and answered by what `set_answers` set.
+    /// Installs a [`TestNative`] as the app's native side, after `set_answers` ran on it, and draws
+    /// one frame. It answers every call made from now on.
     ///
-    /// It cannot answer a call the root's build made: the first frame, drawn at creation, has
-    /// answered it `Missing` already. [`TestApp::with_native`] installs before that frame.
+    /// For a call that the root's build makes, use [`TestApp::with_native`]: the first frame has
+    /// already answered it with `Missing`.
     pub fn install_native(&mut self, set_answers: impl FnOnce(&TestNative)) -> Arc<TestNative> {
         let native = TestNative::install_with(&mut self.app, set_answers);
         self.frame();
         native
     }
 
-    /// [`install_native`](Self::install_native) behind a native side that sends `()` on the
-    /// returned receiver for each message it hands to the [`TestNative`], after the
-    /// `TestNative` recorded it (and answered it, when `set_answers` set an answer). A test on
-    /// another thread waits on the receiver, with `recv_timeout` as a hang guard, to know a
-    /// call was handed over without polling. A send to a receiver the test dropped is ignored.
+    /// As [`install_native`](Self::install_native), and the returned receiver gets a `()` for each
+    /// message, after the [`TestNative`] recorded and answered it. A test that calls from another
+    /// thread can wait on it, with `recv_timeout`, instead of polling.
     ///
     /// # Panics
     ///
-    /// With "install_announcing_native needs an app with no held call and no listener", when
-    /// the app sent anything to the `TestNative` as it was installed, which a held call or a
-    /// listening root does: those would reach it twice. Install it on an app no call was
-    /// made in and no channel is listened on, such as [`TestApp::bare`]'s.
+    /// When the app has a call waiting for a native side or listens on a channel, because those
+    /// messages would arrive twice. Use an app without either, such as [`TestApp::bare`].
     pub fn install_announcing_native(
         &mut self,
         set_answers: impl FnOnce(&TestNative),
@@ -52,10 +42,9 @@ impl TestApp {
         (native, announced)
     }
 
-    /// Installs a [`TestNative`] with `set_answers`, then puts it behind a native side that
-    /// sends `value` on `sent` for each message, after the `TestNative` recorded it, and draws
-    /// one frame. Returns the `TestNative` and what it recorded at its own install (the held
-    /// calls and the `Listen`s of a listening root), which the replace sends it again.
+    /// Installs a [`TestNative`], then puts a native side in front of it that sends `value` on
+    /// `sent` for each message. Returns what the `TestNative` recorded at its own install, which
+    /// the second install sends again.
     pub(crate) fn install_announcing<T: Clone + Send + Sync + 'static>(
         &mut self,
         set_answers: impl FnOnce(&TestNative),
@@ -69,24 +58,18 @@ impl TestApp {
             sent,
             value,
         };
-        // Replaces the bare `TestNative`: a call pending on it ends `HostGone`.
-        self.app
-            .plugin_bridge()
-            .set_native(Arc::new(announcing) as Arc<dyn NativeSide>);
+        // A call pending on the bare `TestNative` ends as `HostGone`.
+        self.app.plugin_bridge().set_native(Arc::new(announcing));
         self.frame();
         (native, at_install)
     }
 
-    /// Calls `App::deliver_plugin` until it says nothing ran: the waiting reply callbacks, event
-    /// listeners and `ui_channel` values have run, those queued by a callback included.
-    ///
-    /// It makes at most 32 deliveries: after the 32nd it only asks whether work waits
-    /// (`App::plugin_work_pending`), and runs none.
+    /// Runs the waiting plugin work until none is left: reply callbacks, event listeners and
+    /// `ui_channel` values, including those that a callback queues.
     ///
     /// # Panics
     ///
-    /// With "deliveries still waiting after 32 of them", when work still waits after 32
-    /// deliveries: every test that delivers proves the queue drains.
+    /// When work still waits after 32 deliveries.
     pub fn deliver_plugins(&mut self) {
         for _ in 0..MAX_PLUGIN_DELIVERIES {
             if !self.app.deliver_plugin() {
@@ -97,8 +80,7 @@ impl TestApp {
     }
 }
 
-/// A native side that hands each message to a `TestNative`, which records it, then sends
-/// `value` to the test.
+/// Hands each message to a `TestNative`, then sends `value`.
 struct Announcing<T> {
     native: Arc<TestNative>,
     sent: Sender<T>,
@@ -108,7 +90,7 @@ struct Announcing<T> {
 impl<T: Clone + Send + Sync> NativeSide for Announcing<T> {
     fn send(&self, message: Outgoing) {
         self.native.send(message);
-        // The test may be gone: nothing is left to tell.
+        // The test may have dropped the receiver.
         let _ = self.sent.send(self.value.clone());
     }
 }

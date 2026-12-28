@@ -1,8 +1,4 @@
-//! The heap operations of the density (rule 11): a change costs what any signal write that
-//! reruns a binding costs, a value it already has costs none, and the frame after a change and
-//! the steady frames make none, once the app is warm. The counting allocator
-//! is this binary's global allocator, so it is its own test binary. `framebind-core` forbids
-//! `unsafe` and cannot count, so these tests live here.
+//! A change of the density costs what any signal write that reruns a binding costs.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,14 +16,10 @@ const INK: Rgba = Rgba(20, 20, 20, 255);
 const LIGHT: Rgba = Rgba(240, 240, 240, 255);
 const DARK: Rgba = Rgba(30, 30, 30, 255);
 
-/// The heap operations of a signal write that reruns one binding: none. The new value takes the
-/// old one's place in its box (`Signal::set`), and the write's walk and the binding's rerun
-/// touch no heap, as the runtime keeps its lists' room (`reactive_heap.rs`,
-/// `docs/architecture.md` §8; 10 before 2026-12-17, then 2, the box, before 2026-12-18).
+/// The new value takes the old one's box, and the runtime keeps the room of its lists.
 const BINDING_WRITE_OPS: u64 = 0;
 
-/// A box whose fill follows the density, a second box whose fill follows a plain flag (the
-/// control), and a text, painted and at rest.
+/// A box whose fill follows the density, a control box whose fill follows a flag, and a text.
 fn app_following_density() -> (TestApp, Signal<bool>) {
     let out: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let given = Rc::clone(&out);
@@ -69,8 +61,7 @@ fn sized(w: f32, h: f32) -> LayoutStyle {
     }
 }
 
-/// Warms the app: each value of the density and of the flag is written once, so what a rerun
-/// reuses is set up.
+/// As [`app_following_density`], after each value was written once.
 fn warmed() -> (TestApp, Signal<bool>) {
     let (mut app, flag) = app_following_density();
     for density in [Density::Compact, Density::Touch] {

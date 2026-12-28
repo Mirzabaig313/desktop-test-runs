@@ -1,22 +1,11 @@
-//! One `COLR` glyph at a pixel size: its pixel box, then its paint graph drawn by
-//! [`ColrRaster`] into a bitmap placed like any other glyph bitmap.
+//! Draws one `COLR` glyph at a pixel size: finds its pixel box, then paints it with [`ColrRaster`].
 //!
-//! Bounds: a paint graph's `ClipList` box when the font has one (every Noto COLRv1 glyph
-//! does), else a first, cheap pass over the paint graph that only unions the control boxes of
-//! the outlines it refers to (each box's corners mapped through the transform current at that
-//! point). Either is scaled to pixels, y-flipped, rounded outward and padded by 1 px, so
-//! antialiased edges are never cut off. Version 0 layers are never clipped, so their box is
-//! always the bounds pass's, placed as swash placed them ([`Placement::of_layers`]). The pass
-//! runs only on a glyph within the paint budget, and stops at [`MAX_PAINT_CALLS`] calls as the
-//! painting does.
+//! The box is the glyph's `ClipList` box. Without one, a first pass over the paint graph unions the
+//! control boxes of its outlines. Version 0 layers always use that pass and are placed by swash's
+//! rule ([`Placement::of_layers`]).
 //!
-//! Every outline, in that pass and in the painting, is drawn by read-fonts at the font's
-//! location, with the working memory the painter keeps ([`OutlineScratch::memory`], at most
-//! [`MAX_OUTLINE_MEMORY_BYTES`]): a paint graph's in font units, mapped through its
-//! transforms; version 0 layers', which no transform moves, at the pixel size, in 26.6 fixed
-//! point as swash drew them.
-//!
-//! [`MAX_OUTLINE_MEMORY_BYTES`]: crate::raster::outline::MAX_OUTLINE_MEMORY_BYTES
+//! A paint graph's outlines are drawn in font units and mapped through its transforms. Version 0
+//! layers have no transforms and are drawn at the pixel size, in 26.6 fixed point.
 
 use std::fmt;
 
@@ -34,38 +23,34 @@ use crate::font::Detached;
 use crate::raster::outline::OutlineScratch;
 use crate::raster::work::{ColorWork, OutlineReader, Read};
 
-/// The palette color glyphs are drawn with.
 const PALETTE: u32 = 0;
 
-/// The most paints times canvas pixels one glyph may cost (256 Mi): a 48 px emoji may visit its
-/// whole budget of paints, a 600 px one about 700. Checked before anything is drawn; the glyph's
-/// [`ColorWork`] bounds what the paints cost.
+/// Most paints times canvas pixels of one glyph (256 Mi), checked before anything is drawn. A 48 px
+/// emoji may use its whole paint budget, a 600 px one about 700 paints.
 const MAX_PAINT_PIXELS: u64 = 256 << 20;
 
-/// Padding around the bounds of a paint graph, in pixels.
+/// Padding around the bounds of a paint graph, in px, so that antialiased edges are not cut off.
 const PAD: f32 = 1.0;
 
-/// How a glyph's `COLR` records are found. Each paints a glyph from its version 1 paint graph
-/// where it has one that reads, else from its version 0 layers (read-fonts' choice), so a font
-/// that has both versions paints each glyph from the version it gives that glyph. They differ
-/// in what a glyph without a usable record gives.
+/// How a glyph's `COLR` records are found. Either way a glyph is painted from its version 1 graph
+/// when it has a readable one, else from its version 0 layers. The two differ for a glyph without a
+/// usable record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Records {
-    /// A `ColrV1` font's glyphs: a record whose paint does not read is a broken color glyph.
+    /// For a `ColrV1` font. A record whose paint does not read is a broken colour glyph.
     Graph,
-    /// The glyphs of a `Layers` font, and the second source of a `Bitmap` font, which may have
-    /// no `COLR` or no `CPAL`: a glyph with no record that reads is a plain one, drawn from its
-    /// outline.
+    /// For a `Layers` font, and for a `Bitmap` font as its second source. A glyph without a
+    /// readable record is drawn from its outline.
     Layers,
 }
 
-/// The outcome of drawing one glyph from the `COLR` table. Its `Debug` prints a drawn glyph's
-/// size and byte length, never its pixels or its offsets from the pen.
+/// The result of drawing a glyph from the `COLR` table. `Debug` prints sizes, never pixels or
+/// offsets from the pen.
 pub(crate) enum ColrGlyph {
-    /// The glyph has no `COLR` paint record (a space, a plain digit): draw its outline.
+    /// No `COLR` record. Draw the outline.
     NotColor,
-    /// Premultiplied sRGB RGBA8, `w * h * 4` bytes, `left` pixels right of the pen and `top`
-    /// pixels above the baseline.
+    /// Premultiplied sRGB RGBA8, `w * h * 4` bytes, `left` pixels right of the pen and `top` pixels
+    /// above the baseline.
     Drawn {
         w: u32,
         h: u32,
@@ -73,14 +58,12 @@ pub(crate) enum ColrGlyph {
         top: i32,
         rgba: Vec<u8>,
     },
-    /// Its box is over [`MAX_SIDE`] pixels on a side; nothing was allocated for it.
+    /// A side of its box is over [`MAX_SIDE`]. Nothing was allocated.
     TooBig,
-    /// A version 0 glyph whose layers cover no pixel box (no layer, or layers with no outline
-    /// point): drawn blank, as swash drew it.
+    /// A version 0 glyph whose layers cover no pixel.
     Blank,
-    /// It has a paint record but could not be drawn faithfully (the table is unreadable, the
-    /// graph is broken, degraded, over its budget of paints or work, or stopped by read-fonts
-    /// with an error, or it painted nothing): fall back to the outline.
+    /// It has a record but could not be drawn faithfully: broken, degraded, over a budget, or
+    /// nothing was painted. Draw the outline.
     Failed,
 }
 
@@ -103,15 +86,13 @@ impl fmt::Debug for ColrGlyph {
     }
 }
 
-/// A font model's outlines, drawn at the model's location in font units (or at `ppem` pixels
-/// per em when set), with the working memory `scratch` keeps, each taken from the colour glyph's
+/// A font model's outlines, in font units or at `ppem` pixels per em, charged to the colour glyph's
 /// budget.
 pub(super) struct ModelOutlines<'a> {
     reader: OutlineReader<'a>,
     scratch: &'a mut OutlineScratch,
     work: &'a ColorWork,
     ppem: Option<f32>,
-    /// The outlines asked for, drawn or not.
     #[cfg(test)]
     pub(super) asked: usize,
 }
@@ -154,15 +135,14 @@ impl GlyphOutlines for ModelOutlines<'_> {
     }
 }
 
-/// The raw bytes of `font`'s `COLR` table, which the paint budget reads.
+/// The raw `COLR` table, which the paint budget reads.
 pub(super) fn colr_bytes(font: &model::Font) -> Option<&[u8]> {
     let colr = font.tables().colr().ok()?;
     Some(colr.offset_data().as_bytes())
 }
 
-/// Draws `glyph` of `font` (the font at the weight drawn: read-fonts takes the variation from
-/// it) from `records` at `px` pixels per em with palette 0 and a black foreground, its outlines
-/// drawn with the working memory of `scratch`.
+/// Draws `glyph` at `px` pixels per em, with palette 0 and black as the text colour. `font` is
+/// already at the weight drawn.
 pub(crate) fn draw(
     font: &model::Font,
     glyph: u16,
@@ -176,7 +156,7 @@ pub(crate) fn draw(
     drawn
 }
 
-/// [`draw`], with what the glyph costs taken from `work`.
+/// [`draw`], charged to `work`.
 fn draw_within(
     font: &model::Font,
     glyph: u16,
@@ -193,8 +173,8 @@ fn draw_within(
         ColorVersion::V1 => Root::Graph,
         ColorVersion::V0 => Root::Layers,
     };
-    // A clip list the table names but that does not read: a paint graph's box is not known.
-    // read-fonts clips no version 0 glyph, so its layers never read the list.
+    // With an unreadable clip list a paint graph's box is not known. Version 0 glyphs are never
+    // clipped.
     if matches!(root, Root::Graph)
         && font
             .tables()
@@ -203,9 +183,8 @@ fn draw_within(
     {
         return ColrGlyph::Failed;
     }
-    // Both walks below (the bounds pass and the painting) would visit a shared-subtree bomb
-    // exponentially often, or decode every layer of a base record of 65,535, and nothing can
-    // stop them once started.
+    // Neither walk below can be stopped once it has started, so the paints are counted first. A
+    // graph with shared subtrees could be visited exponentially often.
     let varies = !font.normalized_coords().is_empty();
     let Some(walk) = super::budget::count(raw, glyph, root) else {
         return ColrGlyph::Failed;
@@ -219,8 +198,7 @@ fn draw_within(
         return ColrGlyph::Failed;
     }
     let mut outlines = ModelOutlines::new(font, scratch, work);
-    // Layers are drawn at the pixel size (see the module docs), so their pixels are their
-    // units.
+    // Layers are drawn at the pixel size, so a unit is a pixel.
     if matches!(root, Root::Layers) {
         outlines.ppem = Some(px);
         scale = 1.0;
@@ -244,8 +222,7 @@ fn draw_within(
     paint(&color, &placed, scale, walk.paints, palette, &mut outlines)
 }
 
-/// The color glyph read-fonts paints for `glyph` from `records`, with the raw `COLR` table the
-/// paint budget reads, or the outcome when there is none.
+/// The colour glyph and the raw `COLR` table, or the outcome when there is none.
 fn find(
     font: &model::Font,
     glyph: u16,
@@ -259,8 +236,8 @@ fn find(
                 .filter(|_| !glyphs.is_empty())
                 .ok_or(ColrGlyph::Failed)?;
             let Some(color) = glyphs.get(id) else {
-                // read-fonts finds no glyph where the record's paint does not read: a record
-                // that leads nowhere is a broken color glyph, not a plain one.
+                // read-fonts also finds no glyph where the record's paint does not read. That is a
+                // broken colour glyph, not a plain one.
                 return Err(if super::budget::has_record(raw, glyph) {
                     ColrGlyph::Failed
                 } else {
@@ -270,8 +247,8 @@ fn find(
             Ok((color, raw))
         }
         Records::Layers => {
-            // `COLR` glyphs are drawn only from a font with a `COLR` and a `CPAL`, as swash drew
-            // them: a strike font may have neither, and its glyphs then go on to their outlines.
+            // A strike font may have no `COLR` or no `CPAL`. Its glyphs then go on to their
+            // outlines.
             let no_cpal = matches!(font.tables().cpal(), Err(ReadError::TableIsMissing(_)));
             let raw = colr_bytes(font)
                 .filter(|_| !no_cpal)
@@ -282,10 +259,8 @@ fn find(
     }
 }
 
-/// The pixel box `color` is painted into, or the outcome when there is none: a paint graph's
-/// clip box, else the bounds pass's, rounded out and padded; version 0 layers' bounds as swash
-/// placed them, and [`ColrGlyph::Blank`] when they cover no pixel box. `walk_work` is what the
-/// bounds pass's walk costs, taken when there is one.
+/// The pixel box `color` is painted into, or the outcome when there is none. `walk_work` is charged
+/// when a bounds pass is needed.
 fn place(
     color: &ColorGlyph<'_>,
     scale: f32,
@@ -316,7 +291,8 @@ fn place(
     }
 }
 
-/// Paints `color`, of `paints` paints, into a canvas of `placed`'s size at `scale` pixels per unit.
+/// Paints `color`, which has `paints` paints, into a canvas of `placed`'s size at `scale` pixels
+/// per unit.
 fn paint(
     color: &ColorGlyph<'_>,
     placed: &Placement,
@@ -342,8 +318,8 @@ fn paint(
     if color.version() == ColorVersion::V0 {
         raster = raster.bottom_up();
     }
-    // read-fonts stops at its node and depth limits, at a cycle and at a paint it cannot
-    // read, with an error: what was painted until then is not the glyph.
+    // read-fonts stops with an error at its limits, at a cycle and at an unreadable paint. What was
+    // painted until then is not the glyph.
     let is_whole = color.paint(&mut raster).is_ok() && !raster.degraded();
     let mut grid = raster.take_grid();
     grid.free_large();
@@ -354,8 +330,8 @@ fn paint(
         Vec::new()
     };
     *outlines.scratch.grid() = grid;
-    // A paint graph that painted nothing at all is broken, not empty by design. Version 0
-    // layers in see-through colors are drawn as they are, as swash drew them.
+    // A paint graph that painted nothing is broken. Version 0 layers in transparent colours are
+    // not.
     let transparent = || rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
     if rgba.is_empty() || (color.version() == ColorVersion::V1 && transparent()) {
         return ColrGlyph::Failed;
@@ -369,8 +345,7 @@ fn paint(
     }
 }
 
-/// A pixel box relative to the pen: `left` right of it, `top` above the baseline. Its `Debug`
-/// prints the size only.
+/// A pixel box, `left` right of the pen and `top` above the baseline. `Debug` prints the size only.
 #[derive(PartialEq)]
 struct Placement {
     w: u32,
@@ -389,8 +364,8 @@ impl fmt::Debug for Placement {
 }
 
 impl Placement {
-    /// `bounds` in font units (y up) at `scale` pixels per unit, rounded outward and padded.
-    /// `None` when it is empty or not finite.
+    /// The box of `bounds` (font units, y up) at `scale` pixels per unit, rounded outward and
+    /// padded. `None` when it is empty or not finite.
     fn new(bounds: BoundingBox<f32>, scale: f32) -> Option<Placement> {
         let left = (bounds.x_min * scale).floor() - PAD;
         let right = (bounds.x_max * scale).ceil() + PAD;
@@ -408,11 +383,9 @@ impl Placement {
         })
     }
 
-    /// `bounds` (y up) at `scale` pixels per unit (1 for layers drawn at the pixel size), as
-    /// swash placed `COLR` version 0 layers: the left rounded down, the bottom rounded up, and
-    /// the width and height of the scaled bounds rounded up, with no padding, so up to just
-    /// under 1 px of ink past the right or the bottom edge is cut. `None` when it is not
-    /// finite.
+    /// swash's placement of version 0 layers: the left rounded down, the bottom and the size
+    /// rounded up, with no padding. Up to 1 px of ink past the right or bottom edge is cut. `None`
+    /// when it is not finite.
     fn of_layers(bounds: BoundingBox<f32>, scale: f32) -> Option<Placement> {
         let (left, right) = (bounds.x_min * scale, bounds.x_max * scale);
         let (bottom, top) = (bounds.y_min * scale, bounds.y_max * scale);
@@ -429,23 +402,19 @@ impl Placement {
     }
 }
 
-/// The bounds pass stopped: read-fonts stopped its walk with an error, the walk made more
-/// than [`MAX_PAINT_CALLS`] calls, an outline was refused (it needs more working memory than
-/// the painter grants, or the glyph's work is over its budget), so the box is not known, or a
-/// layer has no outline where that stops it.
+/// The bounds pass could not finish: read-fonts returned an error, there were too many calls, an
+/// outline was refused, or a layer has no outline.
 #[derive(Debug)]
 struct Stopped;
 
-/// Whether a pixel coordinate of a glyph's box is finite and within 10^7: past that the box is
-/// not a glyph anyone draws, and the bound keeps the casts to integers exact.
+/// Finite and within 10^7, which keeps the casts to integers exact.
 fn sane(v: f32) -> bool {
     v.is_finite() && v.abs() < 1e7
 }
 
-/// The union of the control boxes of the outlines `color`'s paint graph uses, in the units the
-/// outlines are drawn in (`None` when it uses none, or none of them has a point). With
-/// `layers`, a glyph with no outline stops the pass: swash drew no version 0 glyph with such a
-/// layer, and drew its plain outline instead.
+/// The union of the control boxes of the outlines `color` uses, in the units they are drawn in, or
+/// `None` when no outline has a point. With `layers`, a glyph without an outline stops the pass,
+/// and the colour glyph falls back to its plain outline.
 fn painted_bounds(
     color: &ColorGlyph<'_>,
     outlines: &mut ModelOutlines<'_>,
@@ -467,23 +436,20 @@ fn painted_bounds(
     Ok(pass.union)
 }
 
-/// A [`PaintSink`] that paints nothing and only collects outline bounds.
 struct Bounds<'o, 'a> {
     outlines: &'o mut ModelOutlines<'a>,
     transforms: Vec<Affine>,
-    /// Transforms past [`MAX_DEPTH`], still waiting for their pops.
+    /// Transforms past [`MAX_DEPTH`] that still wait for their pops.
     ignored: usize,
     union: Option<BoundingBox<f32>>,
-    /// [`PaintSink`] calls so far; past [`MAX_PAINT_CALLS`] every call is a no-op.
+    /// [`PaintSink`] calls so far. Past [`MAX_PAINT_CALLS`] every call does nothing.
     calls: u64,
-    /// An outline was refused.
     refused: bool,
-    /// A glyph had no outline.
     absent: bool,
 }
 
 impl Bounds<'_, '_> {
-    /// Counts one call; true when the budget is spent.
+    /// Counts one call. Returns true when the calls or the work are used up.
     fn spent(&mut self) -> bool {
         self.calls = self.calls.saturating_add(1);
         self.calls > MAX_PAINT_CALLS || self.outlines.work.is_over()

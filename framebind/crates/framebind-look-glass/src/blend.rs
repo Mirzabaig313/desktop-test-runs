@@ -1,20 +1,16 @@
-//! Apple's see-through colours, as the renderer has to be given them.
+//! Converts Apple's see-through colours for the renderer.
 //!
-//! Apple blends in sRGB: its black at 0.5 on white is the grey 128. The renderer blends in linear
-//! light, where the same colour gives 188, so every see-through colour of Apple's would be drawn
-//! too weak. [`matched`] changes the colour so that the linear blend gives Apple's result on the
-//! surface the colour is used on most. No see-through colour can give it on every surface; on the
-//! others it is close (the tests hold how close).
+//! Apple blends in sRGB, where black at 0.5 on white is the grey 128. The renderer blends in linear
+//! light, where it is 188. A see-through colour can match Apple's result on one surface only, and
+//! comes close on others.
 
 use framebind_core::Rgba;
 
-/// `apple`, a colour of Apple's, as the colour the renderer draws to the same result over the
-/// opaque `surface`. An opaque colour is itself.
+/// The colour that the renderer's linear blend draws over the opaque `surface` as Apple draws
+/// `apple` there. An opaque colour is returned as it is.
 ///
-/// The new alpha is the one the linear blend needs in the channel where `apple` and `surface` are
-/// furthest apart, which keeps Apple's value there. The other channels take what that alpha leaves
-/// to reach their own result. A channel that would need a value under 0 or over 1 for that raises the
-/// alpha to the least one that does not, so every channel is exact to the rounding of a byte.
+/// The alpha is exact for the channel in which `apple` and `surface` differ most. It is raised if
+/// another channel would otherwise need a value outside 0 to 1.
 pub(crate) fn matched(apple: Rgba, surface: Rgba) -> Rgba {
     if apple.3 == u8::MAX {
         return apple;
@@ -29,7 +25,7 @@ pub(crate) fn matched(apple: Rgba, surface: Rgba) -> Rgba {
         return apple;
     }
     let widest = (wanted[widest] - under[widest]) / (top[widest] - under[widest]);
-    // The least share at which the channel reaches its result with a value from 0 to 1.
+    // The least alpha at which the channel reaches its result with a value from 0 to 1.
     let least = |i: usize| {
         if wanted[i] < under[i] {
             1.0 - wanted[i] / under[i]
@@ -47,8 +43,7 @@ pub(crate) fn matched(apple: Rgba, surface: Rgba) -> Rgba {
     Rgba(channel(0), channel(1), channel(2), alpha as u8)
 }
 
-/// `apple` laid over the opaque `surface` as Apple draws it, as one opaque colour: for a colour
-/// that is used on that surface alone.
+/// The opaque colour that Apple draws for `apple` over the opaque `surface`.
 pub(crate) fn laid_over(apple: Rgba, surface: Rgba) -> Rgba {
     let (top, under) = (channels(apple), channels(surface));
     let opacity = f32::from(apple.3) / 255.0;
@@ -64,7 +59,7 @@ fn mixed(top: f32, under: f32, opacity: f32) -> f32 {
     top * opacity + under * (1.0 - opacity)
 }
 
-/// An sRGB channel, 0 to 1, in linear light.
+/// Decodes an sRGB channel, 0 to 1, to linear light.
 fn linear(channel: f32) -> f32 {
     if channel <= 0.04045 {
         channel / 12.92
@@ -73,7 +68,7 @@ fn linear(channel: f32) -> f32 {
     }
 }
 
-/// The byte of the sRGB channel of `light`: the inverse of [`linear`], held to 0 to 1.
+/// Encodes linear light as an sRGB byte: the inverse of [`linear`], clamped.
 fn encoded(light: f32) -> u8 {
     let light = light.clamp(0.0, 1.0);
     let channel = if light <= 0.003_130_8 {

@@ -1,12 +1,12 @@
-//! One font for each step a font can make a grey glyph do over and over, with what reading its
-//! "O" costs, counted by hand from how the font is built. The prices are written out again here:
-//! a cost that changes, and a step that is no longer counted, fail the tests of this list.
+//! One font for each step a font can make a grey glyph repeat, with what reading its "O" costs,
+//! counted by hand. The prices are written out again here, so that a cost that changes fails a
+//! test.
 
 use super::fonts::*;
 use crate::raster::tests::composite_of;
 use crate::test_support::latin_glyph;
 
-/// The prices, each beside what it is for in `charstring.rs` and `glyf.rs`.
+/// The prices of `charstring.rs` and `glyf.rs`.
 pub(super) mod price {
     pub const BYTE: u64 = 12;
     pub const CALL: u64 = 20;
@@ -48,7 +48,7 @@ impl Hostile {
             let reading = (self.units)(n);
             reading <= READING && self.fill.is_none_or(|fill| reading + fill(n) <= DRAWING)
         };
-        // As many as fit a font, give or take.
+        // About as many as fit a font.
         let times: Vec<u64> = (1..=65_000).collect();
         times.partition_point(|n| fits(*n))
     }
@@ -83,7 +83,6 @@ fn operator(what: &'static str, step: &'static [u8], apart: u64) -> Hostile {
     )
 }
 
-/// Every way to make a charstring cost much to read.
 fn charstrings() -> Vec<Hostile> {
     const HMOVETO: u8 = 22;
     // Two subtables, so that each `vsindex` names another than the one in use.
@@ -101,8 +100,8 @@ fn charstrings() -> Vec<Hostile> {
     vec![
         operator("bytes of a charstring", &[HMOVETO], 0),
         Hostile {
-            // A square of 16 px, its two level sides a step each. Then two curves for each flex, each
-            // a line that goes nowhere: 11 units a line, 18 a curve, 5 a step.
+            // A square of 16 px, its two level sides a step each. Then two curves for each flex,
+            // each a line that goes nowhere: 11 units a line, 18 a curve, 5 a step.
             fill: Some(|n| 4 * 11 + 5 * (1 + 16 + 1 + 16) + n * 2 * (18 + 11)),
             ..operator("flexes", &[12, 35], price::FLEX)
         },
@@ -133,7 +132,7 @@ fn charstrings() -> Vec<Hostile> {
             "blends",
             |n| Cff2::new(repeated(&[139, 16], n), &MANY).font(),
             move |n| {
-                // Each walks 64 regions and works out the 48 that are not kept.
+                // Each walks 64 regions and computes the 48 that are not kept.
                 let blend = (64 + 48) * price::REGION_AXIS;
                 (33 + 2 * n) * price::BYTE + price::CALL + first(1) + n * blend
             },
@@ -149,20 +148,18 @@ fn charstrings() -> Vec<Hostile> {
     ]
 }
 
-/// The points of the glyphs whose variations cost much.
 const POINTS: usize = 1_020;
 
 /// What a simple glyph of [`POINTS`] points in one contour costs without its variations, and what
-/// each tuple costs that does not name them all, but for the ones it names.
+/// each tuple costs that does not name them all.
 const OUTLINE: u64 = price::PART + POINTS as u64 * price::POINT + price::CONTOUR;
 const WORKED_OUT: u64 =
     price::TUPLE + price::TUPLE_AXIS + (POINTS as u64 + 4) * price::WORKED_OUT + 1;
 
-/// Every way to make a `glyf` outline cost much, but for its variations.
 fn outlines() -> Vec<Hostile> {
     let i = latin_glyph('I');
     vec![
-        // Points a unit apart: they cost, and not their edges.
+        // Points a unit apart cost work, but their edges do not.
         hostile(
             "points",
             |n| glyf(&zigzag(n, 0, 1, n), &[]),
@@ -190,7 +187,6 @@ fn outlines() -> Vec<Hostile> {
     ]
 }
 
-/// Every way to make the variations of an outline cost much.
 fn varied_outlines() -> Vec<Hostile> {
     let outline = || glyf(&zigzag(POINTS, 1, 9, POINTS), &[]);
     let two = packed_points(&[0, 600], 2);
@@ -222,7 +218,7 @@ fn varied_outlines() -> Vec<Hostile> {
         ),
         hostile(
             "tuples that move every point",
-            // A list of no points names them all. Each delta is a run of its own.
+            // An empty list names every point. Each delta is a run of its own.
             move |n| {
                 varied(
                     &outline(),
@@ -280,8 +276,7 @@ fn varied_outlines() -> Vec<Hostile> {
     ]
 }
 
-/// Every way to make the variations of a glyph cost much that is no outline: a composite of one
-/// part, and an empty glyph.
+/// The same for a glyph that is no outline: a composite of one part, and an empty glyph.
 fn varied_places() -> Vec<Hostile> {
     /// The tuples of a composite or an empty glyph, and what one costs past its header.
     struct Places {
@@ -344,7 +339,6 @@ fn varied_places() -> Vec<Hostile> {
     all
 }
 
-/// Every way to make a grey glyph cost much to read.
 pub(crate) fn hostile_outlines() -> Vec<Hostile> {
     let lists = [
         charstrings(),

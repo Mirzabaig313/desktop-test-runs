@@ -1,8 +1,6 @@
-//! A secret field's edit filter leaves no copy of the text it removed: the keyboard's text is
-//! filtered in place, so the characters the filter refused, and the end it cut off, sit in the
-//! same block past the text's end until the block is wiped over its whole capacity; and the
-//! copy a filtered paste is made from is wiped. The spy allocator is this binary's global
-//! allocator, so it is its own test binary; `watch` counts the blocks freed holding the text.
+//! A secret field's edit filter leaves no copy of the text it removes. The filter edits the
+//! keyboard's text in place, so the removed characters stay in the block past the text's end until
+//! its whole capacity is wiped. A filtered paste makes a copy, which must be wiped too.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,8 +16,7 @@ use framebind_test::free_spy::{FreeSpy, watch};
 #[global_allocator]
 static SPY: FreeSpy = FreeSpy;
 
-/// Letters a digits-only filter refuses. A `'static` literal: the test's own heap copy of it
-/// is the commit's text, made before the watch starts.
+/// Letters that a digits-only filter refuses.
 const MARKER: &str = "hunter-marker-word";
 
 const HIDDEN: InputKind = InputKind::Secret { revealed: false };
@@ -30,8 +27,7 @@ struct Field {
     buffer: Signal<EditBuffer>,
 }
 
-/// One focused field of `kind` over an empty buffer (a secret one for a secret kind), with
-/// `filter`; the keyboard started.
+/// One focused field of `kind` over an empty buffer, with `filter`.
 fn field(kind: InputKind, filter: impl FnOnce() -> EditFilter + 'static) -> Field {
     let out: Rc<Cell<Option<Built>>> = Rc::default();
     let given = Rc::clone(&out);
@@ -78,15 +74,15 @@ fn field(kind: InputKind, filter: impl FnOnce() -> EditFilter + 'static) -> Fiel
     Field { app, buffer }
 }
 
-/// What the build hands out: the buffer, the focus signal and the field.
+/// The buffer, the focus signal and the field.
 type Built = (Signal<EditBuffer>, Signal<Option<ElementId>>, ElementId);
 
 fn digits() -> EditFilter {
     EditFilter::new().with_accept(|c| c.is_ascii_digit())
 }
 
-/// Commits "1234" and `MARKER` while watching for `MARKER`: what the field holds after, and the
-/// blocks freed holding the marker.
+/// Commits "1234" and [`MARKER`]. Returns the field's text and the blocks freed with the marker in
+/// them.
 fn commit_watched(f: &mut Field) -> (String, u32) {
     let edit = ImeEdit::Commit {
         text: format!("1234{MARKER}"),
@@ -109,7 +105,7 @@ fn a_secret_commit_leaves_no_refused_text() {
 
 #[test]
 fn a_secret_commit_leaves_no_cut_text() {
-    // Every character is taken, and the limit cuts the marker off the end.
+    // The filter takes every character, and the limit cuts the marker off.
     let mut f = field(HIDDEN, || EditFilter::new().with_max_chars(4));
     let (text, freed) = commit_watched(&mut f);
     assert_eq!(text, "1234");
@@ -118,7 +114,7 @@ fn a_secret_commit_leaves_no_cut_text() {
 
 #[test]
 fn a_plain_commit_frees_its_text_unwiped() {
-    // The control: a plain field's text is not wiped, and the watch sees it freed.
+    // The control: the watch sees what a plain field frees.
     let mut f = field(InputKind::Text, digits);
     let (text, freed) = commit_watched(&mut f);
     assert_eq!(text, "1234");
@@ -127,8 +123,7 @@ fn a_plain_commit_frees_its_text_unwiped() {
 
 #[test]
 fn a_filtered_paste_copy_is_wiped() {
-    // The filter refuses the "!", so the paste is copied without it: the copy holds the
-    // marker, and is wiped before it is freed.
+    // The filter refuses the "!", so the paste is copied without it.
     let mut f = field(HIDDEN, || EditFilter::new().with_accept(|c| c != '!'));
     let pasted = format!("!{MARKER}");
     let (ran, freed) = watch(MARKER, || f.app.app_mut().paste(&pasted));

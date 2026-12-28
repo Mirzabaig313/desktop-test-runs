@@ -1,8 +1,4 @@
-//! The heap operations of a right click (rule 11 and guideline 48): its press makes those of one
-//! write of `Env::press`, as a touch's write does, and its release makes none, the handler's call
-//! included; a handler that writes a signal adds what that write costs. The counting allocator is
-//! this binary's global allocator, so it is its own test binary. `framebind-core` forbids
-//! `unsafe` and cannot count, so these tests live here.
+//! A right click costs one write of `Env::press`, and what its handler does.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,26 +13,20 @@ use framebind_test::{TestApp, TestAppConfig};
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// The heap operations of the write of `Env::press` with nothing that reads it: none, the same as
-/// for the write alone (the set reuses the signal's box; 2 before 2026-12-18). The hit path is a kept list and the press is a field of
-/// the app, so the press of the button adds none. The box can be tapped and its root can be
-/// dragged, so the press has every recognizer to look past.
+/// The box can also be tapped and its root dragged, so the press passes every recognizer.
 const PRESS_WRITE_OPS: u64 = 0;
 
-/// The heap operations of a release whose handler writes nothing: its call scope is used again.
+/// A release whose handler writes nothing.
 const QUIET_RELEASE_OPS: u64 = 0;
 
-/// The heap operations of the handler's signal write in place, which reruns one binding: none,
-/// the same as for a write with no click (the runtime keeps its lists' room).
+/// A handler's signal write that reruns one binding.
 const BINDING_WRITE_OPS: u64 = 0;
 
-/// The side of each square box, in dp: one lies below the other, from the top left corner.
 const SIDE_DP: f32 = 100.0;
 /// The middles of the box whose handler writes nothing and of the one that repaints.
 const QUIET: (f32, f32) = (50.0, 50.0);
 const LIT: (f32, f32) = (50.0, 150.0);
 
-/// A square box filled with `fill`'s current value.
 fn square(cx: &mut BuildCx, fill: impl Fn() -> Rgba + 'static) -> ElementId {
     let e = cx.element();
     cx.bind_layout(e, || LayoutStyle {
@@ -48,11 +38,11 @@ fn square(cx: &mut BuildCx, fill: impl Fn() -> Rgba + 'static) -> ElementId {
     e
 }
 
-/// The shade and the env, made inside the root's build.
+/// The shade and the env, from the root's build.
 type Made = Rc<Cell<Option<(Signal<u8>, Env)>>>;
 
-/// The two boxes in a 400 px window at 1 px per dp, at rest, after each was clicked twice, with
-/// the clicks of the first, the shade of the second and the app's env.
+/// The two boxes, one below the other, after each was clicked twice. Returns the app, the first
+/// box's clicks, the second one's shade and the env.
 fn warmed() -> (TestApp, Rc<Cell<u32>>, Signal<u8>, Env) {
     let clicks = Rc::new(Cell::new(0));
     let counted = Rc::clone(&clicks);
@@ -90,7 +80,7 @@ fn warmed() -> (TestApp, Rc<Cell<u32>>, Signal<u8>, Env) {
     (app, clicks, shade, env)
 }
 
-/// The secondary button going down or up at (`x`, `y`) dp.
+/// Presses or releases the secondary button at (`x`, `y`) dp.
 fn button(app: &mut TestApp, phase: PointerPhase, (x, y): (f32, f32)) -> bool {
     let event = PointerEvent::touch(phase, 0, x, y, app.now_ns())
         .with_kind(PointerKind::Mouse)

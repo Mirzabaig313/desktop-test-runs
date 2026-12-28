@@ -1,10 +1,10 @@
-//! The scaling against [`by_pixel`], swash's own loops ported a pixel at a time (the notice at the
-//! head of `resample/mod.rs` covers them): the same bytes for every size and image.
+//! Compares the scaling with [`by_pixel`], swash's own loops ported a pixel at a time. The notice
+//! in `resample/mod.rs` covers them.
 
 use super::{MAX_WEIGHTS, SUPPORT, filter, mitchell};
 
-/// One pass of swash's `sample_dir`: each of `lines` lines of `width` pixels of `from` to
-/// `new_width` pixels, a pixel at `along * at.0 + line * at.1` bytes.
+/// One pass of swash's `sample_dir`: each of `lines` lines from `width` to `new_width` pixels, a
+/// pixel at `along * at.0 + line * at.1` bytes.
 fn pass(
     from: &[u8],
     (width, lines, new_width): (u32, u32, u32),
@@ -58,15 +58,15 @@ fn pass(
     to
 }
 
-/// `image` scaled as swash scales it: across, then down.
+/// Across, then down.
 fn by_pixel(image: &[u8], (w, h): (u32, u32), (to_w, to_h): (u32, u32)) -> Vec<u8> {
     let (row, to_row) = (w as usize * 4, to_w as usize * 4);
     let across = pass(image, (w, h, to_w), (4, row), (4, to_row));
     pass(&across, (h, to_w, to_h), (to_row, 4), (to_row, 4))
 }
 
-/// Pixels that differ from one another, with `clear` of every 8 stretches of the image clear
-/// (their colours left in), some half clear and the rest opaque.
+/// Pixels that differ from one another. `clear` of every 8 stretches are clear with their colours
+/// left in, some are half clear and the rest opaque.
 fn image(w: u32, h: u32, clear: u32) -> Vec<u8> {
     let mut state = w * 7919 + h * 31 + clear;
     let mut next = || {
@@ -93,8 +93,8 @@ fn image(w: u32, h: u32, clear: u32) -> Vec<u8> {
 
 #[test]
 fn scaled_images_have_swashs_bytes() {
-    // Square and not, up and down, sides that are no multiple of four, and windows of more
-    // than 64 pixels, which are cut and leave pixels out.
+    // Square and not, up and down, sides that are no multiple of four, and windows of more than 64
+    // pixels, which are trimmed and skip pixels.
     let sizes = [
         ((20, 20), (17, 17)),
         ((52, 52), (51, 51)),
@@ -117,8 +117,6 @@ fn scaled_images_have_swashs_bytes() {
     }
 }
 
-/// One painted pixel, at each place of a row and of a column: the clear pixels around it are left
-/// out, and the windows it falls between as well.
 #[test]
 fn a_lone_pixel_has_swashs_bytes() {
     for (len, to) in [(37, 29), (12, 30), (260, 3)] {

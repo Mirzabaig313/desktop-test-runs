@@ -21,7 +21,7 @@ let package = Package(
             ],
             sources: [
                 "swift/LiveAttributes.swift", "swift/LiveContentCopy.swift",
-                "swift/LiveAnswer.swift", "swift/LiveCalls.swift",
+                "swift/LiveAnswer.swift", "swift/LiveCalls.swift", "swift/LiveSupport.swift",
                 "swift/LiveEnding.swift", "swift/LiveActivities.swift",
                 "extension/LiveViewContent.swift", "extension/LiveViews.swift",
             ],

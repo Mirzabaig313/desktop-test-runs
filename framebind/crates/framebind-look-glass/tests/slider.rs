@@ -1,13 +1,11 @@
-//! The slider in the Glass look: a white thumb with a shadow on the `SwitchOff` track, 34 dp tall
-//! with a 28 dp thumb at `Touch` (`UISlider` on the iPad idiom) and 16 dp tall with a 20 x 16
-//! capsule at `Compact` (the Mac's), each reached over the look's smallest target.
+//! The slider in the Glass look.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use framebind_core::{Density, PointerEvent, PointerPhase, Rgba, signal, testing};
+use framebind_core::{Density, PointerEvent, PointerPhase, signal, testing};
 use framebind_look_glass::GLASS;
-use framebind_render::color::to_linear_premul;
+use framebind_render::color::to_linear_premul as premul;
 use framebind_test::{Finder, TestApp, TestAppConfig};
 use framebind_widgets::{ColorRole, LookInput, Theme, column, set_look, slider};
 
@@ -18,12 +16,7 @@ fn theme(dark: bool, density: Density) -> Theme {
     GLASS.theme(LookInput::new(dark, density))
 }
 
-fn premul(c: Rgba) -> [f32; 4] {
-    to_linear_premul(c)
-}
-
-/// A slider at 0.5 in a column in the Glass look at `density`, in the dark theme when `dark`,
-/// with the values its `on_change` was given.
+/// A slider at 0.5, and the values that its `on_change` was given.
 fn app(dark: bool, density: Density) -> (TestApp, Rc<RefCell<Vec<f32>>>) {
     let changes: Rc<RefCell<Vec<f32>>> = Rc::default();
     let log = changes.clone();
@@ -91,7 +84,7 @@ fn glass_draws_the_white_thumb() {
     );
 }
 
-/// Whether `[x, y, w, h]` lies inside `clip`, within a hundredth of a pixel.
+/// Whether the box `b` lies inside `clip`, within a hundredth of a pixel.
 fn is_inside(b: [f32; 4], clip: [f32; 4]) -> bool {
     b[0] >= clip[0] - 0.01
         && b[1] >= clip[1] - 0.01
@@ -99,9 +92,8 @@ fn is_inside(b: [f32; 4], clip: [f32; 4]) -> bool {
         && b[1] + b[3] <= clip[1] + clip[3] + 0.01
 }
 
-/// Asserts that no clip cuts the slider's quads or the knob's shadow. The scene ends a shadow's
-/// clip where the shadow fades out, the same distance past each side, so a clip that is nearer on
-/// one side than on another is a canvas cutting it.
+/// Checks that no clip cuts the slider's quads or the knob's shadow. The scene clips a shadow where
+/// it fades out, at the same distance on each side, so a shorter side means that the canvas cut it.
 fn assert_nothing_is_cut(app: &TestApp, what: &str) {
     for q in testing::instances(app.scene()).quads {
         assert!(

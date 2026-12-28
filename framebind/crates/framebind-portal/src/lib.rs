@@ -8,7 +8,7 @@
 //! Nothing here is: the crate is for the halves of Framebind's own plugins and for
 //! `framebind-linux`, outside the version promise that `framebind-core`'s crate doc states, and may
 //! change in any release. It holds only what more than one of them needs. The types of `zbus` in its
-//! signatures are theirs too.
+//! signatures are theirs too, and so is the version of `zbus` that they come from.
 //!
 //! # Example
 //!
@@ -22,7 +22,7 @@
 //!
 //! const BOUND_MS: u32 = 2_000;
 //!
-//! zbus::block_on(async {
+//! framebind_portal::block_on(async {
 //!     let connection = within(BOUND_MS, connect(&Bus::Session)).await??;
 //!     let ask = async {
 //!         let path = framebind_portal::PORTAL_PATH;
@@ -52,6 +52,10 @@ mod connection;
 mod identity;
 #[cfg(target_os = "linux")]
 pub mod notification;
+#[cfg(target_os = "linux")]
+mod runtime;
+#[cfg(target_os = "linux")]
+mod socket;
 
 // The private bus in `tests/` names this crate, and unit tests include it too.
 #[cfg(all(test, target_os = "linux"))]
@@ -61,8 +65,8 @@ extern crate self as framebind_portal;
 pub use activation::{MAX_ACTIVATION_TOKEN_BYTES, keep_activation_token, take_activation_token};
 #[cfg(target_os = "linux")]
 pub use connection::{
-    Bus, PORTAL, PORTAL_PATH, connect, connect_without_portal, drive, end_connection,
-    portal_object, within,
+    Bus, Connection, PORTAL, PORTAL_PATH, block_on, connect, connect_without_portal, drive,
+    end_connection, error_name, portal_object, within,
 };
 #[cfg(target_os = "linux")]
 pub use identity::{AppIdError, MAX_APP_ID_BYTES, app_id, register, set_app_id, wait_for_app_id};

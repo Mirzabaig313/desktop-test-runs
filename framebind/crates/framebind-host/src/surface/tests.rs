@@ -640,6 +640,98 @@ fn a_check_with_no_drawable_ends() {
     assert_eq!(late.count(), 1, "{lines:?}");
 }
 
+/// Waits until every frame handed over is counted as committed.
+fn settle(f: &Fixture) {
+    let started = std::time::Instant::now();
+    while f.host.presented_frames() < f.host.submitted_frames() {
+        assert!(started.elapsed() < WAIT, "the frames are committed");
+        std::thread::yield_now();
+    }
+}
+
+/// Runs the frames the host asks for by its deadline, each committed before the next, and returns their
+/// times.
+fn draw_at_deadlines(f: &mut Fixture) -> Vec<i64> {
+    let mut times = Vec::new();
+    settle(f);
+    while let Some(at) = f.host.next_deadline_ns(&NoAccessibility) {
+        assert!(times.len() < 9, "they end: {times:?}");
+        f.host.frame(at, &mut NoAccessibility);
+        settle(f);
+        times.push(at);
+    }
+    times
+}
+
+/// A return whose page changed while the app was away: the repaints of the check, then the picture again
+/// 100 ms and 300 ms after the last of them, all of the new page.
+#[test]
+fn a_return_draws_its_changed_page_again_later() {
+    let mut l = leaving(|app| app, quiet());
+    l.f.host.draw_again_on_new_surfaces();
+    let (fake, first) = FakeBackend::new();
+    show_drawn(&mut l.f, fake, &first);
+    leave(&mut l.f, WAIT);
+    l.sender.send(7).expect("queued");
+    l.f.slot
+        .return_to_screen(&mut l.f.host, &mut NoAccessibility);
+    let (fake, probe) = FakeBackend::new();
+    show_drawn(&mut l.f, fake, &probe);
+    let mut now = 0;
+    let mut wanted = true;
+    while wanted {
+        settle(&l.f);
+        now += 16_000_000;
+        wanted = l.f.host.frame(now, &mut NoAccessibility);
+    }
+    let checks = asked(&probe).len();
+    assert_eq!(checks, FAILED_FRAME_FOUND_BY as usize, "none more yet");
+    let last = 2 * 16_000_000;
+    assert_eq!(
+        draw_at_deadlines(&mut l.f),
+        [last + 100_000_000, last + 300_000_000]
+    );
+    assert_eq!(asked(&probe), [Some(shown(7)); 5]);
+}
+
+/// An app that locks as it hears that it is shown again: the page of before the trip is in no frame of the
+/// new surface, so a lost one cannot leave it on the screen.
+#[test]
+fn a_lock_at_the_return_is_in_its_first_frame() {
+    let app = AppConfig::new(|| {
+        let page = signal(1_u8);
+        move |cx: &mut BuildCx| {
+            let foreground = cx.env().foreground;
+            let was_away = std::cell::Cell::new(false);
+            framebind_core::effect(move || {
+                if !foreground.get() {
+                    was_away.set(true);
+                } else if was_away.take() {
+                    page.set(9);
+                    framebind_core::wipe_sensitive();
+                }
+            });
+            let root = cx.element();
+            cx.bind_visual(root, move || {
+                Visual::default().background(shown(page.get()))
+            });
+            root
+        }
+    });
+    let mut f = Fixture::with_app(app);
+    f.host.draw_again_on_new_surfaces();
+    let (fake, first) = FakeBackend::new();
+    show_drawn(&mut f, fake, &first);
+    assert!(leave(&mut f, WAIT));
+    f.slot.return_to_screen(&mut f.host, &mut NoAccessibility);
+    let (fake, probe) = FakeBackend::new();
+    show_drawn(&mut f, fake, &probe);
+    draw_until_rest(&mut f, &probe);
+    draw_at_deadlines(&mut f);
+    let drawn: Vec<Rgba> = asked(&probe).into_iter().flatten().collect();
+    assert_eq!(drawn, [shown(9); 5]);
+}
+
 /// An adapter that panics when it is told to forget the tree.
 struct Stubborn;
 

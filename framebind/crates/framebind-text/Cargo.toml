@@ -3,16 +3,13 @@ name = "framebind-text"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
-# only the crates that inherit it.
 license.workspace = true
 description = "Text for Framebind: font loading, shaping, line breaking, rasterising and the glyph atlas."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "text", "font", "shaping", "glyph"]
 categories = ["text-processing", "gui"]
-# Left out of the package: the test that reads files outside this crate, and the test fonts (SIL
-# Open Font License) that only repository-only tests read. They run in the repository.
+# A test that reads files outside this crate, and the test fonts.
 exclude = ["tests/public_api.rs", "tests/fixtures/"]
 
 [dependencies]

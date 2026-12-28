@@ -1,15 +1,13 @@
-//! What the colour glyphs of a real font need of the budgets, how long they take, and a hash of
-//! their pixels. Measurements, not tests: they read a clock or a font of the machine, so they are
-//! ignored. `FONT=<file>` names the font; the numbers in `docs/architecture.md` §14 are those of
-//! Noto Color Emoji 2.051 (`Noto-COLRv1.ttf`).
+//! Measures what the colour glyphs of a real font need of the budgets, how long they take, and a
+//! hash of their pixels. `FONT=<file>` names the font, for example Noto Color Emoji's
+//! `Noto-COLRv1.ttf`.
 
 use std::time::Instant;
 
 use super::*;
 use crate::raster::work::Work;
 
-/// Sizes over the whole range a colour glyph is drawn at: every one up to 64 px, then steps of a
-/// fiftieth.
+/// Every size up to 64 px, then steps of a fiftieth up to the largest a colour glyph has.
 fn sizes() -> Vec<u16> {
     let mut sizes: Vec<u16> = (1..=64).collect();
     let mut px = 64;
@@ -25,14 +23,14 @@ fn font_file() -> Vec<u8> {
     std::fs::read(path).expect("the font is read")
 }
 
-/// The most the glyphs of a font take of the two budgets at one size, each with the glyph that does.
+/// The most the glyphs of a font take of the two budgets at one size, each with its glyph.
 struct Needs {
     drawn: usize,
     /// The glyphs past a budget.
     refused: usize,
     outlines: (u64, u16),
     passes: (u64, u16),
-    /// FNV-1a over the place, the size and the pixels of every glyph, in order.
+    /// FNV-1a over the place, the size and the pixels of every glyph.
     hash: u64,
 }
 
@@ -74,9 +72,6 @@ fn needs(font: &Model, px: f32) -> Needs {
     all
 }
 
-/// Prints the largest need of each budget at each size, its margin, and the hash of the pixels:
-/// `FONT=<file> cargo test -p framebind-text --release --lib what_real_color_glyphs_need --
-/// --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement over the font of FONT: run in release with --nocapture"]
 fn what_real_color_glyphs_need() {
@@ -130,9 +125,7 @@ fn what_real_color_glyphs_need() {
     );
 }
 
-/// Prints the median and the longest time of a glyph at three sizes, each the best of five:
-/// `FONT=<file> cargo test -p framebind-text --release --lib real_color_glyph_times -- --ignored
-/// --nocapture`.
+/// Prints the median and the longest time of a glyph at three sizes, each the best of five.
 #[test]
 #[ignore = "a measurement over the font of FONT: run in release with --nocapture"]
 fn real_color_glyph_times() {

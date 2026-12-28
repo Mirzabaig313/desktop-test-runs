@@ -158,6 +158,11 @@
 //! case cannot be seen: an open item, and a newer one in a locked database of a service that does
 //! not mention it, as KeePassXC does not.
 //!
+//! **In that case `delete` is `true` and the item in the locked database stays,** also when the
+//! open item is one without a secret. An app that has to be sure that nothing is left, at a
+//! sign-out for example, calls `clear`: it is `Locked` in that state, after it deleted what is
+//! open. The app calls `unlock`, and then `clear` again.
+//!
 //! **Only `unlock` is made to show a window.** It asks for one locked collection after the other,
 //! makes the default one where there is none, and waits for the user. A window that the user closes
 //! is `Refused`, and the rest is not asked for.
@@ -170,8 +175,15 @@
 //! place of writing over the old one, and a late "yes" does not reach it. The window of an earlier
 //! run is not known, and a late "yes" there deletes what was stored since.
 //!
+//! **KeePassXC does not take a secret that holds one of its references,** a text such as
+//! `{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}`, anywhere in it and in any case of letters
+//! (2.7.0 and later). The put is `Refused`, and an old secret under that name stays as it was. A
+//! random key practically never holds one; a text that the user wrote can. An app that has to keep
+//! such a text encodes it first, in Base64 for example. Everything else is read as it was put,
+//! KeePassXC's other placeholders too.
+//!
 //! A new item that KeePassXC ended half way can be left without a secret. The put was `Refused`,
-//! and a `get` takes that item for none.
+//! and a `get` takes that item for none: it is `None`, or `Locked` beside a locked database.
 //!
 //! # The bus
 //!
@@ -192,7 +204,8 @@
 //! One step on the bus has 5,000 ms, and one question to the keyring 15,000 ms in all; past either
 //! the call is `TimedOut`, and a put may have stored. A put asks three questions: what is there,
 //! how many there are, and to store. The app waits 10,000 ms, whatever the keyring does. `unlock`
-//! waits for the user with no limit.
+//! waits for the user with no limit. A step that asked for a secret and had no answer in time ends the
+//! connection: the late answer would wait there with the secret.
 //!
 //! # Memory
 //!
@@ -205,7 +218,7 @@
 //!
 //! **On Linux** a secret that is read is copied once, into the store's `Secret`, which wipes
 //! itself; one that is put is borrowed. **The message that `zbus` builds or receives holds the
-//! secret too, and is freed without a wipe.** The allocator that `app!` installs zeroes it then.
+//! secret too, and is freed without a wipe**, as soon as the call is done. The allocator that `app!` installs zeroes it then.
 //! The bus's and the keyring's own copies are theirs.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]

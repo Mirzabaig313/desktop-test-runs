@@ -5,12 +5,13 @@
 //! The thread (Linux only, `portal`) connects to the session bus, reads the portal's keys
 //! ([`settings::PORTAL_KEYS`]) and the power-saver property, then follows `SettingChanged` and
 //! the property's changes. Beside that it follows who says that the session is locked ([`locks`]),
-//! on the session bus and on a connection to the system bus (Linux only, `session`). It runs `zbus` on its own executor inside `zbus::block_on`, with no
-//! executor thread of `zbus`'s, and every wait but the end of its connection races the host's
+//! on the session bus and on a connection to the system bus (Linux only, `session`). It runs its connections
+//! itself, inside `framebind_portal::block_on`, with no thread of `zbus`'s, and every wait but the end of its connection races the host's
 //! [`Stop`], so the close ends it wherever it waits, a bus that never answers included. The end of
 //! the connection takes at most 250 ms. A start that has no answer within its
 //! bound, or no bus or portal at all, logs [`DEFAULTS_LINE`] once: the app
-//! keeps the defaults. The thread ends by itself once neither bus is left.
+//! keeps the defaults. A bus that is lost or not there is looked for again and again until the close
+//! (Linux only, `following`), so the thread lives as long as the host.
 //!
 //! What the thread hands the UI thread is one [`SettingsSlot`]: the latest value of each setting,
 //! the last word on the session's lock and a wake owed, under one lock. A value replaces the one before it, so the slot is bounded
@@ -44,6 +45,8 @@ use locks::{LockSource, SessionLocks};
 use settings::{Decoded, PortalValue, SystemSettings, decode};
 
 #[cfg(target_os = "linux")]
+mod following;
+#[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
 mod session;
@@ -53,6 +56,17 @@ pub(crate) const THREAD_NAME: &str = "framebind-dbus";
 /// The line of a start with no settings from the bus: no bus, no portal, no answer in time, or
 /// no thread.
 pub(crate) const DEFAULTS_LINE: &str = "settings=defaults";
+/// The line of a system bus that is not there, did not answer in time or ended: until it is back the
+/// host hears no lock from `systemd-logind`. Once for a thread, as the two below.
+#[cfg(target_os = "linux")]
+pub(crate) const SYSTEM_BUS_LINE: &str = "dbus_error=SystemBusLost";
+/// The same of the session bus: no change of the settings, and no lock from a screen saver.
+#[cfg(target_os = "linux")]
+pub(crate) const SESSION_BUS_LINE: &str = "dbus_error=SessionBusLost";
+/// The line of a system bus with no `systemd-logind`, or with none that knows this process's session.
+/// It is asked again once a minute.
+#[cfg(target_os = "linux")]
+pub(crate) const NO_LOGIND_LINE: &str = "dbus_error=NoLogind";
 /// The line of a value of the wrong type: once per key and thread.
 pub(crate) const REFUSED_LINE: &str = "warning=DbusValueRefused";
 /// The line of a close that did not see the thread end in time: the thread is left to end on its
@@ -62,7 +76,7 @@ pub(crate) const CLOSE_LATE_LINE: &str = "dbus_error=CloseLate";
 const GUARD_ENTRY: &str = "dbus";
 /// How long the host's close waits for the thread to end. The thread's every wait races the
 /// stop but the end of its connection, which is bounded within this wait
-/// (`portal::END_BOUND_MS`); the bound keeps a fault in `zbus` from holding the UI thread.
+/// (`following::END_BOUND_MS`); the bound keeps a fault in `zbus` from holding the UI thread.
 #[cfg(target_os = "linux")]
 const CLOSE_WAIT: Duration = Duration::from_millis(500);
 /// How long the UI thread waits at start, before the first configure draws, for the first read
@@ -273,6 +287,9 @@ pub(crate) struct Client {
     /// The keys whose refused value was logged, one bit each (`settings::key_bit`).
     refused_keys: AtomicU16,
     session_locks: Mutex<SessionLocks>,
+    /// The lines of a lost bus that were logged (`following`).
+    #[cfg(target_os = "linux")]
+    lost_lines: Mutex<Vec<&'static str>>,
 }
 
 impl Client {
@@ -283,6 +300,8 @@ impl Client {
             defaults_logged: AtomicBool::new(false),
             refused_keys: AtomicU16::new(0),
             session_locks: Mutex::new(SessionLocks::default()),
+            #[cfg(target_os = "linux")]
+            lost_lines: Mutex::default(),
         }
     }
 
@@ -402,18 +421,6 @@ impl DbusThread {
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (self.errors)(CLOSE_LATE_LINE),
         }
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-impl DbusThread {
-    /// Whether the thread left its body on its own within `bound`, a hang guard; the close then
-    /// only collects it.
-    fn ended_within(&self, bound: Duration) -> bool {
-        matches!(
-            self.ended.recv_timeout(bound),
-            Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
-        )
     }
 }
 

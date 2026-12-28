@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use framebind_plugin_connectivity::platform::CHANGED;
 use zbus::Address;
+use zbus::OwnedVariant;
 use zbus::connection::Builder;
-use zbus::zvariant::OwnedValue;
 
 use super::fake::FakePortal;
 use super::fixture::{TestBus, bounded};
@@ -15,8 +15,8 @@ use super::{driver, full_status, state};
 /// What the portal answers a program that asks it itself, on the plugin's wire: online, metered,
 /// and the kind, 4 (other) with a network and 0 with none.
 fn asked_directly(address: &Address) -> Vec<u8> {
-    let status: HashMap<String, OwnedValue> = bounded(async {
-        let connection = Builder::address(address.clone())?.build().await?;
+    let status: HashMap<String, OwnedVariant> = bounded(async {
+        let connection = Builder::address(address.clone()).build().await?;
         let reply = connection
             .call_method(
                 Some("org.freedesktop.portal.Desktop"),

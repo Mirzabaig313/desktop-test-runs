@@ -1,19 +1,19 @@
-//! A list that is kept from one glyph to the next while it is small.
+//! A list that is kept between glyphs while it is small.
 
 use std::ops::{Deref, DerefMut};
 
 use crate::raster::outline::wipe_list;
 use crate::wrap::wipe_vec;
 
-/// How many times more room a large list gets each time. Room is not written until it is used.
+/// Growth of a large list's room. Room is not written until it is used.
 const GROWTH: usize = 4;
 
-/// A list of values that are all `zero` when nothing is drawn. It grows as far as a glyph needs;
-/// one with room for more than `max_kept` is freed after the glyph, and the small one from
-/// before comes back. A block that is left while it holds part of a shape is zeroed.
+/// A list whose values are all `zero` between fills. One with room for more than `max_kept` is
+/// freed after the glyph, and the small one from before comes back. A block that is replaced during
+/// a fill is zeroed.
 pub(super) struct Kept<T> {
     list: Vec<T>,
-    /// The small list, all zero, put aside while a large one is in use.
+    /// The small list, all zero, set aside while a large one is in use.
     small: Vec<T>,
     max_kept: usize,
     zero: T,
@@ -29,8 +29,8 @@ impl<T: Copy> Kept<T> {
         }
     }
 
-    /// Makes the list at least `len` long, `len` being at most `most`, what the glyph can need.
-    /// The first room is for `max_kept`, so that the glyphs that fit it never grow the list.
+    /// Makes the list at least `len` long. `most` is the most the glyph can need. The first
+    /// allocation is for `max_kept`, so glyphs that fit it never grow the list.
     #[inline]
     pub(super) fn grow(&mut self, len: usize, most: usize) {
         if self.list.len() < len {
@@ -42,8 +42,8 @@ impl<T: Copy> Kept<T> {
     }
 
     fn make_room(&mut self, len: usize, most: usize) {
-        // The steps start from `max_kept` and not from the room there is: a small mask can have cut
-        // that to its own `most`, and a larger one on the same canvas then takes the next step.
+        // The steps start from `max_kept`, not from the current room, which a small mask can have
+        // cut to its own `most`.
         let mut room = self.max_kept;
         while room < len {
             room *= GROWTH;
@@ -62,14 +62,13 @@ impl<T: Copy> Kept<T> {
         }
     }
 
-    /// Frees a list that is too long to keep, all zero by now, for the small one.
+    /// Frees a list that is too long to keep, which must be all zero by now.
     pub(super) fn free_large(&mut self) {
         if self.list.capacity() > self.max_kept {
             self.list = std::mem::take(&mut self.small);
         }
     }
 
-    /// Zeroes both lists and frees them.
     pub(super) fn wipe(&mut self) {
         for list in [&mut self.list, &mut self.small] {
             wipe_list(list, self.zero);
@@ -77,7 +76,6 @@ impl<T: Copy> Kept<T> {
         }
     }
 
-    /// The bytes both lists hold.
     #[cfg(test)]
     pub(super) fn held_bytes(&self) -> usize {
         (self.list.capacity() + self.small.capacity()) * size_of::<T>()

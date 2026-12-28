@@ -25,60 +25,36 @@ pub(crate) use wipe::{reserve_wiped, wipe_vec};
 
 /// Text style for [`crate::TextPainter::layout`].
 ///
-/// Other crates build one with [`TextStyle::new`] or [`TextStyle::default`] and the `with_`
-/// methods, and read or set its fields; it is `#[non_exhaustive]`, so a field added later (italic,
-/// letter spacing, a font family) takes its default and breaks no caller. A field that changes
-/// how text is shaped (not just how lines are placed) must join `ShapeKey`, the paragraph
-/// cache's key, in `ShapeKey::of`.
+/// Build one with [`TextStyle::new`] or [`TextStyle::default`] and the `with_` methods.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TextStyle {
-    /// The font size, in the caller's units: physical px when calling
-    /// [`crate::TextPainter::layout`] directly. A UI layer that works in logical units scales it
-    /// first (`framebind-core` gives a size in dp and lays out at dp × scale × font scale). A size
-    /// over 8,192 is laid out at 8,192; one that is not finite or not positive lays out
-    /// nothing (a layout with no lines).
+    /// The font size in px. A UI layer that works in logical units scales it first. A size over
+    /// 8,192 counts as 8,192. One that is not finite or not positive gives a layout with no lines.
     pub size: f32,
-    /// Line height as a multiple of `size`, e.g. 1.3; held to 0.5..=10, and NaN or negative
-    /// counts as 1.
+    /// Line height as a multiple of `size`, held to 0.5..=10. NaN and negative values count as 1.
     pub line_height: f32,
-    /// Cut the text after this many lines with an ellipsis; `None` for no limit.
+    /// Cut the text after this many lines with an ellipsis. `None` for no limit.
     pub max_lines: Option<u32>,
-    /// Lay the text out for editing: a trailing hard break adds an empty last line (so a caret
-    /// after `"abc\n"` has a line to sit on), and `max_lines` and the ellipsis are ignored (an
-    /// editor never hides text the user is typing).
+    /// Lay the text out for editing: a trailing hard break adds an empty last line for the caret,
+    /// and `max_lines` is ignored.
     pub editable: bool,
-    /// The text is a secret: a revealed password, a vault value, an OTP or recovery code. The
-    /// painter keeps nothing of it after the layout (no paragraph cache entry) and sends none of it
-    /// to the font reading thread; it costs a reshape of every paragraph each time. When the layout
-    /// begins, the paragraphs and chunks a plain layout of the same text cached (at any size or
-    /// weight, before the text turned secret) are evicted and wiped: one hash lookup per paragraph
-    /// and chunk. A style that stops being sensitive makes later layouts plain and cacheable again.
-    /// The [`TextLayout`] wipes itself when it drops, and the painter's own working copies (each
-    /// paragraph's glyphs, clusters, grapheme boundaries, break opportunities and positions, and
-    /// each chunk's run) are wiped before the layout returns, and so is the shaper's buffer: a
-    /// sensitive layout shapes in one of its own, which is zeroed over the items it showed before
-    /// each run and when the layout returns. These copies are not reached and rely on the app's
-    /// global allocator zeroing what it frees: what harfrust keeps that its API does not expose
-    /// (a digest and a glyph set, and a run that outgrows the room the buffer was given up front,
-    /// twice the text and 8 items); each font's run before a paragraph's runs
-    /// are joined, and the itemiser's run ranges; the byte offsets where the paragraphs and the
-    /// chunks of a long paragraph end; the old blocks a list leaves when it grows while the layout
-    /// is built (for example the line list, a paragraph's boundary lists, a joined run); on a panic
-    /// mid-layout, the working lists and runs of the paragraph being measured; and layouts made
-    /// before the text was marked sensitive, which their owner drops (`framebind-core` drops an
-    /// element's at once when its text turns secret). A wiped list keeps its capacity, so the size
-    /// of each freed block still shows the text's length in glyphs and caret stops, and its line
-    /// count. Decrypted note bodies stay cacheable and are wiped by
-    /// [`crate::TextPainter::clear_text_caches`], which the host calls under memory pressure and,
-    /// once the app has them, on lock and sign-out.
+    /// The text is a secret, such as a revealed password or a recovery code.
+    ///
+    /// The painter does not cache it, does not send it to the font reading thread, and evicts what
+    /// an earlier plain layout of the same text cached. The [`TextLayout`] and the painter's
+    /// working copies are wiped. Every layout shapes the whole text again.
+    ///
+    /// Some copies rely on a global allocator that zeroes what it frees: internals of the shaper,
+    /// blocks that a growing list leaves, and the working lists of a layout that panics. The size
+    /// of freed blocks still shows the text's length. Layouts made before the text was marked
+    /// sensitive are not wiped.
+    ///
+    /// Text that is not sensitive stays cached until [`crate::TextPainter::clear_text_caches`].
     pub sensitive: bool,
-    /// The font weight, as CSS and OpenType number it: 400 regular, 700 bold
-    /// ([`crate::weight`]), held to 1..=1000. A face with a `wght` axis is set to it, which
-    /// changes its advances and outlines; a face without one keeps its advances and is drawn
-    /// emboldened from 600 when it is two grades (200) or more lighter, as Android does. Color
-    /// glyphs never change. A UI layer adds the user's weight adjustment first (`framebind-core` adds
-    /// the one the system's bold-text setting asks for).
+    /// The font weight as in CSS and OpenType (400 regular, 700 bold), held to 1..=1000. A face
+    /// with a `wght` axis is set to it. Any other face is drawn emboldened when the weight is at
+    /// least 600 and at least 200 above the face's own. Colour glyphs never change.
     pub weight: u16,
 }
 
@@ -92,13 +68,13 @@ impl TextStyle {
         }
     }
 
-    /// With [`TextStyle::size`] set.
+    /// Sets [`TextStyle::size`].
     #[must_use]
     pub fn with_size(self, size: f32) -> Self {
         TextStyle { size, ..self }
     }
 
-    /// With [`TextStyle::line_height`] set.
+    /// Sets [`TextStyle::line_height`].
     #[must_use]
     pub fn with_line_height(self, line_height: f32) -> Self {
         TextStyle {
@@ -107,25 +83,25 @@ impl TextStyle {
         }
     }
 
-    /// With [`TextStyle::max_lines`] set.
+    /// Sets [`TextStyle::max_lines`].
     #[must_use]
     pub fn with_max_lines(self, max_lines: Option<u32>) -> Self {
         TextStyle { max_lines, ..self }
     }
 
-    /// With [`TextStyle::editable`] set.
+    /// Sets [`TextStyle::editable`].
     #[must_use]
     pub fn with_editable(self, editable: bool) -> Self {
         TextStyle { editable, ..self }
     }
 
-    /// With [`TextStyle::sensitive`] set.
+    /// Sets [`TextStyle::sensitive`].
     #[must_use]
     pub fn with_sensitive(self, sensitive: bool) -> Self {
         TextStyle { sensitive, ..self }
     }
 
-    /// With [`TextStyle::weight`] set.
+    /// Sets [`TextStyle::weight`].
     #[must_use]
     pub fn with_weight(self, weight: u16) -> Self {
         TextStyle { weight, ..self }
@@ -146,15 +122,11 @@ impl Default for TextStyle {
     }
 }
 
-/// One laid-out line.
-///
-/// Its `Debug` prints no field (`TextLine { .. }`): its glyphs, range and caret stops map back to
-/// the text, and a line cannot know whether that text was a secret.
+/// One laid-out line. `Debug` prints no field, because they all map back to the text.
 #[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TextLine {
-    /// Byte range in the source text, without the hard-break character. When
-    /// the line ends in an ellipsis, the ellipsis is not part of the range.
+    /// Byte range in the source text, without the hard-break character and without an ellipsis.
     pub range: Range<usize>,
     /// Width without trailing spaces.
     pub width: f32,
@@ -163,49 +135,33 @@ pub struct TextLine {
     /// Glyphs with x relative to the line start and y relative to the baseline.
     pub glyphs: Vec<ShapedGlyph>,
     /// Caret stops: a byte offset and its x relative to the line start, one for every grapheme
-    /// boundary from `range.start` to `range.end` inclusive. A boundary inside a ligature
-    /// cluster has no stop. On a soft-wrapped line the last stop has the same offset as the
-    /// next line's first.
+    /// boundary from `range.start` to `range.end` inclusive. A boundary inside a ligature has no
+    /// stop. On a soft-wrapped line the last stop has the same offset as the next line's first.
     pub carets: Vec<(usize, f32)>,
 }
 
-/// Measured, wrapped text, in the pixels of the style's `px`. A style whose `px` is not finite
-/// and positive gives a layout with no lines and all sizes 0.
+/// Measured, wrapped text, in px.
 ///
-/// A layout of [`TextStyle::sensitive`] text wipes itself when it drops: each line's byte
-/// range, width and baseline, its glyphs (ids, positions and font indices) and its caret stops
-/// are overwritten, each list up to its capacity, and so are the layout's width and height. A
-/// plain layout's drop only reads that flag. A clone is a copy that wipes itself; a layout
-/// shared through `Rc` is wiped once, when the last `Rc` goes. A field a caller clones, takes or
-/// truncates out of a layout before it drops is the caller's to wipe.
+/// A layout of [`TextStyle::sensitive`] text wipes itself on drop, and so does each clone. Values
+/// that a caller clones or takes out of it are the caller's to wipe. Because of the `Drop`, a field
+/// cannot be moved out of a layout: clone it, or use `std::mem::take`.
 ///
-/// Because of that `Drop`, a field cannot be moved out of a layout (`let lines = layout.lines;`
-/// does not compile): clone it, or take it with `std::mem::take` through a `&mut`. Two layouts
-/// are equal only when both or neither are sensitive.
-///
-/// Its `Debug` never prints a glyph, a byte range, a position or a caret stop. A plain layout
-/// prints counts and sizes: its lines, glyphs and caret stops counted, its width, height,
-/// truncation, line height, size and weight. A sensitive layout prints only that it is
-/// sensitive and its style (line height, size and weight), since its counts and its width
-/// measure the secret. [`TextLine`], [`ShapedGlyph`] and [`CaretBox`] cannot know whether their
-/// text was a secret, so their `Debug` prints no field.
+/// `Debug` prints counts and sizes, and for a sensitive layout only its style.
 #[derive(Clone, PartialEq)]
 pub struct TextLayout {
-    /// The lines, top to bottom; an empty text is one empty line.
+    /// The lines, top to bottom. An empty text is one empty line.
     pub lines: Vec<TextLine>,
-    /// The widest line's width, trailing spaces left out (an ellipsis counted).
+    /// The widest line's width, without trailing spaces and with any ellipsis.
     pub width: f32,
     /// The number of lines × [`TextLayout::line_px`].
     pub height: f32,
     /// The text was cut at [`TextStyle::max_lines`] and ends in an ellipsis.
     pub truncated: bool,
-    /// Height of one line box, in the same px as the glyphs.
+    /// Height of one line box.
     pub line_px: f32,
-    /// Pixel size the glyphs were shaped at, needed to rasterise them.
     pub(crate) px: f32,
-    /// Weight the glyphs were shaped at, needed to rasterise them.
     pub(crate) weight: u16,
-    /// Laid out from [`TextStyle::sensitive`] text: wiped when it drops.
+    /// Wiped on drop.
     sensitive: bool,
 }
 
@@ -218,8 +174,7 @@ impl Drop for TextLayout {
 }
 
 impl fmt::Debug for TextLayout {
-    /// Counts and sizes of a plain layout; only the style of a sensitive one (see the type's
-    /// docs), so no glyph or measure of a secret reaches a log or a panic message.
+    /// The counts and the width of a sensitive layout measure the secret, so they are left out.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut s = f.debug_struct("TextLayout");
         if self.sensitive {
@@ -258,10 +213,8 @@ impl fmt::Debug for CaretBox {
     }
 }
 
-/// A caret's box in layout px: x, the line's top, its bottom, and the line index. Returned by
-/// [`TextLayout::caret`].
-///
-/// Its `Debug` prints no field (`CaretBox { .. }`): the caret's x measures the text before it.
+/// A caret's box in layout px, from [`TextLayout::caret`]. `Debug` prints no field, because the
+/// caret's x measures the text before it.
 #[derive(Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct CaretBox {
@@ -276,26 +229,25 @@ pub struct CaretBox {
 }
 
 impl TextLayout {
-    /// Pixel size the glyphs were shaped at (after clamping the style's `px`).
+    /// Pixel size the glyphs were shaped at, after clamping.
     pub fn px(&self) -> f32 {
         self.px
     }
 
-    /// Weight the glyphs were shaped at (after holding the style's `weight` to 1..=1000).
+    /// Weight the glyphs were shaped at, after clamping.
     pub fn weight(&self) -> u16 {
         self.weight
     }
 
-    /// Byte range of `line` (clamped to the last line); empty for a layout without lines.
+    /// Byte range of `line`, clamped to the last line. Empty for a layout without lines.
     pub fn line_range(&self, line: usize) -> Range<usize> {
         self.lines
             .get(line.min(self.lines.len().saturating_sub(1)))
             .map_or(0..0, |l| l.range.clone())
     }
 
-    /// Where the caret at `byte` is drawn. A byte between stops rounds down to the stop before
-    /// it. A byte at a soft wrap belongs to the start of the next line (downstream affinity),
-    /// and a byte past the end acts as the end, which belongs to the last line.
+    /// Where the caret at `byte` is drawn. A byte between stops rounds down. A byte at a soft wrap
+    /// belongs to the start of the next line, and a byte past the end acts as the end.
     pub fn caret(&self, byte: usize) -> CaretBox {
         let Some(last) = self.lines.last() else {
             return CaretBox {
@@ -319,26 +271,23 @@ impl TextLayout {
         }
     }
 
-    /// The byte offset nearest to the point (`x`, `y`) in layout px. `y` picks the line, clamped
-    /// to the first and last; `x` picks the nearest stop on it, and an `x` past either end of
-    /// the line (infinite included) its first or last stop. On a soft-wrapped line the stop
-    /// shared with the next line is left out, so a tap past the end of a line never lands on
-    /// the next line.
+    /// The byte offset nearest to the point (`x`, `y`) in layout px. `y` picks the line, clamped to
+    /// the first and last, and `x` the nearest stop on it. A tap past the end of a soft-wrapped
+    /// line stays on that line.
     pub fn offset_at(&self, x: f32, y: f32) -> usize {
         if self.lines.is_empty() {
             return 0;
         }
         let row = self.row_at(y);
         let line = &self.lines[row];
-        // The last stop of a soft-wrapped line is also the next line's first: skip it so the
-        // caret stays on this line (before the trailing space, as Android does).
+        // The last stop of a soft-wrapped line is also the next line's first.
         let soft = self
             .lines
             .get(row + 1)
             .is_some_and(|n| n.range.start == line.range.end);
         let keep = line.carets.len() - usize::from(soft && line.carets.len() > 1);
         let stops = &line.carets[..keep];
-        // Clamped to the stops, an infinite x is not equally far (infinitely) from all of them.
+        // An infinite x would be equally far from all stops.
         let (lo, hi) = stops
             .iter()
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(_, sx)| {
@@ -355,12 +304,12 @@ impl TextLayout {
         best.0
     }
 
-    /// The line under `y`: by line boxes, or, in a layout without a usable line height, the
-    /// line whose baseline is nearest. NaN picks the first line.
+    /// The line under `y`. Without a usable line height, the line whose baseline is nearest. NaN
+    /// picks the first line.
     fn row_at(&self, y: f32) -> usize {
         let last = self.lines.len() - 1;
         if self.line_px > 0.0 && self.line_px.is_finite() {
-            // `as usize` saturates and maps NaN and negatives to 0.
+            // The cast saturates and maps NaN and negatives to 0.
             return ((y / self.line_px).floor() as usize).min(last);
         }
         if y.is_nan() {
@@ -377,9 +326,9 @@ impl TextLayout {
         best.0
     }
 
-    /// Selection boxes for `range` as `[x, y, w, h]`, one per line it touches, as tall as the
-    /// line box. A line whose hard break is inside the range gets an extra quarter em of width,
-    /// so an empty selected line still shows.
+    /// Selection boxes for `range` as `[x, y, w, h]`, one per line it touches, as tall as the line
+    /// box. A line whose hard break is selected is a quarter em wider, so an empty line still
+    /// shows.
     pub fn selection_rects(&self, range: Range<usize>) -> Vec<[f32; 4]> {
         let mut out = Vec::new();
         for (i, line) in self.lines.iter().enumerate() {
@@ -400,7 +349,7 @@ impl TextLayout {
         out
     }
 
-    /// Overwrites what maps back to the text (see the type's docs). Allocates nothing.
+    /// Overwrites what maps back to the text. Allocates nothing.
     fn wipe(&mut self) {
         for line in &mut self.lines {
             line.range = 0..0;
@@ -412,7 +361,7 @@ impl TextLayout {
         self.width = 0.0;
         self.height = 0.0;
         self.truncated = false;
-        // Layout only pushes lines, so the room past the end of `lines` never held one.
+        // Layout only pushes lines, so the room past the end never held one.
         zeroize::optimization_barrier(self.lines.as_slice());
         zeroize::optimization_barrier(&*self);
         #[cfg(test)]
@@ -420,7 +369,7 @@ impl TextLayout {
     }
 }
 
-/// x of the last caret stop at or before `byte` on `line` (the first stop when there is none).
+/// x of the last caret stop at or before `byte`, or of the first stop.
 fn stop_x(line: &TextLine, byte: usize) -> f32 {
     let i = line.carets.partition_point(|&(b, _)| b <= byte);
     line.carets
@@ -430,23 +379,21 @@ fn stop_x(line: &TextLine, byte: usize) -> f32 {
 
 const MAX_PX: f32 = 8192.0;
 const MAX_LINE_HEIGHT: f32 = 10.0;
-/// Below half an em, lines overlap too much to read; at 0 they would all sit on one baseline
-/// and a tap could only ever reach the first.
+/// Lines overlap too much to read below this. At 0 they would share one baseline, and a tap could
+/// reach only the first.
 const MIN_LINE_HEIGHT: f32 = 0.5;
 const ELLIPSIS: &str = "\u{2026}";
 
-/// What shaping depends on besides the text, built from a [`TextStyle`] here and only here,
-/// so a style field that changes shaping cannot be left out of the cache key.
+/// What shaping depends on besides the text. A new style field that changes shaping must be added
+/// here, because this is part of the cache key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ShapeKey {
-    /// The pixel size shaped at, clamped as layout clamps it, as bits.
     px: u32,
-    /// The weight shaped at, held to 1..=1000: a variable face's advances follow it.
     weight: u16,
 }
 
 impl ShapeKey {
-    /// `None` for a style that lays out nothing (a size that is not finite and positive).
+    /// `None` for a style that lays out nothing.
     fn of(style: &TextStyle) -> Option<ShapeKey> {
         (style.size.is_finite() && style.size > 0.0).then(|| ShapeKey {
             px: style.size.min(MAX_PX).to_bits(),
@@ -463,28 +410,19 @@ impl ShapeKey {
     }
 }
 
-/// Lays `text` out in lines of at most `max_width` pixels.
+/// Lays `text` out in lines of at most `max_width` px.
 ///
-/// Method: break the text into paragraphs at UAX #14 mandatory breaks, shape
-/// each paragraph once (one shaping run per font, see [`shape_text`]), and turn the shaped clusters into an x position for
-/// every grapheme boundary. Shaped paragraphs are kept in `cache` (see [`ParaCache`]), so
-/// laying out a long note again after an edit shapes only the paragraph that changed; a
-/// paragraph over [`CHUNK_BYTES`] is shaped in chunks (see [`chunk_ends`]), so an edit in
-/// one long line shapes one chunk. `frame` is the caller's frame count: the cache spares
-/// whatever was used in the current frame. Lines are then chosen greedily over those
-/// positions, so no break candidate causes a reshape. Lines keep slices of the
-/// paragraph's glyphs; only the ellipsis is shaped separately. This skips
-/// kerning or ligature changes across a line end, which can only matter at a
-/// break in the middle of a word, and there the shaped glyphs are still the
-/// right ones for the characters on that line.
+/// The text is split into paragraphs at the mandatory breaks of UAX #14. Each is shaped once and
+/// its clusters turned into an x position for every grapheme boundary. Lines are chosen greedily
+/// over those positions, so no break candidate causes a reshape. Changes in kerning or ligatures
+/// across a line end are ignored.
 ///
-/// A [`TextStyle::sensitive`] text is neither looked up in the cache nor kept there, and
-/// none of it is sent to the font reading thread; the entries a plain layout of the same text
-/// left are evicted, wiped, as each of its paragraphs and chunks is shaped.
+/// Shaped paragraphs are cached, and one over [`CHUNK_BYTES`] is shaped in chunks ([`chunk_ends`]),
+/// so an edit in a long note shapes little again. `frame` is the caller's frame count, which the
+/// cache uses to spare recent entries.
 ///
-/// Left to right only: right-to-left text is shaped but laid out left to
-/// right (there is no bidi reordering). A trailing hard break does not add an empty line,
-/// an empty text is one empty line, and `max_lines` below 1 counts as 1.
+/// Right-to-left text is shaped but laid out left to right. A trailing hard break adds no empty
+/// line unless the style is editable.
 pub(crate) fn layout(
     fonts: &mut FontCollection,
     shaper: &mut Shaper,
@@ -519,8 +457,8 @@ pub(crate) fn layout(
         Some(w) if !w.is_nan() => w.max(0.0),
         _ => f32::INFINITY,
     };
-    // Line metrics come from the primary font, so lines keep one height whatever falls back.
-    // Reading them is a call into its model, which a panic retires as shaping's does.
+    // Line metrics come from the primary font, so lines keep one height whatever falls back. A
+    // panic while reading them retires the font, as in shaping.
     let was_retired = fonts.primary().is_retired();
     let metrics = Metrics::new(fonts.primary(), px, px * line_height);
     if !was_retired && fonts.primary().is_retired() {
@@ -535,8 +473,7 @@ pub(crate) fn layout(
     cache.tick = frame;
     cache.seq += 1;
     fonts.set_sensitive(style.sensitive);
-    // A sensitive text shapes in a buffer of its own, dropped with this call, so the painter's
-    // kept buffer never holds its glyphs.
+    // A sensitive text has its own buffer, so the kept one never holds its glyphs.
     let mut own = None;
     let shaper = if style.sensitive {
         own.insert(Shaper::sensitive())
@@ -569,20 +506,16 @@ pub(crate) fn layout(
     out
 }
 
-/// The most grapheme boundaries and glyphs [`ParaCache`] keeps from frames before the current
-/// one: about 55 bytes each, so some 14 MB. What the current frame used is kept up to twice
-/// that, and what the latest layout used always, however long the text.
+/// Most grapheme boundaries and glyphs that [`ParaCache`] keeps from earlier frames, about 14 MB.
+/// What the current frame used is kept up to twice that, and what the latest layout used always.
 const MAX_CACHED_BOUNDS: usize = 256 * 1024;
 
-/// A paragraph longer than this many bytes is shaped in chunks of about that size (half to
-/// all of it, wherever the text has a cut there: see [`chunk_ends`]).
+/// A longer paragraph is shaped in chunks of about this size (see [`chunk_ends`]).
 const CHUNK_BYTES: usize = 4096;
 
-/// What a cache entry holds: a laid-out paragraph (keyed by its text with its hard break), or
-/// the shaped run of one chunk of a long paragraph (keyed by the chunk's text with the context
-/// the shaper reads on each side of it, see [`chunk_key`], the bytes of that context, whether
-/// it is the paragraph's last, and the fonts and script the text before it left, which its
-/// fonts and scripts depend on).
+/// What a cache entry holds: a paragraph, keyed by its text with its hard break, or the shaped run
+/// of one chunk of a long paragraph. A chunk's key has the text and context of [`chunk_key`] and
+/// the carry of the chunk before it, which its fonts and scripts depend on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Kind {
     Paragraph,
@@ -594,10 +527,8 @@ enum Kind {
 }
 
 impl Kind {
-    /// The part of the kind the cache's hash key holds: the variant and whether a chunk ends
-    /// its paragraph, not the carry. With the size and weight also left out of the key, every
-    /// entry of one text and variant lands in one bucket, so [`ParaCache::evict`] finds them by
-    /// the text alone.
+    /// The part of the kind that is hashed. The size, weight and carry are left out, so that
+    /// [`ParaCache::evict`] finds every entry of a text in one bucket.
     fn bucket(self) -> (bool, bool) {
         match self {
             Kind::Paragraph => (false, false),
@@ -608,7 +539,7 @@ impl Kind {
 
 enum Shaped {
     Para(Arc<Para>),
-    /// A chunk's run and the fonts it leaves for the next chunk.
+    /// A chunk's run and the carry for the next chunk.
     Run(Arc<Run>, Carry),
 }
 
@@ -622,25 +553,20 @@ impl Shaped {
     }
 }
 
-/// Shaped paragraphs and chunks kept between layouts, by their text, [`ShapeKey`] and
-/// [`Kind`]. Line breaking reads only a paragraph's boundaries, widths and break
-/// opportunities, so a cached paragraph serves any width; a change of fonts (see
-/// [`FontCollection::poll`]) clears it.
+/// Shaped paragraphs and chunks, by their text, [`ShapeKey`] and [`Kind`]. A cached paragraph
+/// serves any width. A change of fonts clears the cache.
 ///
-/// It holds the text of what was laid out, so it is never given sensitive text (see
-/// [`TextStyle::sensitive`]), drops the entries of a text when a sensitive layout of that text
-/// begins ([`ParaCache::evict`]), wipes its copies of the text and the paragraphs and runs it
-/// drops, and is wiped whole by [`crate::TextPainter::clear_text_caches`].
+/// It holds the text of what was laid out, so it never gets [`TextStyle::sensitive`] text, and it
+/// wipes what it drops.
 pub(crate) struct ParaCache {
-    /// By a hash of the key; a bucket holds the entries whose hashes collide.
+    /// By a hash of the key. A bucket holds the entries whose hashes collide.
     entries: HashMap<u64, Vec<Cached>>,
-    /// The current frame; an entry's `used` is the frame that last used it.
+    /// The current frame. An entry's `used` is the frame that last used it.
     tick: u64,
-    /// Counts layouts; an entry's `used_seq` is the layout that last used it.
+    /// Counts layouts. An entry's `used_seq` is the layout that last used it.
     seq: u64,
-    /// Boundaries and glyphs held in all.
     size: usize,
-    /// Paragraphs longer than this are shaped in chunks ([`CHUNK_BYTES`]; tests change it).
+    /// [`CHUNK_BYTES`], except in tests.
     chunk_bytes: usize,
 }
 
@@ -666,10 +592,7 @@ struct Cached {
 }
 
 impl Drop for Cached {
-    /// Wipes the copy of the text, and the paragraph or run (its glyphs, and a paragraph's
-    /// boundaries, positions and breaks, which all map back to it) when no layout is still
-    /// using it. Every drop wipes, an ordinary eviction of plain text too: one pass over what
-    /// is freed, as the run's wipe already was.
+    /// Wipes the copy of the text, and the paragraph or run when no layout is still using it.
     fn drop(&mut self) {
         std::mem::take(&mut self.text).into_string().zeroize();
         match &mut self.value {
@@ -685,9 +608,8 @@ impl Drop for Cached {
                 carry.wipe();
             }
         }
-        // A `Paragraph` kind keeps the stale bytes of the chunk it shares its room with, which
-        // were once a text's own (the fonts and script its text before left). A defined chunk
-        // is written first and its carry wiped, so no payload byte is left in the entry.
+        // A `Paragraph` keeps stale bytes of a `Chunk` in its padding. Writing a chunk first and
+        // wiping its carry leaves none.
         self.kind = Kind::Chunk {
             ends_paragraph: false,
             carry: Carry::default(),
@@ -703,19 +625,17 @@ impl Drop for Cached {
 }
 
 impl ParaCache {
-    /// How many shaped paragraphs and runs are kept.
     pub(crate) fn len(&self) -> usize {
         self.entries.values().map(Vec::len).sum()
     }
 
-    /// Drops (and so wipes) everything.
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.size = 0;
     }
 
-    /// [`ParaCache::clear`], and the table itself is freed: a cleared table keeps the hash of
-    /// every text it held, which tells a short text apart. The next layout grows a new one.
+    /// Also frees the table, because a cleared one keeps the hash of every text it held, which can
+    /// identify a short text.
     pub(crate) fn forget(&mut self) {
         drop(std::mem::take(&mut self.entries));
         self.size = 0;
@@ -726,7 +646,6 @@ impl ParaCache {
         self.entries.is_empty() && self.size == 0
     }
 
-    /// The room of the table of paragraph hashes, for tests that a wipe frees it.
     #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
         self.entries.capacity()
@@ -737,8 +656,7 @@ impl ParaCache {
         self.chunk_bytes = bytes;
     }
 
-    /// The bucket of `text` laid out as `kind` (see [`Kind::bucket`]): its entries at every
-    /// size, weight and carry share it, and [`ParaCache::find`] tells them apart.
+    /// The bucket of `text` laid out as `kind` (see [`Kind::bucket`]).
     fn key(text: &str, kind: Kind) -> u64 {
         let mut h = DefaultHasher::new();
         text.hash(&mut h);
@@ -746,10 +664,7 @@ impl ParaCache {
         h.finish()
     }
 
-    /// Drops, and so wipes, every entry of `text` laid out as `kind`'s variant, at any size,
-    /// weight or carry: the entries a plain layout of the same text made. One hash lookup and
-    /// a pass over that one bucket (the text's sizes, weights and carries, and any text whose
-    /// hash collides), never over the cache.
+    /// Drops, and so wipes, every entry of `text` at any size, weight or carry.
     fn evict(&mut self, text: &str, kind: Kind) {
         let key = ParaCache::key(text, kind);
         let Some(bucket) = self.entries.get_mut(&key) else {
@@ -808,10 +723,9 @@ impl ParaCache {
         });
     }
 
-    /// Over [`MAX_CACHED_BOUNDS`], drops the least recently used entries down to three
-    /// quarters of it, sparing those of the current frame while they come to at most twice
-    /// the bound; past that (many long texts laid out with no frame between them), only the
-    /// latest layout's are kept.
+    /// Over [`MAX_CACHED_BOUNDS`], drops the least recently used entries down to three quarters of
+    /// it, but none of the current frame. If those alone come to more than twice the bound, only
+    /// the latest layout's are kept.
     fn trim(&mut self) {
         if self.size <= MAX_CACHED_BOUNDS {
             return;
@@ -832,29 +746,20 @@ impl ParaCache {
             size -= n;
             cutoff = used + 1;
         }
-        self.entries.retain(|_, bucket| {
-            retain_wiping(bucket, |c| c.used >= cutoff);
-            !bucket.is_empty()
-        });
-        self.size = self
-            .entries
-            .values()
-            .flatten()
-            .map(|c| c.value.size())
-            .sum();
+        self.retain(|c| c.used >= cutoff);
         if self.size > 2 * MAX_CACHED_BOUNDS {
             let seq = self.seq;
-            self.entries.retain(|_, bucket| {
-                retain_wiping(bucket, |c| c.used_seq == seq);
-                !bucket.is_empty()
-            });
-            self.size = self
-                .entries
-                .values()
-                .flatten()
-                .map(|c| c.value.size())
-                .sum();
+            self.retain(|c| c.used_seq == seq);
         }
+    }
+
+    fn retain(&mut self, keep: impl Fn(&Cached) -> bool) {
+        self.entries.retain(|_, bucket| {
+            retain_wiping(bucket, &keep);
+            !bucket.is_empty()
+        });
+        let entries = self.entries.values().flatten();
+        self.size = entries.map(|c| c.value.size()).sum();
     }
 }
 
@@ -881,19 +786,12 @@ impl Metrics {
     }
 }
 
-/// The font's ascender, descender and units per em at its default location, by ttf-parser
-/// 0.25.1's rule (`Face::ascender`, `Face::descender`), which line layout followed before the
-/// font model, so line heights do not move:
-/// - with `USE_TYPO_METRICS` set in an `OS/2` of version 4 or later, the `OS/2` typographic
-///   values;
-/// - else `hhea`'s; where `hhea`'s value is 0, the `OS/2` typographic value, and where that is
-///   0 too, the Windows value (`usWinAscent`, and `usWinDescent` negated as an `i16`, as
-///   ttf-parser reads it).
+/// The font's ascender, descender and units per em:
+/// - the `OS/2` typographic values, when `USE_TYPO_METRICS` is set in version 4 or later;
+/// - else those of `hhea`. Where one is 0, the `OS/2` typographic value, and where that is 0 too,
+///   the Windows value.
 ///
-/// ttf-parser added `MVAR`'s delta for each value; at the default location every delta is 0.
-/// An `OS/2` table shorter than its version's fields, or of a version past 5, counts as
-/// absent, as ttf-parser read none. `None` when `hhea` cannot be read or the units per em are
-/// unusable (see [`crate::font::units_per_em`]), as ttf-parser parsed no face without them.
+/// `None` when `hhea` cannot be read or the units per em are unusable.
 fn vertical_metrics(font: &read_fonts::model::Font) -> Option<(i16, i16, u16)> {
     use read_fonts::TableProvider;
     use read_fonts::tables::os2::SelectionFlags;
@@ -933,27 +831,24 @@ fn vertical_metrics(font: &read_fonts::model::Font) -> Option<(i16, i16, u16)> {
     Some((ascender, descender, upem))
 }
 
-/// One paragraph, shaped once. `bounds` are the grapheme boundaries (byte offsets
-/// from the paragraph start: the first is 0, the last its length) and the other
-/// vectors are indexed the same way. Nothing in it depends on where the paragraph
-/// sits in the text, so [`ParaCache`] can hand it to any layout.
+/// One shaped paragraph. `bounds` are its grapheme boundaries, in bytes from the paragraph's start,
+/// and the other lists have the same indices. Nothing depends on where the paragraph sits in the
+/// text, so [`ParaCache`] can share it.
 pub(crate) struct Para {
     run: Run,
     bounds: Vec<usize>,
-    /// Pen x at each boundary.
     xs: Vec<f32>,
     /// Boundary index after dropping trailing white space.
     trimmed: Vec<usize>,
-    /// UAX #14 break opportunity at this boundary (the paragraph end always is).
+    /// UAX #14 break opportunity at this boundary. The paragraph end always is one.
     can_break: Vec<bool>,
-    /// Laid out from [`TextStyle::sensitive`] text: never cached, and wiped when it drops.
+    /// Never cached, and wiped on drop.
     sensitive: bool,
 }
 
 impl Para {
-    /// The paragraph `slice`, shaped as `run`, whose break opportunities are `allowed`. With
-    /// `sensitive`, the working lists that hold the text's boundaries are wiped before they go,
-    /// and the paragraph wipes itself when it drops.
+    /// `allowed` holds the break opportunities of `slice`. With `sensitive`, the working lists are
+    /// wiped.
     fn from_run(run: Run, slice: &str, mut allowed: Vec<usize>, sensitive: bool) -> Para {
         let mut graphemes: Vec<usize> = slice.grapheme_indices(true).map(|(i, _)| i).collect();
         let mut clusters: Vec<usize> = run.glyphs.iter().map(|g| g.cluster).collect();
@@ -995,8 +890,7 @@ impl Para {
         }
     }
 
-    /// Overwrites the glyphs, clusters, positions and boundaries, which map back to the text.
-    /// Allocates nothing.
+    /// Overwrites everything that maps back to the text. Allocates nothing.
     fn wipe(&mut self) {
         self.run.wipe();
         wipe_vec(&mut self.bounds, 0);
@@ -1030,8 +924,7 @@ struct Ctx<'a> {
     max_lines: Option<usize>,
     metrics: Metrics,
     ellipsis: Option<Run>,
-    /// The layout being built, flagged sensitive from the start: lines go straight into it, so
-    /// a panic mid-layout drops them with its wipe.
+    /// Lines go straight into the layout, so a panic drops a sensitive one with its wipe.
     out: TextLayout,
 }
 
@@ -1059,21 +952,18 @@ impl Ctx<'_> {
         }
     }
 
-    /// The paragraph `start..end`, whose hard break ends at `next`: from the cache, else
-    /// shaped and kept there.
+    /// The paragraph `start..end`, whose hard break ends at `next`, from the cache or newly shaped.
     fn para(&mut self, start: usize, end: usize, next: usize) -> Arc<Para> {
-        // The hard break is part of the key: break opportunities are found with it in place.
+        // Break opportunities depend on the hard break, so it is part of the key.
         let whole = &self.text[start..next];
         if self.sensitive {
-            // A plain layout of the same text, made before it turned secret, left its paragraph
-            // here: it goes now, wiped.
+            // A plain layout may have cached this text before it turned secret.
             self.cache.evict(whole, Kind::Paragraph);
         } else if let Some(para) = self.cache.para(whole, self.shape) {
             return para;
         }
         let slice = &self.text[start..end];
-        // UAX #14 starts afresh after a mandatory break, so a paragraph's opportunities need
-        // only its own text.
+        // UAX #14 starts afresh after a mandatory break, so the paragraph's own text is enough.
         let allowed: Vec<usize> = linebreaks(whole)
             .filter(|&(_, op)| op == BreakOpportunity::Allowed)
             .map(|(i, _)| i)
@@ -1092,9 +982,8 @@ impl Ctx<'_> {
         para
     }
 
-    /// Shapes `text` (one paragraph, or a chunk after `carry` with the paragraph's text
-    /// `around` it) with the fallback fonts. `(starts, ends)` say whether the text starts and
-    /// ends its paragraph.
+    /// Shapes a paragraph, or a chunk of one. `(starts, ends)` say whether the text starts and ends
+    /// its paragraph.
     fn shape(
         &mut self,
         text: &str,
@@ -1114,11 +1003,8 @@ impl Ctx<'_> {
         shape_text_after(self.fonts, self.shaper, text, config, carry, around)
     }
 
-    /// Shapes a long paragraph `slice` chunk by chunk (see [`chunk_ends`]), each chunk from
-    /// the cache when it is there, and joins the runs: clusters and x positions move by the
-    /// chunk's offset and the advance before it. Each chunk is itemised after the fonts and
-    /// the script the one before it left, so it picks the fonts and scripts shaping the
-    /// paragraph whole would, and is shaped with the paragraph's text around it as context.
+    /// Shapes a long paragraph chunk by chunk, each from the cache when it is there, and joins the
+    /// runs.
     fn shape_chunked(&mut self, slice: &str, allowed: &[usize]) -> Run {
         let ends = chunk_ends(slice, allowed, self.cache.chunk_bytes);
         let mut out = Run {
@@ -1136,7 +1022,7 @@ impl Ctx<'_> {
                 context,
             };
             let cached = if self.sensitive {
-                // As for a paragraph: a plain layout's chunk of the same text goes, wiped.
+                // As for a whole paragraph.
                 self.cache.evict(key, kind);
                 None
             } else {
@@ -1148,9 +1034,9 @@ impl Ctx<'_> {
                     run
                 }
                 None => {
-                    // Only the first chunk starts the paragraph. The cache key needs no such
-                    // flag: a later chunk starts at a cluster boundary after other text, never
-                    // with the combining mark that the flag gives a dotted circle.
+                    // The cache key needs no flag for the first chunk. A later one starts at a
+                    // cluster boundary after other text, never with a combining mark that would get
+                    // a dotted circle.
                     let edges = (k == 0, k + 1 == ends.len());
                     let around = Around {
                         before: &slice[..start],
@@ -1177,8 +1063,8 @@ impl Ctx<'_> {
             }));
             out.advance += run.advance;
             if self.sensitive {
-                // A sensitive chunk is never cached, so this is its only handle. A second
-                // owner would skip the wipe: a debug build stops there.
+                // A sensitive chunk is never cached, so this is its only handle. A second one would
+                // skip the wipe.
                 let only = Arc::get_mut(&mut run);
                 debug_assert!(only.is_some(), "a sensitive chunk run is never shared");
                 if let Some(run) = only {
@@ -1190,9 +1076,8 @@ impl Ctx<'_> {
         out
     }
 
-    /// Lays one paragraph out, which starts at byte `base` of the text. `next_start` is
-    /// where the following paragraph begins. Returns true when layout is finished (line
-    /// budget reached).
+    /// Lays out one paragraph, which starts at byte `base` of the text. Returns true when the line
+    /// limit is reached.
     fn layout_para(&mut self, para: &Para, base: usize, next_start: usize) -> bool {
         let m = para.bounds.len() - 1;
         let mut s = 0;
@@ -1212,10 +1097,9 @@ impl Ctx<'_> {
         }
     }
 
-    /// Greedy end of the line that starts at boundary `s`: the last break
-    /// opportunity whose trimmed width fits, else the last grapheme that fits
-    /// (at least one, so layout always advances). The scan stops at the first
-    /// boundary that is too wide, so total work stays linear.
+    /// The end of the line that starts at boundary `s`: the last break opportunity whose trimmed
+    /// width fits, else the last grapheme that fits, and at least one. Stops at the first boundary
+    /// that is too wide, so the total work stays linear.
     fn line_end(&self, p: &Para, s: usize) -> usize {
         let m = p.bounds.len() - 1;
         let (mut best, mut fit) = (None, s + 1);
@@ -1231,9 +1115,8 @@ impl Ctx<'_> {
         best.unwrap_or(fit)
     }
 
-    /// Replaces the end of the last allowed line `s..e` with an ellipsis.
-    /// When even "…" does not fit, the line is the ellipsis alone and is
-    /// wider than `max_width`.
+    /// Replaces the end of the last allowed line with an ellipsis. When even that does not fit, the
+    /// line is the ellipsis alone and wider than `max_width`.
     fn ellipsise(&mut self, p: &Para, base: usize, s: usize, e: usize) {
         self.out.truncated = true;
         let (fonts, shaper) = (&mut *self.fonts, &mut *self.shaper);
@@ -1246,19 +1129,19 @@ impl Ctx<'_> {
         while cut > s && p.xs[cut] - p.xs[s] + ell_w > self.limit {
             cut -= 1;
         }
-        // "word …" reads better as "word…".
+        // "word…" and not "word …".
         let cut = p.trimmed[cut].max(s);
         self.push_line(p, base, s, cut, Some(ell_w));
     }
 
-    /// Appends the line `s..e` (boundary indices) of the paragraph at byte `base`. With
-    /// `ellipsis_w` set the ellipsis glyphs follow the line's own glyphs.
+    /// Appends the line `s..e` (boundary indices). With `ellipsis_w` the ellipsis follows the
+    /// line's own glyphs.
     fn push_line(&mut self, p: &Para, base: usize, s: usize, e: usize, ellipsis_w: Option<f32>) {
         let x0 = p.xs[s];
         let lo = p.run.glyphs.partition_point(|g| g.cluster < p.bounds[s]);
         let hi = p.run.glyphs.partition_point(|g| g.cluster < p.bounds[e]);
-        // Room for the ellipsis too, from the start: growing the list would free its first
-        // block, with the line's glyphs in it, unwiped.
+        // Reserves room for the ellipsis too, because growing the list would free its first block
+        // unwiped.
         let ellipsis_len = match (ellipsis_w, &self.ellipsis) {
             (Some(_), Some(ell)) => ell.glyphs.len(),
             _ => 0,
@@ -1290,11 +1173,8 @@ impl Ctx<'_> {
     }
 }
 
-/// Grapheme boundaries (offsets relative to the paragraph) usable as line
-/// ends. A boundary inside a multi-grapheme shaping cluster (a ligature) is
-/// dropped: splitting there would leave the glyph on one line and its other
-/// characters on the next, so text would lose glyphs. The first boundary is
-/// always kept. Without clusters (no usable font) every boundary stays.
+/// The grapheme boundaries usable as line ends. A boundary inside a ligature is dropped, because
+/// splitting there would lose glyphs. Without clusters (no usable font) every boundary stays.
 fn break_positions(graphemes: &[usize], clusters: &[usize]) -> Vec<usize> {
     graphemes
         .iter()
@@ -1304,14 +1184,13 @@ fn break_positions(graphemes: &[usize], clusters: &[usize]) -> Vec<usize> {
         .collect()
 }
 
-/// Pen x of the cluster that starts at (or first follows) byte `offset` of the run.
+/// Pen x of the cluster that starts at, or first follows, byte `offset`.
 fn x_at(run: &Run, offset: usize) -> f32 {
     let i = run.glyphs.partition_point(|g| g.cluster < offset);
     run.glyphs.get(i).map_or(run.advance, |g| g.pen_x)
 }
 
-/// Where each paragraph ends: after each hard break (UAX #14's mandatory breaks: LF, CR,
-/// CR LF, NEL, VT, FF, LS and PS), and at the end of the text.
+/// Where each paragraph ends: after each hard break and at the end of the text.
 fn paragraph_ends(text: &str) -> Vec<usize> {
     let mut ends = Vec::new();
     for (i, c) in text.char_indices() {
@@ -1329,11 +1208,9 @@ fn paragraph_ends(text: &str) -> Vec<usize> {
     ends
 }
 
-/// The cache key of the chunk `start..end` of the paragraph `text`: the chunk with up to
-/// [`MAX_CONTEXT_CHARS`] characters on each side, the context it is shaped with, and the bytes
-/// of that context before and after the chunk. At an exact cut the context changes nothing
-/// the shaper draws (a space, an ideograph or a pictograph sits at the cut), but at a forced
-/// cut it can (Arabic joining), so a chunk is found again only beside the same text.
+/// The cache key of a chunk: its text with up to [`MAX_CONTEXT_CHARS`] characters on each side, and
+/// the byte lengths of that context. At a forced cut the context can change the shaping (Arabic
+/// joining), so a chunk is found again only beside the same text.
 fn chunk_key(text: &str, start: usize, end: usize) -> (&str, (usize, usize)) {
     let from = text[..start]
         .char_indices()
@@ -1349,99 +1226,48 @@ fn chunk_key(text: &str, start: usize, end: usize) -> (&str, (usize, usize)) {
     (&text[from..end + after], (start - from, after))
 }
 
-/// Where the chunks of a long paragraph `text` end (byte offsets into it, the last its
-/// length), for chunks of about `max` bytes. `allowed` holds the paragraph's break
-/// opportunities, in order.
+/// Where the chunks of a long paragraph end, for chunks of about `max` bytes. `allowed` holds the
+/// paragraph's break opportunities, in order.
 ///
-/// # The invariant
+/// # Exact cuts
 ///
-/// Shaping the chunks in order, each after the [`Carry`] of the one before, gives what
-/// shaping the paragraph whole gives: the same font for every cluster, the same glyph ids
-/// and the same x positions (to within the rounding of the sums that place them), and so the
-/// same `break_positions` and caret stops. (The sums differ in their last bits, so a line
-/// that fills its width to within that rounding may wrap one cluster sooner or later.) A cut
-/// at byte `b` keeps that when three things hold. A cut where they do is called exact, and
-/// [`is_quiet_cut`] tests for it.
+/// Shaping the chunks in order, each after the [`Carry`] of the one before, must give the fonts,
+/// glyph ids and positions of shaping the paragraph whole (positions up to `f32` rounding). A cut
+/// at byte `b` is exact, and [`is_quiet_cut`] accepts it, when:
 ///
-/// 1. **`b` is a grapheme boundary.** Both ways then see the same clusters.
-/// 2. **The fonts and the script are settled at `b`** ([`text_before`], and `b` at or after
-///    [`script_settled_from`]). The itemiser ([`FontCollection::itemise_after`]) picks a
-///    cluster's font and script from what comes before it and from what comes after it.
-///    - What comes before is `last_text`, `prev_text` and `prev`, and the last strong script,
-///      and the carry hands all four on. So the chunk after `b` always gets the fonts and the
-///      scripts it gets whole.
-///    - What comes after is `next_text`, the font of the next text cluster, which a neutral
-///      cluster asks for when its `near` is an emoji font; `first`, the first font picked,
-///      which the neutral clusters that open a paragraph ask for; and the first strong script,
-///      which the Common clusters that open a paragraph take. A chunk cannot see past its own
-///      end, so the chunk before `b` must hold no cluster whose answer lies after `b`.
+/// 1. **`b` is a grapheme boundary.**
+/// 2. **The fonts and the script are settled at `b`**, so that no cluster before `b` depends on
+///    text after it. The carry covers the other direction. For the fonts, the first grapheme before
+///    `b` that is not a space or ASCII punctuation must start with a letter or a digit and not be
+///    an emoji ([`text_before`]): neutral clusters then find their font inside the chunk. For the
+///    script, a character with a strong script must lie before `b`, or none in the paragraph
+///    ([`script_settled_from`]).
+/// 3. **Nothing is shaped across `b`.** It follows a space, lies between two ideographs
+///    ([`is_ideograph`]), or comes before a pictograph ([`is_pictograph`]), which starts a run of
+///    the emoji font. The context that the shaper reads does not matter at such a cut.
 ///
-///    For the fonts that is so when, looking back from `b` over plain clusters (spaces and
-///    ASCII punctuation), the first other cluster is a text cluster: one that starts with a
-///    letter or a digit and is not an emoji. The plain clusters after it take its font, or the
-///    primary font when its font lacks them, and ask for nothing. Every neutral cluster
-///    before it finds its `next_text` and its `first` at that text cluster or sooner, inside
-///    the chunk. For the script it is so when a character with a strong script lies before
-///    `b`, or none lies in the paragraph: Common text after a strong letter looks back, not
-///    ahead. A digit is a text cluster with no strong script, so a paragraph that opens with
-///    digits and spaces has no exact cut before its first letter.
-/// 3. **Nothing is shaped across `b`.** The clusters on the two sides are in different runs
-///    (of one font and one script), which are shaped apart in the whole paragraph too, or in
-///    one run that the shaper does not join at `b`. One of these makes it so:
-///    - `b` follows a space: no ligature, kerning pair or mark reaches across one;
-///    - `b` lies between two ideographs ([`is_ideograph`]): each shapes alone;
-///    - `b` comes before a pictograph ([`is_pictograph`]): with 2, text ends a text font's
-///      run there and the emoji font's run begins.
+/// This assumes that no emoji font draws letters or digits, that the primary font is not an emoji
+/// font and has the space and ASCII punctuation, and that no font pairs a space with the next
+/// glyph, an ideograph with its neighbour, or a pictograph with the text before it.
 ///
-///    Each run is shaped with up to [`MAX_CONTEXT_CHARS`] characters of the paragraph on each
-///    side as context, and a chunk's runs too (the text across the cut). harfrust reads
-///    context only for Arabic joining, an Indic left matra at a word start and the dotted
-///    circle, and the character at an exact cut decides each: a space joins nothing and
-///    starts a word, ideographs are not shaped by those shapers, a pictograph joins nothing,
-///    and the dotted circle needs the start of the paragraph. So at an exact cut a chunk's run
-///    is the one it is whole whatever text lies around it, and at a forced cut the context can
-///    change it, which is why the cache keys a chunk with its context ([`chunk_key`]).
+/// # Forced cuts
 ///
-/// What these rules assume of the fonts, and nothing else:
-/// - a cluster that starts with a letter or a digit is never drawn from an emoji font, and
-///   the primary font is not one and has the space and ASCII punctuation (for 2);
-/// - no font pairs a space with the glyph after it, an ideograph with its neighbour, or a
-///   pictograph with the text before it (for 3).
-///
-/// Each run is shaped with the script the itemiser gives it, which the carry hands across a
-/// cut, so a chunk's part of a run is shaped with the script the whole run has: nothing is
-/// assumed of the shaper's own guess of a script.
-///
-/// # The one exception: forced cuts
-///
-/// When the `2 * max` bytes from a chunk's start hold no exact cut and the paragraph goes on
-/// past them (base64, or one unbroken word longer than that), the chunk ends at a forced cut:
-/// a boundary that keeps 1 and 2 but not 3. Every cluster still gets the font it gets whole.
-/// The two clusters at the cut are shaped apart, so a ligature or a kerning pair across it is
-/// lost, and the rest of that line sits that much off. No other cut gives up anything, and no
-/// cut ever gives up 1 or 2: where the fonts or the script are settled nowhere in the window
-/// (emoji and spaces without a letter, or digits and spaces before the paragraph's first
-/// letter), the chunk runs on to the first boundary where they are, however far.
+/// When `2 * max` bytes hold no exact cut (base64, or one long unbroken word), the chunk ends at a
+/// boundary that keeps only rules 1 and 2. A ligature or a kerning pair across it is lost. Where
+/// rule 2 holds nowhere, the chunk runs on to the first boundary where it does.
 ///
 /// # Which cut
 ///
-/// For a chunk from `start`, the first of these that exists:
-/// 1. an exact cut in the window, `max / 2` to `max` bytes from `start`. Of several, the one
-///    whose preceding bytes hash lowest ([`cut_hash`]): the choice depends on the text around
-///    it, not on where the chunk starts, so after an edit the chunks fall back into step at
-///    the next unchanged choice and the rest of the paragraph comes from the cache. (Ends
-///    nearest fixed marks would move with every inserted byte and reshape everything after
-///    the edit.)
-/// 2. the last exact cut before the window;
-/// 3. the first exact cut in the `max` bytes after the window;
-/// 4. the end of the paragraph, when it is within `2 * max` bytes of `start`;
+/// The first of these that exists, for a chunk from `start`:
+/// 1. an exact cut `max / 2` to `max` bytes from `start`. Of several, the one with the lowest
+///    [`cut_hash`]. The choice depends on the text around the cut and not on `start`, so after an
+///    edit the chunks fall back into step and the rest of the paragraph comes from the cache;
+/// 2. the last exact cut before that window;
+/// 3. the first exact cut in the `max` bytes after it;
+/// 4. the end of the paragraph, when it is within `2 * max` bytes;
 /// 5. a forced cut ([`forced_end`]).
 ///
-/// The cost is linear in the paragraph. A chunk looks at the `2 * max` bytes from its start,
-/// at its own length, and at `max` bytes more when it is forced. A chunk that ends before its
-/// window does leaves no exact cut in the rest of that window, and a forced one no boundary
-/// with settled fonts, so any three chunks in a row cover more than `max` bytes. Each look at
-/// a cut walks back over at most [`MAX_NEUTRAL_WALK`] graphemes.
+/// The cost is linear in the paragraph.
 fn chunk_ends(text: &str, allowed: &[usize], max: usize) -> Vec<usize> {
     let settled = script_settled_from(text);
     let mut ends = Vec::new();
@@ -1466,9 +1292,8 @@ fn chunk_ends(text: &str, allowed: &[usize], max: usize) -> Vec<usize> {
     ends
 }
 
-/// Whether a cut at `b` is exact: shaping `text` in two chunks there gives what shaping it
-/// whole gives (see the invariant on [`chunk_ends`]). `settled` is
-/// [`script_settled_from`] of `text`.
+/// Whether a cut at `b` is exact (see [`chunk_ends`]). `settled` is [`script_settled_from`] of
+/// `text`.
 fn is_quiet_cut(text: &str, b: usize, settled: usize) -> bool {
     #[cfg(test)]
     WORK.with(|w| w.set(w.get() + 1));
@@ -1483,8 +1308,7 @@ fn is_quiet_cut(text: &str, b: usize, settled: usize) -> bool {
         && GraphemeCursor::new(b, text.len(), true).is_boundary(text, 0) == Ok(true)
 }
 
-/// Whether the fonts are settled at the grapheme boundary `b` (rule 2 of [`chunk_ends`]):
-/// looking back over plain graphemes, the first other one is text.
+/// Whether the fonts are settled at the grapheme boundary `b` (rule 2 of [`chunk_ends`]).
 fn text_before(text: &str, b: usize) -> bool {
     plain_tail(text, b).is_some()
 }
@@ -1492,12 +1316,12 @@ fn text_before(text: &str, b: usize) -> bool {
 /// How a grapheme counts when looking back from a cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
-    /// Spaces and ASCII punctuation. After text they take its font or the primary font.
+    /// Spaces and ASCII punctuation, which take the font of the text before them or the primary
+    /// font.
     Plain,
-    /// Starts with a letter or a digit and is not an emoji: drawn from a text font.
+    /// Starts with a letter or a digit and is not an emoji.
     Text,
-    /// Emoji, symbols and the other neutral characters, whose font (or the font of what
-    /// follows them) may hang on text further on.
+    /// Emoji, symbols and other neutral characters, whose font may depend on text further on.
     Other,
 }
 
@@ -1514,12 +1338,11 @@ fn class(g: &str) -> Class {
     }
 }
 
-/// How many plain graphemes lie between the last text grapheme before `b` and `b`; `None`
-/// when the first grapheme before them is not text, or when there are
-/// [`MAX_NEUTRAL_WALK`] of them or more.
+/// How many plain graphemes lie between `b` and the text grapheme before it. `None` when another
+/// kind comes first, or after [`MAX_NEUTRAL_WALK`] of them.
 fn plain_tail(text: &str, b: usize) -> Option<usize> {
-    // A pictograph ends an emoji cluster. Asking here keeps the walk from finding where a
-    // flag starts, which counts every regional indicator before it.
+    // A pictograph ends an emoji cluster. Checking it here keeps the walk from counting every
+    // regional indicator before a flag.
     if text[..b].chars().next_back().is_some_and(is_pictograph) {
         return None;
     }
@@ -1540,21 +1363,18 @@ fn plain_tail(text: &str, b: usize) -> Option<usize> {
     None
 }
 
-/// How many plain graphemes a cut may have between it and the text before it. The bound
-/// keeps the look back from a cut, and so chunk finding, linear.
+/// Keeps the look back from a cut, and so chunk finding, linear.
 const MAX_NEUTRAL_WALK: usize = 64;
 
-/// Han, kana and Hangul syllables: scripts written without spaces whose characters shape
-/// alone.
+/// Han, kana and Hangul syllables, whose characters shape alone.
 fn is_ideograph(c: char) -> bool {
     matches!(c,
         '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'
         | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
-/// A character that is an emoji by itself (Emoji_Presentation, a regional indicator) or
-/// only ever part of one (a joiner, VS16, a keycap or skin-tone mark): never a letter, so no
-/// text font pairs it with one.
+/// A character that is an emoji by itself or only ever part of one, so no text font pairs it with a
+/// letter.
 fn is_pictograph(c: char) -> bool {
     is_emoji_cluster(c.encode_utf8(&mut [0; 4]))
 }
@@ -1569,8 +1389,7 @@ fn cut_hash(text: &str, b: usize) -> u64 {
 }
 
 /// Where a chunk from `start` ends when its window has no exact cut: choices 2 to 5 of
-/// [`chunk_ends`]. The result lies after `start`. `settled` is [`script_settled_from`] of
-/// `text`.
+/// [`chunk_ends`].
 fn fallback_end(
     text: &str,
     allowed: &[usize],
@@ -1595,14 +1414,11 @@ fn fallback_end(
     }
 }
 
-/// A forced cut for a chunk from `start` (the exception of [`chunk_ends`]): the last
-/// grapheme boundary within `max` bytes where the fonts are settled ([`text_before`]) and the
-/// script is (at or after `settled`, [`script_settled_from`] of `text`).
+/// A forced cut for a chunk from `start`: the last boundary within `max` bytes where the fonts and
+/// the script are settled.
 ///
-/// With none in those bytes, the chunk runs on to the first such boundary after them. Text
-/// has only just begun there, so the `max` bytes from it get one more look: the chunk ends
-/// at the first exact cut among them, else at the paragraph's end if that is among them, and
-/// only then at that boundary.
+/// With none there, the chunk runs on to the first such boundary. If the `max` bytes after it hold
+/// an exact cut or the paragraph's end, the chunk ends there instead.
 fn forced_end(
     text: &str,
     allowed: &[usize],
@@ -1649,35 +1465,28 @@ fn forced_end(
 
 #[cfg(test)]
 thread_local! {
-    /// Cuts looked at plus bytes walked by chunk finding on this thread, for the test that
-    /// its cost is linear.
     static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Wipes of shaped and laid-out text on this thread, by [`Wiped`], for the tests that each
-    /// path wipes.
     static WIPES: std::cell::Cell<[usize; WIPED_KINDS]> =
         const { std::cell::Cell::new([0; WIPED_KINDS]) };
 }
 
-/// What a wipe overwrote, for the test counter.
 #[cfg(test)]
 #[derive(Clone, Copy)]
 pub(crate) enum Wiped {
-    /// A [`TextLayout`] (its own wipe; its lists count as [`Wiped::List`]).
+    /// A [`TextLayout`]. Its lists count as [`Wiped::List`] too.
     Layout,
-    /// A [`Para`] (its own wipe; its run and lists count on their own).
+    /// A [`Para`]. Its run and lists count too.
     Para,
-    /// A [`Run`] ([`Run::wipe`]; its glyph list counts as [`Wiped::List`]).
+    /// A [`Run`]. Its glyph list counts too.
     Run,
-    /// One list ([`wipe_vec`]). The last kind: [`WIPED_KINDS`] counts from it.
+    /// One list. Must stay the last kind, because [`WIPED_KINDS`] counts from it.
     List,
 }
 
-/// How many kinds [`Wiped`] has.
 #[cfg(test)]
 const WIPED_KINDS: usize = Wiped::List as usize + 1;
 
-/// Counts one wipe on this thread. `try_with`: a layout may drop while the thread's locals are
-/// torn down.
+/// `try_with`, because a layout may drop while the thread's locals are torn down.
 #[cfg(test)]
 pub(crate) fn count_wipe(what: Wiped) {
     let _ = WIPES.try_with(|w| {
@@ -1687,20 +1496,19 @@ pub(crate) fn count_wipe(what: Wiped) {
     });
 }
 
-/// How many wipes of each kind ran on this thread so far, in [`Wiped`] order.
 #[cfg(test)]
 fn wipes() -> [usize; WIPED_KINDS] {
     WIPES.with(std::cell::Cell::get)
 }
 
-/// Byte length of the hard-break character(s) that end `paragraph`.
+/// Byte length of the hard break that ends `paragraph`.
 fn terminator_len(paragraph: &str) -> usize {
     if paragraph.ends_with("\r\n") {
         return 2;
     }
     match paragraph.chars().next_back() {
-        Some('\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}') => {
-            paragraph.chars().next_back().map_or(0, char::len_utf8)
+        Some(c @ ('\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}')) => {
+            c.len_utf8()
         }
         _ => 0,
     }

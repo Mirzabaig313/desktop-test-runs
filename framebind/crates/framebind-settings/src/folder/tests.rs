@@ -1,6 +1,3 @@
-//! The folder and the file on a real disk: what is refused, what a save leaves behind, and who can
-//! read it. A process that ends inside a save is in `settings/tests/processes.rs`.
-
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 
@@ -12,18 +9,17 @@ fn file_in(folder: &Path) -> SettingsFile {
     SettingsFile::new(folder, "app").expect("a good name")
 }
 
-/// Whether the file holds `on = true` and nothing else.
 fn reads_on(file: &SettingsFile) -> bool {
     let read = file.read().ok();
     read.is_some_and(|read| read.len() == 1 && read.get("on") == Some(&Value::Bool(true)))
 }
 
-/// A name of a temporary file that no process uses: no process has the number 0.
+/// The name of another process's temporary file. No process has the id 0.
 fn old_temporary(count: u32) -> String {
     format!("app.settings.0-00000000000000ff-{count}.tmp")
 }
 
-/// Takes the temporary files away, as an open of another process does.
+/// Removes the temporary files, as an open in another process does.
 fn take_temporaries(folder: &Path) {
     for name in names_in(folder)
         .iter()
@@ -51,13 +47,13 @@ fn a_missing_file_opens_empty() {
 fn a_file_past_the_cap_is_refused() {
     let folder = TemporaryFolder::new();
     let path = folder.join("app.settings");
-    // On Unix a sparse file of 1 TiB, which no test reads whole.
+    // A sparse file of 1 TiB on Unix: reading it whole would never end.
     let len = if cfg!(unix) { 1 << 40 } else { 65_537 };
     let large = File::create(&path).expect("a file");
     large.set_len(len).expect("a large file");
     let read = file_in(&folder).read().map(|read| read.len());
     assert_eq!(read, Err(SettingsError::Corrupt));
-    // A later version may hold more: its size is no damage.
+    // A later version may allow larger files.
     let mut later = File::create(&path).expect("a file");
     later.write_all(b"FBS\x02").expect("a start");
     later.set_len(len).expect("a large file");
@@ -115,10 +111,10 @@ fn a_leftover_temp_file_is_ignored() {
 fn a_save_works_after_a_killed_save() {
     let folder = TemporaryFolder::new();
     let file = file_in(&folder);
-    // What a save leaves that ends before its rename.
+    // A save that ended before its rename.
     let (temporary, _) = file.create_temporary().expect("a temporary file");
     std::mem::forget(temporary);
-    // Something lies at the names this process takes next.
+    // The names this process takes next are in use.
     let next = NEXT_TEMPORARY.load(Ordering::Relaxed);
     let leftovers = next..next + MAX_TEMPORARY_NAMES as u64 / 2;
     for count in leftovers {
@@ -151,7 +147,7 @@ fn old_temporary_files_are_removed_at_open() {
     }
     fs::write(folder.join(old_temporary(1)), b"left").expect("a leftover");
     fs::write(folder.join(old_temporary(2)), b"").expect("a leftover");
-    // Another sandbox can have this process's id.
+    // Another sandbox can have the same process id.
     let same_id = format!("app.settings.{}-00000000000000ff-0.tmp", process::id());
     fs::write(folder.join(same_id), b"").expect("a leftover");
     file.remove_old_temporaries();
@@ -367,7 +363,7 @@ mod unix {
         let (real, link) = (folder.join("real"), folder.join("link"));
         fs::create_dir(&real).expect("a folder");
         symlink(&real, &link).expect("a link");
-        // With a slash at the end the system would follow the link.
+        // With a trailing slash the system would follow the link.
         for path in [link.clone(), link.join(""), link.join(".")] {
             let file = file_in(&path);
             assert_eq!(file.check(), Err(SettingsError::FolderRefused));
@@ -396,13 +392,13 @@ mod unix {
     fn a_folder_of_another_user_is_refused() {
         let folder = TemporaryFolder::new();
         let metadata = fs::symlink_metadata(&*folder).expect("the folder");
-        let own = own_user_id().expect("a pipe");
+        let own = reach::own_user_id().expect("a pipe");
         assert_eq!(own, metadata.uid(), "a pipe has the owner that files have");
-        assert_eq!(check_owner(&metadata, own), Ok(()));
+        assert_eq!(reach::check_owner(&metadata, own), Ok(()));
         let other = own.wrapping_add(1);
-        let refused = check_owner(&metadata, other);
+        let refused = reach::check_owner(&metadata, other);
         assert_eq!(refused, Err(SettingsError::FolderRefused));
-        // The root folder is root's; only a test that runs as root owns it.
+        // A test run as root owns `/`.
         if own != 0 {
             let file = file_in(Path::new("/"));
             assert_eq!(file.check(), Err(SettingsError::FolderRefused));

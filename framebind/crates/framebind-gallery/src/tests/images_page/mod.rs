@@ -25,6 +25,7 @@ use crate::images::photos::{self, PHOTOS};
 
 mod hostile;
 mod look;
+mod no_photos;
 mod sources;
 
 /// The longest a test waits for one decode to wake the app: a hang guard only.
@@ -34,6 +35,8 @@ const MAX_WAITS: usize = 256;
 
 /// The photos' folder in the gallery app's assets, from this crate.
 const ASSETS: &str = "../../android/gallery/src/main/assets/images";
+/// The folder of the desktop gallery's own photos.
+const DESKTOP_ASSETS: &str = "../framebind-gallery-desktop/assets/images";
 
 /// A phone with the fake decoder and every photo's asset installed, and the channel its pool
 /// wakes on.
@@ -61,7 +64,7 @@ fn photo_assets() -> Arc<FakeAssets> {
     for (i, photo) in PHOTOS.iter().enumerate() {
         let colour = [i as u8 * 7, 90, 160, 255];
         assets.insert(
-            &photos::path(photo.file),
+            &photos::path(&photos::file_on(photo.file, photos::READS_HEIF)),
             FakeDecoder::encode(640, 426, colour),
         );
     }
@@ -167,11 +170,89 @@ fn every_thumbnail_is_labelled_or_hidden() {
 #[test]
 fn the_network_path_names_a_photo_in_the_assets() {
     // The lab server serves the assets folder, so a path with no file there is a 404.
-    let file = crate::images::sources::NETWORK_PATH
-        .strip_prefix("/images/")
-        .expect("served from /images/");
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(ASSETS);
-    assert!(folder.join(file).is_file(), "{file} is in the assets");
+    for (reads_heif, folder) in [(true, ASSETS), (false, DESKTOP_ASSETS)] {
+        let path = crate::images::sources::network_path(reads_heif);
+        let file = path.strip_prefix("/images/").expect("served from /images/");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
+        assert!(folder.join(file).is_file(), "{file} is in the assets");
+    }
+}
+
+#[test]
+fn no_desktop_photo_is_heif() {
+    for photo in &PHOTOS {
+        let file = photos::file_on(photo.file, false);
+        assert!(!file.ends_with(".heic"), "{file}");
+        assert_eq!(photos::file_on(photo.file, true), photo.file);
+    }
+}
+
+/// A photo is in one of the two folders for each system, and the desktop's own folder holds the four
+/// copies, a source line for each, and nothing else.
+#[test]
+fn every_photo_has_a_file_on_each_system() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (shared, desktop) = (root.join(ASSETS), root.join(DESKTOP_ASSETS));
+    let mut copies = Vec::new();
+    for photo in &PHOTOS {
+        assert!(shared.join(photo.file).is_file(), "{}", photo.file);
+        let file = photos::file_on(photo.file, false);
+        if file == photo.file {
+            assert!(!desktop.join(photo.file).exists(), "{file} is there twice");
+        } else {
+            assert!(!shared.join(&*file).exists(), "{file} would ship to phones");
+            assert!(desktop.join(&*file).is_file(), "{file}");
+            copies.push(file.into_owned());
+        }
+    }
+    copies.sort();
+    let mut found: Vec<String> = std::fs::read_dir(&desktop)
+        .expect("the desktop's photos")
+        .map(|entry| entry.expect("an entry").file_name())
+        .map(|name| name.into_string().expect("a plain name"))
+        .filter(|name| name != "SOURCES.txt")
+        .collect();
+    found.sort();
+    assert_eq!(found, copies);
+    let sources = std::fs::read_to_string(desktop.join("SOURCES.txt")).expect("SOURCES.txt");
+    let shared_sources = std::fs::read_to_string(shared.join("SOURCES.txt")).expect("SOURCES.txt");
+    // The licence and the page are those of the photo it was made from.
+    let rights = |sources: &str, file: &str| {
+        let line = sources
+            .lines()
+            .find(|l| l.split(" | ").next() == Some(file));
+        let fields = line.map(|l| l.split(" | ").map(str::to_owned).collect::<Vec<_>>());
+        fields.unwrap_or_else(|| panic!("{file} has a source line"))[1..3].to_vec()
+    };
+    for file in copies {
+        let heif = file.replace(".jpg", ".heic");
+        assert_eq!(
+            rights(&sources, &file),
+            rights(&shared_sources, &heif),
+            "{file}"
+        );
+    }
+}
+
+/// The bytes of the copies hold a picture and no metadata: of a JPEG's application and comment
+/// segments only the first, `JFIF`, is there.
+#[test]
+fn the_desktop_photos_hold_no_metadata() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(DESKTOP_ASSETS);
+    for photo in PHOTOS.iter().filter(|p| p.file.ends_with(".heic")) {
+        let file = photos::file_on(photo.file, false);
+        let bytes = std::fs::read(folder.join(&*file)).expect("the copy");
+        assert_eq!(bytes[..4], [0xff, 0xd8, 0xff, 0xe0], "{file}: a JFIF file");
+        let mut at = 2;
+        while bytes[at + 1] != 0xda {
+            let marker = bytes[at + 1];
+            assert!(
+                at == 2 || !matches!(marker, 0xe0..=0xef | 0xfe),
+                "{file}: {marker:x}"
+            );
+            at += 2 + usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]));
+        }
+    }
 }
 
 #[test]

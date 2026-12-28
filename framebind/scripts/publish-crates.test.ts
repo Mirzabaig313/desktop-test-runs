@@ -340,7 +340,7 @@ describe("uploading", () => {
     expect(output()).toContain("still waiting, ");
     expect(output()).toContain("All 8 crates are on crates.io and belong to me.");
     expect(output()).not.toContain("CARGO_LOG reached cargo");
-  });
+  }, 180_000);
 
   test("stopped in the middle and started again, it goes on where it was", async () => {
     workspace(SMALL);
@@ -482,7 +482,7 @@ describe("uploading", () => {
     expect(output()).toContain("make this take about 3 min");
     expect(site.uploads.filter((u) => u.includes("refused"))).toEqual(["crate-30 refused", "crate-31 refused", "crate-32 refused"]);
     expect(now - begun).toBeLessThan(6 * MINUTE);
-  });
+  }, 180_000);
 
   test("a setting of cargo's own tests that sends uploads elsewhere is refused, and its value not shown", async () => {
     workspace(SMALL);

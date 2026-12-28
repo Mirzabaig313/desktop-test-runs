@@ -8,12 +8,13 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
-import { GALLERY_IMAGES, LARGE_BYTES, SMALL_BYTES, patternBody, pictureFiles, readRegularFile, startLabServer, type LabServer } from "./lab-https-server.ts";
+import { DESKTOP_IMAGES, GALLERY_IMAGES, LARGE_BYTES, SMALL_BYTES, patternBody, pictureFiles, readRegularFile, startLabServer, type LabServer } from "./lab-https-server.ts";
 
 let scratch = "";
 let cert = "";
 let key = "";
 let images = "";
+let desktop = "";
 let server: LabServer;
 const logged: string[] = [];
 
@@ -31,10 +32,13 @@ beforeAll(() => {
   mkdirSync(images);
   copyFileSync(join(GALLERY_IMAGES, "leaf.jpg"), join(images, "leaf.jpg"));
   copyFileSync(join(GALLERY_IMAGES, "puppy.png"), join(images, "puppy.png"));
+  desktop = join(scratch, "desktop");
+  mkdirSync(desktop);
+  copyFileSync(join(DESKTOP_IMAGES, "mountain-lake.jpg"), join(desktop, "mountain-lake.jpg"));
   writeFileSync(join(scratch, "outside.jpg"), "outside the folder");
   symlinkSync(join(scratch, "outside.jpg"), join(images, "link.jpg"));
   mkdirSync(join(images, "folder.jpg"));
-  server = startLabServer({ cert, key, images, port: 0, log: (line) => logged.push(line) });
+  server = startLabServer({ cert, key, images: [images, desktop], port: 0, log: (line) => logged.push(line) });
 });
 
 afterAll(() => {
@@ -95,6 +99,18 @@ describe("the picture route", () => {
       expect(r.head.toLowerCase()).toContain(name.endsWith(".png") ? "content-type: image/png" : "content-type: image/jpeg");
     });
   }
+
+  test("GET /images/mountain-lake.jpg answers the desktop gallery's copy", async () => {
+    const r = await raw("GET /images/mountain-lake.jpg HTTP/1.1");
+    expect(r.status).toBe(200);
+    expect(r.body.equals(readFileSync(join(desktop, "mountain-lake.jpg")))).toBe(true);
+  });
+
+  test("the desktop's folder holds four photos, none under a name of the gallery's folder", () => {
+    const names = [...pictureFiles(DESKTOP_IMAGES).keys()];
+    expect(names.length).toBe(4);
+    expect(names.filter((name) => pictureFiles(GALLERY_IMAGES).has(name))).toEqual([]);
+  });
 
   test("the gallery's folder holds the 36 photos, and only pictures are served from it", () => {
     const names = pictureFiles(GALLERY_IMAGES);
@@ -186,6 +202,6 @@ describe("the key file", () => {
     const loose = join(scratch, "loose-key.pem");
     copyFileSync(key, loose);
     chmodSync(loose, 0o644);
-    expect(() => startLabServer({ cert, key: loose, images, port: 0, log: () => {} })).toThrow("mode 600");
+    expect(() => startLabServer({ cert, key: loose, images: [images], port: 0, log: () => {} })).toThrow("mode 600");
   });
 });

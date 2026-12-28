@@ -38,6 +38,9 @@ A few lossless WebP files that no usual program writes show other pixels here th
 own way (its pull requests 209 and 228). Its version is exact, since the memory and the time above
 are worked out from its code.
 
+Its tests pass on Linux (x86_64), and on Windows Server 2022, Windows Server 2025 and a Windows 11 on
+Arm (2026-12-28). The times above were not measured on Windows.
+
 The crate forbids `unsafe`, and so do its packages as it uses them: `png`, `zune-jpeg` (without its
 processor instructions, which need `unsafe`), `image-webp` and `gif`. Below them `crc32fast` and
 `simd-adler32` have some, for checksums. The buffers this crate makes for pixels are wiped when they

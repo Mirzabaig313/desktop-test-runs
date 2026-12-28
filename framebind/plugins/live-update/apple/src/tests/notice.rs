@@ -6,16 +6,17 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use framebind_core::plugin::PluginError;
+use framebind_notice_center::Presentation;
+use framebind_notice_center::testing::{Asked, FakeCenter, PostAnswer, Posted};
 use framebind_plugin_live_update::platform::{
-    ACCESS, OPEN_PROMOTION_SETTINGS, REQUEST_NOTIFICATIONS, SHOW,
+    ACCESS, END, OPEN_PROMOTION_SETTINGS, REQUEST_NOTIFICATIONS, SHOW,
 };
+use framebind_test::plugin::half::HalfDriver;
 
-use super::fake::{Asked, FakeCenter, Posted};
 use super::{
     HIDDEN, LONG, SHOWN, UNLESS_HIDDEN, answer, driver, driver_within, end_all, full, post,
     show_reply,
 };
-use crate::notifier::PostAnswer;
 
 /// An access reply of a Mac: whether it may post, unsupported, level 0.
 fn mac_access(notifications: bool) -> Result<Vec<u8>, PluginError> {
@@ -148,6 +149,26 @@ fn the_first_show_sets_the_delegate_first() {
     drop((first, second));
 }
 
+/// What the center's delegate shows of a live update while the app is in front.
+#[test]
+fn a_running_one_alone_shows_in_front() {
+    let center = Arc::new(FakeCenter::new());
+    let driver = driver(&center, None);
+    let first = post(&driver, full(1, SHOWN));
+    let arriving = || center.read(|state| state.list[0].clone());
+    let of_first = arriving();
+    assert_eq!(center.arrive(&of_first), Presentation::ListAndBanner);
+    let second = post(&driver, full(1, SHOWN));
+    let of_second = arriving();
+    assert_eq!(center.arrive(&of_second), Presentation::List);
+    center.tap(&of_second);
+    assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+    for ended in [&of_first, &of_second] {
+        assert_eq!(center.arrive(ended), Presentation::Nothing);
+    }
+    drop((first, second));
+}
+
 #[test]
 fn a_busy_main_thread_holds_no_post() {
     let center = Arc::new(FakeCenter::with(|state| {
@@ -206,6 +227,83 @@ fn an_end_all_leaves_nothing_listed() {
     for show in shows {
         assert_eq!(show.answer(), Ok(vec![0, 3]));
     }
+}
+
+/// The system can deliver a post that it does not list yet.
+#[test]
+fn an_unseen_post_is_removed_twice() {
+    let center = Arc::new(FakeCenter::new());
+    let driver = driver(&center, None);
+    let _show = post(&driver, full(1, SHOWN));
+    let removals = center.read(|state| {
+        state.list.clear();
+        state.removed.len()
+    });
+    let _end = end_all(&driver);
+    center.wait_until(|state| state.removed.len() >= removals + 2);
+}
+
+#[test]
+fn a_notification_that_stays_fails_the_end() {
+    let center = Arc::new(FakeCenter::new());
+    let driver = driver_within(&center, None, Duration::ZERO);
+    let _show = post(&driver, full(1, SHOWN));
+    center.read(|state| state.removals_ignored = usize::MAX);
+    assert!(is_failure(&end_all(&driver).answer()));
+}
+
+/// A post that the system took and has not delivered: the center's list does not have it, and gets
+/// it when the test calls what this gives.
+fn undelivered(center: &Arc<FakeCenter>, driver: &HalfDriver) -> impl FnOnce() {
+    let show = post(driver, full(1, SHOWN));
+    let taken = center.read(|state| std::mem::take(&mut state.list));
+    let center = Arc::clone(center);
+    move || {
+        center.read(|state| state.list = taken);
+        drop(show);
+    }
+}
+
+/// Waits for the removal that comes a second after the last one of the app's.
+fn wait_until_gone(center: &FakeCenter) {
+    center.wait_until(|state| state.list.is_empty());
+}
+
+#[test]
+fn an_end_all_right_after_an_end_leaves_nothing() {
+    let center = Arc::new(FakeCenter::new());
+    let driver = driver(&center, None);
+    let deliver = undelivered(&center, &driver);
+    let end = driver.call(END, 1_u32.to_le_bytes().to_vec());
+    assert_eq!(end.answer(), Ok(Vec::new()));
+    assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+    deliver();
+    wait_until_gone(&center);
+}
+
+#[test]
+fn a_second_end_all_at_once_leaves_nothing() {
+    let center = Arc::new(FakeCenter::new());
+    let driver = driver(&center, None);
+    let deliver = undelivered(&center, &driver);
+    for _ in 0..2 {
+        assert_eq!(end_all(&driver).answer(), Ok(Vec::new()));
+    }
+    deliver();
+    wait_until_gone(&center);
+}
+
+#[test]
+fn a_close_right_after_an_end_leaves_nothing() {
+    let center = Arc::new(FakeCenter::new());
+    let driver = driver(&center, None);
+    let deliver = undelivered(&center, &driver);
+    let end = driver.call(END, 1_u32.to_le_bytes().to_vec());
+    assert_eq!(end.answer(), Ok(Vec::new()));
+    driver.close();
+    driver.wait_for_hooks();
+    deliver();
+    wait_until_gone(&center);
 }
 
 #[test]
@@ -282,12 +380,12 @@ fn a_closing_half_posts_nothing() {
         state.holds = Some(Asked::Delegate)
     }));
     let surface = super::surface(&center, None, LONG);
-    let closing = surface.closing();
+    let notices = Arc::clone(&surface.notices);
     let half = crate::half::LiveUpdateHalf::with_surface(Some(surface));
     let driver = framebind_test::plugin::half::HalfDriver::new(Arc::new(half));
     let show = driver.call(SHOW, full(1, SHOWN));
     center.wait_until(|state| state.asked.contains(&Asked::Delegate));
-    closing.store(true, std::sync::atomic::Ordering::SeqCst);
+    notices.close();
     center.release();
     assert!(show.answer().is_err());
     assert!(center.read(|state| state.posted.is_empty()));

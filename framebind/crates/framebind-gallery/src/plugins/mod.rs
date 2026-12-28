@@ -3,7 +3,8 @@
 //! the HTTPS plugin's card (channel `framebind.https`), which sends one `GET` to the measure
 //! server and shows the status, or the refused line in a build that does not allow its host,
 //! and in `platform`, the Platform cards after them: the host actions, the host and `Env`
-//! values, the demo plugin's permission, the connectivity plugin and the file picker plugin.
+//! values, the demo plugin's permission, the connectivity plugin and the file picker plugin; then
+//! the cards of `notifications`, `secure_store` and `app_settings`.
 //! Device info and Fail show a reply or the error's `Debug` text; Slow waits five seconds on
 //! the native side, and Cancel cancels it; the ticks line counts the plugin's events while the
 //! page is shown.
@@ -22,13 +23,16 @@ use framebind_widgets::{ButtonVariant, SPACE, button, card, column, row, scroll_
 
 use crate::{Gallery, card_header, top_bar};
 
+pub(crate) mod app_settings;
 pub(crate) mod https;
 pub(crate) mod live_update;
+pub(crate) mod notifications;
 pub(crate) mod platform;
+pub(crate) mod secure_store;
 
 /// The plugins the Plugins page counts: the demo plugin and the Live Updates plugin. The HTTPS
 /// card is not counted: its request reaches a server only in a measure build. Nor are the
-/// connectivity and file picker plugins of the Platform cards: the count names the page's
+/// connectivity, file picker, notifications and secure store plugins: the count names the page's
 /// plugin demos, and the home screen's texts stay as they were.
 const PLUGIN_NAMES: [&str; 2] = ["demo", "live update"];
 
@@ -137,12 +141,24 @@ pub(crate) fn screen(g: Gallery) -> impl View {
             platform::permission_card(),
             platform::connectivity_card(),
             platform::file_card(),
+            app_cards(g),
         ))
         .gap(SPACE.m)
         .padding(SPACE.l),))
         .under_bars(),
     ))
     .grow(1.0)
+}
+
+/// The cards of what an app adds first: notifications, the secure store and its settings. One view,
+/// since a tuple of children ends at twelve.
+fn app_cards(g: Gallery) -> impl View {
+    column((
+        notifications::notifications_card(g.last_tap),
+        secure_store::secure_store_card(),
+        app_settings::app_settings_card(g),
+    ))
+    .gap(SPACE.m)
 }
 
 /// Device info and Fail, each with its result line.

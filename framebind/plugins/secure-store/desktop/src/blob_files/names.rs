@@ -56,6 +56,17 @@ pub(super) fn is_secret(file: &OsStr) -> bool {
 /// The process that wrote `file`, when it is a temporary file:
 /// `s-<name>.<digits>-<digits>.tmp`.
 pub(super) fn temporary_of(file: &OsStr) -> Option<u32> {
+    temporary_parts(file).map(|(_, id)| id)
+}
+
+/// The same, when `file` is one for the secret `name`.
+pub(super) fn temporary_for(file: &OsStr, name: &str) -> Option<u32> {
+    let (of, id) = temporary_parts(file)?;
+    (of == name).then_some(id)
+}
+
+/// The secret's name and the process.
+fn temporary_parts(file: &OsStr) -> Option<(&str, u32)> {
     let middle = file
         .to_str()?
         .strip_prefix(START)?
@@ -66,7 +77,7 @@ pub(super) fn temporary_of(file: &OsStr) -> Option<u32> {
     if name.is_empty() || !is_number(count) || !is_number(id) {
         return None;
     }
-    id.parse().ok()
+    Some((name, id.parse().ok()?))
 }
 
 /// `path`, an absolute one with no `.`, no `..` and no `/`, in the form that Windows takes as it

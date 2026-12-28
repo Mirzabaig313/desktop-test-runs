@@ -160,8 +160,7 @@ impl SecureStore {
         reply::read_empty(&reply).map_err(not_understood)
     }
 
-    /// Worker thread: who can read the secrets, and what holds their key. On Windows the answer
-    /// depends on what this store asks for.
+    /// Worker thread: who can read the secrets, and what holds their key.
     ///
     /// It reports and does not promise: whether a put passes, the put says.
     ///
@@ -178,9 +177,9 @@ impl SecureStore {
     /// It waits for the user with no deadline, until `cancel` or the end of the app, so give it a
     /// token that the app cancels. Other calls run meanwhile.
     ///
-    /// On Linux it opens the user's keyring. On Windows with `in_hardware()` it makes the chip's
-    /// key where there is none, which can take a minute. Elsewhere it shows nothing and says
-    /// whether the store answers the app.
+    /// On Linux it opens the user's keyring. Elsewhere it shows nothing and says whether the store
+    /// answers the app. On Windows and Linux it is [`NoHardware`](SecureStoreError::NoHardware) for
+    /// a store with `in_hardware()`, as a put is.
     ///
     /// **`Ok` is no promise that the next `get` works.** On a locked iPhone it does not say whether
     /// the store can be used: it can be `Ok` while a `get` is

@@ -11,14 +11,12 @@ use crate::font::{Font, FontData, TextError, find_postscript};
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FaceName {
-    /// The face at this index of the file (0 for a single-face file).
+    /// The face at this index of the file. 0 for a single-face file.
     Index(u32),
-    /// The face whose PostScript name is this. It is looked for each time the file is read: the
-    /// first face of a collection (of at most [`MAX_COLLECTION_FACES`](crate::MAX_COLLECTION_FACES)
-    /// faces scanned) whose `name` table gives it as name id 6, else the first with a variation
-    /// named instance of that PostScript name. A name no face carries makes the entry
-    /// unreadable. An entry for a face by name and one for the same face by index are two
-    /// entries: they are told apart before any file is read.
+    /// The face with this PostScript name: the first face of the file with that name, else the
+    /// first with a variation named instance of that name. At most
+    /// [`MAX_COLLECTION_FACES`](crate::MAX_COLLECTION_FACES) faces are searched. A name no face has
+    /// makes the entry unreadable.
     PostScript(String),
 }
 
@@ -34,8 +32,7 @@ impl fmt::Debug for FaceName {
     }
 }
 
-/// One entry of a font chain (see [`FontCollection::from_chain`]): a face of a font file and
-/// the language tags that steer the lookup of fallback fonts.
+/// An entry of a font chain (see [`FontCollection::from_chain`]).
 ///
 /// `Debug` prints the length of the file name, the face and the number of tags.
 #[derive(Clone, PartialEq, Eq)]
@@ -45,10 +42,9 @@ pub struct ChainFont {
     pub file: String,
     /// The face of the file.
     pub face: FaceName,
-    /// BCP 47 language tags the entry covers, such as `ja`, `zh-Hant-HK`, `th-Thai` or
-    /// `und-Zsye` (emoji). They decide which entry a script's first character looks in, and
-    /// how the entries are ordered for the user's language. An entry with none is reached by
-    /// the plain scan of the chain only.
+    /// BCP 47 language tags the entry covers, such as `ja`, `zh-Hant-HK`, `th-Thai` or `und-Zsye`
+    /// (emoji). They decide which entries are tried first for a script, and the order for the
+    /// user's language. An entry with none is reached only by the plain scan of the chain.
     pub langs: Vec<String>,
 }
 
@@ -69,8 +65,8 @@ impl ChainFont {
     }
 }
 
-/// `fonts` with each file and face once, in the place of its first entry, which takes the
-/// language tags of the later ones.
+/// Keeps each file and face once, in the place of its first entry, which takes the language tags of
+/// the later ones.
 fn merge_duplicates(fonts: Vec<ChainFont>) -> Vec<ChainFont> {
     let mut kept: Vec<ChainFont> = Vec::with_capacity(fonts.len());
     for font in fonts {
@@ -90,37 +86,31 @@ fn merge_duplicates(fonts: Vec<ChainFont>) -> Vec<ChainFont> {
     kept
 }
 
-/// Orders `fonts` by how well their language tags match `pref`: the language (and, for
-/// Chinese, the script) first, then the language in another script, then the rest, each group
-/// in its old order.
+/// Orders `fonts` by [`LocalePref::rank`]. Entries of the same rank keep their order.
 fn sort_by_locale(fonts: &mut [ChainFont], pref: &LocalePref<'_>) {
     fonts.sort_by_cached_key(|font| pref.rank(&font.langs));
 }
 
 impl FontCollection {
-    /// A fallback chain from a list a platform gives: `primary`, then `fallbacks`.
+    /// Builds a fallback chain from the list a platform gives.
     ///
-    /// - The primary font is read through `load` at once and is font id 0. A `fallbacks` entry
-    ///   for the same file and face is dropped.
-    /// - Entries with the same file and an equal [`FaceName`] are merged: the first stays in
-    ///   its place and takes the language tags of the later ones. The names are compared as
-    ///   given, so one face under a name and under an index stays two entries.
-    /// - With `prefer_lang` (a BCP 47 tag such as `"ja-JP"` or `"zh-Hant-HK"`, or just a
-    ///   language), entries tagged with that language come first, keeping their order. For
-    ///   Chinese, Traditional (`zh-Hant`) entries come first for a Hant script or a TW, HK or
-    ///   MO region, and Simplified (`zh-Hans`) ones otherwise; then come the entries of the
-    ///   same language in another script, then the rest. Only this one tag steers the order.
+    /// - The primary font is read through `load` at once and is font id 0. A fallback for the same
+    ///   file and face is dropped.
+    /// - Entries with the same file and an equal [`FaceName`] are merged into the first. One face
+    ///   given by name and by index stays two entries.
+    /// - `prefer_lang` is a BCP 47 tag such as `"ja-JP"`. Entries of that language come first. For
+    ///   Chinese, Traditional entries come first for a Hant script or a TW, HK or MO region,
+    ///   Simplified ones otherwise.
     /// - Fallbacks are read when text first needs them, on the calling thread unless
     ///   [`FontCollection::read_in_background`] moves that to a worker.
     ///
-    /// `load` reads a font file by the name of [`ChainFont::file`], as owned bytes (`Vec<u8>`)
-    /// or as [`FontData`] held by something else (a platform's mapping of the file). It returns
-    /// `None` for a file it refuses; that entry is then never used.
+    /// `load` reads the file named by [`ChainFont::file`]. An entry for which it returns `None` is
+    /// never used.
     ///
     /// # Errors
-    /// [`TextError::BadFontList`] when the primary file cannot be read or its
-    /// [`FaceName::PostScript`] names no face, [`TextError::BadFont`] when that font does not
-    /// parse. The caller then falls back to [`FontCollection::single`].
+    /// [`TextError::BadFontList`] when the primary file cannot be read or has no face of the given
+    /// name, [`TextError::BadFont`] when that font does not parse. The caller can then fall back to
+    /// [`FontCollection::single`].
     pub fn from_chain<D: Into<FontData>>(
         primary: ChainFont,
         fallbacks: Vec<ChainFont>,
@@ -138,9 +128,8 @@ impl FontCollection {
         )
     }
 
-    /// The collection of `primary`, read now, and `fallbacks`, already in order and without
-    /// duplicates among themselves, one unread slot each. Drops the fallbacks that mean the
-    /// primary's face.
+    /// Reads `primary` and gives each fallback an unread slot, except those that mean the primary's
+    /// face.
     fn assemble(
         primary: ChainFont,
         fallbacks: Vec<ChainFont>,
@@ -174,19 +163,7 @@ impl FontCollection {
                 false,
             ));
         }
-        Ok(FontCollection {
-            primary: font,
-            slots,
-            source: Source::Inline(load),
-            #[cfg(test)]
-            paragraphs_shaped: 0,
-            #[cfg(test)]
-            slot_checks: 0,
-            sensitive: false,
-            retired_unseen: false,
-            #[cfg(test)]
-            asked: Vec::new(),
-        })
+        Ok(FontCollection::of_slots(font, slots, Source::Inline(load)))
     }
 }
 

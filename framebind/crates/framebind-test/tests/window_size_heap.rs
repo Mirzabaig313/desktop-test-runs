@@ -1,7 +1,5 @@
-//! The heap operations of `App::set_viewport` with the window size in `Env` (rule 11): a host
-//! calls it with the same viewport again and again, and that costs what it cost before the
-//! window size existed, none. A changed viewport writes the signal and pays that write. The
-//! counting allocator is this binary's global allocator, so it is its own test binary.
+//! A host calls `App::set_viewport` with the same viewport again and again, which must cost
+//! nothing.
 
 use framebind_core::{BuildCx, Env, WindowSize, effect};
 use framebind_test::heap::{self, CountingAllocator, count};
@@ -10,14 +8,10 @@ use framebind_test::{TestApp, TestAppConfig};
 #[global_allocator]
 static HEAP: CountingAllocator = CountingAllocator;
 
-/// The heap operations of a signal write that reruns one binding: none. The new value takes the
-/// old one's place in its box (`Signal::set`), and the write's walk and the binding's rerun
-/// touch no heap, as the runtime keeps its lists' room (`reactive_heap.rs`,
-/// `docs/architecture.md` §8; 10 before 2026-12-17, then 2, the box, before 2026-12-18).
-/// The number `hover_heap.rs` pins for the same kind of write.
+/// The new value takes the old one's box, and the runtime keeps the room of its lists.
 const BINDING_WRITE_OPS: u64 = 0;
 
-/// A window that reads its size in an effect, drawn and at rest.
+/// A window with an effect that reads its size.
 fn window() -> (TestApp, Env) {
     let made: std::rc::Rc<std::cell::Cell<Option<Env>>> = std::rc::Rc::default();
     let out = std::rc::Rc::clone(&made);
@@ -46,7 +40,7 @@ fn equal_viewport_adds_no_heap_operations() {
         app.update(|| env.window_size.get_untracked()),
         WindowSize::new(400.0, 200.0)
     );
-    // Warm: the first calls set up what a call uses.
+    // The first calls set up what a call uses.
     app.app_mut().set_viewport(800, 400, 2.0);
     app.app_mut().set_viewport(800, 400, 2.0);
     let (_, ops) = count(|| app.app_mut().set_viewport(800, 400, 2.0));

@@ -12,13 +12,14 @@ use framebind_plugin_notifications::platform::{
     SystemAbilities, TAPPED, TapSink,
 };
 use framebind_plugin_notifications::{NotificationId, PermissionState};
+use framebind_portal::Connection;
 use framebind_portal::notification::testing::{desktop, notices};
 use framebind_portal::{Bus, drive};
 use framebind_test::plugin::half::{HalfDriver, SentEvent};
 use futures_lite::FutureExt;
+use zbus::Address;
+use zbus::Variant;
 use zbus::message::Message;
-use zbus::zvariant::Value;
-use zbus::{Address, Connection};
 
 use super::line::object_path;
 use super::{ACTION, Shared, Taps, drop_panic_payload};
@@ -38,11 +39,11 @@ const APPLICATION: &str = "org.freedesktop.Application";
 const APP_ID: &str = "org.example.My-App";
 
 /// The body of an `ActivateAction`: the action, its targets and what the desktop sends along.
-type TapBody = (&'static str, Vec<Value<'static>>, Along);
-type Along = HashMap<&'static str, Value<'static>>;
+type TapBody = (&'static str, Vec<Variant<'static>>, Along);
+type Along = HashMap<&'static str, Variant<'static>>;
 
 /// A call of `action` with the one target `target` and nothing sent along.
-pub(crate) fn tap_body(action: &'static str, target: impl Into<Value<'static>>) -> TapBody {
+pub(crate) fn tap_body(action: &'static str, target: impl Into<Variant<'static>>) -> TapBody {
     (action, vec![target.into()], Along::new())
 }
 

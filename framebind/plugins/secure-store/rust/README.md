@@ -11,8 +11,7 @@ store. This crate is the Rust half of the plugin; a platform half answers on the
 | iPhone | the Keychain | no |
 | Mac, signed with a provisioning profile | the data protection keychain | no |
 | Mac, signed ad hoc | none: every call is `NotSigned` | |
-| Windows, basic | a file of the app, encrypted by Windows for the signed-in user (DPAPI) | **yes, silently** |
-| Windows, basic plus the security chip | the same, and under a key in the PC's chip (TPM) | **yes, silently.** The chip stops a copy of the disk, not a program |
+| Windows | a file of the app, encrypted by Windows for the signed-in user (DPAPI) | **yes, silently** |
 | Linux | the user's keyring (GNOME Keyring, KWallet and others) | **yes, silently, while the keyring is unlocked** |
 
 So an app names the strength it accepts, and there is no store without a named one:
@@ -38,6 +37,15 @@ store.put("refresh-token", &bytes, &cancel)?;
 let token = store.get("refresh-token", &cancel)?;
 ```
 
+Three rules for an app:
+
+- **`None` while the app has data that needs the secret** is a lost secret, not a first start: the
+  app asks the user to sign in or for the password, and makes no new key for the old data.
+- **It does not overwrite then,** and not after `KeyLost` or `Corrupt` either, when the secret has
+  no other copy: a restored password or profile can make it readable again.
+- **On Windows and Linux what `get` returns is input from outside:** another program of the user can
+  put a value there. The app checks its form, and a key against the account before it encrypts.
+
 A call waits at most 10 seconds and asks the user nothing. `unlock` alone may show the system's
 window, and waits for the user. The crate's docs say what an app does with each error, how a vault
 checks a key that it read on Windows or Linux before it encrypts with it, and what a vault does not
@@ -53,12 +61,67 @@ Every buffer of this crate that held a secret is wiped as soon as it is used. No
 
 ## Platform halves
 
-With no platform half registered every call is `Unavailable`. A half written in Rust stands on this
+| Platform | The half | Published as |
+| --- | --- | --- |
+| Android | the Kotlin class `dev.framebind.plugin.securestore.SecureStorePlugin` | `dev.framebind:plugin-secure-store` on Maven Central |
+| iPhone and Mac | `SecureStoreHalf`, in Rust | the crate `framebind-plugin-secure-store-apple` |
+| Linux and Windows | `SecureStoreHalf`, in Rust | the crate `framebind-plugin-secure-store-desktop` |
+
+**An app registers each half itself,** as below. With none registered every call is `Unavailable`. A half written in Rust stands on this
 crate's `platform` module: it implements `SecretKeeper` over its system's calls, and
 `SecureStoreEngine` reads the requests, makes the checks, runs the keeper on threads of its own and
 writes the replies. `plugins/secure-store/wire-vectors.txt` in the Framebind repository holds every
 half to one wire. The tests of a half run `platform::testing::check_half` over a fake
 of its system.
+
+## Registering the plugin in an Android app
+
+1. The app's Rust crate that holds its views depends on `framebind-plugin-secure-store`.
+2. The app module depends on the Kotlin half: the published artifact with
+   `implementation("dev.framebind:plugin-secure-store:<version>")`, or the Gradle module
+   `:plugin-secure-store` in the same build with `implementation(project(":plugin-secure-store"))`
+   and `include` and `projectDir` in its settings.
+3. `framebind-app.properties` names the plugin; it needs no permission key:
+
+   ```properties
+   plugin.framebind-plugin-secure-store.module = dev.framebind:plugin-secure-store
+   plugin.framebind-plugin-secure-store.class = dev.framebind.plugin.securestore.SecureStorePlugin
+   ```
+
+   For the published artifact, `.module` names its `group:name` with no version; the version
+   stays in the app module's own dependency line. For a module in the same Gradle build,
+   `.module` names its Gradle path, `:plugin-secure-store`.
+4. The activity's `plugins` list holds `SecureStorePlugin()`.
+
+The Gradle plugin then checks that the plugin entry matches this crate, and its generated unit
+test compares the channel, the message limit and the sensitive flag of `SecureStorePlugin` with
+this crate's `[package.metadata.framebind]`.
+
+## Registering the plugin on the other platforms
+
+In an app of `framebind create` the crate `crates/<name>-apple` depends on
+`framebind-plugin-secure-store-apple`, and `crates/<name>-desktop` on
+`framebind-plugin-secure-store-desktop`. The `app!` line of each registers its half:
+
+```rust,ignore
+// crates/<name>-apple/src/lib.rs
+framebind_apple::app!(|| {
+    framebind_apple::AppConfig::new(my_app::app)
+        .platform_half(framebind_plugin_secure_store_apple::SecureStoreHalf::new())
+});
+
+// crates/<name>-desktop/src/main.rs: the id is `desktop.id` of framebind-desktop.properties
+framebind_desktop::app!(|| {
+    let store = framebind_plugin_secure_store_desktop::SecureStoreHalf::new("com.example.notes")
+        .expect("the id is the window's");
+    framebind_desktop::AppConfig::new(my_app::app).platform_half(store)
+});
+```
+
+**On a Mac the store works only in an app signed with a provisioning profile,** and
+`framebind build mac` makes no such signature, with or without `--sign`: every call is `NotSigned` until
+you sign the built app yourself. The README of `framebind-plugin-secure-store-apple` has the
+entitlements. No iPhone and no Mac app with a profile has run the half yet.
 
 ## Repository-only tests
 

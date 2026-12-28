@@ -1,6 +1,5 @@
-//! The GPU time the glass outline adds to a frame on this Mac, a measurement run by hand:
-//! `cargo test -p framebind-look-glass --release --test outline_time -- --ignored --nocapture`.
-//! It holds no time to a limit: the test prints names and numbers only.
+//! Prints the GPU time that glass outlines add to a frame. Run it by hand on a Mac:
+//! `cargo test -p framebind-look-glass --release --test outline_time -- --ignored --nocapture`
 #![cfg(target_vendor = "apple")]
 
 use framebind_core::{
@@ -14,11 +13,11 @@ use framebind_render::testing::metal::Renderer;
 use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{LookInput, Material, MaterialRole};
 
-/// An iPhone's surface at 3 px a dp.
+/// An iPhone's screen.
 const SURFACE: Size = Size { w: 1206, h: 2622 };
 const SCALE: f32 = 3.0;
-/// A bar, five buttons and a card, dp (x, y, w, h) with the corners' radius: far enough apart that none
-/// lies in another's reach, so one glass layer holds them all.
+/// A bar, five buttons and a card: x, y, width and height in dp, and the radius. They are far
+/// enough apart to share one glass layer.
 const SHAPES: [([f32; 4], f32); 7] = [
     ([16.0, 60.0, 370.0, 62.0], 31.0),
     ([40.0, 190.0, 44.0, 44.0], 22.0),
@@ -28,13 +27,10 @@ const SHAPES: [([f32; 4], f32); 7] = [
     ([40.0, 480.0, 44.0, 44.0], 22.0),
     ([16.0, 640.0, 370.0, 200.0], 26.0),
 ];
-/// Rounds in turn, the frames of each, and those drawn before a time is taken: a GPU time is read two or
-/// three draws late.
 const ROUNDS: usize = 24;
 const FRAMES: usize = 20;
 const WARM_UP: usize = 6;
 
-/// The page with every shape of the look's bar glass, with its outline or without.
 fn page(outlines: bool) -> TestApp {
     let theme = GLASS.theme(LookInput::new(false, Density::Touch));
     let Material::Glass(tokens) = theme.materials.get(MaterialRole::Bar) else {

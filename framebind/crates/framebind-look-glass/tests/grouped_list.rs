@@ -1,9 +1,8 @@
-//! The grouped list in the Glass look: an inset group with its own radius and no line or shadow,
-//! and coloured icon tiles with a white symbol.
+//! The grouped list in the Glass look.
 
 use framebind_core::{Density, Rgba, testing};
 use framebind_look_glass::GLASS;
-use framebind_render::color::to_linear_premul;
+use framebind_render::color::to_linear_premul as premul;
 use framebind_render::instances::QuadInstance;
 use framebind_test::{TestApp, TestAppConfig};
 use framebind_widgets::{
@@ -24,11 +23,7 @@ fn theme(dark: bool, density: Density) -> Theme {
     GLASS.theme(LookInput::new(dark, density))
 }
 
-fn premul(c: Rgba) -> [f32; 4] {
-    to_linear_premul(c)
-}
-
-/// A section of one row per tile role in the Glass look.
+/// A section with one row for each tile role.
 fn app(dark: bool, density: Density) -> TestApp {
     let mut app = TestApp::from_config(
         TestAppConfig {
@@ -42,7 +37,7 @@ fn app(dark: bool, density: Density) -> TestApp {
                 .iter()
                 .map(|role| list_row("Page").icon_tile(icons::LIST, *role))
                 .collect();
-            // On the page's colour, so the group's own fill is a quad of its own.
+            // The group's fill is a quad of its own only on another colour.
             column((list_section("Pages", rows),)).background(ColorRole::Background)
         },
     );
@@ -101,7 +96,7 @@ fn glass_tile_draws_its_role_with_a_white_symbol() {
                 .iter()
                 .filter(|g| g.color == white)
                 .count();
-            // In the dark theme the titles are white too.
+            // In dark the titles are white too.
             if dark {
                 assert!(symbols >= 5, "{symbols}");
             } else {

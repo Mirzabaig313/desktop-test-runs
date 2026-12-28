@@ -1,10 +1,10 @@
 # framebind-settings
 
-Never put a password, a key, a token or any other secret in these settings: the file is plain to
-everyone who can read the app's folder.
+Small settings for Framebind apps: switches, numbers and short texts in one plain file, read when
+the app starts and saved in the background.
 
-Small settings for Framebind apps: switches, numbers and short texts in one file, read when the app
-starts and saved in the background.
+**Never put a password, a key, a token or any other secret in them.** Everyone who can read the
+app's folder can read the file.
 
 ```rust
 use framebind_settings::{Settings, SettingsError};
@@ -27,19 +27,18 @@ if let Some(settings) = &settings {
 ## What it does
 
 - **One file for each name,** `framebind-settings/<name>.settings` in the app's `no_backup` folder.
-  The host gives the app that folder. The Android host does, and the Linux and Windows hosts do for an
-  app with an app id; where a host gives none,
-  `Settings::open` answers `NoFolders`. `Settings::open_in` takes any folder.
+  The Android host gives the app that folder, and the Linux and Windows hosts give it to an app with
+  an app id. The iPhone and Mac hosts give none, and `Settings::open` returns `NoFolders` there:
+  use `Settings::open_in`, which takes any folder. On an iPhone that folder has to exist.
 - **Strict reading.** A damaged file is refused whole and stays on disk. `Settings::open_empty`
-  starts again, and its first save replaces the file.
-- **Whole saves.** A save writes a new file, syncs it and renames it over the old one. A process
-  that is killed leaves the old file or the new one. A save that fails is tried twice more.
-- **One state for each file.** Every open of a file in one process shares its settings.
-- **No wait on the UI thread.** The thread `framebind-settings` writes, and ends when nothing is
-  left to save. `Settings::flush`, on a worker thread, returns when the changes are on disk. A
-  change made while the app closes can be lost.
-- **For the owner only.** On Unix systems a new folder has mode 0700 and the file 0600, and a folder
-  that is a link or another user's is refused. On Windows the folder's inherited access list holds.
+  starts empty, and its first save replaces the file.
+- **Whole saves.** A save writes a new file, syncs it and renames it over the old one. A killed
+  process leaves the old file or the new one. A failed save is tried twice more.
+- **One state for each file,** shared by every open of it in one process.
+- **No wait on the UI thread.** A background thread writes the file. `Settings::flush`, on a worker
+  thread, returns when the changes are on disk. A change made while the app closes can be lost.
+- **For the owner only.** On Unix systems a new folder has mode 0700 and the file 0600. A folder
+  that is a link or another user's is refused. On Windows the folder inherits its access list.
 
 ## Limits
 
@@ -50,7 +49,7 @@ The crate uses `framebind-core` only and forbids `unsafe` code.
 
 ## Repository-only tests
 
-The package leaves out `tests/public_api.rs`, which compares the crate with a record in the
+The package leaves out `tests/public_api.rs`, which compares the crate's API with a list in the
 Framebind repository.
 
 ## Licence

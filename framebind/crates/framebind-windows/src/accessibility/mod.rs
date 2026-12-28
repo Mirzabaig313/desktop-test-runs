@@ -21,7 +21,7 @@
 //!   boundary guard: a panic there is logged as `panic=uia_action` and the request is dropped,
 //!   never unwound into the provider.
 //!
-//! **Secrets** (D-DESKTOP-08). The core builds a secret field as a `PasswordInput` of bullets,
+//! **Secrets** (D-DESKTOP-09). The core builds a secret field as a `PasswordInput` of bullets,
 //! and the driver made by [`driver`] has it do so for a revealed secret too
 //! (`App::mask_revealed_secrets`), so the tree never holds a secret's text. AccessKit marks a
 //! `PasswordInput` `IsPassword`, and answers its value and text with the bullets: a screen
@@ -239,6 +239,7 @@ impl ActionQueue {
     }
 
     /// Puts `requests` back before the others, in their order; past [`MAX_ACTIONS`] the newest go.
+    #[cfg(any(test, target_os = "windows"))]
     pub(crate) fn put_back(&self, requests: Vec<ActionRequest>) {
         let mut queue = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         for request in requests.into_iter().rev() {

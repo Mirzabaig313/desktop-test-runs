@@ -16,11 +16,10 @@ for route in $use_all_routes; do
   run "$route"
   expect_status "half frameworks, $route" 0
   for file in "$STUB_LOG"/swiftc-args.*; do
-    for framework in Network UniformTypeIdentifiers UserNotifications; do
+    for framework in Network UniformTypeIdentifiers UserNotifications Security; do
       if ! links_framework "$file" "$framework"; then fail "half frameworks, $route: $(basename "$file") lacks -framework $framework"; fi
     done
     if [ "$(command grep -cx UserNotifications "$file")" != 1 ]; then fail "half frameworks, $route: UserNotifications is not named once"; fi
-    if links_framework "$file" Security; then fail "half frameworks, $route: an ordinary build links Security"; fi
   done
 done
 # A manifest the script cannot read is refused before swiftc, never passed over.

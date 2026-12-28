@@ -1,4 +1,4 @@
-//! The password-strength meter.
+//! A password-strength meter.
 
 use std::rc::Rc;
 
@@ -7,18 +7,15 @@ use framebind_core::{
 };
 use framebind_widgets::{ColorRole, SPACE, TextValue, TypeRole, theme_source};
 
-/// The highest score [`strength_meter`] shows; a higher one shows as this.
+/// The highest score that [`strength_meter`] shows.
 pub const MAX_STRENGTH: u8 = 4;
 
-/// The bar's height in dp: part of the design, as a divider's 1 dp is. The word under it is
-/// text, so its height follows the font scale.
+/// In dp.
 const BAR_HEIGHT: f32 = 6.0;
 
-/// The default word for each score, 0 to [`MAX_STRENGTH`]. The paint never reads a word: only
-/// the word's text binding and the semantics binding do, when the score changes.
 const WORDS: [&str; MAX_STRENGTH as usize + 1] = ["Too weak", "Weak", "Fair", "Good", "Strong"];
 
-/// A password-strength meter: see [`strength_meter`].
+/// The view that [`strength_meter`] makes.
 pub struct StrengthMeter {
     score: Rc<dyn Fn() -> u8>,
     label: TextValue,
@@ -26,65 +23,58 @@ pub struct StrengthMeter {
     describe: Describe,
 }
 
-/// What a screen reader hears as the meter's value: made from the score's word and the score.
-type Describe = Rc<dyn Fn(&str, u8) -> String>;
+/// Makes the accessibility value from the score's word and the score.
+type Describe = Box<dyn Fn(&str, u8) -> String>;
 
-/// The default value: "Weak, 1 of 4".
 fn describe_in_english(word: &str, score: u8) -> String {
     format!("{word}, {score} of {MAX_STRENGTH}")
 }
 
-/// A meter of four segments, `score()` of them filled, with the score's word under them. A
-/// score over [`MAX_STRENGTH`] shows as `MAX_STRENGTH`. A weak score (1 or 2) fills with
-/// `Danger`, a good one (3 or 4) with `Primary`; empty segments are `Outline`.
+/// A bar of four segments, `score()` of them filled, with a word for the score under it. A score
+/// over [`MAX_STRENGTH`] shows as `MAX_STRENGTH`.
 ///
-/// To a screen reader it is one image named by [`StrengthMeter::label`] ("Password strength"
-/// by default), whose value is the word and the score ("Weak, 1 of 4"; set by
-/// [`StrengthMeter::describe`]). The framework has no
-/// meter role; an image with a value is what the component contract gives a canvas that means
-/// something. The words are [`StrengthMeter::words`]; an app in another language passes its
-/// own.
+/// A score of 1 or 2 fills with [`ColorRole::Danger`], a higher one with [`ColorRole::Primary`]. A
+/// screen reader reads one image, such as "Password strength, Weak, 1 of 4".
 ///
-/// `score` is read while painting, so it must not allocate: read a signal or a memo.
+/// `score` runs on every paint, so it should only read a signal or a memo.
 pub fn strength_meter(score: impl Fn() -> u8 + 'static) -> StrengthMeter {
     StrengthMeter {
         score: Rc::new(score),
         label: TextValue::from("Password strength"),
         words: WORDS.map(TextValue::from),
-        describe: Rc::new(describe_in_english),
+        describe: Box::new(describe_in_english),
     }
 }
 
 impl StrengthMeter {
-    /// What a screen reader calls the meter; "Password strength" by default. A fixed text, a
-    /// `String`, or a closure that follows the signals it reads.
+    /// What a screen reader calls the meter: a fixed text or a closure that reads signals.
+    /// "Password strength" by default.
     pub fn label(mut self, label: impl Into<TextValue>) -> Self {
         self.label = label.into();
         self
     }
 
-    /// The word shown under the bar and read in the value, for each score from 0 to
-    /// [`MAX_STRENGTH`]; by default "Too weak", "Weak", "Fair", "Good", "Strong".
+    /// The word for each score from 0 to [`MAX_STRENGTH`]: "Too weak", "Weak", "Fair", "Good" and
+    /// "Strong" by default.
     pub fn words(mut self, words: [impl Into<TextValue>; MAX_STRENGTH as usize + 1]) -> Self {
         self.words = words.map(Into::into);
         self
     }
 
-    /// The sentence a screen reader hears as the meter's value, made from the score's word
-    /// and the score held to 0..=[`MAX_STRENGTH`]. It runs when the score changes, not per
-    /// frame. By default "Weak, 1 of 4".
+    /// Makes the value that a screen reader reads from the word and the score, which is at most
+    /// [`MAX_STRENGTH`]. "Weak, 1 of 4" by default. It runs when the score changes, not on every
+    /// frame.
     pub fn describe(mut self, f: impl Fn(&str, u8) -> String + 'static) -> Self {
-        self.describe = Rc::new(f);
+        self.describe = Box::new(f);
         self
     }
 }
 
-/// `score` held to 0..=[`MAX_STRENGTH`].
 fn level(score: u8) -> u8 {
     score.min(MAX_STRENGTH)
 }
 
-/// The colour role filled segments and the word take at `level`.
+/// The colour of the filled segments and of the word.
 fn ink(level: u8) -> ColorRole {
     match level {
         0 => ColorRole::OnSurfaceMuted,
@@ -106,7 +96,6 @@ impl View for StrengthMeter {
         let source = theme_source(cx);
         let root = cx.element();
 
-        // The bar: four segments with gaps of the smallest spacing step.
         let read = Rc::clone(&score);
         let bar_style = LayoutStyle {
             height: Dimension::Dp(BAR_HEIGHT),
@@ -127,7 +116,7 @@ impl View for StrengthMeter {
             }
         });
 
-        // The word: a text element, so its height follows the font scale and bold text.
+        // A text element, so its height follows the font scale.
         let (read, style, shown) = (Rc::clone(&score), Rc::clone(&score), Rc::clone(&words));
         let word = cx.text(
             move || shown[usize::from(level(read()))].get(),
@@ -146,8 +135,8 @@ impl View for StrengthMeter {
             ..LayoutStyle::default()
         });
 
-        // Meaning: one image with the level as its value; the bar and the word are not read
-        // on their own.
+        // There is no meter role, so the root is an image with a value. Its parts are hidden, or
+        // the word would be read twice.
         cx.bind_semantics(root, move || {
             let n = level(score());
             Semantics {

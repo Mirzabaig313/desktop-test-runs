@@ -1,9 +1,8 @@
-//! What a frame of each motion costs in heap operations (rule 11 allows a moving value its
-//! signal write; at rest a frame costs none, which `assert_steady` checks in the other files).
+//! Pins the heap operations of each frame of a motion, as runs of (operations, frames).
 //!
-//! A motion is warmed by one whole run first, then pinned as runs of (heap operations, frames).
-//! Each helper is held against the same motion bound by hand, so a pin says what the helper adds.
-//! The first and the last frame also hold what the test's panel costs to place and to dispose.
+//! A motion runs once to warm up before it is counted. The same motion bound by hand is counted
+//! too, so a pin shows what the helper adds. The first and last frames include placing and
+//! disposing the test's panel.
 
 use framebind_core::{
     Align, Animated, BuildCx, Dimension, Direction, Easing, ElementId, LayoutStyle, Signal,
@@ -17,38 +16,29 @@ use super::{
 };
 use crate::{AnimatedShow, animated_show, animated_size, cross_fade};
 
-/// A frame that moves one opacity, by hand or in a helper: the clock's list of the values to
-/// write and the signal write. The rerun of the visual binding touches no heap, as every effect
-/// rerun that reads what its last run read (the runtime keeps its lists' room; each count here
-/// was recorded again on 2026-12-17 for that).
+/// A frame that moves one opacity: the clock's list of values and the signal write. Rerunning an
+/// effect that reads the same signals as before does not allocate.
 const FADE_FRAME_OPS: u64 = 2;
-/// What a leaving child adds to a frame: the effect that looks whether it has gone, which
-/// reruns off the heap.
+/// The check whether a leaving child is gone.
 const EXIT_CHECK_OPS: u64 = 0;
-/// A frame that moves an opacity, a height and the child in it by hand: the signal writes, the
-/// layout pass and the look at the frame signal the child's height is read from. The reruns of
-/// the layout and the transform binding touch no heap.
+/// A frame that moves an opacity, a height and the child in it.
 const EXPAND_FRAME_OPS: u64 = 20;
-/// What the effect that looks whether the child is shown whole, or gone, adds to a frame: none,
-/// it reruns off the heap.
+/// The check whether the child is fully shown or gone.
 const EXPAND_CHECK_OPS: u64 = 0;
-/// What the effect that ends a spring near its target adds to a frame, for each value that
-/// moves: none, it reruns off the heap.
+/// The check that ends a spring near its target, per value.
 const SETTLE_CHECK_OPS: u64 = 0;
-/// A frame that moves two opacities by hand.
 const TWO_FADES_FRAME_OPS: u64 = 2;
-/// A frame that moves the height of a box by hand, and one that moves its width too.
+/// A frame that moves the height of a box, and one that also moves its width.
 const RESIZE_FRAME_OPS: u64 = 20;
 const RESIZE_BOTH_FRAME_OPS: u64 = 32;
-/// What `animated_size` adds to a frame that moves its width: the layout of the boxes that keep
-/// the child's width its own (the effect that looks whether it has arrived reruns off the heap).
+/// What `animated_size` adds when the width moves: the layout of its inner boxes.
 const WIDTH_FRAME_OPS: u64 = 12;
 
 /// The frame that shows a new child at opacity 0.
 const SHOW_FIRST_FRAME_OPS: u64 = 21;
 /// The frame that places a new child at height 0.
 const EXPAND_FIRST_FRAME_OPS: u64 = 31;
-/// The last frame of a grown child: the height is the child's own again.
+/// The last frame of a grown child: the slot lets go of its height.
 const EXPAND_LAST_FRAME_OPS: u64 = 40;
 /// The first frame of a shrink: the child is held at its whole height.
 const SHRINK_FIRST_FRAME_OPS: u64 = 26;
@@ -60,29 +50,22 @@ const SHRINK_LAST_FRAME_OPS: u64 = 50;
 const SWAP_FIRST_FRAME_OPS: u64 = 48;
 /// The frame that disposes the old child.
 const SWAP_LAST_FRAME_OPS: u64 = 109;
-/// The frame that finds a child's new height and starts the box on its way.
+/// The frame that finds a child's new height.
 const RESIZE_FIRST_FRAME_OPS: u64 = 46;
-/// The same with a new width: the child is laid out in a box with no width, then in one that
-/// moves.
+/// The same with a new width, which is measured in a box with no width first.
 const RESIZE_BOTH_FIRST_FRAME_OPS: u64 = 140;
-/// The last frame of a width: it is let go.
+/// The last frame of a width: the box lets go of it.
 const RESIZE_BOTH_LAST_FRAME_OPS: u64 = 80;
 
-/// The last frame of a spring that shows a child: it ends 0.01 from its target.
 const SPRING_SHOW_LAST_FRAME_OPS: u64 = 2;
-/// The frame that disposes the panel after a spring.
 const SPRING_HIDE_LAST_FRAME_OPS: u64 = 41;
-/// The frame that places a new child at height 0, on a spring.
 const SPRING_EXPAND_FIRST_FRAME_OPS: u64 = 31;
-/// The frame that ends the fade of a spring whose height is still on its way.
+/// The frame that ends the fade while the height still moves.
 const SPRING_FADE_ENDS_OPS: u64 = 20;
 /// A frame that moves the height alone, after the fade.
 const SPRING_HEIGHT_FRAME_OPS: u64 = 20;
-/// The last frame of a spring that grows a child.
 const SPRING_EXPAND_LAST_FRAME_OPS: u64 = 40;
-/// The frame that disposes the panel after a spring that shrinks it.
 const SPRING_SHRINK_LAST_FRAME_OPS: u64 = 51;
-/// The first and the last frame of a box's height on a spring.
 const SPRING_RESIZE_FIRST_FRAME_OPS: u64 = 46;
 const SPRING_RESIZE_LAST_FRAME_OPS: u64 = 20;
 
@@ -104,25 +87,28 @@ impl ByHand {
 
 /// The frames of a motion between its first and its last.
 const MIDDLE_FRAMES: u32 = TWEEN_FRAMES - 2;
-/// The same for a spring that fades a child.
 const SPRING_MIDDLE_FRAMES: u32 = SPRING_FRAMES - 2;
-/// The frames between the end of a spring's fade and the last of its height, 100 dp.
+/// The frames between the end of a spring's fade and the last one of its height, over 100 dp.
 const SPRING_HEIGHT_FRAMES: u32 = SIZE_SPRING_FRAMES - SPRING_FRAMES - 1;
-/// The frames of a spring that moves a box by 80 dp between its first and its last: less far to
-/// go than 100 dp, so one fewer.
+/// 80 dp instead of 100 takes one frame less.
 const SPRING_RESIZE_MIDDLE_FRAMES: u32 = SIZE_SPRING_FRAMES - 3;
 
-/// Draws `frames` frames of a motion and gives their heap operations as runs of equal frames. A
-/// motion that must be over by then is checked to be at rest.
+/// Adds `frames` frames of `ops` operations, to the last run if it has the same count.
+fn push_run(runs: &mut Vec<(u64, u32)>, ops: u64, frames: u32) {
+    match runs.last_mut() {
+        Some((last, n)) if *last == ops => *n += frames,
+        _ => runs.push((ops, frames)),
+    }
+}
+
+/// Draws `frames` frames and returns their heap operations as runs of equal frames. With `over` the
+/// app must be at rest afterwards.
 fn runs(app: &mut TestApp, frames: u32, over: bool) -> Vec<(u64, u32)> {
     let mut runs: Vec<(u64, u32)> = Vec::new();
     for _ in 0..frames {
         let (drawn, ops) = count(|| app.frame());
         assert!(drawn, "the motion asks for the frame: {runs:?}");
-        match runs.last_mut() {
-            Some((last, frames)) if *last == ops => *frames += 1,
-            _ => runs.push((ops, 1)),
-        }
+        push_run(&mut runs, ops, 1);
     }
     if over {
         app.assert_at_rest();
@@ -130,20 +116,16 @@ fn runs(app: &mut TestApp, frames: u32, over: bool) -> Vec<(u64, u32)> {
     runs
 }
 
-/// The runs `phases` make: phases of equal counts next to each other read as one run, as
-/// [`runs`] counts them (since 2026-12-18 most of a motion's frames cost the same).
+/// Joins neighbouring phases of equal counts, as [`runs`] does.
 fn merged(phases: &[(u64, u32)]) -> Vec<(u64, u32)> {
     let mut out: Vec<(u64, u32)> = Vec::new();
     for &(ops, frames) in phases {
-        match out.last_mut() {
-            Some((last, n)) if *last == ops => *n += frames,
-            _ => out.push((ops, frames)),
-        }
+        push_run(&mut out, ops, frames);
     }
     out
 }
 
-/// Draws frames until one draws nothing and gives their heap operations as runs of equal frames.
+/// [`runs`] until a frame draws nothing.
 fn runs_to_rest(app: &mut TestApp) -> Vec<(u64, u32)> {
     let mut runs: Vec<(u64, u32)> = Vec::new();
     loop {
@@ -151,10 +133,7 @@ fn runs_to_rest(app: &mut TestApp) -> Vec<(u64, u32)> {
         if !drawn {
             return runs;
         }
-        match runs.last_mut() {
-            Some((last, frames)) if *last == ops => *frames += 1,
-            _ => runs.push((ops, 1)),
-        }
+        push_run(&mut runs, ops, 1);
         assert!(
             runs.iter().map(|r| r.1).sum::<u32>() < 60,
             "it does not come to rest"
@@ -162,7 +141,7 @@ fn runs_to_rest(app: &mut TestApp) -> Vec<(u64, u32)> {
     }
 }
 
-/// The runs of a motion to true and of one back to false in `helper`, warm.
+/// The runs of a warm motion to true and of one back to false.
 fn turn_runs<V: View>(helper: impl FnOnce(Signal<bool>) -> V) -> [Vec<(u64, u32)>; 2] {
     turn_runs_of(helper, |app| runs(app, TWEEN_FRAMES, true))
 }
@@ -185,7 +164,7 @@ fn turn_runs_of<V: View>(
     })
 }
 
-/// What a motion bound by hand costs in each of its moving frames, all after its first.
+/// The cost of each moving frame of a motion bound by hand.
 fn by_hand<V: View>(helper: impl FnOnce(Signal<bool>) -> V) -> u64 {
     let [there, back] = turn_runs(helper);
     assert_eq!(there, back);
@@ -193,7 +172,7 @@ fn by_hand<V: View>(helper: impl FnOnce(Signal<bool>) -> V) -> u64 {
     there[1].0
 }
 
-/// [`by_hand`] for Compose's spring, over the frames of the default fade; a bare spring runs on
+/// [`by_hand`] for Compose's spring over the frames of the default fade. A bare spring runs on
 /// after them.
 fn spring_by_hand<V: View>(helper: impl FnOnce(Signal<bool>) -> V) -> u64 {
     let [there, back] = turn_runs_of(helper, |app| runs(app, SPRING_FRAMES, false));
@@ -202,7 +181,7 @@ fn spring_by_hand<V: View>(helper: impl FnOnce(Signal<bool>) -> V) -> u64 {
     ops
 }
 
-/// A panel in a box whose opacity moves by hand between `ends`.
+/// A panel in a box whose opacity moves between `ends`.
 fn bare_fade(on: Signal<bool>, ends: (f32, f32), motion: ByHand) -> impl View {
     let panel = Log::default().view(A);
     move |cx: &mut BuildCx| -> ElementId {
@@ -215,7 +194,7 @@ fn bare_fade(on: Signal<bool>, ends: (f32, f32), motion: ByHand) -> impl View {
     }
 }
 
-/// [`bare_fade`] in from 0 with the box's height moving too, its bottom edge first.
+/// [`bare_fade`] from 0 to 1, with the box's height moving too.
 fn bare_expand(on: Signal<bool>, motion: ByHand) -> impl View {
     let panel = Log::default().view(A);
     move |cx: &mut BuildCx| -> ElementId {
@@ -223,7 +202,6 @@ fn bare_expand(on: Signal<bool>, motion: ByHand) -> impl View {
         let slot = cx.element();
         cx.bind_visual(slot, move || Visual::default().opacity(at.get()).clip(true));
         let panel = panel.build(cx);
-        // Read from the layout, as a height nobody wrote down has to be.
         let natural = cx.frame_signal(panel);
         let height = motion.follow(move || if on.get() { natural.get().h } else { 0.0 });
         cx.bind_layout(slot, move || height_of(height.get()));
@@ -235,7 +213,7 @@ fn bare_expand(on: Signal<bool>, motion: ByHand) -> impl View {
     }
 }
 
-/// `child` in a box that moves by hand to its height, and with `width` to its width too.
+/// `child` in a box that moves to its height, and with `width` to its width too.
 fn bare_resize(child: impl View, width: bool, motion: ByHand) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let slot = cx.element();
@@ -260,7 +238,7 @@ fn height_of(height: f32) -> LayoutStyle {
     }
 }
 
-/// Two boxes with a bare tween each, one fading in as the other fades out.
+/// Two boxes, one fading in as the other fades out.
 fn two_bare_fades(on: Signal<bool>) -> impl View {
     let (old, new) = (
         bare_fade(on, (1.0, 0.0), ByHand::Tween),
@@ -401,7 +379,7 @@ fn grown(on: Signal<bool>) -> impl View {
     Log::default().resizable(A, move || (A.width, if on.get() { 180 } else { 100 }))
 }
 
-/// `view` in a row, whose children keep their own width.
+/// `view` in a row, where it keeps its own width.
 fn in_row(view: impl View) -> impl View {
     move |cx: &mut BuildCx| -> ElementId {
         let row = cx.element();
@@ -416,7 +394,6 @@ fn in_row(view: impl View) -> impl View {
     }
 }
 
-/// Each moving frame lays out once and writes one signal a side, as the same box by hand does.
 #[test]
 fn a_resize_frame_costs_its_pinned_count() {
     let bare = by_hand(|on| bare_resize(grown(on), false, ByHand::Tween));

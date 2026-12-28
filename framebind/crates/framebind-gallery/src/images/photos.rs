@@ -3,8 +3,17 @@
 //! each in `SOURCES.txt` beside them. JPEG, PNG (four with transparency), HEIF and WebP, so the
 //! page shows every format the platform decoders read. Each photo has the label a screen reader
 //! reads for it.
+//!
+//! The desktop hosts' decoder does not read HEIF, so on Linux and Windows the four HEIF photos are
+//! asked for as JPEG ([`file_on`]). Those copies are in `crates/framebind-gallery-desktop/assets/images/`,
+//! which no phone and no Apple app carries.
+
+use std::borrow::Cow;
 
 use framebind_core::Image;
+
+/// Whether this system's pictures can be HEIF: on every one but Linux and Windows.
+pub(crate) const READS_HEIF: bool = !cfg!(any(target_os = "linux", target_os = "windows"));
 
 /// The photos' folder in the app's assets.
 pub(crate) const FOLDER: &str = "images";
@@ -73,6 +82,14 @@ const fn photo(file: &'static str, label: &'static str) -> Photo {
     Photo { file, label }
 }
 
+/// The file that a system which reads HEIF or not (`reads_heif`) shows for the photo `file`.
+pub(crate) fn file_on(file: &'static str, reads_heif: bool) -> Cow<'static, str> {
+    match file.strip_suffix(".heic") {
+        Some(name) if !reads_heif => Cow::Owned(format!("{name}.jpg")),
+        _ => Cow::Borrowed(file),
+    }
+}
+
 /// The asset path of `file`.
 pub(crate) fn path(file: &str) -> String {
     format!("{FOLDER}/{file}")
@@ -84,7 +101,7 @@ pub(crate) fn path(file: &str) -> String {
 pub(crate) fn images() -> Vec<Option<Image>> {
     PHOTOS
         .iter()
-        .map(|p| Image::from_asset(&path(p.file)).ok())
+        .map(|p| Image::from_asset(&path(&file_on(p.file, READS_HEIF))).ok())
         .collect()
 }
 

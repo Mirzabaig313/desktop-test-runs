@@ -1,33 +1,28 @@
-//! How many new glyphs a frame may draw. A glyph is rasterised on the thread that draws, the first
-//! time it is seen, so a page of new letters would hold a frame up. A frame starts new glyphs until
-//! the work counted for them ([`crate::raster::work`]: about a nanosecond a unit on an Apple M4)
-//! reaches its budget; the lines that need more are left out of it, whole, and the painter asks
-//! for another frame.
+//! Limits how many new glyphs a frame draws. Glyphs are rasterised on the thread that draws, so a
+//! page of new letters would hold a frame up. A frame starts new glyphs until their counted work
+//! ([`crate::raster::work`]) reaches its budget. Lines that need more are left out whole, and the
+//! painter asks for another frame.
 //!
-//! When the frames stop, every glyph on screen is drawn but those the atlas has no room for:
-//! a frame that leaves something out says so ([`FrameWork::owes`]), and so does one that lacks room
-//! while the atlas holds glyphs it did not use, which a later frame evicts before it draws
-//! ([`crate::atlas::GlyphAtlas::make_room`]). And they stop while the same text is drawn. Of three frames in a row that ask for another
-//! at least one starts a glyph or an icon. That is then in the atlas, or known to have no room
-//! until the atlas is packed again ([`super::room`]), which ends once all in it is in use. Only
-//! counts are kept here, no glyph and no text.
+//! The frames end while the same text is drawn: of three in a row that ask for another, at least
+//! one starts a glyph or an icon, which is then in the atlas or known to have no room until the
+//! atlas is packed again ([`super::room`]).
+//!
+//! Only counts are kept here, no glyph and no text.
 
 use crate::wrap::TextLayout;
 
-/// The work a frame may spend on new glyphs before it starts no more: about 1.5 ms on an Apple M4
-/// and 4 ms on the test phone.
+/// Work a frame may spend on new glyphs: about 1.5 ms on an Apple M4, 4 ms on a phone.
 pub(crate) const FRAME_GLYPH_WORK: u64 = 1_500_000;
 
-/// The same for a frame in which all of the window's text is new, where a page that fills over
-/// many frames would be worse than one late frame: about 8 ms on an Apple M4 and 22 ms on the test
-/// phone.
+/// The same for a frame in which all of the window's text is new, where one late frame is better
+/// than a page that fills over many: about 8 ms on an Apple M4, 22 ms on a phone.
 pub(crate) const WINDOW_GLYPH_WORK: u64 = 8_000_000;
 
-/// What the texts that go first ([`FrameWork::goes_first`]) may spend together when that is spent:
-/// about 0.5 ms on an Apple M4, 78 kanji of 51 px or 6 colour emoji.
+/// Work for all texts that go first ([`FrameWork::goes_first`]) once that is spent: about 0.5 ms on
+/// an Apple M4.
 pub(crate) const TURN_GLYPH_WORK: u64 = 500_000;
 
-/// The most glyphs of a text that goes first because it was on screen: a label's, not a page's.
+/// Most glyphs of a text that goes first because it was on screen.
 pub(crate) const MAX_LABEL_GLYPHS: usize = 64;
 
 /// How many new glyphs a frame may draw (see
@@ -35,8 +30,7 @@ pub(crate) const MAX_LABEL_GLYPHS: usize = 64;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FirstDraws {
-    /// All of them: every line is in the frame, however long that takes. What a painter does until
-    /// it is told otherwise.
+    /// All of them, however long that takes.
     #[default]
     All,
     /// For a frame in which all of the window's text is new (the first one, a new text size, a
@@ -46,16 +40,15 @@ pub enum FirstDraws {
     Frame,
 }
 
-/// What became of a text in the last frame that drew it, kept by the caller beside the text, one
-/// for each, and given to
-/// [`TextPainter::draw_text_layout`](crate::TextPainter::draw_text_layout) each time. It holds the
-/// number of a frame and a count, nothing of the text, in 4 bytes.
+/// What became of a text in the last frame that drew it. The caller keeps one beside each text and
+/// passes it to [`TextPainter::draw_text_layout`](crate::TextPainter::draw_text_layout). It holds
+/// nothing of the text.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TextTurn {
-    /// The low bits of that frame's number. One of 65,536 frames before passes for the last,
-    /// which lets the text go first once.
+    /// The low bits of the frame's number. A frame 65,536 earlier passes for the last one, which
+    /// only lets the text go first once.
     frame: u16,
-    /// Which of the texts that waited in the frame it was, counted from 1, or 0; and
+    /// The text's place among those that waited in the frame, from 1, or 0. Combined with
     /// [`TextTurn::SHOWN`].
     place: u16,
 }
@@ -64,7 +57,6 @@ impl TextTurn {
     /// The bit of `place` that says the text was on screen with no line left out.
     const SHOWN: u16 = 1 << 15;
 
-    /// Its place among the texts that waited in the frame `frame`; 0 for none.
     fn waited_in(self, frame: u64) -> u16 {
         if self.frame == frame as u16 {
             self.place & !Self::SHOWN
@@ -73,7 +65,6 @@ impl TextTurn {
         }
     }
 
-    /// Whether it was on screen, whole, in the frame `frame`.
     fn was_shown_in(self, frame: u64) -> bool {
         self.frame == frame as u16 && self.place & Self::SHOWN != 0
     }
@@ -83,26 +74,25 @@ impl TextTurn {
 #[derive(Default)]
 pub(super) struct FrameWork {
     draws: FirstDraws,
-    /// What was spent of the frame's budget.
+    /// Spent of the frame's budget.
     spent: u64,
-    /// What was spent of [`TURN_GLYPH_WORK`].
+    /// Spent of [`TURN_GLYPH_WORK`].
     turn_spent: u64,
-    /// The glyph being drawn is paid from the second.
+    /// The glyph being drawn is paid from `turn_spent`.
     is_in_turn: bool,
-    /// A line drawn in this frame waits for a glyph.
+    /// A line of this frame waits for a glyph.
     owes_line: bool,
-    /// The same of the frame before.
+    /// A line of the frame before waited.
     owed_lines: bool,
-    /// A letter is drawn from another position, or missing from a line that is there, until a
-    /// later frame draws it.
+    /// A letter is drawn from another position, or missing from a line that is there, until a later
+    /// frame draws it.
     owes_letter: bool,
-    /// A glyph found no room: in the grey atlas, in the color one.
+    /// A glyph found no room, in the grey atlas and in the colour one.
     lacks_room: [bool; 2],
-    /// A letter whose own sub-pixel position found no room is drawn from another one.
+    /// A letter is drawn from another sub-pixel position because its own found no room.
     lacks_place: bool,
-    /// The texts that wait in this frame, counted up to 32,767.
+    /// The texts that wait in this frame, up to 32,767.
     waiting: u16,
-    /// The same of the frame before.
     waited: u16,
     /// What was spent of each budget when the last glyph paid from it was started.
     #[cfg(any(test, fuzzing))]
@@ -124,7 +114,6 @@ impl FrameWork {
         self.draws != FirstDraws::All
     }
 
-    /// Whether the frame's own budget is spent.
     fn is_budget_spent(&self) -> bool {
         match self.draws {
             FirstDraws::All => false,
@@ -133,13 +122,12 @@ impl FrameWork {
         }
     }
 
-    /// Whether a text that goes first, or another one, starts no other new glyph in this frame.
+    /// Whether a text may start no other new glyph in this frame.
     pub(super) fn is_spent(&self, goes_first: bool) -> bool {
         self.is_budget_spent() && (!goes_first || self.turn_spent >= TURN_GLYPH_WORK)
     }
 
-    /// Whether the text of `turn`, drawn as `layout` in the frame `frame`, may go on when the
-    /// frame's budget is spent.
+    /// Whether the text of `turn` may go on when the frame's budget is spent.
     pub(super) fn goes_first(&self, turn: &TextTurn, layout: &TextLayout, frame: u64) -> bool {
         if !self.is_bounded() {
             return false;
@@ -147,13 +135,12 @@ impl FrameWork {
         let before = frame.wrapping_sub(1);
         // The only one that waited has the frame's budget to itself.
         let was_last = self.waited > 1 && turn.waited_in(before) == self.waited;
-        // In this frame too: its scene is built again.
+        // `frame` counts too, because a scene can be built twice in a frame.
         let was_shown = turn.was_shown_in(before) || turn.was_shown_in(frame);
         was_last || (was_shown && is_label(layout))
     }
 
-    /// Notes that a new glyph is started, by a text that goes first or not: what is spent until
-    /// [`Self::end_glyph`] is paid from the budget that has something left.
+    /// Until [`Self::end_glyph`], work is paid from the budget that has something left.
     pub(super) fn start_glyph(&mut self, goes_first: bool) {
         self.is_in_turn = goes_first && self.is_budget_spent();
         #[cfg(any(test, fuzzing))]
@@ -177,38 +164,33 @@ impl FrameWork {
         *spent = spent.saturating_add(units);
     }
 
-    /// Notes a line that waits.
     pub(super) fn owe_line(&mut self) {
         self.owes_line = true;
     }
 
-    /// Notes a letter that waits while its line is drawn.
     pub(super) fn owe_letter(&mut self) {
         self.owes_letter = true;
     }
 
-    /// Notes a glyph or an icon that has no room in the color atlas (`color`) or the grey one.
+    /// Notes a glyph or an icon that found no room in the colour atlas (`color`) or the grey one.
     pub(super) fn lack_room(&mut self, color: bool) {
         self.lacks_room[usize::from(color)] = true;
     }
 
-    /// Notes a letter that is drawn from another sub-pixel position, as there is no room for its
-    /// own.
+    /// Notes a letter whose own sub-pixel position found no room.
     pub(super) fn lack_place(&mut self) {
         self.lacks_place = true;
     }
 
-    /// Whether there was one in this frame.
     pub(super) fn lacks_place(&self) -> bool {
         self.is_bounded() && self.lacks_place
     }
 
-    /// Whether one had none in this frame, which has a budget.
     pub(super) fn lacks_room(&self, color: bool) -> bool {
         self.is_bounded() && self.lacks_room[usize::from(color)]
     }
 
-    /// Whether the frame before left lines out, which this one has a budget for.
+    /// Whether the frame before left lines out, and this one has a budget.
     pub(super) fn owed_lines(&self) -> bool {
         self.is_bounded() && self.owed_lines
     }
@@ -218,9 +200,8 @@ impl FrameWork {
         self.owes_line || self.owes_letter
     }
 
-    /// Notes what became of a text in the frame `frame`: whether it is on screen with no line left
-    /// out, and whether it waits for a glyph. A text drawn twice in a frame, as when its scene is
-    /// built again, keeps its place.
+    /// Notes whether a text is on screen with no line left out, and whether it waits. A text drawn
+    /// twice in a frame keeps its place.
     pub(super) fn note_text(
         &mut self,
         turn: Option<&mut TextTurn>,
@@ -244,7 +225,7 @@ impl FrameWork {
         }
     }
 
-    /// Forgets what is owed and who waits; what the frame spent stays spent.
+    /// Forgets what is owed and who waits. What the frame spent stays spent.
     pub(super) fn forget_owed(&mut self) {
         *self = FrameWork {
             draws: self.draws,
@@ -254,14 +235,12 @@ impl FrameWork {
         };
     }
 
-    /// The units spent in this frame.
     #[cfg(test)]
     pub(super) fn spent(&self) -> u64 {
         self.spent + self.turn_spent
     }
 }
 
-/// Whether `layout` has at most [`MAX_LABEL_GLYPHS`] glyphs.
 fn is_label(layout: &TextLayout) -> bool {
     let mut left = MAX_LABEL_GLYPHS;
     layout.lines.iter().all(|line| {
@@ -273,11 +252,9 @@ fn is_label(layout: &TextLayout) -> bool {
 
 #[cfg(fuzzing)]
 impl crate::TextPainter {
-    /// Draws `glyphs` as one line, in frames of a budget each until none is owed: each frame starts
-    /// its last new glyph below the budget, and the frames end. A frame that owes has drawn one, so
-    /// one round takes at most as many frames as glyphs, and one more. A glyph without room is tried
-    /// again once its atlas was packed: a round more for the grey atlas and one for the colour atlas.
-    /// The longest seen was 20 frames for 16 glyphs of 768 px (2026-12-27).
+    /// Draws `glyphs` as one line, frame by frame, until none is owed, and panics when the frames
+    /// do not end. A frame that owes has drawn a glyph, so a round takes at most one frame more
+    /// than there are glyphs. A repack of either atlas can add a round.
     pub(crate) fn draw_in_frames(&mut self, glyphs: &[crate::ShapedGlyph], px: f32, weight: u16) {
         let run = super::Run {
             px,

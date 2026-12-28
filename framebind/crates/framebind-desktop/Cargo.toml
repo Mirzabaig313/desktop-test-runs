@@ -3,31 +3,22 @@ name = "framebind-desktop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# No `publish` key, so the crate publishes to crates.io; the workspace's `publish = false` holds
-# only the crates that inherit it.
+# Published to crates.io: `publish.workspace = true` would inherit `false`.
 license.workspace = true
 description = "The desktop facade of Framebind: a one-line app! macro makes an app for Windows and Linux, over the two host crates."
 repository = "https://github.com/Framebind/Framebind"
 readme = "README.md"
 keywords = ["framebind", "desktop", "windows", "linux", "ui"]
 categories = ["gui"]
-# Left out of the package: a test that reads files outside this crate. It runs in the
-# repository.
+# Reads files outside this crate.
 exclude = ["tests/public_api.rs"]
 
-# The desktop facade: an app on Windows or Linux is a binary crate whose one
-# `framebind_desktop::app!` line writes its `fn main`. No platform code: the manifest names the
-# host crate of the target being built, and the library re-exports what `app!` and an app name.
-# On any other target (a Mac, for the workspace's checks) `run` returns the unsupported code.
 [lib]
 name = "framebind_desktop"
 crate-type = ["rlib"]
 
 [dependencies]
-# `AppConfig`, `ZeroOnFree`, `ZeroOnFreeChoice` and `LabScreen`, the same types on every target,
-# so `app!` expands on a target with no desktop host too.
 framebind-host = { path = "../framebind-host", version = "=0.1.0" }
-# `RendererConfig` and its stages, re-exported as `framebind_android` and `framebind_apple` do.
 framebind-render = { path = "../framebind-render", version = "=0.1.0" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -38,20 +29,17 @@ framebind-windows = { path = "../framebind-windows", version = "=0.1.0" }
 
 [features]
 default = ["pictures"]
-# The decoder of picture files (PNG, JPEG, WebP, a still GIF) in the host crate of the target being
-# built. An app that shows no picture file turns it off with `default-features = false`: such a file
-# is then `ImageError::Unavailable`, and pixels in memory still show.
+# Decodes picture files (PNG, JPEG, WebP, the first frame of a GIF). Without it such a file is
+# `ImageError::Unavailable`, and pixels in memory still show.
 pictures = ["framebind-linux/pictures", "framebind-windows/pictures"]
-# A local test build that leaves the window in screen captures (`framebind build windows
-# --allow-screenshots`). It works with debug assertions only, so a release never allows it. Linux has no
-# screen-capture block, so the feature does nothing there.
+# Leaves the window in screen captures, for `framebind build windows --allow-screenshots`. It works
+# with debug assertions only, so never in a release. Linux cannot block captures.
 allow-screenshots = ["framebind-windows/allow-screenshots"]
-# Framebind's own lab, in the host crate of the target being built: `LabScreen` and the variable `FRAMEBIND_RENDERER`. An
-# app leaves it off, and then the host reads no lab value and has none of this code.
+# For Framebind's own measurements: `LabScreen` and the variable `FRAMEBIND_RENDERER`. An app leaves
+# it off.
 lab = ["framebind-host/lab", "framebind-linux/lab", "framebind-windows/lab"]
 
 [dev-dependencies]
-# The tests give `run` the widget gallery as their app.
 framebind-gallery = { path = "../framebind-gallery" }
 
 [lints]

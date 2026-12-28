@@ -22,6 +22,12 @@ framebind-plugin-https = { path = "../../plugins/https/rust", version = "=0.1.0"
 framebind-plugin-connectivity = { path = "../../plugins/connectivity/rust", version = "=0.1.0" }
 # The Plugins page's File card picks a file through the file picker plugin.
 framebind-plugin-file-picker = { path = "../../plugins/file-picker/rust", version = "=0.1.0" }
+# The Plugins page's Notifications card, and the taps that the gallery's root hears.
+framebind-plugin-notifications = { path = "../../plugins/notifications/rust", version = "=0.1.0" }
+# The Plugins page's Secure store card stores a made-up value through the secure store plugin.
+framebind-plugin-secure-store = { path = "../../plugins/secure-store/rust", version = "=0.1.0" }
+# The theme choice is kept for the next start.
+framebind-settings = { path = "../framebind-settings", version = "=0.1.0" }
 # The Widgets page shows widgets from a crate outside the framework.
 framebind-widget-pack-example = { path = "../../examples/widget-pack", version = "=0.1.0" }
 # The Fields page counts graphemes, as the fields do (already in the tree through framebind-text).

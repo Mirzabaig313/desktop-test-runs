@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use framebind_core::plugin::PluginError;
+use framebind_notice_center::testing::FakeCenter;
 use framebind_plugin_live_update::platform::{
     ACCESS, END, END_ALL, OPEN_PROMOTION_SETTINGS, REQUEST_NOTIFICATIONS, SET_CHANNEL_NAME, SHOW,
 };
 
-use super::fake::FakeCenter;
 use super::{driver, show_reply};
 
 const VECTORS: &str = include_str!("../../../wire-vectors.txt");

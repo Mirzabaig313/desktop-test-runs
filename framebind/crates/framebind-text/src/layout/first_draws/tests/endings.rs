@@ -19,7 +19,7 @@ fn a_blank_glyph_does_not_hold_its_line() {
     let layout = partly_cached(&mut p, "ab cd", 5);
     assert_eq!(drawn(&spent_frame(&mut p, &layout)), 4);
     assert!(!p.owes_glyphs());
-    // A refused one is blank, kept, and paid for once.
+    // A refused glyph is blank, kept, and paid for once.
     let text = kanji(1);
     let mut p = TextPainter::new(hostile_font(&text, 20_000));
     let layout = page(&mut p, &format!("{text}ab"), 32.0);
@@ -27,8 +27,6 @@ fn a_blank_glyph_does_not_hold_its_line() {
     assert_eq!(drawn(scenes.last().expect("a frame")), 2);
 }
 
-/// A glyph the atlas has no room for is left out of its line, which is there as soon as the atlas
-/// was packed again for it.
 #[test]
 fn a_glyph_without_room_does_not_hold_its_line() {
     let mut p = TextPainter::with_atlas(font(), 32, 32);
@@ -38,8 +36,6 @@ fn a_glyph_without_room_does_not_hold_its_line() {
     assert!((1..16).contains(&first), "some do not fit: {first}");
     // The second frame packs the atlas again first, which makes room for some.
     assert_eq!(scenes.len(), 2);
-    // Long after, with the budget spent, the line is there as it was, and all that fills the atlas
-    // is in use.
     for _ in 0..200 {
         p.begin_frame(FirstDraws::Frame);
     }
@@ -47,14 +43,12 @@ fn a_glyph_without_room_does_not_hold_its_line() {
     assert!(!p.owes_glyphs());
 }
 
-/// The letters of a line that waits count as used, those after the missing one too, so they are
-/// there when it comes.
+/// Also the letters after the missing one.
 #[test]
 fn a_waiting_line_keeps_its_letters() {
     let mut p = TextPainter::new(font());
     let known = p.layout("    abc", &TextStyle::new(32.0), None);
     frame(&mut p, &known, FirstDraws::All);
-    // The same places, after a letter that is new.
     let layout = p.layout("X   abc", &TextStyle::new(32.0), None);
     let shift = layout.lines[0].glyphs[4].x - known.lines[0].glyphs[4].x;
     for _ in 0..4 {
@@ -67,13 +61,12 @@ fn a_waiting_line_keeps_its_letters() {
     }
 }
 
-/// The page that goes leaves its room two frames later. Until then the new one's lines wait, and
-/// are drawn whole, not with holes; then they have it.
+/// The old page leaves its room two frames later. Until then the new one's lines wait and are not
+/// drawn with holes.
 #[test]
 fn a_page_takes_the_room_of_the_last() {
     let text = kanji(280);
     let (first, other) = text.split_at(text.len() / 2);
-    // The same letters in another order, and others.
     let turned: String = first.chars().rev().collect();
     for next in [&turned, other] {
         let mut p = TextPainter::with_atlas(font(), 512, 512);
@@ -96,7 +89,6 @@ fn a_page_takes_the_room_of_the_last() {
     }
 }
 
-/// A glyph without room is tried again when some may have come, and only then.
 #[test]
 fn no_room_is_final_until_some_comes() {
     let mut p = TextPainter::with_atlas(font(), 32, 32);
@@ -110,12 +102,11 @@ fn no_room_is_final_until_some_comes() {
         assert!(!p.owes_glyphs());
     }
     assert_eq!(p.rasterised(), tried, "every glyph in the atlas is in use");
-    // Half of the letters go, and the others get their room.
     let half = p.layout("IJKLMNOP", &TextStyle::new(14.0), None);
     let scenes = frames_to_rest(&mut p, &half, 0);
     let counts: Vec<usize> = scenes.iter().map(drawn).collect();
     // The frame after the change packs the atlas without the letters that went. Not all of the
-    // others fit, so the next one packs it for as many as do, and their line comes after that.
+    // others fit, so the next one packs it for as many as do.
     let last = counts[counts.len() - 1];
     assert!(
         last > 0 && counts.len() <= 5 && counts[3] == last,
@@ -130,15 +121,15 @@ fn a_full_atlas_comes_to_rest() {
     let new = || TextPainter::with_atlas(font(), 256, 256);
     let mut all = new();
     let layout = page(&mut all, &text, PAGE_PX);
-    // As often as it is packed again for a letter, once a frame.
+    // Packed again for a letter at most once a frame.
     for _ in 0..8 {
         frame(&mut all, &layout, FirstDraws::All);
     }
     let mut p = new();
     let scenes = frames_to_rest(&mut p, &layout, 0);
     assert!(scenes.len() > 1);
-    // Drawn once more, as an app does when entries moved. Which letters of a page that does not fit
-    // have the room depends on when the atlas was packed; how many do not.
+    // Drawn once more, as an app does when entries moved. Which letters have the room depends on
+    // when the atlas was packed, but not how many.
     let whole = frame(&mut all, &layout, FirstDraws::All);
     let last = frame(&mut p, &layout, FirstDraws::Frame);
     assert!((1..300).contains(&drawn(&whole)));
@@ -163,8 +154,7 @@ fn pictures(p: &TextPainter, scene: &Scene) -> Vec<([f32; 4], Vec<u8>)> {
     glyphs.iter().map(|g| picture(g.bounds, g.uv)).collect()
 }
 
-/// The frames until none is owed, some of whose glyphs find no room, each with `spent` units of
-/// its budget gone before it draws.
+/// Frames until none is owed, each with `spent` units of its budget gone before it draws.
 fn frames_to_rest(p: &mut TextPainter, layout: &TextLayout, spent: u64) -> Vec<Scene> {
     let mut scenes = Vec::new();
     loop {
@@ -182,15 +172,13 @@ fn frames_to_rest(p: &mut TextPainter, layout: &TextLayout, spent: u64) -> Vec<S
     }
 }
 
-/// However many glyphs have no room, each is tried once, here one a frame, and the list of them
-/// gives way to those of another page.
 #[test]
 fn many_glyphs_without_room_are_tried_once() {
     let mut p = TextPainter::with_atlas(font(), 64, 64);
     let count = room::UNPACKABLE_KEPT + 300;
     let layout = page(&mut p, &kanji(count), 51.0);
     let scenes = frames_to_rest(&mut p, &layout, FRAME_GLYPH_WORK - 1);
-    // A frame more, as some were placed after the first that found no room.
+    // One frame more, because some were placed after the first that found no room.
     assert_eq!((scenes.len(), p.rasterised()), (count + 1, count));
     let kept = drawn(scenes.last().expect("a frame"));
     assert_eq!(p.unpackable.len(), count - kept);
@@ -201,8 +189,6 @@ fn many_glyphs_without_room_are_tried_once() {
     }
 }
 
-/// Letters that were missing for lack of room, grey ones and colour ones, come when the text that
-/// took it goes: the frames are asked for, though no line waits.
 #[test]
 fn letters_get_the_room_of_a_text_that_goes() {
     let (emoji, letters) = emoji_page();
@@ -236,8 +222,6 @@ fn letters_get_the_room_of_a_text_that_goes() {
     }
 }
 
-/// A glyph larger than the atlas is looked at once, and asks for no frame, whatever leaves the
-/// atlas beside it.
 #[test]
 fn a_glyph_too_big_asks_for_nothing() {
     let mut p = TextPainter::with_atlas(font(), 64, 64);
@@ -254,8 +238,6 @@ fn a_glyph_too_big_asks_for_nothing() {
     assert!(!p.atlas().is_empty(), "nothing was evicted for it");
 }
 
-/// Icons that find no room get that of the ones that went, two frames later, and their frames are
-/// asked for.
 #[test]
 fn icons_take_the_room_of_the_last() {
     static PATHS: [[&str; 1]; 18] = [
@@ -295,13 +277,11 @@ fn icons_take_the_room_of_the_last() {
         p.take_uploads();
         (drawn(&scene), p.owes_glyphs())
     };
-    // Nine fill the atlas.
     assert_eq!(show(0), (9, false));
     let shown: Vec<_> = (0..3).map(|_| show(9)).collect();
     assert_eq!(shown, [(0, true), (9, false), (9, false)]);
 }
 
-/// A primary font that retires leaves its glyphs undrawn, and nothing waits for them.
 #[test]
 fn a_retired_font_holds_no_line() {
     let mut p = TextPainter::new(font());
@@ -314,7 +294,6 @@ fn a_retired_font_holds_no_line() {
     assert!(drawn(&second) >= drawn(&first), "what was drawn stays");
 }
 
-/// The grey pixels at `uv`.
 fn texels(p: &TextPainter, [x, y, w, h]: [f32; 4]) -> Vec<u8> {
     let (atlas, side) = (p.atlas().pixels(), p.atlas().size() as usize);
     let rows = y as usize..(y + h) as usize;
@@ -323,11 +302,8 @@ fn texels(p: &TextPainter, [x, y, w, h]: [f32; 4]) -> Vec<u8> {
         .collect()
 }
 
-/// Where each glyph of a scene is, and its pixels.
 type Shown = Vec<([f32; 4], Vec<u8>)>;
 
-/// In a full atlas a line that moved is drawn from the positions its letters had, which are given
-/// up for their own two frames later.
 #[test]
 fn a_stand_in_gives_its_room_away() {
     let show = |p: &mut TextPainter, x: f32| -> Shown {
@@ -358,9 +334,7 @@ fn a_stand_in_gives_its_room_away() {
     }
 }
 
-/// A page that nearly fills the largest atlas moves by half a pixel: its letters come to their own
-/// positions while the atlas is packed again, which takes a whole budget, and none is away for a
-/// frame.
+/// Packing the atlas again takes a whole budget here.
 #[test]
 fn a_moved_page_keeps_its_letters() {
     let mut p = TextPainter::with_atlas(font(), 2048, 2048);
@@ -383,7 +357,6 @@ fn a_moved_page_keeps_its_letters() {
     assert!(p.atlas().generation() > generation + 1);
 }
 
-/// A colour atlas made in a frame with a budget moves nothing in it either.
 #[test]
 fn a_new_color_atlas_packs_first() {
     let (emoji, letters) = emoji_page();
@@ -403,8 +376,8 @@ fn a_new_color_atlas_packs_first() {
     assert!(has_waited);
 }
 
-/// The page of 300 kanji whose font retires after its first frame and which is laid out in the
-/// next font, as a host does: the frames it then takes, and where the last one puts which pixels.
+/// Lays out 300 kanji whose font retires after its first frame, then again in the next font, as a
+/// host does. Returns the frames that takes, and the last one's glyphs.
 fn after_a_retirement(text: &str, draws: FirstDraws) -> (usize, Shown) {
     let emoji: &[&str] = &["und-Zsye"];
     let fonts = chain_of(&[("a.ttf", emoji), ("b.ttf", emoji)], |file| match file {
@@ -442,7 +415,6 @@ fn a_font_that_retires_half_way_is_replaced() {
     assert!(last == whole, "the same glyphs at the same places");
 }
 
-/// A wipe while lines wait leaves what a wipe leaves otherwise, and nothing owed.
 #[test]
 fn a_wipe_with_lines_waiting_leaves_nothing() {
     for sensitive in [false, true] {
@@ -465,7 +437,6 @@ fn a_wipe_with_lines_waiting_leaves_nothing() {
         assert_eq!((p.unpackable.capacity(), p.cached_paragraphs()), (0, 0));
         assert_eq!(p.unpackable_bound, room::UNPACKABLE_KEPT);
         assert_eq!(p.raster.outlines.held_bytes(), 0);
-        // The text comes again from the start.
         frames(&mut p, &layout, 100);
     }
 }

@@ -12,6 +12,7 @@ use super::super::tests::fixture::{TestBus, bounded};
 use super::ConnectionLife::WhileShown;
 use super::{
     Arc, Bus, CLOSE_REMOVAL_HOLD_MS, Duration, LateWait, Link, REMOVAL_HOLD_MS, SECOND_REMOVAL_MS,
+    block_on,
 };
 
 thread_local! {
@@ -68,9 +69,8 @@ fn a_message_sent_in_part_ends_the_connection() {
     link.begin_post(0);
     bus.freeze();
     // More than the socket holds.
-    let message =
-        method(NOTIFICATION, "AddNotification").and_then(|call| call.build(&"x".repeat(1 << 20)));
-    let sent = zbus::block_on(future::poll_once(
+    let message = method(NOTIFICATION, "AddNotification").build(&"x".repeat(1 << 20));
+    let sent = block_on(future::poll_once(
         Answers::of(&connection).send(&link, message),
     ));
     assert!(sent.is_none(), "the bus reads nothing");

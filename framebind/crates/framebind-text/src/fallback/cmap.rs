@@ -1,20 +1,19 @@
-//! The one `cmap` subtable the shaper maps characters through, and which subtable an encoding
-//! record names, for [`Coverage::of`](super::Coverage).
+//! The one `cmap` subtable the shaper maps characters through, for
+//! [`Coverage::of`](super::Coverage).
 
 use read_fonts::tables::cmap::{Cmap, Cmap0, Cmap4, Cmap6, Cmap10};
 use read_fonts::tables::name::MacRomanMapping;
 use read_fonts::{FontData, FontRead};
 
-use super::{be16, be32, cmap_work, has_bit, mark_subtable, set_bits};
+use super::{cmap_work, has_bit, mark_subtable, set_bits};
+use crate::font::{be16, be32};
 
-/// Sets the bits of the code points the shaper maps to a real glyph through `cmap`, a `cmap`
-/// table or a `DMAP` table read as one, within the bounds [`Coverage::of`](super::Coverage)
-/// states. `bits` holds this table's code points only, as the symbol rule reads them back.
+/// Sets the bits of the code points the shaper maps to a glyph through `cmap`, or through a `DMAP`
+/// table read as one. `bits` must hold this table's code points only, because the symbol rule reads
+/// them back.
 ///
-/// harfrust maps every character through the one subtable read-fonts' `best_subtable`
-/// chooses (HarfBuzz's order: Windows symbol, then full repertoire, then BMP, then Mac
-/// Roman; formats 0, 4, 6, 10, 12 and 13 only), so the choice is read-fonts' own and the
-/// other records are never read. A chosen subtable our readers refuse sets no bit.
+/// harfrust reads only the subtable that `best_subtable` chooses, so the other records do not
+/// count. A chosen subtable that cannot be read sets no bit.
 pub(super) fn mark_chosen(cmap: &Cmap<'_>, bits: &mut [u64]) {
     let Some((_, record, _)) = cmap.best_subtable() else {
         return;
@@ -33,8 +32,8 @@ pub(super) fn mark_chosen(cmap: &Cmap<'_>, bits: &mut [u64]) {
     }
 }
 
-/// The shaper's symbol rule: a code point from U+0000 to U+00FF the symbol subtable does not
-/// map is looked up again at U+F000 more.
+/// The shaper looks up a code point up to U+00FF that a symbol subtable does not map again at
+/// U+F000 more.
 fn retry_symbol(bits: &mut [u64]) {
     for c in 0..=0xFF_u32 {
         if has_bit(bits, 0xF000 + c) {
@@ -43,15 +42,14 @@ fn retry_symbol(bits: &mut [u64]) {
     }
 }
 
-/// Turns the bits of a Mac Roman subtable, set by byte, into Unicode code points as the shaper
-/// looks them up: U+0000 to U+007F as the byte itself, a code point past U+007F by its Mac
-/// Roman byte, and nothing else.
+/// Turns the bits of a Mac Roman subtable from bytes into Unicode code points, as the shaper looks
+/// them up.
 fn mac_roman_to_unicode(bits: &mut [u64]) {
     let mut high = [false; 0x80];
     for (b, mapped) in (0x80..=0xFF_u8).zip(high.iter_mut()) {
         *mapped = has_bit(bits, u32::from(b));
     }
-    // U+0080 starts a word of the bitset, so every bit from it on is in the words after.
+    // U+0080 starts a word of the bitset.
     bits[0x80 / 64..].fill(0);
     for (b, mapped) in (0x80..=0xFF_u8).zip(high) {
         let c = MacRomanMapping.decode(b);
@@ -63,25 +61,22 @@ fn mac_roman_to_unicode(bits: &mut [u64]) {
 
 /// A `cmap` subtable the shaper can choose, by its format.
 pub(super) enum Subtable<'a> {
-    /// Format 0.
     Bytes(Cmap0<'a>),
-    /// Format 4.
     Segments(Cmap4<'a>),
-    /// Format 6.
     Trimmed(Cmap6<'a>),
-    /// Format 10.
     TrimmedArray(Cmap10<'a>),
-    /// Format 12, or format 13 (`many_to_one`).
-    Groups { many_to_one: bool },
+    /// Format 12, or format 13 with `many_to_one`.
+    Groups {
+        many_to_one: bool,
+    },
 }
 
-/// The subtable at `offset` in the raw `cmap` table `raw`. A subtable's bytes run to the
-/// table's end. `None` for an offset past the table, a format the shaper never chooses, or a
-/// header or array that runs past the table: read-fonts' types read a short array as empty
-/// instead, so the counts are checked here, and the shaper maps nothing through such an array.
+/// The subtable at `offset` in the raw `cmap` table, or `None` when it runs past the table or has a
+/// format the shaper never chooses. read-fonts reads a short array as empty, so the counts are
+/// checked here.
 fn subtable_at(raw: &[u8], offset: u32) -> Option<Subtable<'_>> {
     let data = raw.get(offset as usize..)?;
-    // Whether the bytes up to `end`, counted from the subtable's start, are in the table.
+    // `end` counts from the subtable's start.
     let fits = |end: Option<usize>| end.is_some_and(|end| end <= data.len());
     let count16 = |at: usize| be16(data, at).map(usize::from);
     let count32 = |at: usize| be32(data, at).map(|n| n as usize);
@@ -91,7 +86,7 @@ fn subtable_at(raw: &[u8], offset: u32) -> Option<Subtable<'_>> {
     let read = FontData::new(data);
     match be16(data, 0)? {
         0 if fits(Some(6 + 256)) => Cmap0::read(read).ok().map(Subtable::Bytes),
-        // At least one segment; four arrays of them after a 16-byte header and pad.
+        // At least one segment, and four arrays of them after a 16-byte header and pad.
         4 if array(count16(6).filter(|&x2| x2 >= 2).map(|x2| x2 / 2), 8, 16) => {
             Cmap4::read(read).ok().map(Subtable::Segments)
         }

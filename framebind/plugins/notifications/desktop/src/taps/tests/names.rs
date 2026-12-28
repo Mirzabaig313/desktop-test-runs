@@ -7,11 +7,11 @@ use framebind_core::plugin::{HalfEvents, PlatformHalf};
 use framebind_portal::{MAX_ACTIVATION_TOKEN_BYTES, keep_activation_token, take_activation_token};
 use zbus::fdo::{DBusProxy, RequestNameFlags};
 use zbus::message::Flags;
-use zbus::names::WellKnownName;
+use zbus::names::{OwnedUniqueName, WellKnownName};
 
 use super::super::MAX_RETURNS;
 use super::super::line::{BUS, BUS_PATH, MIN_TAP_INTERVAL_MS};
-use super::fixture::{LONG, RawPeer, is_alone, lock};
+use super::fixture::{LONG, RawPeer, Relay, UNKNOWN_FLAG, is_alone, lock};
 use super::*;
 
 fn app_name() -> WellKnownName<'static> {
@@ -21,9 +21,10 @@ fn app_name() -> WellKnownName<'static> {
 /// Sends a tap whose caller asks for no answer.
 fn send_tap(desktop: &Peer, id: u32, place: u32) {
     let call = Message::method_call(object_path(APP_ID), "ActivateAction")
-        .and_then(|call| call.destination(APP_ID)?.interface(APPLICATION))
-        .and_then(|call| call.with_flags(Flags::NoReplyExpected))
-        .and_then(|call| call.build(&tap_body(ACTION, (id, place))));
+        .destination(APP_ID)
+        .interface(APPLICATION)
+        .with_flags(Flags::NO_REPLY_EXPECTED)
+        .build(&tap_body(ACTION, (id, place)));
     let call = call.expect("a call");
     desktop.run(desktop.connection().send(&call));
 }
@@ -39,7 +40,7 @@ fn a_tap_reaches_a_running_app() {
     assert!(tells(&driver));
     let refused = tap_body("quit", (1_u32, 2_u32));
     let refused = call_app(desktop.connection(), APP_ID, &refused);
-    assert!(matches!(refused, Err(zbus::Error::MethodError(..))));
+    assert!(refused.is_err_and(|error| framebind_portal::error_name(&error).is_some()));
     assert!(!tap(&desktop, 24, 0), "nor an id that is none");
     assert!(tap(&desktop, 23, 9));
     assert_eq!(log.wait_next(), told(23, 9), "the first that it hears of");
@@ -101,7 +102,7 @@ fn nobody_takes_the_name_away() {
     assert!(tells_once_listening(&driver));
     let asked = other.connection().request_name_with_flags(
         APP_ID,
-        RequestNameFlags::ReplaceExisting | RequestNameFlags::DoNotQueue,
+        RequestNameFlags::REPLACE_EXISTING | RequestNameFlags::DO_NOT_QUEUE,
     );
     assert!(bounded(asked.or(drive(other.connection()))).is_err());
     assert!(tap(&other, 1, 2));
@@ -201,8 +202,8 @@ fn a_token_is_kept_for_the_window() {
     let log = driver.listen();
     assert!(tells_once_listening(&driver));
     let tap_with = |action: &'static str, place: u32, token: &str| {
-        let along = Along::from([("activation-token", Value::from(token.to_owned()))]);
-        let body = (action, vec![Value::from((1_u32, place))], along);
+        let along = Along::from([("activation-token", Variant::from(token.to_owned()))]);
+        let body = (action, vec![Variant::from((1_u32, place))], along);
         call_app(desktop.connection(), APP_ID, &body).is_ok()
     };
     assert!(tap_with(ACTION, 1, "a-token"));
@@ -219,7 +220,7 @@ fn a_token_is_kept_for_the_window() {
     }
     assert!(keep_activation_token("earlier"));
     assert!(!tap_with("quit", 3, "of a refused call"));
-    let along = Along::from([("activation-token", Value::from("of an Activate"))]);
+    let along = Along::from([("activation-token", Variant::from("of an Activate"))]);
     let call = desktop.connection().call_method(
         Some(APP_ID),
         object_path(APP_ID),
@@ -250,8 +251,8 @@ fn a_token_is_there_when_the_tap_is_told() {
     engine.listen(HalfEvents::new(Arc::new(move |_, _| {
         let _ = lock(&token_to).send(take_activation_token());
     })));
-    let along = Along::from([("activation-token", Value::from("a-token"))]);
-    let body = (ACTION, vec![Value::from((1_u32, 1_u32))], along);
+    let along = Along::from([("activation-token", Variant::from("a-token"))]);
+    let body = (ACTION, vec![Variant::from((1_u32, 1_u32))], along);
     let begun = Instant::now();
     while call_app(caller.connection(), APP_ID, &body).is_err() {
         assert!(begun.elapsed() < LONG, "the app takes its name");
@@ -260,44 +261,66 @@ fn a_token_is_there_when_the_tap_is_told() {
     assert_eq!(found.as_deref(), Some("a-token"));
 }
 
-/// A flag that the bus passes on and `zbus` does not know ends the reader of the connection.
-fn end_the_reader(peer: &RawPeer, owner: &str) {
-    let call = Message::method_call(object_path(APP_ID), "ActivateAction")
-        .and_then(|call| call.destination(owner.to_owned())?.interface(APPLICATION))
-        .and_then(|call| call.build(&()));
-    let mut bytes = call.expect("a call").data().to_vec();
-    // The third byte of a message holds its flags. The first is for no answer.
-    bytes[2] = 0x1 | 0x8;
-    peer.send(&bytes);
+/// Who has the app's name on the bus of `desktop`.
+fn owner(desktop: &Peer) -> Option<OwnedUniqueName> {
+    desktop.run(async {
+        let bus = DBusProxy::new(desktop.connection()).await?;
+        Ok(bus.get_name_owner(app_name().into()).await.ok())
+    })
 }
 
-/// Any program can do it, so it is no reason to stop listening for good.
+/// The same, once somebody has it.
+fn wait_owner(desktop: &Peer) -> OwnedUniqueName {
+    let begun = Instant::now();
+    loop {
+        if let Some(owner) = owner(desktop) {
+            return owner;
+        }
+        assert!(begun.elapsed() < LONG, "the app takes its name");
+    }
+}
+
+/// Any program can send one. `zbus` before 6.9.0 stopped reading at it (RUSTSEC-2026-0724).
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
-fn a_message_that_ends_the_connection_ends_no_listen() {
+fn a_message_with_an_unknown_flag_ends_no_connection() {
     let bus = startable_bus();
     let desktop = Peer::join(&bus);
     let sender = RawPeer::join(&bus);
     let driver = driver_at(&bus.address, 5);
     let log = driver.listen();
     assert!(tells_once_listening(&driver));
-    let owner = || {
-        desktop.run(async {
-            let bus = DBusProxy::new(desktop.connection()).await?;
-            Ok(bus.get_name_owner(app_name().into()).await.ok())
-        })
-    };
+    let before = wait_owner(&desktop);
+    let call = Message::method_call(object_path(APP_ID), "ActivateAction")
+        .destination(before.clone())
+        .interface(APPLICATION)
+        .build(&());
+    let mut bytes = call.expect("a call").data().to_vec();
+    // The third byte of a message holds its flags. The first is for no answer.
+    bytes[2] = 0x1 | UNKNOWN_FLAG;
+    sender.send(&bytes);
+    sender.wait_for_bus();
+    assert!(tap(&desktop, 1, 2), "the app reads on");
+    assert_eq!(log.wait_next(), told(1, 2));
+    assert_eq!(owner(&desktop), Some(before), "over the same connection");
+}
+
+/// Each time the app had its name, so it is no reason to stop listening for good.
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_connection_that_is_cut_ends_no_listen() {
+    let bus = startable_bus();
+    let relay = Relay::before(&bus);
+    let desktop = Peer::join(&bus);
+    let driver = driver_at(&relay.address, 5);
+    let log = driver.listen();
+    assert!(tells_once_listening(&driver));
     for _ in 0..3 * MAX_RETURNS {
+        let before = wait_owner(&desktop);
+        relay.cut();
         let begun = Instant::now();
-        let before = loop {
-            if let Some(owner) = owner() {
-                break owner;
-            }
-            assert!(begun.elapsed() < LONG, "the app takes its name again");
-        };
-        end_the_reader(&sender, before.as_str());
-        while owner().is_some_and(|now| now == before) {
-            assert!(begun.elapsed() < LONG, "the message ends the connection");
+        while owner(&desktop).is_some_and(|now| now == before) {
+            assert!(begun.elapsed() < LONG, "the connection is gone");
         }
     }
     let begun = Instant::now();

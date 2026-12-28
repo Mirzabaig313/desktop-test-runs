@@ -1,18 +1,14 @@
 //! Text for Framebind: font loading, shaping, line breaking, rasterising and the glyph atlas.
 //!
-//! # What is promised
+//! # Stability
 //!
-//! An app uses this crate through `framebind-core`, which re-exports what an app needs: [`TextStyle`],
-//! [`EditBuffer`], [`CaretMotion`], [`DEFAULT_MAX_LEN_BYTES`], [`IconData`], [`IconProblem`],
-//! [`LockedMemory`] and [`locked_memory`]. Those follow the version promise that `framebind-core`'s
-//! crate doc states. Everything else here, the painter and the glyph atlas among it, is for
-//! Framebind's own crates and may change in any release.
+//! An app uses this crate through `framebind-core`, which re-exports [`TextStyle`], [`EditBuffer`],
+//! [`CaretMotion`], [`DEFAULT_MAX_LEN_BYTES`], [`IconData`], [`IconProblem`], [`LockedMemory`] and
+//! [`locked_memory`] and states their version promise. Everything else is for Framebind's own
+//! crates and may change in any release.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
-// Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
-// `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
-// it. The host's clippy still runs the lint on the same code.
 #![cfg_attr(
     target_os = "android",
     allow(
@@ -33,15 +29,13 @@ pub mod font;
 pub mod fuzz_entry;
 pub mod hash;
 mod icon;
-/// The [`TextPainter`]: shapes and lays text out, and pushes its glyphs, through the atlas,
-/// into a scene.
+/// The [`TextPainter`]: shapes and lays out text, and pushes its glyphs into a scene.
 pub mod layout;
 mod raster;
-// Private: the port and the status are re-exported at the root.
 mod secret_memory;
 /// Shaping text into positioned glyphs.
 pub mod shape;
-// Public for `framebind-core` and `framebind-android` only; its module doc says why.
+// Public for `framebind-core` and `framebind-android` only.
 #[doc(hidden)]
 pub mod unwind;
 pub mod weight;
@@ -66,29 +60,18 @@ pub(crate) mod test_support {
 
     /// Latin, Japanese and some symbols.
     const BYTES: &[u8] = include_bytes!("../tests/fixtures/MPLUS1p-Regular.ttf");
-    /// A subset of the same font with Basic Latin, Latin-1 and general punctuation only (no
-    /// combining marks, no Japanese), made with
+    /// A subset of the same font with Basic Latin, Latin-1 and general punctuation only, made with
     /// `hb-subset --unicodes="20-7E,A0-FF,2010-2027,2030-205E"`.
     const LATIN: &[u8] = include_bytes!("../tests/fixtures/MPLUS1p-Latin.ttf");
-    // File names the fixture chain lists, so the tests name them in one place.
-    /// The primary (Latin) font's file in the fixture chain.
     pub const PRIMARY_FILE: &str = "Roboto-Regular.ttf";
-    /// The CJK collection's file.
     pub const CJK_FILE: &str = "NotoSansCJK-Regular.ttc";
-    /// The emoji font's file.
     pub const EMOJI_FILE: &str = "NotoColorEmoji.ttf";
-    /// The Arabic font's file.
     pub const ARABIC_FILE: &str = "NotoNaskhArabicUI-Regular.ttf";
-    /// The Ethiopic font's file.
     pub const ETHIOPIC_FILE: &str = "NotoSansEthiopic-VF.ttf";
-    /// The Hebrew font's file.
     pub const HEBREW_FILE: &str = "NotoSansHebrew-Regular.ttf";
-    /// The Thai font's file.
     pub const THAI_FILE: &str = "NotoSansThaiUI-Regular.ttf";
-    /// The symbols font's file.
     pub const SYMBOLS_FILE: &str = "NotoSansSymbols-Regular-Subsetted2.ttf";
 
-    /// The bytes of [`font`].
     pub fn full_bytes() -> Vec<u8> {
         BYTES.to_vec()
     }
@@ -111,9 +94,8 @@ pub(crate) mod test_support {
         ChainFont::new(file.to_owned(), FaceName::Index(index), langs)
     }
 
-    /// The fixture chain with the files `load` has: the list a phone's system fonts give,
-    /// shortened, with a family for each script and four faces of one CJK file. The test
-    /// `the_fixture_gives_the_chain` of framebind-android holds the same list.
+    /// A shortened phone font chain, with the files `load` has. `the_fixture_gives_the_chain` in
+    /// framebind-android holds the same list.
     pub fn fixture_fonts(
         prefer_lang: Option<&str>,
         load: impl FnMut(&str) -> Option<Vec<u8>> + Send + 'static,
@@ -135,8 +117,7 @@ pub(crate) mod test_support {
             .expect("fixture collection")
     }
 
-    /// The chain of `p.ttf` and these (file, language tags) fallbacks, with the files `load`
-    /// has.
+    /// The chain of `p.ttf` and these (file, language tags) fallbacks.
     pub fn chain_of<D: Into<FontData>>(
         fallbacks: &[(&str, &[&str])],
         load: impl FnMut(&str) -> Option<D> + Send + 'static,
@@ -149,10 +130,9 @@ pub(crate) mod test_support {
             .expect("a chain")
     }
 
-    /// The fixture chain with a loader that has the Latin font as Roboto, the full font as Noto
-    /// Sans CJK, and the Latin font again as a stand-in emoji font (it has ©, so "©" plus VS16
-    /// is an emoji it covers), and nothing else. The log lists every file the loader was asked
-    /// for.
+    /// The fixture chain with the Latin font as Roboto and as the emoji font (it has ©, so "©" plus
+    /// VS16 is an emoji it covers), and the full font as Noto Sans CJK. The log lists every file
+    /// the loader was asked for.
     pub fn fixture_collection(
         prefer_lang: Option<&str>,
     ) -> (FontCollection, Arc<Mutex<Vec<String>>>) {
@@ -160,7 +140,6 @@ pub(crate) mod test_support {
         (fixture_fonts(prefer_lang, load), reads)
     }
 
-    /// The files a loader was asked for, in order.
     pub type Reads = Arc<Mutex<Vec<String>>>;
 
     /// The loader of [`fixture_collection`] and its log.
@@ -179,14 +158,14 @@ pub(crate) mod test_support {
         (reads, load)
     }
 
-    /// `base` with its `cmap` replaced by one Unicode format 12 subtable with these
-    /// (first, last, first glyph) groups.
+    /// `base` with one Unicode format 12 subtable of these (first, last, first glyph) groups as its
+    /// `cmap`.
     pub fn with_cmap12(base: &[u8], groups: &[(u32, u32, u32)]) -> Vec<u8> {
         with_cmap(base, 12, groups.len() as u32, groups)
     }
 
-    /// `base` with its `cmap` replaced by one Unicode subtable of `format` (12 or 13) with these
-    /// (first, last, glyph) groups, its group count field set to `count`.
+    /// `base` with one Unicode subtable of `format` (12 or 13) as its `cmap`. `count` is the group
+    /// count the subtable claims.
     pub fn with_cmap(base: &[u8], format: u16, count: u32, groups: &[(u32, u32, u32)]) -> Vec<u8> {
         let mut cmap = Vec::new();
         for half in [0u16, 1, 3, 10] {
@@ -207,8 +186,8 @@ pub(crate) mod test_support {
         with_cmap_table(base, &cmap)
     }
 
-    /// `base` with its `cmap` replaced by a table of `records` Unicode (3, 1) encoding records
-    /// that all name the one subtable `sub`.
+    /// `base` with a `cmap` of `records` Unicode (3, 1) encoding records that all name the subtable
+    /// `sub`.
     pub fn with_cmap_records(base: &[u8], records: u16, sub: &[u8]) -> Vec<u8> {
         let mut cmap = Vec::new();
         cmap.extend(0u16.to_be_bytes());
@@ -224,7 +203,7 @@ pub(crate) mod test_support {
         with_cmap_table(base, &cmap)
     }
 
-    /// A format 12 subtable with these (first, last, first glyph) groups.
+    /// A format 12 subtable of these (first, last, first glyph) groups.
     pub fn cmap_format12(groups: &[(u32, u32, u32)]) -> Vec<u8> {
         let mut sub = Vec::new();
         sub.extend(12u16.to_be_bytes());
@@ -241,13 +220,12 @@ pub(crate) mod test_support {
         sub
     }
 
-    /// A format 4 subtable with these (start, end, delta) segments, every one mapped by
-    /// delta (no glyph id array), in the order given.
+    /// A format 4 subtable of these (start, end, delta) segments, in the order given.
     pub fn cmap_format4(segments: &[(u16, u16, i16)]) -> Vec<u8> {
         let count = segments.len() as u16;
         let mut sub = Vec::new();
         let len = 16 + 8 * u32::from(count);
-        // The length field is 16-bit; readers here do not rely on it.
+        // The length field is 16-bit. No reader here relies on it.
         for half in [4, len.min(0xFFFF) as u16, 0, count * 2, 0, 0, 0] {
             sub.extend(half.to_be_bytes());
         }
@@ -267,7 +245,6 @@ pub(crate) mod test_support {
         sub
     }
 
-    /// `base` with its `cmap` replaced by the raw table `cmap`.
     pub fn with_cmap_table(base: &[u8], cmap: &[u8]) -> Vec<u8> {
         let mut font = base.to_vec();
         while !font.len().is_multiple_of(4) {
@@ -286,8 +263,8 @@ pub(crate) mod test_support {
         font
     }
 
-    /// `base` (a single-face font) with one more table, the table directory kept sorted by
-    /// tag as readers expect. Checksums are not updated; no reader here checks them.
+    /// `base` with one more table. The directory stays sorted by tag, as readers expect. Checksums
+    /// are not updated.
     pub fn with_table(base: &[u8], tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
         let be16 = |at: usize| usize::from(u16::from_be_bytes([base[at], base[at + 1]]));
         let be32 = |at: usize| {
@@ -341,7 +318,7 @@ pub(crate) mod test_support {
         !crc
     }
 
-    /// An uncompressed (stored-deflate) RGBA8 PNG of straight `rgba` pixels.
+    /// An uncompressed RGBA8 PNG of straight `rgba` pixels.
     pub fn png_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
         assert_eq!(rgba.len(), (w * h * 4) as usize);
         let mut raw = Vec::new();
@@ -375,7 +352,7 @@ pub(crate) mod test_support {
         let mut ihdr = Vec::new();
         ihdr.extend(w.to_be_bytes());
         ihdr.extend(h.to_be_bytes());
-        // 8 bits per channel, color type 6 (RGBA), deflate, no filter, not interlaced.
+        // 8 bits per channel, RGBA, deflate, no filter, not interlaced.
         ihdr.extend([8, 6, 0, 0, 0]);
         chunk(b"IHDR", &ihdr);
         chunk(b"IDAT", &zlib);
@@ -383,10 +360,9 @@ pub(crate) mod test_support {
         png
     }
 
-    /// An `sbix` table with one strike at `ppem` that gives each glyph in `glyphs` the PNG.
     pub fn sbix_table(num_glyphs: u16, ppem: u16, glyphs: &[u16], png: &[u8]) -> Vec<u8> {
         let mut t = Vec::new();
-        // Version 1, flags 1 (draw outlines too is bit 1; unset), one strike at offset 12.
+        // Version 1, flags 1, one strike at offset 12.
         t.extend(1u16.to_be_bytes());
         t.extend(1u16.to_be_bytes());
         t.extend(1u32.to_be_bytes());
@@ -416,8 +392,7 @@ pub(crate) mod test_support {
         t
     }
 
-    /// A `COLR` table of version 1 with no base glyphs and no paint data (all offsets zero; see
-    /// [`colr_v1_list_table`]).
+    /// A version 1 `COLR` table with no base glyphs and no paint data.
     pub fn colr_v1_table() -> Vec<u8> {
         let mut t = Vec::new();
         // version, numBaseGlyphRecords, baseGlyphRecordsOffset, layerRecordsOffset,
@@ -433,8 +408,8 @@ pub(crate) mod test_support {
         t
     }
 
-    /// [`colr_v1_table`] with a BaseGlyphList of these (glyph, paint offset) records, the
-    /// offsets relative to the list (one past the table paints nothing).
+    /// [`colr_v1_table`] with a BaseGlyphList of these (glyph, paint offset) records. Offsets are
+    /// relative to the list.
     pub fn colr_v1_list_table(records: &[(u16, u32)]) -> Vec<u8> {
         let mut t = colr_v1_table();
         let list = t.len() as u32;
@@ -447,8 +422,8 @@ pub(crate) mod test_support {
         t
     }
 
-    /// The emoji the synthetic emoji fonts below cover: 😀, 👍, 🎉, the family ZWJ sequence's
-    /// people, a flag's regional indicators and a skin-tone modifier.
+    /// The emoji the synthetic fonts cover: 😀, 👍, 🎉, the family sequence's people, a flag's
+    /// regional indicators and a skin-tone modifier.
     pub const EMOJI: [char; 9] = [
         '\u{1F600}',
         '\u{1F44D}',
@@ -461,10 +436,9 @@ pub(crate) mod test_support {
         '\u{1F3FB}',
     ];
 
-    /// The pixel size the synthetic color strike is made for, so drawing at it needs no scaling.
+    /// The pixel size of the synthetic colour strike. Drawing at it needs no scaling.
     pub const EMOJI_PPEM: u16 = 32;
 
-    /// The red-and-blue pixels of the synthetic emoji bitmap (8 x 6, straight alpha).
     pub fn emoji_pixels() -> Vec<u8> {
         (0..48)
             .flat_map(|i| {
@@ -477,7 +451,7 @@ pub(crate) mod test_support {
             .collect()
     }
 
-    /// The glyph id of `c` in `font`, when its `cmap` maps it.
+    /// The glyph `font`'s `cmap` gives for `c`.
     pub fn glyph_of(font: &Font, c: char) -> Option<u16> {
         font.call(|model| {
             let glyph = model.charmap().map_unicode(c)?;
@@ -491,8 +465,7 @@ pub(crate) mod test_support {
         glyph_of(&latin_font(), c).expect("in the fixture")
     }
 
-    /// A request to rasterise `glyph` at 32 px, in the first sub-pixel bucket, as a font of
-    /// `format` draws it at `weight`, for a grey bitmap of up to 1,024 px.
+    /// A request at 32 px in the first sub-pixel bucket, for a grey bitmap of up to 1,024 px.
     pub fn request_at_32px(
         glyph: u16,
         weight: u16,
@@ -508,9 +481,6 @@ pub(crate) mod test_support {
         }
     }
 
-    /// The Latin fixture with a `cmap` mapping the space to " " and each of [`EMOJI`] to the
-    /// glyph of "O", except the emoji in `overrides`, which map to the glyph of the given
-    /// Latin character. Returns the font and its glyph count.
     pub fn emoji_base(overrides: &[(char, char)]) -> (Vec<u8>, u16) {
         let num_glyphs = latin_num_glyphs();
         let mut groups = vec![(0x20, 0x20, u32::from(latin_glyph(' ')))];
@@ -526,8 +496,8 @@ pub(crate) mod test_support {
         (with_cmap12(&latin_bytes(), &groups), num_glyphs)
     }
 
-    /// [`emoji_base`] whose "O" glyph has a `w` x `h` color bitmap of straight RGBA `pixels`
-    /// in one `sbix` strike at `ppem`.
+    /// [`emoji_base`] with an `sbix` strike at `ppem` that gives "O" a `w` x `h` bitmap of straight
+    /// RGBA `pixels`.
     pub fn sbix_font_bytes(ppem: u16, w: u32, h: u32, pixels: &[u8]) -> Vec<u8> {
         let (base, num_glyphs) = emoji_base(&[]);
         let png = png_rgba(w, h, pixels);
@@ -535,11 +505,9 @@ pub(crate) mod test_support {
         with_table(&base, b"sbix", &sbix_table(num_glyphs, ppem, &[o], &png))
     }
 
-    /// An emoji font made from the Latin fixture: [`EMOJI`] and the space map to the glyphs of
-    /// "O" and " ", and with `color` the "O" glyph also has a color bitmap ([`emoji_pixels`]
-    /// in an `sbix` strike at [`EMOJI_PPEM`]); without it the font has a version 1 `COLR`
-    /// table, no palette and no bitmaps, so nothing can be painted and only the monochrome
-    /// outline of "O" can be drawn.
+    /// An emoji font made from the Latin fixture: [`EMOJI`] map to "O". With `color`, "O" has a
+    /// bitmap ([`emoji_pixels`] at [`EMOJI_PPEM`]). Without it the font has an empty version 1
+    /// `COLR` table, so only the outline of "O" can be drawn.
     pub fn emoji_font_bytes(color: bool) -> Vec<u8> {
         if color {
             sbix_font_bytes(EMOJI_PPEM, 8, 6, &emoji_pixels())
@@ -548,9 +516,8 @@ pub(crate) mod test_support {
         }
     }
 
-    /// `CBLC` and `CBDT` tables (version 3.0) with one strike at `ppem` giving `glyph` the PNG,
-    /// with bearings `(bx, by)` and advance `adv`: image format 18 (big metrics) with `big`,
-    /// else 17 (small metrics), through one index subtable of format 1.
+    /// `CBLC` and `CBDT` tables with one strike at `ppem` that gives `glyph` the PNG: image format
+    /// 18 (big metrics) with `big`, else 17 (small metrics).
     pub fn cbdt_tables(
         ppem: u8,
         glyph: u16,
@@ -577,8 +544,8 @@ pub(crate) mod test_support {
         cblc.extend(0u16.to_be_bytes());
         cblc.extend(1u32.to_be_bytes());
         // BitmapSize: indexSubTableArrayOffset (right after this record), indexTablesSize,
-        // numberOfIndexSubTables, colorRef, hori and vert line metrics, glyph range, ppem,
-        // bit depth 32, flags 1 (horizontal metrics).
+        // numberOfIndexSubTables, colorRef, line metrics, glyph range, ppem, bit depth 32, flags 1
+        // (horizontal metrics).
         let array_offset = 8 + 48u32;
         cblc.extend(array_offset.to_be_bytes());
         cblc.extend(24u32.to_be_bytes());
@@ -588,7 +555,6 @@ pub(crate) mod test_support {
         cblc.extend(glyph.to_be_bytes());
         cblc.extend(glyph.to_be_bytes());
         cblc.extend([ppem, ppem, 32, 1]);
-        // IndexSubTableArray: one entry, its subtable 8 bytes after the array.
         cblc.extend(glyph.to_be_bytes());
         cblc.extend(glyph.to_be_bytes());
         cblc.extend(8u32.to_be_bytes());
@@ -601,8 +567,8 @@ pub(crate) mod test_support {
         (cblc, cbdt)
     }
 
-    /// [`emoji_base`] whose "O" glyph has [`emoji_pixels`] in a CBDT strike at [`EMOJI_PPEM`]
-    /// with bearings `(bx, by)`, as Android's Noto Color Emoji stores its bitmaps.
+    /// [`emoji_base`] whose "O" has [`emoji_pixels`] in a CBDT strike with bearings `(bx, by)`, the
+    /// format of Android's Noto Color Emoji.
     pub fn cbdt_font_bytes(big: bool, bx: i8, by: i8) -> Vec<u8> {
         let (base, _) = emoji_base(&[]);
         let png = png_rgba(8, 6, &emoji_pixels());
@@ -610,8 +576,8 @@ pub(crate) mod test_support {
         with_table(&with_table(&base, b"CBDT", &cbdt), b"CBLC", &cblc)
     }
 
-    /// A `COLR` table of `version` with version 0 records: each base glyph and its layers
-    /// (glyph, palette index; 0xFFFF is the text foreground). Version 1 adds empty v1 offsets.
+    /// A `COLR` table of `version` with version 0 records: base glyphs and their layers (glyph,
+    /// palette index). Palette index 0xFFFF is the text colour.
     pub fn colr_table(version: u16, bases: &[(u16, &[(u16, u16)])]) -> Vec<u8> {
         let header = if version == 0 { 14 } else { 34 };
         let base_offset = header as u32;
@@ -629,15 +595,13 @@ pub(crate) mod test_support {
         let mut sorted: Vec<&(u16, &[(u16, u16)])> = bases.iter().collect();
         sorted.sort_by_key(|b| b.0);
         let mut first = 0u16;
-        for (glyph, ls) in sorted {
+        for (glyph, ls) in &sorted {
             t.extend(glyph.to_be_bytes());
             t.extend(first.to_be_bytes());
             t.extend((ls.len() as u16).to_be_bytes());
             first += ls.len() as u16;
         }
-        // Layers in the same (sorted) order as their base records.
-        let mut sorted: Vec<&(u16, &[(u16, u16)])> = bases.iter().collect();
-        sorted.sort_by_key(|b| b.0);
+        // Layers in the same order as their base records.
         for (_, ls) in sorted {
             for (g, p) in ls.iter() {
                 t.extend(g.to_be_bytes());
@@ -647,11 +611,10 @@ pub(crate) mod test_support {
         t
     }
 
-    /// A `CPAL` table with one palette of these straight RGBA colors.
     pub fn cpal_table(colors: &[[u8; 4]]) -> Vec<u8> {
         let mut t = Vec::new();
         let n = colors.len() as u16;
-        // version 0, numPaletteEntries, numPalettes, numColorRecords, colorRecordsArrayOffset,
+        // version, numPaletteEntries, numPalettes, numColorRecords, colorRecordsArrayOffset,
         // colorRecordIndices[1].
         for v in [0u16, n, 1, n] {
             t.extend(v.to_be_bytes());
@@ -664,9 +627,8 @@ pub(crate) mod test_support {
         t
     }
 
-    /// A layered emoji font: 😀 is the "O" outline in the text foreground (palette index
-    /// 0xFFFF) and 👍 the "I" outline in palette color 0 (opaque red), in a `COLR` table of
-    /// `version` with version 0 records, and a `CPAL`.
+    /// A layered emoji font: 😀 is the "O" outline in the text colour and 👍 the "I" outline in
+    /// opaque red.
     pub fn colr_font_bytes(version: u16) -> Vec<u8> {
         let (base, _) = emoji_base(&[('\u{1F44D}', 'I')]);
         let (o, i) = (latin_glyph('O'), latin_glyph('I'));
@@ -675,10 +637,8 @@ pub(crate) mod test_support {
         with_table(&with_colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]))
     }
 
-    /// A collection whose primary font (`p.ttf`) is the Latin fixture and whose emoji families
-    /// are `files`, in order: `color.ttf` is a color emoji font, `colrv1.ttf` one whose `COLR`
-    /// cannot be painted (see [`emoji_font_bytes`]) and [`NOTO_COLRV1`] the real COLRv1 emoji
-    /// subset.
+    /// A collection with the Latin fixture as its primary font and `files` as its emoji families:
+    /// `color.ttf`, `colrv1.ttf` (cannot be painted) and [`NOTO_COLRV1`].
     pub fn emoji_collection(files: &[&str]) -> FontCollection {
         let emoji: &[&str] = &["und-Zsye"];
         let fallbacks: Vec<(&str, &[&str])> = files.iter().map(|&file| (file, emoji)).collect();
@@ -691,7 +651,6 @@ pub(crate) mod test_support {
         })
     }
 
-    /// The file name [`emoji_collection`] loads the Noto COLRv1 subset for.
     pub const NOTO_COLRV1: &str = "noto-colrv1.ttf";
 
     /// A subset of Noto Color Emoji's COLRv1 build (OFL); see `tests/fixtures/README.md`.
@@ -702,8 +661,7 @@ pub(crate) mod test_support {
         NOTO_COLRV1_BYTES.to_vec()
     }
 
-    /// The emoji the Noto subset was made for: 😀, 👍, 👍🏽, ❤️, 🎉, 🚀, 👨‍👩‍👧, the keycap
-    /// 1️⃣, 🌈 and 🔥. Each shapes to one glyph.
+    /// The emoji of the Noto subset. Each shapes to one glyph.
     pub const NOTO_EMOJI: [&str; 10] = [
         "\u{1F600}",
         "\u{1F44D}",
@@ -717,7 +675,7 @@ pub(crate) mod test_support {
         "\u{1F525}",
     ];
 
-    /// `font` (a single-face font) with its `COLR` table changed in place by `patch`.
+    /// A single-face `font` with its `COLR` table changed in place by `patch`.
     pub fn with_colr_patched(font: &[u8], patch: impl FnOnce(&mut [u8])) -> Vec<u8> {
         let mut out = font.to_vec();
         let be32 = |b: &[u8], at: usize| {
@@ -733,10 +691,9 @@ pub(crate) mod test_support {
         out
     }
 
-    /// A font with a version 1 `COLR` table: BaseGlyphList `records` (glyph, offset into
-    /// `paints`) exactly in the order given, a LayerList of `layers` (offsets into `paints`),
-    /// version 0 base records `v0` (glyph, first layer, layer count, in the order given) and
-    /// `v0_layers` (glyph, palette index), and a one-color palette.
+    /// A font with a version 1 `COLR` table and a one-colour palette. `records` are (glyph, offset
+    /// into `paints`), `layers` are offsets into `paints`, `v0` are (glyph, first layer, layer
+    /// count) and `v0_layers` are (glyph, palette index). All keep the order given.
     pub fn colr_font_with(
         records: &[(u16, u32)],
         paints: &[u8],
@@ -747,8 +704,7 @@ pub(crate) mod test_support {
         colr_font_over(&latin_bytes(), records, paints, layers, v0, v0_layers)
     }
 
-    /// [`colr_font_with`] over `base`, a font of the Latin fixture's glyphs (a font with another
-    /// `cmap`, for instance).
+    /// [`colr_font_with`] over `base`, a font with the Latin fixture's glyphs.
     pub fn colr_font_over(
         base: &[u8],
         records: &[(u16, u32)],
@@ -757,7 +713,6 @@ pub(crate) mod test_support {
         v0: &[(u16, u16, u16)],
         v0_layers: &[(u16, u16)],
     ) -> Vec<u8> {
-        use crate::test_support::{cpal_table, with_table};
         let v0_at = 34u32;
         let v0_layers_at = v0_at + 6 * v0.len() as u32;
         let base_list = v0_layers_at + 4 * v0_layers.len() as u32;
@@ -795,13 +750,13 @@ pub(crate) mod test_support {
         with_table(&colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]))
     }
 
-    /// A font with `COLR` versions 0 and 1: "O" has a version 1 paint (red at half alpha) and a
-    /// version 0 layer (the foreground), "I" a red version 0 layer, and "H" a version 0 layer in
-    /// the foreground. Its emoji code points are 😀 for "O", 👍 for "I" and 🎉 for "H".
+    /// A font with `COLR` versions 0 and 1. 😀 is "O" (a version 1 paint, red at half alpha, and a
+    /// version 0 layer in the text colour), 👍 is "I" (a red version 0 layer) and 🎉 is "H" (a
+    /// version 0 layer in the text colour).
     pub fn both_versions_font_bytes() -> Vec<u8> {
         let (base, _) = emoji_base(&[('\u{1F44D}', 'I'), ('\u{1F389}', 'H')]);
         let (o, i, h) = (latin_glyph('O'), latin_glyph('I'), latin_glyph('H'));
-        // Version 0 base records are sorted by glyph, each owning the layer record at its index.
+        // Version 0 base records are sorted by glyph.
         let mut v0 = [(o, 0xFFFF), (i, 0), (h, 0xFFFF)];
         v0.sort_unstable();
         let records: Vec<(u16, u16, u16)> =
@@ -816,8 +771,8 @@ pub(crate) mod test_support {
         )
     }
 
-    /// A colour bitmap font (`CBDT`) with a `COLR` version 1 table beside it: the strike holds
-    /// "O"; "H" has a paint graph (a red fill of "O"), "I" nothing.
+    /// A `CBDT` font with a version 1 `COLR` table. The strike holds "O", "H" has a paint graph (a
+    /// red fill of "O") and "I" has neither.
     pub fn strike_font_with_graph_bytes() -> Vec<u8> {
         let h = latin_glyph('H');
         let mut colr = colr_v1_list_table(&[(h, 10)]);
@@ -826,20 +781,20 @@ pub(crate) mod test_support {
         with_table(&with_colr, b"CPAL", &cpal_table(&[[255, 0, 0, 255]]))
     }
 
-    /// PaintGlyph of "O" over `child` (which follows it).
+    /// A PaintGlyph of "O" over the paint `child`.
     pub fn glyph_over(child: &[u8]) -> Vec<u8> {
         let mut p = vec![10, 0, 0, 6];
-        p.extend(crate::test_support::latin_glyph('O').to_be_bytes());
+        p.extend(latin_glyph('O').to_be_bytes());
         p.extend(child);
         p
     }
 
-    /// How many font units [`variable_latin_bytes`] widens every advance by at weight 900.
+    /// Font units [`variable_latin_bytes`] widens every advance by at weight 900.
     pub const ADVANCE_AT_900: i16 = 100;
-    /// How many font units [`variable_latin_bytes`] moves every point of "M" right by at 900.
+    /// Font units [`variable_latin_bytes`] moves every point of "M" right by at 900.
     pub const M_SHIFT_AT_900: i8 = 120;
 
-    /// An `fvar` table with one `wght` axis from `min` to `max`, default `default`.
+    /// An `fvar` table with one `wght` axis.
     pub fn fvar_table(min: i32, default: i32, max: i32) -> Vec<u8> {
         let mut t = Vec::new();
         // Version 1.0, axes at 16, reserved 2, one axis of 20 bytes, no instances (8 bytes).
@@ -856,7 +811,6 @@ pub(crate) mod test_support {
         t
     }
 
-    /// The number of glyphs in the Latin fixture.
     pub fn latin_num_glyphs() -> u16 {
         latin_font()
             .call(|model| u16::try_from(model.num_glyphs()).ok())
@@ -864,10 +818,8 @@ pub(crate) mod test_support {
             .expect("the fixture's glyph count")
     }
 
-    /// An ItemVariationStore (format 1): one region on `axes` axes, each axis's record the
-    /// `(start, peak, end)` given, and one ItemVariationData of `items` rows with these raw
-    /// `word_delta_count` and region indexes, every row `row` (as many bytes as the counts
-    /// call for, or any other length for a broken store).
+    /// An ItemVariationStore with one region on `axes` axes and one ItemVariationData of `items`
+    /// rows, each the bytes `row`. A `row` of the wrong length makes a broken store.
     pub fn item_variation_store(
         axes: u16,
         (start, peak, end): (i16, i16, i16),
@@ -903,8 +855,6 @@ pub(crate) mod test_support {
         t
     }
 
-    /// An `HVAR` table over `store` (an ItemVariationStore) with no mappings: glyph ids index
-    /// the store's first data subtable.
     pub fn hvar_table(store: &[u8]) -> Vec<u8> {
         let mut t = Vec::new();
         t.extend(0x0001_0000u32.to_be_bytes());
@@ -914,8 +864,7 @@ pub(crate) mod test_support {
         t
     }
 
-    /// The Latin fixture with a `wght` axis from `min` to `max` (default `default`) and an
-    /// `HVAR` that changes nothing: a variable face, as far as the weight goes.
+    /// The Latin fixture with a `wght` axis and an `HVAR` that changes nothing.
     pub fn with_wght_axis(min: i32, default: i32, max: i32) -> Vec<u8> {
         let n = latin_num_glyphs();
         let store = item_variation_store(1, (0, 0x4000, 0x4000), n, 0, &[0], &[0]);
@@ -923,11 +872,9 @@ pub(crate) mod test_support {
         with_table(&font, b"HVAR", &hvar_table(&store))
     }
 
-    /// The Latin fixture as a variable font, since the repository has none: one `wght` axis
-    /// from 100 to 900 (default 400), an `HVAR` that widens every advance by
-    /// [`ADVANCE_AT_900`] units at 900 (in proportion from 400), and a `gvar` that moves every
-    /// point of "M" right by [`M_SHIFT_AT_900`] units at 900. So the weight shows in shaping
-    /// (advances) and in rasterising (where "M" is drawn).
+    /// The Latin fixture as a variable font: one `wght` axis from 100 to 900 (default 400), an
+    /// `HVAR` that widens every advance by [`ADVANCE_AT_900`] at 900, and a `gvar` that moves "M"
+    /// right by [`M_SHIFT_AT_900`] at 900.
     pub fn variable_latin_bytes() -> Vec<u8> {
         let base = latin_bytes();
         let be16 = |t: &[u8], at: usize| u16::from_be_bytes([t[at], t[at + 1]]);
@@ -941,7 +888,7 @@ pub(crate) mod test_support {
         };
         let num_glyphs = be16(table(b"maxp"), 4);
         let m = latin_glyph('M');
-        // The number of points of "M" (a simple glyph): its last contour end plus one.
+        // The number of points of "M" is its last contour end plus one.
         let (loca, glyf) = (table(b"loca"), table(b"glyf"));
         let at = if be16(table(b"head"), 50) == 0 {
             2 * usize::from(be16(loca, 2 * usize::from(m)))
@@ -961,9 +908,8 @@ pub(crate) mod test_support {
             &ADVANCE_AT_900.to_be_bytes(),
         ));
 
-        // gvar: variation data for "M" only, one tuple peaking at 900, every point moved
-        // right. Not the four phantom points: HarfBuzz and FreeType (and skrifa, which swash
-        // draws with) move the outline back by the left phantom point's delta.
+        // gvar: one tuple for "M", peaking at 900. The four phantom points stay, because renderers
+        // move the outline back by the left one's delta.
         let packed = |values: &[i8]| {
             let mut out = Vec::new();
             for run in values.chunks(64) {
@@ -981,7 +927,7 @@ pub(crate) mod test_support {
         let mut deltas = packed(&xs);
         deltas.extend(packed(&vec![0; points + 4]));
         let mut data = Vec::new();
-        // Shared point numbers (all points), one tuple; data after the 4-byte header and one
+        // Shared point numbers (all points), one tuple. The data follows the 4-byte header and one
         // 6-byte tuple header.
         data.extend((0x8000u16 | 1).to_be_bytes());
         data.extend(10u16.to_be_bytes());
@@ -1016,11 +962,10 @@ pub(crate) mod test_support {
         with_table(&font, b"gvar", &gvar)
     }
 
-    /// A solid red paint.
     pub const SOLID: [u8; 5] = [2, 0, 0, 0x40, 0];
 
-    /// `depth` PaintComposites in a chain, each using the next as both source and backdrop:
-    /// the walk visits the solid at the end 2^depth times.
+    /// `depth` nested PaintComposites, each using the next as both source and backdrop: a naive
+    /// walk visits the solid at the end 2^depth times.
     pub fn composite_bomb(depth: usize) -> Vec<u8> {
         let mut p = Vec::new();
         for _ in 0..depth {
@@ -1031,9 +976,17 @@ pub(crate) mod test_support {
         glyph_over(&p)
     }
 
-    /// A value whose own drop panics: as a panic payload, it tests that a payload is dropped
-    /// inside a second `catch_unwind`. Its drop panics with `inner` as the payload when given, or
-    /// else with a text.
+    /// Copied from `framebind-gallery`'s `scene_set/text_page.rs`. This crate cannot depend on it.
+    pub const TEXT_PAGE: [&str; 3] = [
+        "The first paragraph of the fixture page holds plain sentences of ordinary length. They \
+         wrap at the edge of the column and break only between words, as body text does.",
+        "A second paragraph follows with different words, so the atlas holds more than one set of \
+         shapes: numbers such as 1234567890, punctuation, and a few longer words like \
+         configuration and measurement.",
+        "The third paragraph is short.",
+    ];
+
+    /// A panic payload whose own drop panics, with `inner` as the payload when there is one.
     pub struct Bomb {
         inner: Option<Box<Bomb>>,
     }
@@ -1048,13 +1001,12 @@ pub(crate) mod test_support {
     }
 
     impl Bomb {
-        /// A bomb whose drop panics with a text.
+        /// Its drop panics with a text.
         pub fn new() -> Bomb {
             Bomb { inner: None }
         }
 
-        /// A bomb whose drop panics with a plain [`Bomb`] as the payload, whose own drop panics
-        /// again.
+        /// Its drop panics with a [`Bomb`], whose drop panics again.
         pub fn nested() -> Bomb {
             Bomb {
                 inner: Some(Box::new(Bomb::new())),

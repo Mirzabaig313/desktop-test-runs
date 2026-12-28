@@ -1,8 +1,5 @@
-//! Rasterising one glyph: the dispatch over a font's color format and the sources it tries.
-//! Outlines are drawn by [`outline`] (read-fonts' outlines, filled by [`fill`]), `COLR` paint
-//! graphs and version 0 layers by [`crate::colr`] (read-fonts' paint walk into the framework's
-//! painter), and the color bitmaps of `CBDT` and `sbix` strikes by [`strike`] (the framework's own PNG
-//! decoder, [`png`]).
+//! Rasterises one glyph from the best source its font has: a colour bitmap ([`strike`]), a `COLR`
+//! paint ([`crate::colr`]) or its outline ([`outline`]).
 
 mod embolden;
 pub(crate) mod fill;
@@ -22,33 +19,27 @@ use outline::{Drawn, OutlineScratch, OutlineSettings};
 use strike::StrikeGlyph;
 use work::Work;
 
-/// A rasterised glyph and the atlas it belongs in.
 pub(crate) enum Raster {
     /// Coverage, one byte per pixel.
     Grey(Bitmap),
     /// Straight sRGB RGBA, four bytes per pixel.
     Color(Bitmap),
-    /// A `COLR` glyph too big for any color atlas, left undrawn.
+    /// A colour glyph too big for any colour atlas, left undrawn.
     TooBig,
-    /// An outline whose control box does not fit the grey atlas, left undrawn.
+    /// An outline that does not fit the grey atlas, left undrawn.
     OutlineTooBig,
-    /// A color glyph that could not be painted and has no outline to draw instead.
+    /// A colour glyph that could not be painted and has no outline.
     Missing,
-    /// An outline that costs more than one glyph may, left undrawn ([`work`]): the glyph is
-    /// blank at every sub-pixel position.
+    /// An outline that costs more than one glyph may ([`work`]). The glyph stays blank.
     Refused,
 }
 
-/// What the painter keeps for rasterising: the outline path's lists and working memory, which
-/// the `COLR` painter also draws its outlines with. A strike's buffers are made for each glyph
-/// and wiped when it is drawn.
+/// Buffers the painter keeps between glyphs. The `COLR` painter draws its outlines with them too.
 #[derive(Default)]
 pub(crate) struct RasterScratch {
     pub(crate) outlines: OutlineScratch,
 }
 
-/// One glyph to rasterise: its id, its size in px, its sub-pixel bucket, the weight it is drawn
-/// at, its font's color format and the grey atlas's largest side.
 #[derive(Clone, Copy)]
 pub(crate) struct RasterRequest {
     pub glyph: u16,
@@ -59,17 +50,12 @@ pub(crate) struct RasterRequest {
     pub max_grey_px: u32,
 }
 
-/// Rasterises one glyph, unhinted, offset by the sub-pixel bucket, at the request's weight and
-/// emboldened as far as `look` says ([`weight::raster`]). Strike fonts try their color bitmap,
-/// then their `COLR` records, then the outline; `Layers` fonts their `COLR` records, then the
-/// outline; COLRv1 fonts their paint graph, then the outline (see [`crate::colr`], which paints
-/// a glyph from version 1 where it has a graph, else version 0); other fonts the outline alone,
-/// as coverage. A glyph with nothing to draw gives an empty grey
-/// bitmap so the atlas remembers it ([`Raster::Missing`] when its color failed too). `None`
-/// when the font is retired, or retires while its glyph is read.
+/// Rasterises one glyph, unhinted, from its colour sources and then its outline. A glyph with
+/// nothing to draw gives an empty grey bitmap, so the atlas remembers it. `None` when the font is
+/// retired.
 ///
-/// What it cost is counted in `scratch` ([`OutlineScratch::take_spent`]), but for a source whose
-/// read panicked.
+/// The cost is added to `scratch` ([`OutlineScratch::take_spent`]), except for a source that
+/// panicked.
 pub(crate) fn rasterise(
     font: &Font,
     scratch: &mut RasterScratch,
@@ -79,8 +65,7 @@ pub(crate) fn rasterise(
     let RasterRequest {
         glyph, px, format, ..
     } = *request;
-    // A color glyph this large cannot fit in the color atlas, and scaling a bitmap to it
-    // would allocate 4 bytes per pixel of it first.
+    // It cannot fit the colour atlas, and scaling a bitmap to it would allocate it first.
     if format.has_color() && px >= MAX_COLOR_ATLAS_PX as f32 {
         return Some(Raster::Grey(blank_bitmap()));
     }
@@ -114,20 +99,14 @@ pub(crate) fn rasterise(
     })
 }
 
-/// What a glyph's color sources gave.
 enum ColorOutcome {
-    /// The glyph's raster: it is done.
     Done(Raster),
-    /// It should have been in color and was not: its outline is all that is left.
+    /// It should have been in colour. Only its outline is left.
     Failed,
-    /// No color source has it: its outline is next.
     NotColor,
 }
 
-/// `request`'s glyph from its font's color sources, in order: a strike font's bitmap
-/// ([`strike`]), then its `COLR` records; a `Layers` font's `COLR` records; a COLRv1 font's
-/// paint graph. A strike font whose bitmap cannot be read and has no `COLR` record has failed:
-/// its outline is next, else it is missing. `None` when the font is retired.
+/// Tries the font's colour sources in order. `None` when the font is retired.
 fn color_raster(
     font: &Font,
     scratch: &mut RasterScratch,
@@ -166,7 +145,7 @@ fn color_raster(
             top,
             mut rgba,
         } => {
-            // The raster is premultiplied; the color atlas holds straight RGBA.
+            // The colour atlas holds straight RGBA.
             unpremultiply(&mut rgba);
             ColorOutcome::Done(Raster::Color(Bitmap {
                 w,
@@ -184,7 +163,7 @@ fn color_raster(
     })
 }
 
-/// Nothing to draw: the atlas remembers the glyph as blank.
+/// The atlas remembers the glyph as blank.
 pub(crate) fn blank_bitmap() -> Bitmap {
     Bitmap {
         w: 0,
@@ -195,14 +174,13 @@ pub(crate) fn blank_bitmap() -> Bitmap {
     }
 }
 
-/// Premultiplied RGBA to straight RGBA, in place.
 fn unpremultiply(rgba: &mut [u8]) {
     /// The alphas of four opaque pixels.
     const OPAQUE: [u8; 16] = [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
     let (fours, rest) = rgba.as_chunks_mut::<16>();
     for four in fours {
         let (pixels, opaque) = (u128::from_ne_bytes(*four), u128::from_ne_bytes(OPAQUE));
-        // Most of an emoji is opaque or empty, and stays as it is.
+        // Most of an emoji is opaque or empty and stays as it is.
         if pixels != 0 && pixels & opaque != opaque {
             *four = straight(*four);
         }
@@ -212,10 +190,9 @@ fn unpremultiply(rgba: &mut [u8]) {
     rest.copy_from_slice(&straight(last)[..rest.len()]);
 }
 
-/// Four premultiplied pixels as straight ones: `(c * 255 + a / 2) / a` in whole numbers for each
-/// color `c` under the alpha `a`, at most 255, and 0 where nothing is painted. The division is a
-/// float's, sixteen side by side: a quotient is a multiple of `1 / a`, which no rounding of it takes
-/// to the next whole number.
+/// Four premultiplied pixels as straight ones: `(c * 255 + a / 2) / a` in whole numbers, at most
+/// 255, and 0 for a clear pixel. The float division vectorises and is exact: a quotient is a
+/// multiple of `1 / a`, which rounding never lifts to the next whole number.
 #[inline]
 fn straight(px: [u8; 16]) -> [u8; 16] {
     let alphas: [u8; 16] = std::array::from_fn(|i| px[i | 3]);

@@ -1,8 +1,4 @@
-//! The gallery's tab shell under the Glass look's floating bar: the page runs under the capsule
-//! to the window's bottom edge, its last row comes to rest above the capsule, a tap on the
-//! capsule stays on the bar while one beside it reaches the page, a pushed page (the List page)
-//! takes the room too, a dialog's scrim covers the capsule and takes its taps, the keyboard takes
-//! the bar and its room away, and accessibility services read the page before the bar.
+//! The gallery's pages under the floating tab bar of the Glass look.
 
 use framebind_core::Edges;
 use framebind_gallery::{Layout, gallery_with_looks};
@@ -13,13 +9,12 @@ use framebind_test::{Finder, TestApp, TestAppConfig};
 const SCALE: f32 = 2.0;
 const WIDTH_DP: f32 = 400.0;
 const HEIGHT_DP: f32 = 800.0;
-/// The gesture inset at the bottom, in dp: below the capsule's own 26 dp margin.
+/// The bottom inset for gestures, smaller than the capsule's own margin.
 const SAFE_BOTTOM_DP: f32 = 24.0;
-/// The capsule's height and its margin above the bottom edge, in the Glass look.
 const CAPSULE_DP: f64 = 62.0;
 const MARGIN_DP: f64 = 26.0;
 
-/// The gallery in the Glass look and layout, in a phone-sized window.
+/// The gallery in a phone-sized window.
 fn gallery() -> TestApp {
     let mut app = TestApp::from_config(
         TestAppConfig {
@@ -42,14 +37,13 @@ fn page() -> Finder {
     Finder::role(Role::ScrollView)
 }
 
-/// Pages the page forward until it is at its end.
+/// Pages forward to the end.
 fn to_the_end(app: &mut TestApp) {
     to_the_end_of(app, &page());
 }
 
-/// Pages the scroller `scroller` finds forward until it is at its end.
 fn to_the_end_of(app: &mut TestApp, scroller: &Finder) {
-    // The List page holds 10,000 rows: about a thousand pages.
+    // The List page has 10,000 rows, about a thousand pages.
     for _ in 0..3_000 {
         if !app.accessibility_action(scroller, Action::ScrollDown) {
             app.settle();
@@ -60,7 +54,7 @@ fn to_the_end_of(app: &mut TestApp, scroller: &Finder) {
     panic!("the page never reached its end");
 }
 
-/// How far the page scrolls, in dp, as it tells accessibility services.
+/// How far the page scrolls, in dp.
 fn scroll_max(app: &mut TestApp) -> f64 {
     let id = app.node(&page()).id;
     let tree = app.tree();
@@ -104,15 +98,12 @@ fn the_last_row_rests_above_the_capsule() {
     );
 }
 
-/// A page pushed on a tab takes the room too: the List page, a virtual list under the bars, comes
-/// to rest with its last row above the capsule.
 #[test]
 fn a_pushed_list_page_rests_above_the_capsule() {
     let mut app = gallery();
     app.tap(&Finder::label("List").and_role(Role::ListItem));
     app.settle();
     assert!(app.shows(&Finder::label("Back")), "the List page opened");
-    // The List page's rows are a virtual list, a list to accessibility services.
     to_the_end_of(&mut app, &Finder::role(Role::List));
     let bar = app.node(&Finder::label("Tabs")).bounds_dp;
     let lowest = app
@@ -131,7 +122,7 @@ fn a_pushed_list_page_rests_above_the_capsule() {
 fn a_tap_on_the_capsule_stays_on_the_bar() {
     let mut app = gallery();
     let bar = app.node(&Finder::label("Tabs")).bounds_dp;
-    // Between two tabs' labels, over the page's rows: the bar takes it.
+    // Beside the tabs' labels, over the page's rows.
     let (x, y) = (bar.x0 + 4.0, (bar.y0 + bar.y1) / 2.0);
     app.tap_at(x as f32, y as f32);
     app.settle();
@@ -145,7 +136,7 @@ fn a_tap_on_the_capsule_stays_on_the_bar() {
 fn a_tap_beside_the_capsule_reaches_the_page() {
     let mut app = gallery();
     let bar = app.node(&Finder::label("Tabs")).bounds_dp;
-    // Below the capsule, in its margin: find a page that puts a row there, then tap it.
+    // Scrolls until a row lies in the margin below the capsule.
     let y = (bar.y1 + f64::from(HEIGHT_DP)) / 2.0;
     let x = f64::from(WIDTH_DP) / 2.0;
     for _ in 0..50 {
@@ -162,15 +153,15 @@ fn a_tap_beside_the_capsule_reaches_the_page() {
             assert!(app.shows(&Finder::label("Back")), "the row's page opened");
             return;
         }
-        // A small step: an accessibility page moves the rows by most of a screen.
+        // An accessibility scroll would move the rows by most of a screen.
         app.drag((200.0, 500.0), (200.0, 470.0), 6);
         app.settle();
     }
     panic!("no row came under the capsule's margin");
 }
 
-/// The Widgets page (on the Pages tab) with its dialog open; returns the box of the Home tab, in
-/// dp, read before the dialog hid the bar from accessibility services.
+/// Opens the dialog of the Widgets page. Returns the box of the Home tab, read before the dialog
+/// hides the bar from accessibility services.
 fn widgets_dialog(app: &mut TestApp) -> framebind_test::accesskit::Rect {
     app.tap(&Finder::label("Pages").and_role(Role::Tab));
     app.settle();
@@ -188,8 +179,6 @@ fn widgets_dialog(app: &mut TestApp) -> framebind_test::accesskit::Rect {
     home
 }
 
-/// The dialog's scrim is painted over the capsule: the last full-window quad of the frame comes
-/// after the bar's glass and its words, so the bar is dimmed with the page.
 #[test]
 fn a_dialog_scrim_covers_the_capsule() {
     let mut app = gallery();
@@ -208,12 +197,12 @@ fn a_dialog_scrim_covers_the_capsule() {
         .glass
         .iter()
         .position(|g| {
-            // The capsule starts a few dp above its tabs; the dialog's card is far higher.
+            // The capsule starts a few dp above its tabs. The dialog's card is far higher.
             let top = f64::from(g.bounds[1]) / f64::from(SCALE);
             top <= home.y0 && top > home.y0 - 30.0
         })
         .expect("the capsule's glass");
-    // Draw order: the batches in order, the scrim's quad after the capsule's glass and words.
+    // Batches are drawn in order.
     let (mut glass_at, mut scrim_at) = (None, None);
     for (n, b) in scene.batches().iter().enumerate() {
         use framebind_render::scene::Kind;
@@ -232,8 +221,6 @@ fn a_dialog_scrim_covers_the_capsule() {
     );
 }
 
-/// A tap on a tab of the capsule while the dialog shows reaches the scrim, which closes the
-/// dialog: no tab is switched, so the page under the dialog stays.
 #[test]
 fn a_tap_under_a_dialog_switches_no_tab() {
     let mut app = gallery();
@@ -276,7 +263,6 @@ fn the_keyboard_takes_the_bar_and_its_room() {
     app.settle();
     assert!(!app.shows(&Finder::label("Tabs")), "the bar went");
     let after = scroll_max(&mut app);
-    // The page lost the keyboard's height and the bar's room (its capsule and margin).
     let change = after - before;
     let expected = f64::from(keyboard) - (CAPSULE_DP + MARGIN_DP);
     assert!(

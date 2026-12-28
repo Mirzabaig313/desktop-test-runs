@@ -1,15 +1,12 @@
-//! The pack's tests, driven through an `App` with a real font, as the component contract asks.
-//! They use only the public API of the framework crates and the contract's three
-//! dev-dependencies (`framebind-text`, `framebind-render`, `accesskit`); `harness.rs` uses
-//! `framebind-test` instead.
+//! Tests that drive the widgets through an `App` with a real font. See `harness.rs` for the shorter
+//! way with `framebind-test`.
 
-use framebind_core::testing;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use framebind_core::plugin::{Outgoing, PluginError, TestNative, Writer};
-use framebind_core::testing::AppCounts;
+use framebind_core::testing::{self, AppCounts};
 use framebind_core::{
     App, BuildCx, ElementId, MAX_POLYLINE_POINTS, Rgba, Signal, TextPainter, View, signal,
 };
@@ -26,21 +23,17 @@ mod harness;
 
 const FONT: &[u8] = include_bytes!("../../tests/fixtures/MPLUS1p-Latin.ttf");
 
-/// One frame's length, in ns.
 const FRAME_NS: i64 = 16_666_667;
 
 fn painter() -> TextPainter {
     TextPainter::new(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// What a test reads back from the app it built.
 struct Built<T> {
     app: App,
-    /// The view's root element.
     root: Rc<Cell<Option<ElementId>>>,
-    /// The signal the view reads.
     input: T,
-    /// How many times the root closure built.
+    /// How often the root was built.
     builds: Rc<Cell<u32>>,
 }
 
@@ -50,8 +43,7 @@ impl<T> Built<T> {
     }
 }
 
-/// Builds its view and records the view's root element: a column holds it in the tests, so
-/// the view is sized by its content, as on a page, not stretched over the whole viewport.
+/// Builds its view and records the root element.
 struct Probe<V>(V, Rc<Cell<Option<ElementId>>>);
 
 impl<V: View> View for Probe<V> {
@@ -62,9 +54,8 @@ impl<V: View> View for Probe<V> {
     }
 }
 
-/// An app whose root is `make(input)` in a column, the input a signal made in the app's
-/// runtime, at a viewport scale of 2 so layout numbers are dp.
-fn build<T: Copy + 'static, V: View + 'static>(
+/// An app with `make(input)` in a column, so the view is as tall as its content. The scale is 2.
+fn build<T: 'static, V: View + 'static>(
     initial: T,
     make: impl Fn(Signal<T>) -> V + 'static,
 ) -> Built<Signal<T>> {
@@ -90,37 +81,18 @@ fn build<T: Copy + 'static, V: View + 'static>(
     }
 }
 
-/// The sparkline's input: a list of values, set by the test.
 fn build_sparkline(initial: Vec<f32>) -> Built<Signal<Vec<f32>>> {
-    let root: Rc<Cell<Option<ElementId>>> = Rc::default();
-    let builds = Rc::new(Cell::new(0));
-    let input: Rc<Cell<Option<Signal<Vec<f32>>>>> = Rc::default();
-    let (slot, b, i) = (root.clone(), builds.clone(), input.clone());
-    let mut app = App::new(painter(), move || {
-        let s = signal(initial);
-        i.set(Some(s));
-        move |cx: &mut BuildCx| {
-            b.set(b.get() + 1);
-            column((Probe(sparkline(move || s.get()), slot.clone()),)).build(cx)
-        }
-    });
-    app.set_viewport(400, 800, 2.0);
-    let input = input.get().expect("made");
-    Built {
-        app,
-        root,
-        input,
-        builds,
-    }
+    build(initial, |s| sparkline(move || s.get()))
 }
 
-/// `[shadows, glass, quads, pictures, lines, glyphs, color glyphs]` of a fresh frame.
+/// The instances of a fresh frame: shadows, glass, quads, pictures, lines, glyphs and colour
+/// glyphs.
 fn counts(app: &mut App) -> [usize; 7] {
     app.repaint_all();
     app.frame(0).expect("frame").scene.instance_counts()
 }
 
-/// The nodes of the accessibility tree with `role` and `label`, as `(value, live)`.
+/// The accessibility nodes with `role` and `label`, as `(value, is a live region)`.
 fn nodes(app: &mut App, role: accesskit::Role, label: &str) -> Vec<(Option<String>, bool)> {
     app.accessibility_tree()
         .nodes
@@ -135,7 +107,6 @@ fn nodes(app: &mut App, role: accesskit::Role, label: &str) -> Vec<(Option<Strin
         .collect()
 }
 
-/// Every label and value in the accessibility tree.
 fn texts(app: &mut App) -> Vec<String> {
     app.accessibility_tree()
         .nodes
@@ -146,9 +117,8 @@ fn texts(app: &mut App) -> Vec<String> {
         .collect()
 }
 
-/// Draws steady frames and asserts that none touched what could allocate: no reactive node
-/// made, nothing measured or laid out again, the same scene in the same room (rule 6, the
-/// step-pinning way), and that the app asks for no frame at rest.
+/// Checks that steady frames make no reactive node, measure and lay out nothing, and draw the same
+/// scene in the same buffers, and that the app then asks for no frame.
 fn assert_steady(app: &mut App) {
     let mut now = 0;
     let mut frame = |app: &mut App| {
@@ -163,7 +133,7 @@ fn assert_steady(app: &mut App) {
         app.recycle_scene(drawn.scene);
         seen
     };
-    // Warm up: the first frames lay the text out, subscribe the reads, grow the scene.
+    // The first frames lay out the text, subscribe the reads and grow the scene.
     frame(app);
     let seen = frame(app);
     let nodes = AppCounts::of(app).live_reactive_nodes;
@@ -191,8 +161,6 @@ fn assert_steady(app: &mut App) {
     );
     assert!(app.frame(now + FRAME_NS).is_none(), "no frame at rest");
 }
-
-// The strength meter.
 
 #[test]
 fn strength_meter_fills_one_segment_per_point() {
@@ -397,9 +365,7 @@ fn strength_meter_allocates_nothing_per_frame_at_rest() {
     assert_steady(&mut b.app);
 }
 
-// The sparkline.
-
-/// The lines of a fresh frame as `(from, to)` in dp (the viewport scale is 2).
+/// The lines of a fresh frame in dp, as `[x0, y0, x1, y1]`.
 fn segments(app: &mut App) -> Vec<[f32; 4]> {
     app.repaint_all();
     let frame = app.frame(0).expect("frame");
@@ -421,7 +387,6 @@ fn sparkline_draws_one_segment_per_pair_of_values() {
 
     let segs = segments(&mut b.app);
     let frame = b.app.layout_of(b.root()).expect("alive");
-    // The lowest value sits at the bottom, the highest at the top, oldest on the left.
     let (first, last) = (segs[0], segs[2]);
     assert!(first[0] < last[2], "left to right");
     assert!(first[1] > last[3], "1.0 is below 5.0");
@@ -506,7 +471,7 @@ fn sparkline_spans_the_whole_f32_range() {
     let frame = b.app.layout_of(b.root()).expect("alive");
     assert_eq!(segs.len(), 2);
     assert!(segs.iter().flatten().all(|v| v.is_finite()), "{segs:?}");
-    // The stroke keeps half its width (1 dp) from the edges.
+    // Half the stroke, 1 dp, stays inside the edges.
     let (bottom, top) = (frame.y + frame.h - 1.0, frame.y + 1.0);
     assert!(
         (segs[0][1] - bottom).abs() < 0.01,
@@ -580,7 +545,7 @@ fn sparkline_is_named_by_a_fixed_label_an_app_gives() {
     assert!(nodes(&mut app, accesskit::Role::Image, "Trend").is_empty());
 }
 
-/// A sparkline of fixed values, with the app's words for its value.
+/// A sparkline of fixed values with an app's own words.
 fn build_described_sparkline(initial: Vec<f32>) -> Built<Signal<u8>> {
     build(0_u8, move |_| {
         let values = initial.clone();
@@ -613,8 +578,7 @@ fn sparkline_reads_the_sentence_an_app_makes_of_its_numbers() {
     );
 }
 
-/// Draws a repaint for a reason that is not the widget's input: dark mode, then frames with
-/// everything repainted.
+/// Repaints for reasons that are not the widget's input.
 fn repaint_without_new_input(app: &mut App) {
     app.set_system_dark(true);
     app.frame(0).expect("dark repaint");
@@ -681,17 +645,13 @@ fn sparkline_does_not_ask_for_its_values_on_steady_frames() {
     );
 }
 
-// The device badge.
-
-/// The demo plugin's device-info reply.
 fn device_reply(model: &str) -> Vec<u8> {
     let mut w = Writer::new();
     w.str(model).str("16").str("1.0");
     w.finish()
 }
 
-/// The badge's state: the value of the one live label named "Device" (the visible line is
-/// "Device: " and the state).
+/// The value of the one live label named "Device".
 fn badge_line(app: &mut App) -> String {
     app.frame(0);
     let found = nodes(app, accesskit::Role::Label, "Device");
@@ -701,7 +661,7 @@ fn badge_line(app: &mut App) -> String {
     value.clone()
 }
 
-/// An app showing only the badge, and how many times its root built.
+/// An app that shows only the badge, and how often its root was built.
 fn badge_app() -> (App, Rc<Cell<u32>>) {
     let builds = Rc::new(Cell::new(0));
     let b = builds.clone();
@@ -715,9 +675,8 @@ fn badge_app() -> (App, Rc<Cell<u32>>) {
     (app, builds)
 }
 
-/// Installs a fake native side and checks the badge's build sent it exactly one device-info
-/// call (held until now: the app builds its view before a host sets a native side). Returns
-/// the native side and the call's id.
+/// Installs a fake native side and takes the one device-info call that the badge made. The app held
+/// the call until now. Returns the native side and the call's id.
 fn take_the_call(app: &mut App) -> (Arc<TestNative>, u64) {
     let native = TestNative::install(app);
     let sent = native.take();
@@ -738,7 +697,7 @@ fn take_the_call(app: &mut App) -> (Arc<TestNative>, u64) {
     (native, *id)
 }
 
-/// Answers the badge's call with `result`; the next frame delivers it.
+/// Answers the badge's call. The next frame delivers the answer.
 fn answer_the_call(app: &mut App, result: Result<Vec<u8>, PluginError>) -> Arc<TestNative> {
     let (native, id) = take_the_call(app);
     assert!(app.plugin_bridge().reply(id, result));
@@ -761,8 +720,7 @@ fn device_badge_shows_the_model_the_plugin_answers() {
 #[test]
 fn device_badge_shows_missing_without_a_native_side() {
     let (mut app, _) = badge_app();
-    // The call is held for a native side; the first frame's delivery, with still none set,
-    // answers it Missing.
+    // The call waits for a native side. The first frame finds none and answers `Missing`.
     assert_eq!(badge_line(&mut app), "Plugin missing");
 }
 
@@ -772,7 +730,7 @@ fn device_badge_shows_other_failures_as_unknown() {
     let _native = answer_the_call(&mut app, Err(PluginError::TimedOut));
     assert_eq!(badge_line(&mut app), "Unknown");
 
-    // A reply that does not decode is a bad message: unknown too.
+    // This reply does not decode.
     let (mut app, _) = badge_app();
     let _native = answer_the_call(&mut app, Ok(vec![1, 2, 3]));
     assert_eq!(badge_line(&mut app), "Unknown");
@@ -790,7 +748,6 @@ fn device_badge_follows_theme_and_rests_without_rebuild() {
     let ink = to_linear_premul(default_theme(true).colors.on_surface);
     assert!(glyphs.iter().all(|g| g.color == ink));
 
-    // Font scale and bold text reach the line through its bindings.
     app.set_font_scale(2.0);
     let scaled = testing::instances(&app.frame(0).expect("font scale").scene).glyphs;
     let height = |g: &[framebind_render::instances::GlyphInstance]| g[0].bounds[3];
@@ -809,25 +766,7 @@ fn device_badge_follows_theme_and_rests_without_rebuild() {
 
 #[test]
 fn device_badge_cancels_its_call_when_dropped_early() {
-    let shown: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
-    let slot = shown.clone();
-    let mut app = App::new(painter(), move || {
-        let show = signal(true);
-        slot.set(Some(show));
-        move |cx: &mut BuildCx| {
-            let root = cx.element();
-            cx.bind_children(root, move |cx| {
-                if show.get() {
-                    vec![device_badge().build(cx)]
-                } else {
-                    Vec::new()
-                }
-            });
-            root
-        }
-    });
-    app.set_viewport(400, 800, 2.0);
-    let show = shown.get().expect("made");
+    let (mut app, show) = toggled_badge_app();
     let (native, id) = take_the_call(&mut app);
     app.update(|| show.set(false));
     assert_eq!(
@@ -840,7 +779,7 @@ fn device_badge_cancels_its_call_when_dropped_early() {
     );
 }
 
-/// An app whose root shows the badge while the returned signal holds true.
+/// An app that shows the badge while the signal is true.
 fn toggled_badge_app() -> (App, Signal<bool>) {
     let shown: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
     let slot = shown.clone();
@@ -888,8 +827,7 @@ fn a_badge_in_another_app_makes_its_own_call() {
     );
 }
 
-/// A widget written outside `framebind-widgets` that takes a label as `impl Into<TextValue>`
-/// and reads it through the public reader for its accessibility label.
+/// A widget that takes its label as `impl Into<TextValue>`.
 struct Labelled(framebind_widgets::TextValue);
 
 impl View for Labelled {
@@ -927,7 +865,7 @@ fn a_label_read_through_the_public_reader_follows_its_signal() {
         nodes(&mut b.app, accesskit::Role::Label, "Count 0").len(),
         1
     );
-    // A label change alone repaints nothing, so no frame is drawn; the tree reads it.
+    // A new label repaints nothing, so no frame is drawn.
     b.app.update(|| b.input.set(1));
     assert_eq!(
         nodes(&mut b.app, accesskit::Role::Label, "Count 1").len(),

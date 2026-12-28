@@ -1,7 +1,6 @@
-//! An opt-in counting allocator, for tests that pin "this makes no heap operation" (rule 11).
+//! An opt-in counting allocator, for tests that code makes no heap operation.
 //!
-//! Install it as the global allocator of the test binary, in the test crate's root or under
-//! `#[cfg(test)]` in its `lib.rs`, and count in a test:
+//! Install it as the global allocator of the test binary and count in a test:
 //!
 //! ```
 //! use framebind_test::heap::{CountingAllocator, count};
@@ -14,40 +13,38 @@
 //! assert_eq!((vec.capacity(), ops), (1, 1));
 //! ```
 //!
-//! [`TestApp::assert_steady`](crate::TestApp::assert_steady) then also asserts that each steady
-//! frame counts 0.
+//! With it installed, [`TestApp::assert_steady`](crate::TestApp::assert_steady) also checks that a
+//! steady frame makes no heap operation.
 //!
-//! A binary holds one global allocator, and `framebind_android::app!` installs its own
-//! (`ZeroOnFree`): put the counter in the test binary of the app's UI crate (an `rlib`), not in
-//! the `cdylib` that holds the `app!` line.
+//! A binary has one global allocator, and `framebind_android::app!` installs its own. Put the
+//! counter in the tests of the crate that holds the app's UI, not in the `cdylib` with the `app!`
+//! line.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 thread_local! {
-    /// `Some(n)` while this thread counts. Const-initialised and without a destructor, so
-    /// reading it from inside the allocator never allocates.
+    /// `Some(n)` while this thread counts. Const-initialised and without a destructor, so the
+    /// allocator can read it without allocating.
     static COUNT: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
-/// Set by the allocator's first call: it tells [`count`] that the allocator is this binary's.
+/// Set by the allocator's first call.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-/// What `count` panics with when it is called inside another `count`.
 const NESTED: &str = "heap::count calls do not nest";
 
-/// The heap operations of the first lock of a `std::sync::Mutex`, and again of its drop once it
-/// was locked: 1 on Apple systems, where the standard library boxes the system's lock at its
-/// first use, and 0 on the others.
+/// The heap operations of the first lock of a `std::sync::Mutex`, and again of dropping it after
+/// that: 1 on Apple systems, where the standard library boxes the system's lock, and 0 elsewhere.
 ///
-/// An exact count recorded on one system holds on all of them with this constant added for each
-/// `Mutex` the counted code locks for the first time and for each one it drops:
+/// Add it to an exact count for each `Mutex` that the counted code locks for the first time and for
+/// each it drops:
 ///
 /// ```
 /// use framebind_test::heap::MUTEX_BOX_OPS;
 ///
-/// // 17 operations of its own; it makes and locks one `Mutex` and drops an older one.
+/// // 17 operations of its own. It locks one new `Mutex` and drops an older one.
 /// const TAP_OPS: u64 = 17 + 2 * MUTEX_BOX_OPS;
 /// # let _ = TAP_OPS;
 /// ```
@@ -56,12 +53,11 @@ pub const MUTEX_BOX_OPS: u64 = if cfg!(target_vendor = "apple") { 1 } else { 0 }
 const NOT_INSTALLED: &str =
     "framebind_test::heap::CountingAllocator is not this test binary's global allocator";
 
-/// A global allocator that wraps the system's and counts the heap operations the calling thread
-/// makes while [`count`] runs: allocations, zeroed allocations, reallocations and frees.
+/// The system allocator, which also counts the heap operations of a thread while [`count`] runs on
+/// it: allocations, reallocations and frees.
 ///
-/// Counting is per thread, so tests that run in parallel do not see each other's operations, and
-/// it needs no lock. The UI thread is the thread rule 11 is about; work on other threads (a
-/// `spawn` job) is not counted.
+/// Tests that run in parallel do not see each other's operations, and work on other threads is not
+/// counted.
 pub struct CountingAllocator;
 
 impl std::fmt::Debug for CountingAllocator {
@@ -70,7 +66,6 @@ impl std::fmt::Debug for CountingAllocator {
     }
 }
 
-/// Counts one operation on this thread, if it is counting.
 fn bump() {
     if !INSTALLED.load(Ordering::Relaxed) {
         INSTALLED.store(true, Ordering::Relaxed);
@@ -85,51 +80,42 @@ fn bump() {
 }
 
 // SAFETY: every method counts, then calls the system allocator with the caller's arguments and
-// returns its result unchanged, so the system allocator's guarantees hold for this one. The
-// counting touches only a const-initialised thread-local `Cell` and an atomic, never allocates,
-// and cannot panic (the count wraps, `try_with` does not unwind), so `GlobalAlloc`'s duty that
-// its methods do not unwind holds.
+// returns its result. Counting touches only an atomic and a const-initialised thread-local `Cell`.
+// It never allocates and cannot panic, so no method unwinds.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         bump();
-        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract, and `layout` is passed on
-        // as given.
+        // SAFETY: the caller upholds the contract of `alloc`.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         bump();
-        // SAFETY: the caller upholds `GlobalAlloc::alloc_zeroed`'s contract, and `layout` is
-        // passed on as given.
+        // SAFETY: the caller upholds the contract of `alloc_zeroed`.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         bump();
-        // SAFETY: the caller upholds `GlobalAlloc::realloc`'s contract: `ptr` came from this
-        // allocator with `layout`. This allocator's `alloc` and `alloc_zeroed` return only
-        // `System`'s pointers, so `ptr` is one of `System`'s, and the arguments are passed on as
-        // given.
+        // SAFETY: the caller upholds the contract of `realloc`, and every block of this allocator
+        // comes from `System`.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         bump();
-        // SAFETY: the caller upholds `GlobalAlloc::dealloc`'s contract: `ptr` came from this
-        // allocator with `layout`. This allocator's `alloc` and `alloc_zeroed` return only
-        // `System`'s pointers, so `ptr` is one of `System`'s, and the arguments are passed on as
-        // given.
+        // SAFETY: the caller upholds the contract of `dealloc`, and every block of this allocator
+        // comes from `System`.
         unsafe { System.dealloc(ptr, layout) }
     }
 }
 
-/// Whether [`CountingAllocator`] is this binary's global allocator: it has served a call.
+/// Whether [`CountingAllocator`] is the global allocator of this binary.
 pub fn is_installed() -> bool {
     INSTALLED.load(Ordering::Relaxed)
 }
 
-/// Ends the count of this thread when dropped, so a panic in the counted code leaves none
-/// running.
+/// Ends the count on drop, so a panic in the counted code does not leave it on.
 struct Counting;
 
 impl Drop for Counting {
@@ -138,14 +124,13 @@ impl Drop for Counting {
     }
 }
 
-/// Runs `f` and returns its value with the number of heap operations this thread made while it
-/// ran. A closure that does nothing counts 0, and `Vec::with_capacity(1)` counts 1.
+/// Runs `f` and returns its value with the number of heap operations this thread made meanwhile.
 ///
 /// # Panics
 ///
-/// When [`CountingAllocator`] is not the global allocator of this binary, so a test cannot pass
-/// by measuring nothing, and when this thread already counts: calls do not nest (a `count`
-/// around [`TestApp::assert_steady`](crate::TestApp::assert_steady), which counts too, panics).
+/// When [`CountingAllocator`] is not the global allocator of this binary, and when this thread
+/// already counts. [`TestApp::assert_steady`](crate::TestApp::assert_steady) counts too, so it
+/// panics inside `f`.
 pub fn count<R>(f: impl FnOnce() -> R) -> (R, u64) {
     assert!(is_installed(), "{NOT_INSTALLED}");
     assert!(COUNT.with(|count| count.get()).is_none(), "{NESTED}");
@@ -158,8 +143,7 @@ pub fn count<R>(f: impl FnOnce() -> R) -> (R, u64) {
     (value, ops)
 }
 
-/// [`count`] when the allocator is installed, and the plain call when it is not: what
-/// `assert_steady` uses.
+/// [`count`], or a plain call without the allocator.
 pub(crate) fn count_if_installed<R>(f: impl FnOnce() -> R) -> (R, Option<u64>) {
     if is_installed() {
         let (value, ops) = count(f);
