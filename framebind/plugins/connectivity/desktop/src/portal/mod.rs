@@ -26,6 +26,8 @@ use zbus::{OwnedStructure, Proxy, Variant};
 
 use crate::portal_rules::connectivity_of;
 
+#[cfg(fuzzing)]
+pub mod fuzz_entry;
 mod watch;
 
 #[cfg(test)]

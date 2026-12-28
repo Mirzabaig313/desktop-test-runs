@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11DepthStencilView, ID3D11Query};
 
 use super::atlas::Atlases;
 use super::backend::D3dDevice;
-use super::depth::Depth;
+use super::depth::{Depth, clear as clear_depth};
 use super::device::Gpu;
 use super::flow::{D3dLoop, D3dOps};
 use super::frame::{EncodeFrame, begin_pass, encode_draws};
@@ -17,8 +17,9 @@ use super::pictures::Pictures;
 use super::pipelines::Pipelines;
 use super::report::Timing;
 use super::ring::InstanceRing;
-use super::shaders::ShaderGroup;
-use super::{D3dStages, WAIT_TIMED_OUT, device_error, stages_of};
+use super::{
+    D3dStages, WAIT_TIMED_OUT, asks_for_a_stage_d3d_lacks, device_error, stages_of, started_stages,
+};
 use crate::backend::{
     FrameStats, RenderError, SlotSet, TextureUpload, WARN_RING_OVERFLOW, Warning,
 };
@@ -35,9 +36,7 @@ use crate::renderer_config::RendererConfig;
 use crate::report::FrameReport;
 use crate::scene::{Batch, Kind, Scene, kind_index};
 use crate::testing::reference::Image;
-use crate::warnings::{
-    WARN_CLAMPED_UNAVAILABLE, WARN_DEPTH_UNAVAILABLE, WARN_OPAQUE_UNAVAILABLE, WarningLog,
-};
+use crate::warnings::{WARN_DEPTH_UNAVAILABLE, WARN_STAGE_NEEDS, WarningLog};
 
 /// Everything a renderer draws with but its loop.
 pub(crate) struct Parts<O: Output> {
@@ -53,7 +52,7 @@ pub(crate) struct Parts<O: Output> {
     idle: ID3D11Query,
     pub(crate) output: O,
     /// The stages whose pipelines were made.
-    stages: D3dStages,
+    pub(crate) stages: D3dStages,
     depth: Depth,
     /// The runs of the last split frame.
     runs: Vec<Run>,
@@ -78,6 +77,9 @@ impl<O: Output> Renderer<O> {
     ) -> Result<Renderer<O>, RenderError> {
         let mut pipelines = Pipelines::new(&gpu)?;
         let mut warnings = WarningLog::default();
+        if asks_for_a_stage_d3d_lacks(config) {
+            warnings.note(WARN_STAGE_NEEDS);
+        }
         let stages = start_stages(&gpu, &mut pipelines, stages_of(config), &mut warnings);
         let ring = InstanceRing::new(&gpu)?;
         let timing = Timing::new(&gpu)?;
@@ -182,39 +184,27 @@ impl<O: Output> Renderer<O> {
 
     /// `None` when the app asked for no report. `kept` is the last scene handed over. The GPU time
     /// is that of a frame three or more before the latest. The host sets `ui_ns`.
-    /// Unlike Vulkan's, the cost has the opaque path as the last frame was laid out.
+    /// As Vulkan's, the cost leaves the opaque path out: pricing it compares every primitive with
+    /// the quads after it, too slow for the frames a report measures.
     pub(crate) fn frame_report(&self, kept: Option<&Scene>) -> Option<FrameReport> {
         let parts = &self.parts;
         let timing = &parts.timing;
-        let size = parts.output.size();
-        let report = FrameReport::of_kept_frame(
+        // Keeps the ring unread when no report is made.
+        let routing = match kept.filter(|_| parts.stages.clamped && timing.is_on()) {
+            Some(scene) => ClipRouting::Clamped {
+                kept_lines: kept_line_count(parts.ring.layout(), scene),
+            },
+            None => ClipRouting::FragmentTest,
+        };
+        FrameReport::of_kept_frame(
             timing.is_on(),
             timing.render_ns(),
             timing.gpu_ns(),
+            kept,
             None,
-            None,
-            size,
-            (ClipRouting::FragmentTest, GlassForm::Fallback),
-        )?;
-        let Some(scene) = kept else {
-            return Some(report);
-        };
-        let routing = if parts.stages.clamped {
-            ClipRouting::Clamped {
-                kept_lines: kept_line_count(parts.ring.layout(), scene),
-            }
-        } else {
-            ClipRouting::FragmentTest
-        };
-        let ordering = match parts.layout {
-            FrameLayout::Plain => None,
-            FrameLayout::Runs => Some(FrameOrdering::Runs),
-            FrameLayout::Depth => Some(FrameOrdering::Depth),
-        };
-        Some(FrameReport {
-            cost: scene.cost_drawn(size, (routing, GlassForm::Fallback), ordering),
-            ..report
-        })
+            parts.output.size(),
+            (routing, GlassForm::Fallback),
+        )
     }
 }
 
@@ -226,20 +216,11 @@ fn start_stages(
     wanted: D3dStages,
     warnings: &mut WarningLog,
 ) -> D3dStages {
-    let mut add = |group, warning| {
-        let made = pipelines.add_group(gpu, group).is_ok();
-        if !made {
-            warnings.note(warning);
-        }
-        made
-    };
-    let clamped = wanted.clamped && add(ShaderGroup::Clamped, WARN_CLAMPED_UNAVAILABLE);
-    let opaque = wanted.opaque && clamped && add(ShaderGroup::Opaque, WARN_OPAQUE_UNAVAILABLE);
-    D3dStages {
-        clamped,
-        opaque,
-        depth: opaque && wanted.depth,
-    }
+    started_stages(
+        wanted,
+        |group| pipelines.add_group(gpu, group).is_ok(),
+        |warning| warnings.note(warning),
+    )
 }
 
 /// A side of 0 or past the device's largest texture is `Device(E_INVALIDARG)`.
@@ -322,6 +303,9 @@ impl<O: Output> D3dOps for FrameOps<'_, O> {
         self.scene.batches_into(&mut parts.batches);
         parts.timing.begin_frame(&parts.gpu);
         let depth = depth.filter(|_| parts.layout == FrameLayout::Depth);
+        if let Some(view) = &depth {
+            clear_depth(&parts.gpu, view);
+        }
         begin_pass(
             (&parts.gpu, &parts.pipelines),
             &target,
@@ -369,15 +353,15 @@ impl<O: Output> D3dOps for FrameOps<'_, O> {
 }
 
 impl<O: Output> FrameOps<'_, O> {
-    /// The cleared depth buffer when the frame may be drawn with depth. A buffer the device
-    /// refuses draws the frame in runs, with a warning.
+    /// The depth buffer when the frame may be drawn with depth, cleared only once the frame is
+    /// laid out for it. A buffer the device refuses draws the frame in runs, with a warning.
     fn depth_view(&mut self) -> Option<ID3D11DepthStencilView> {
         let parts = &mut *self.parts;
         if !parts.stages.depth {
             return None;
         }
         let size = parts.output.size();
-        match parts.depth.cleared_view(&parts.gpu, size) {
+        match parts.depth.view(&parts.gpu, size) {
             Ok(view) => Some(view.clone()),
             Err(_) => {
                 parts.warnings.note(WARN_DEPTH_UNAVAILABLE);

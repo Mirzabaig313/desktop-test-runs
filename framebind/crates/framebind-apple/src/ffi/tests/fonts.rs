@@ -1,7 +1,7 @@
 //! The font chain through the exports, with this Mac's system fonts. A test prints a line and
 //! returns when a font it needs is missing.
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use framebind_core::testing;
@@ -189,8 +189,24 @@ impl ChainHost {
             if !self.fonts_pending() {
                 return seen;
             }
-            self.answers.recv_timeout(WAIT).expect("the worker answers");
+            if let Err(error) = self.answers.recv_timeout(WAIT) {
+                self.fail_for_no_answer(error);
+            }
         }
+    }
+
+    /// Says how the worker let the test wait: `Timeout` for one that is there and silent,
+    /// `Disconnected` for one that ended, with the files it opened and what a look finds now.
+    fn fail_for_no_answer(&self, error: RecvTimeoutError) -> ! {
+        let mut host = host_of(self.handle).expect("a live host");
+        let painter = host.core_mut().app_mut().text_painter_mut();
+        let has_unread_answer = painter.poll_fonts();
+        let is_pending = painter.fonts_pending();
+        let reads = self.reads.lock().map(|reads| reads.clone());
+        panic!(
+            "no answer of the font worker: {error:?}; an unread answer: {has_unread_answer}, a font \
+             owed after it: {is_pending}, files opened: {reads:?}"
+        );
     }
 
     fn first_glyph(&self, text: &str) -> (u32, u16) {

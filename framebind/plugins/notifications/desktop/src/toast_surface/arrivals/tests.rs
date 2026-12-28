@@ -57,6 +57,23 @@ fn one_that_windows_keeps_is_waited_for() {
     assert_eq!(left_after(None, &[(10_050, true)]), ms(1_050));
 }
 
+/// Windows kept it at 10 s, and it left the schedule by itself at 70 s.
+#[test]
+fn one_that_windows_kept_is_known_later() {
+    let start = Instant::now();
+    let kept = Waiting {
+        id: id(1),
+        due: start + ms(70_000),
+        is_refused: true,
+    };
+    let mut arrivals = Arrivals::default();
+    arrivals.is_scheduled(id(1), kept.due);
+    arrivals.note(&[id(1)], &[kept], start + ms(10_000));
+    let now = start + ms(70_200);
+    arrivals.note(&[id(1)], &[], now);
+    assert_eq!(arrivals.left(id(1), now), ms(800));
+}
+
 #[test]
 fn each_id_waits_for_its_own() {
     let now = Instant::now();

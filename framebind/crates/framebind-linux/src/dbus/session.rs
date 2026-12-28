@@ -165,7 +165,7 @@ async fn logind_ended(
 }
 
 /// Whether the signal says locked, and whether that came from `LockedHint`.
-fn session_signal(signal: &Message) -> Option<(bool, bool)> {
+pub(super) fn session_signal(signal: &Message) -> Option<(bool, bool)> {
     let header = signal.header();
     match header.member()?.as_str() {
         "Lock" => Some((true, false)),

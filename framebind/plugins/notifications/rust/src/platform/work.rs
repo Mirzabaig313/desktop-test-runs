@@ -36,7 +36,7 @@ pub(super) struct Job {
     work: Work,
     /// When nobody waits for it any more.
     give_up_at: Duration,
-    is_given_up: bool,
+    pub(super) is_given_up: bool,
 }
 
 impl Job {

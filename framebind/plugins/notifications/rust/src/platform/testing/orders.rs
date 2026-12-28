@@ -4,11 +4,11 @@
 use std::fmt::Write;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use framebind_core::plugin::{HalfCall, HalfReply, PlatformHalf, PluginError};
 
-use super::{engine_with_held_clock, pass_time, run_until_idle};
+use super::{Awaited, HANG_GUARD, awaited, engine_with_held_clock, pass_time, run_until_idle};
 use crate::platform::{CLEAR, NoticeEngine, NoticeSurface, REMOVE, SCHEDULE, SHOW, TapSink};
 use crate::posted::PostedNotification;
 use crate::{NotificationId, wire};
@@ -48,6 +48,15 @@ pub trait TestSystem: Send + Sync + 'static {
     /// `millis` pass. For a system that is late by a time of its own.
     fn pass_time(&self, millis: u32) {
         let _ = millis;
+    }
+
+    /// Whether a method of the surface hangs; `None` for a system that does not say.
+    ///
+    /// Where it says so, time passes for the engine only while the call waits for a time or for a
+    /// method that hangs. Where it does not, time runs beside the call, and on a busy machine the
+    /// engine gives up on many a method that is only slow: the orders show less there.
+    fn is_hanging(&self) -> Option<bool> {
+        None
     }
 
     /// Everything works from now on: what hung returns, what is on its way lands.
@@ -232,16 +241,23 @@ impl<T: TestSystem> Order<T> {
         self.engine = engine_with_held_clock(|taps| system.surface(taps));
     }
 
-    /// Has time pass while the call does not return.
+    /// Has time pass while the call does not return: it may wait for a time, or for a method that hangs.
     fn run(&self, call: impl FnOnce(&NoticeEngine<T::Surface>) + Send) {
         let engine = &self.engine;
         std::thread::scope(|scope| {
             let running = scope.spawn(|| call(engine));
+            let caller = running.thread().id();
+            let start = Instant::now();
             let mut looks = 0_u32;
             while !running.is_finished() {
+                assert!(start.elapsed() < 3 * HANG_GUARD, "a call never returns");
                 looks += 1;
-                if looks.is_multiple_of(8) {
-                    self.pass(250);
+                match (self.system.is_hanging(), awaited(engine, caller)) {
+                    (None, _) if looks.is_multiple_of(8) => self.pass(250),
+                    (Some(_), Some(Awaited::Time)) => self.pass(250),
+                    // Until the engine gives up on it: nothing else happens meanwhile.
+                    (Some(true), Some(Awaited::Method)) => self.pass(1_250),
+                    _ => {}
                 }
                 std::thread::sleep(Duration::from_micros(20));
             }

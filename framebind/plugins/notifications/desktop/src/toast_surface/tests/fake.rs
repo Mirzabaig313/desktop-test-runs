@@ -65,6 +65,8 @@ pub(crate) struct State {
     now_ms: u32,
     /// How long a post is on its way, and how long a removal takes.
     pub(super) landing_ms: u32,
+    /// How long the scheduler takes to bring a toast, where that is not as long as a post.
+    pub(super) arrival_ms: Option<u32>,
     pub(super) removal_ms: u32,
     /// How many removals do nothing and say nothing.
     pub(super) removals_ignored: u32,
@@ -96,8 +98,8 @@ impl State {
             .into_iter()
             .partition(|(_, at)| *at <= now);
         self.schedule = later;
-        for (notice, _) in due {
-            self.arrive(notice);
+        for (notice, at) in due {
+            self.arrive(notice, at);
         }
         let (there, coming): (Vec<_>, Vec<_>) = std::mem::take(&mut self.arriving)
             .into_iter()
@@ -122,15 +124,20 @@ impl State {
         }
     }
 
-    /// What is on its way with the same id is there before it.
-    fn send(&mut self, notice: Notice) {
+    /// What is on its way with this id is there now, since a later post of the id comes.
+    fn land_flying(&mut self, id: u32) {
         let (same, other): (Vec<_>, Vec<_>) = std::mem::take(&mut self.on_the_way)
             .into_iter()
-            .partition(|(flying, _)| flying.id == notice.id);
+            .partition(|(flying, _)| flying.id == id);
         self.on_the_way = other;
         for (flying, _) in same {
             self.put(flying);
         }
+    }
+
+    /// Puts a toast on its way. What is on its way with the same id is there before it.
+    fn send(&mut self, notice: Notice) {
+        self.land_flying(notice.id);
         if self.landing_ms == 0 {
             self.put(notice);
         } else {
@@ -165,14 +172,16 @@ impl State {
 
     pub(super) fn come_due(&mut self, index: usize) {
         let (notice, _) = self.schedule.remove(index);
-        self.arrive(notice);
+        self.arrive(notice, self.now_ms);
     }
 
-    fn arrive(&mut self, notice: Notice) {
-        if self.landing_ms == 0 || self.of_earlier_runs.contains(&notice) {
+    fn arrive(&mut self, notice: Notice, due_ms: u32) {
+        let arrival_ms = self.arrival_ms.unwrap_or(self.landing_ms);
+        if arrival_ms == 0 || self.of_earlier_runs.contains(&notice) {
             self.put(notice);
         } else {
-            self.arriving.push((notice, self.now_ms + self.landing_ms));
+            // The time can have passed in one step to long after it was due.
+            self.arriving.push((notice, due_ms + arrival_ms));
         }
     }
 
@@ -223,6 +232,7 @@ impl FakeWindows {
                 leaving: Vec::new(),
                 now_ms: 0,
                 landing_ms: 0,
+                arrival_ms: None,
                 removal_ms: 0,
                 removals_ignored: 0,
                 refused: None,
@@ -347,6 +357,7 @@ impl Toasts for FakeWindows {
     fn schedule(&self, _app: &AppId, toast: &Toast<'_>, after_ms: u32) -> Result<(), NoToast> {
         let mut state = self.begin(Call::Schedule)?;
         state.finish_leaving(toast.id.number());
+        state.land_flying(toast.id.number());
         let at = state.now_ms + after_ms;
         state.schedule.push((notice(toast), at));
         Ok(())
@@ -390,7 +401,8 @@ impl Toasts for FakeWindows {
             if is_refused {
                 state.schedule.push((notice, at));
             } else if at <= state.now_ms + state.early_ms {
-                state.arrive(notice);
+                let now_ms = state.now_ms;
+                state.arrive(notice, now_ms);
             }
         }
         state.removals_ignored -= u32::from(is_refused);

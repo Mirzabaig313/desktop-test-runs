@@ -48,10 +48,12 @@ mod tests;
 #[cfg(target_os = "windows")]
 pub use self::backend::{D3dBackend, D3dDevice};
 
+use self::shaders::ShaderGroup;
 use crate::backend::RenderError;
 use crate::pack::opaque::opaque_path_choice;
 use crate::pipelines::PipelineSet;
 use crate::renderer_config::{OpaquePathPlan, RendererConfig, RendererStage, StageChoice};
+use crate::warnings::{WARN_CLAMPED_UNAVAILABLE, WARN_OPAQUE_UNAVAILABLE};
 
 /// The longest wait for the swap chain and for the GPU. The twin of `vulkan::WAIT_TIMEOUT_NS` and
 /// Metal's `WAIT_TIMEOUT_MS`.
@@ -112,6 +114,36 @@ pub(crate) fn stages_of(config: &RendererConfig) -> D3dStages {
         clamped: config.clamps_clip(),
         opaque,
         depth: opaque && !runs,
+    }
+}
+
+/// The stages that start, given `add`, which makes a group's pipelines and says whether the device
+/// took them. A refused group stays off with its warning, and the opaque path, which draws its
+/// strips with the clamped set, stays off with its own when that set is off.
+pub(crate) fn started_stages(
+    wanted: D3dStages,
+    mut add: impl FnMut(ShaderGroup) -> bool,
+    mut warn: impl FnMut(&'static str),
+) -> D3dStages {
+    let mut start = |group, warning| {
+        let made = add(group);
+        if !made {
+            warn(warning);
+        }
+        made
+    };
+    let clamped = wanted.clamped && start(ShaderGroup::Clamped, WARN_CLAMPED_UNAVAILABLE);
+    let opaque = wanted.opaque
+        && if clamped {
+            start(ShaderGroup::Opaque, WARN_OPAQUE_UNAVAILABLE)
+        } else {
+            warn(WARN_OPAQUE_UNAVAILABLE);
+            false
+        };
+    D3dStages {
+        clamped,
+        opaque,
+        depth: opaque && wanted.depth,
     }
 }
 

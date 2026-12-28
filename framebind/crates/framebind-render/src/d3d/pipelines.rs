@@ -69,14 +69,16 @@ impl Pipelines {
 
     /// Makes the shaders of `group`. After an error none of them is kept.
     pub(crate) fn add_group(&mut self, gpu: &Gpu, group: ShaderGroup) -> Result<(), RenderError> {
-        let mut shaders = Vec::new();
+        let mut shaders: [Option<KindPipeline>; SHADER_COUNT] = Default::default();
         for (slot, name) in HLSL_SHADERS.iter().enumerate() {
             if group_of(slot) == group {
-                shaders.push((slot, kind_pipeline(gpu, name)?));
+                shaders[slot] = Some(kind_pipeline(gpu, name)?);
             }
         }
-        for (slot, pipeline) in shaders {
-            self.shaders[slot] = Some(pipeline);
+        for (slot, pipeline) in shaders.into_iter().enumerate() {
+            if pipeline.is_some() {
+                self.shaders[slot] = pipeline;
+            }
         }
         Ok(())
     }

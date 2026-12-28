@@ -74,13 +74,11 @@ pub struct Installed {
 }
 
 /// Installs the page lock for the process and logs the limit to `info`. Only the first call has an
-/// effect, and every call returns its result. Call it before the app is built, so that every secret
-/// buffer is locked.
+/// effect, and every call returns its result, with the lock in place. Call it before the app is
+/// built, so that every secret buffer is locked.
 pub fn install(info: &dyn Fn(&str)) -> Installed {
     static LOCKS: OnceLock<(PageLocks<WindowsKernel>, Installed)> = OnceLock::new();
-    let mut first = false;
     let (locks, installed) = LOCKS.get_or_init(|| {
-        first = true;
         let (page_size, limit_bytes) = page_size_and_limit();
         info(&limit_line(limit_bytes));
         let installed = Installed {
@@ -92,8 +90,7 @@ pub fn install(info: &dyn Fn(&str)) -> Installed {
             installed,
         )
     });
-    if first {
-        framebind_text::install_page_lock(locks);
-    }
+    // By every caller, so that none returns before a lock is there; the first one stays.
+    framebind_text::install_page_lock(locks);
     *installed
 }

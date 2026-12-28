@@ -169,6 +169,7 @@ platform::testing::LateEnd::Landed: Landed
 platform::testing::TestSystem: pub trait TestSystem: Send + Sync + 'static
 platform::testing::TestSystem::Surface: type Surface: NoticeSurface
 platform::testing::TestSystem::disturb: fn disturb(&self, choice: u32)
+platform::testing::TestSystem::is_hanging: fn is_hanging(&self) -> Option<bool> { .. }
 platform::testing::TestSystem::on_screen: fn on_screen(&self) -> Vec<(NotificationId, String)>
 platform::testing::TestSystem::pass_time: fn pass_time(&self, millis: u32) { .. }
 platform::testing::TestSystem::recover: fn recover(&self)

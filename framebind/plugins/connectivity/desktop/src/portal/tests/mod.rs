@@ -424,6 +424,10 @@ fn a_panicked_report_does_not_end_the_watch() {
 #[test]
 #[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
 fn no_executor_thread_of_zbus_runs() {
+    // Another test's own connection of `zbus` has such a thread.
+    if !is_alone("portal::tests::no_executor_thread_of_zbus_runs") {
+        return;
+    }
     let bus = TestBus::start();
     let portal = FakePortal::serve(&bus, online());
     let driver = driver(&bus.address);

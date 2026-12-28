@@ -78,7 +78,7 @@ pub(super) enum Failure {
 impl Failure {
     /// What the error answer of the program `from` means. An error of the bus itself means that
     /// what it was asked for is not there.
-    fn of_error(message: &Message, from: &str) -> Failure {
+    pub(super) fn of_error(message: &Message, from: &str) -> Failure {
         if from == BUS {
             return Failure::Gone;
         }

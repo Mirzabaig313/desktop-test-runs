@@ -368,6 +368,11 @@ is scheduled, not when it comes.
 - **Another device of the user's:** each toast forbids it (`NotificationMirroring`).
 - **A scheduled toast whose time comes as the app closes** can land after the last removal of a
   `clear`, and stays. An app that starts locked calls `clear` at its start, which takes it away.
+- **A scheduled toast that Windows does not take back** comes when it is due, with its text, also after a
+  `clear`. The half asks again, first after 1 s and then at growing gaps up to 60 s, and takes the toast
+  away once it has come; when the app closes first, it stays until the next `clear`. One of an earlier
+  run that comes just before this run's first look can cover a newer one of the same id. Not seen on a
+  real Windows.
 - **A `clear` removes from the notification center.** Whether it takes away a banner that is on the
   screen at that moment is not known.
 

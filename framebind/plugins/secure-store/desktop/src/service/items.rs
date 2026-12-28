@@ -55,6 +55,12 @@ const MAX_COLLECTIONS: usize = 256;
 /// How often a put begins when what it wrote was deleted by a program beside it.
 const MAX_PUT_ROUNDS: usize = 3;
 
+/// The answer to `GetSecret`: the session, the parameters of an encryption, the bytes and their type.
+pub(super) type SecretAnswer<'a> = (ObjectPath<'a>, &'a [u8], &'a [u8], &'a str);
+
+/// The answer to `SearchItems`: the open items and the locked ones.
+pub(super) type SearchAnswer = (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>);
+
 /// The path that stands for "no object" and "no prompt".
 pub(super) fn is_no_object(path: &ObjectPath<'_>) -> bool {
     path.as_str() == "/"
@@ -295,8 +301,7 @@ impl Keyring {
             .build(&(self.attributes(name),));
         let answer = self.ask(search).await.map_err(Failure::of_an_item)?;
         let body = answer.body();
-        let (mut open, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-            read(&body).map_err(Failure::of_an_item)?;
+        let (mut open, locked) = read::<SearchAnswer>(&body).map_err(Failure::of_an_item)?;
         if !is_within_the_cap(open.len(), locked.len()) {
             return Err(Failure::Damaged);
         }
@@ -426,8 +431,8 @@ impl Keyring {
         }
         let answer = answer.map_err(Failure::of_an_item)?;
         let body = answer.body();
-        let (session, parameters, value, content_type): (ObjectPath<'_>, &[u8], &[u8], &str) =
-            read(&body).map_err(Failure::of_an_item)?;
+        let (session, parameters, value, content_type) =
+            read::<SecretAnswer<'_>>(&body).map_err(Failure::of_an_item)?;
         if session != *self.session.path {
             return Err(Failure::Damaged);
         }

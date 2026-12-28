@@ -29,6 +29,8 @@ use settings::{Decoded, PortalValue, SystemSettings, decode};
 
 #[cfg(target_os = "linux")]
 mod following;
+#[cfg(all(fuzzing, target_os = "linux"))]
+pub mod fuzz_entry;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]

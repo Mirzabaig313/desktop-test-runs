@@ -30,6 +30,8 @@ use zbus::{OwnedObjectPath, Proxy};
 use crate::picked_path::PickedPath;
 
 mod file;
+#[cfg(fuzzing)]
+pub mod fuzz_entry;
 mod request;
 mod stop;
 

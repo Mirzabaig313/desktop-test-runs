@@ -18,12 +18,15 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_lite::{FutureExt, future};
+use zbus::message::Message;
 use zbus::{OwnedVariant, Variant};
 
 use crate::connection::{Connection, block_on, drive, within};
 
 mod call;
 mod desktop;
+#[cfg(fuzzing)]
+pub(crate) mod fuzz_entry;
 mod late;
 mod names;
 mod slots;
@@ -474,7 +477,10 @@ async fn version<const SLOTS: usize>(
     let mut answers = Answers::of(connection);
     answers.send(link, message).await?;
     let answer = answers.wait().await?.ok_or(Failure::Failed)?;
-    let version = answer.body().deserialize::<OwnedVariant>();
-    let version = version.ok().and_then(|version| u32::try_from(version).ok());
-    version.ok_or(Failure::Failed)
+    read_version(&answer).ok_or(Failure::Failed)
+}
+
+fn read_version(answer: &Message) -> Option<u32> {
+    let version = answer.body().deserialize::<OwnedVariant>().ok()?;
+    u32::try_from(version).ok()
 }

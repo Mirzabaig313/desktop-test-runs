@@ -45,7 +45,7 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    fn of(error: &zbus::Error) -> Failure {
+    pub(super) fn of(error: &zbus::Error) -> Failure {
         let Some(name) = error_name(error) else {
             return Failure::Failed;
         };

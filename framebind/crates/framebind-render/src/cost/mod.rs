@@ -207,25 +207,6 @@ impl Scene {
         self.cost_walk(surface, routing, glass, None)
     }
 
-    /// The cost as a backend draws the scene, with the opaque path when `opaque` says how it
-    /// ordered the frame. That compares every primitive with the quads after it, so call it only
-    /// for a report.
-    #[cfg_attr(
-        not(target_os = "windows"),
-        expect(
-            dead_code,
-            reason = "the Direct3D 11 backend, its only caller, is built on Windows only"
-        )
-    )]
-    pub(crate) fn cost_drawn(
-        &self,
-        surface: Size,
-        (routing, glass): (ClipRouting, GlassForm<'_>),
-        opaque: Option<FrameOrdering>,
-    ) -> FrameCost {
-        self.cost_walk(surface, routing, glass, opaque)
-    }
-
     /// `opaque` is how the opaque path orders the frame, or `None` without it.
     fn cost_walk(
         &self,

@@ -11,6 +11,7 @@ mod orders;
 
 use std::sync::PoisonError;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 pub use orders::{TestSystem, check_random_orders};
@@ -82,6 +83,29 @@ pub fn run_until_idle<S: NoticeSurface>(
             pass_time(engine, step_ms);
         }
     }
+}
+
+/// What a call that does not go on waits for.
+enum Awaited {
+    /// A method of the surface, which runs or hangs.
+    Method,
+    Time,
+}
+
+/// What the call on `caller` waits for; `None` while it, or the pace thread that removes ahead of it,
+/// has something to do or has not seen the time that it is.
+fn awaited<S: NoticeSurface>(engine: &NoticeEngine<S>, caller: ThreadId) -> Option<Awaited> {
+    let state = engine.shared.lock();
+    let concerned = 1 + usize::from(state.is_pace_removing);
+    if !state.clock.has_waiting(caller) || state.clock.count_waiting() < concerned {
+        return None;
+    }
+    let is_method_awaited = state.jobs.iter().any(|job| !job.is_given_up);
+    Some(if is_method_awaited {
+        Awaited::Method
+    } else {
+        Awaited::Time
+    })
 }
 
 /// What became of a [`LatePost`] that a surface was given.

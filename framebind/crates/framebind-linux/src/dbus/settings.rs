@@ -230,6 +230,13 @@ impl SystemSettings {
         }
     }
 
+    #[cfg(fuzzing)]
+    pub(super) fn assert_in_range(&self) {
+        assert!((0.5..=3.0).contains(&self.text_scale));
+        let parts = self.accent.unwrap_or_default();
+        assert!(parts.iter().all(|part| (0.0..=1.0).contains(part)));
+    }
+
     /// GNOME turns animations off where the portal says `reduced-motion`.
     pub(crate) fn reduce_motion(&self) -> bool {
         self.reduced_motion || !self.animations

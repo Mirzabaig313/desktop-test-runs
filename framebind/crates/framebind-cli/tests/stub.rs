@@ -1,29 +1,19 @@
-//! The real binary with shell stubs in place of the tools. On Windows a stub would have to be a
-//! `.exe`.
+//! The real binary with shell stubs in place of the tools. `PATH` holds only the stubs, so they may use
+//! shell builtins only. On Windows a stub would have to be a `.exe`.
 #![cfg(unix)]
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod stubs;
 mod support;
 mod version;
 
+use stubs::{output_of, start, stub, write};
 use support::TempFolder;
 use version::pin;
-
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().expect("a parent")).expect("the folder is created");
-    fs::write(path, text).expect("the file is written");
-}
-
-/// `PATH` holds only stubs, so `body` may use shell builtins only.
-fn stub(path: &Path, body: &str) {
-    write(path, &format!("#!/bin/sh\n{body}\n"));
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("the stub runs");
-}
 
 const APPLE_TARGET_ECHOES: &str =
     r#"echo "aarch64-apple-ios"; echo "aarch64-apple-ios-sim"; echo "aarch64-apple-darwin""#;
@@ -120,9 +110,7 @@ fn doctor(root: &Path, bin: &Path, sdk: &Path) -> Output {
 }
 
 fn doctor_in(root: &Path, folder: &Path, bin: &Path, sdk: &Path, extra: &[&str]) -> Output {
-    doctor_command(root, folder, bin, sdk, extra)
-        .output()
-        .expect("the framebind binary runs")
+    output_of(&mut doctor_command(root, folder, bin, sdk, extra))
 }
 
 fn doctor_command(root: &Path, folder: &Path, bin: &Path, sdk: &Path, extra: &[&str]) -> Command {
@@ -213,14 +201,14 @@ fn doctor_prints_the_apple_rows_end_to_end() {
 fn doctor_prints_the_linux_rows_end_to_end() {
     let folder = TempFolder::new("doctor-linux");
     let (bin, sdk) = stub_machine(&folder.path);
-    let output = doctor_command(&folder.path, &folder.path, &bin, &sdk, &[])
+    let mut doctor = doctor_command(&folder.path, &folder.path, &bin, &sdk, &[]);
+    doctor
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("LD_LIBRARY_PATH")
         .env("DISPLAY", ":0")
         .env("XDG_CURRENT_DESKTOP", "secret-desktop")
-        .env("VK_LAYER_PATH", "/secret/layers")
-        .output()
-        .expect("the framebind binary runs");
+        .env("VK_LAYER_PATH", "/secret/layers");
+    let output = output_of(&mut doctor);
     let report = String::from_utf8(output.stdout).expect("the report is UTF-8");
     let rows = [
         "C library",
@@ -312,7 +300,8 @@ fn a_failing_security_with_v_leaks_no_identity_end_to_end() {
 
 /// Writes from a thread, since the tool may stop reading.
 fn fix_with_input(root: &Path, bin: &Path, sdk: &Path, log: &Path, input: Vec<u8>) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_framebind"))
+    let mut doctor = Command::new(env!("CARGO_BIN_EXE_framebind"));
+    doctor
         .args(["doctor", "--offline", "--fix"])
         .current_dir(root)
         .env("PATH", bin)
@@ -324,9 +313,8 @@ fn fix_with_input(root: &Path, bin: &Path, sdk: &Path, log: &Path, input: Vec<u8
         .env_remove("ANDROID_SERIAL")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the framebind binary runs");
+        .stderr(Stdio::piped());
+    let mut child = start(&mut doctor);
     let mut stdin = child.stdin.take().expect("standard input is piped");
     let writer = std::thread::spawn(move || drop(stdin.write_all(&input)));
     let output = child.wait_with_output().expect("the run ends");
@@ -551,7 +539,8 @@ exit "${GRADLE_EXIT:-0}""#,
         for name in ["cargo", "gradle", "zipalign", "adb"] {
             drop(fs::remove_file(self.log.join(name)));
         }
-        let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
+        let mut framebind = Command::new(env!("CARGO_BIN_EXE_framebind"));
+        framebind
             .arg(command)
             .args(arguments)
             .current_dir(folder)
@@ -560,9 +549,8 @@ exit "${GRADLE_EXIT:-0}""#,
             .env("ANDROID_HOME", &self.sdk)
             .env("STUB_LOG", &self.log)
             .env_remove("ANDROID_SERIAL")
-            .envs(extra.iter().copied())
-            .output()
-            .expect("the framebind binary runs");
+            .envs(extra.iter().copied());
+        let output = output_of(&mut framebind);
         BuildRun {
             code: output.status.code(),
             out: String::from_utf8(output.stdout).expect("UTF-8"),
@@ -699,14 +687,14 @@ fn build_refusals_run_no_tool_end_to_end() {
     let run = machine.build(&good.join("app"), &["--abi", "mips"], &[]);
     assert_eq!(run.code, Some(64), "unknown --abi: {}", run.err);
     run.assert_no_build("unknown --abi");
-    let no_sdk = Command::new(env!("CARGO_BIN_EXE_framebind"))
+    let mut without_sdk = Command::new(env!("CARGO_BIN_EXE_framebind"));
+    without_sdk
         .arg("build")
         .current_dir(good.join("app"))
         .env("PATH", &machine.bin)
         .env("STUB_LOG", &machine.log)
-        .env_remove("ANDROID_HOME")
-        .output()
-        .expect("the framebind binary runs");
+        .env_remove("ANDROID_HOME");
+    let no_sdk = output_of(&mut without_sdk);
     assert_eq!(no_sdk.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&no_sdk.stderr).starts_with("no Android SDK"));
     fs::remove_file(machine.sdk.join("build-tools/36.0.0/zipalign")).expect("removed");

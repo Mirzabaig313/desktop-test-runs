@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use framebind_core::plugin::Writer;
-use framebind_plugin_notifications::platform::{NoticeEngine, SHOW, TAPPED};
+use framebind_plugin_notifications::platform::{ABILITIES, NoticeEngine, SHOW, TAPPED};
 use framebind_test::plugin::half::{EventLog, HalfDriver, SentEvent};
 
 use super::*;
@@ -37,6 +37,20 @@ impl App {
         let windows = &self.windows;
         windows.wait_until("a class", |state| !state.served.is_empty());
         windows.with(|state| Arc::clone(&state.served[0].2))
+    }
+
+    /// Waits until the half has filed the class that it serves. Windows has the class a moment
+    /// sooner, and until then the class thread takes it back at a close, not the close itself.
+    fn wait_until_filed(&self) {
+        const TELLS_PLACE_OF_TAP: usize = 3;
+        let start = Instant::now();
+        let is_filed = || {
+            let abilities = self.driver.call(ABILITIES, Vec::new()).answer();
+            abilities.expect("the abilities")[TELLS_PLACE_OF_TAP] == 1
+        };
+        while !is_filed() {
+            assert!(start.elapsed() < Duration::from_secs(10), "no class");
+        }
     }
 
     fn listen(&self) -> EventLog {
@@ -282,6 +296,7 @@ fn a_flood_tells_the_first_and_the_newest() {
 #[test]
 fn activate_after_the_close_tells_nothing() {
     let app = App::start_served();
+    app.wait_until_filed();
     let log = app.listen();
     let door = app.door();
     app.close();

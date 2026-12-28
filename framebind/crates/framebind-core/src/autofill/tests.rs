@@ -309,10 +309,13 @@ fn a_secret_gives_no_width_of_its_own() {
 #[test]
 fn debug_prints_no_box() {
     let mut f = form();
-    let printed = format!("{:?}", f.fields()[0]);
-    assert!(printed.contains("Username"), "{printed}");
-    assert!(!printed.contains("bounds"), "{printed}");
-    assert!(!printed.contains("600"), "{printed}");
+    let field = &f.fields()[0];
+    // The whole text, since the random number of the id can hold the box's digits.
+    let expected = format!(
+        "AutofillField {{ id: {:?}, hint: Username, config: {:?}, focused: false, .. }}",
+        field.id, field.config
+    );
+    assert_eq!(format!("{field:?}"), expected);
 }
 
 #[test]

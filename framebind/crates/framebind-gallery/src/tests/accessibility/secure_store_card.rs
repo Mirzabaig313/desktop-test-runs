@@ -452,15 +452,17 @@ fn a_second_press_takes_the_place_of_the_first() {
 #[test]
 fn leaving_the_page_cancels_the_call() {
     let (mut app, shown, native, sent) = held_card();
-    press_button(&mut app, "Read it back");
-    let call = next_call(&native, &sent, GET);
+    // The one call that has no limit of its own, at which a cancel goes out too.
+    press_button(&mut app, "Unlock the store");
+    let call = next_call(&native, &sent, UNLOCK);
     app.update(|| shown.set(false));
     app.settle();
-    let cancelled = native
-        .take()
-        .iter()
-        .any(|m| matches!(m, Outgoing::Cancel { id, .. } if *id == call));
-    assert!(cancelled, "the call ends with the page");
+    // The call's own thread sends the cancel, once it woke.
+    let is_cancel = |m: &Outgoing| matches!(m, Outgoing::Cancel { id, .. } if *id == call);
+    while !native.take().iter().any(is_cancel) {
+        sent.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the call ends with the page");
+    }
     app.assert_at_rest();
 }
 

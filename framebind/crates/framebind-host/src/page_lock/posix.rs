@@ -3,6 +3,8 @@
 
 use std::ffi::{c_int, c_long, c_void};
 use std::sync::OnceLock;
+#[cfg(test)]
+use std::sync::{Mutex, PoisonError};
 
 use super::{Kernel, PageLocks, limit_line};
 
@@ -82,19 +84,34 @@ pub fn page_size_and_limit(constants: &Constants) -> (usize, u64) {
     )
 }
 
+/// What the next [`install`] of a test does between the making of the lock and its installation.
+#[cfg(test)]
+pub(super) static BEFORE_INSTALL: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+#[cfg(test)]
+fn run_before_install() {
+    let step = BEFORE_INSTALL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(step) = step {
+        step();
+    }
+}
+
 /// Installs the page lock for the process and logs the limit to `info`. Only the first call has an
-/// effect. Call it before the app is built, so that every secret buffer is locked.
+/// effect, and every call returns with the lock in place. Call it before the app is built, so that
+/// every secret buffer is locked.
 pub fn install(constants: &Constants, info: &dyn Fn(&str)) {
     static LOCKS: OnceLock<PageLocks<PosixKernel>> = OnceLock::new();
-    let mut first = false;
     let locks = LOCKS.get_or_init(|| {
-        first = true;
         let (page, limit) = page_size_and_limit(constants);
         info(&limit_line(limit));
         PageLocks::new(PosixKernel, page, limit)
     });
-    if first {
-        // Keeps a lock that another crate installed first. This one is then unused.
-        framebind_text::install_page_lock(locks);
-    }
+    #[cfg(test)]
+    run_before_install();
+    // Every caller does this, so that none returns before a lock is there. Keeps a lock that was
+    // installed first.
+    framebind_text::install_page_lock(locks);
 }

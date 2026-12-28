@@ -72,6 +72,9 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzz_entry;
 mod half;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -86,7 +89,11 @@ mod registration;
               the shell"
 )]
 mod toast;
-#[cfg(any(test, target_os = "windows"))]
+#[cfg(any(test, fuzzing, target_os = "windows"))]
+#[cfg_attr(
+    all(fuzzing, not(target_os = "windows")),
+    allow(dead_code, reason = "a fuzz target reads the launch text alone")
+)]
 mod toast_rules;
 #[cfg(any(test, target_os = "windows"))]
 mod toast_surface;

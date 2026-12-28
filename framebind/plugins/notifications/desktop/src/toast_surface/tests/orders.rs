@@ -14,10 +14,11 @@ const ORDERS: u32 = 700;
 enum Kind {
     /// It is there as the call returns.
     Prompt,
-    /// It is up to 900 ms on its way, in neither list, and a removal takes up to 900 ms too.
+    /// It is up to 900 ms on its way, in neither list, and a removal takes up to 900 ms too. The
+    /// scheduler takes 900 ms.
     Late,
-    /// The same, and the time of a scheduled one comes often. It arrives by itself, up to 900 ms
-    /// later, also behind a newer show.
+    /// The same, and the time of a scheduled one comes often. It arrives by itself, 900 ms later,
+    /// also behind a newer show.
     ComesDue,
 }
 
@@ -81,6 +82,8 @@ impl TestSystem for Machine {
             }
             if self.kind != Kind::Prompt {
                 state.landing_ms = 1 + detail % 900;
+                // The longest, so that a show lands sooner and would be covered.
+                state.arrival_ms = Some(900);
                 state.removal_ms = detail % 900;
             }
             let count = state.schedule.len();
@@ -95,11 +98,16 @@ impl TestSystem for Machine {
         self.windows.with(|state| state.pass(millis));
     }
 
+    fn is_hanging(&self) -> Option<bool> {
+        Some(self.windows.with(|state| state.hangs.is_some()))
+    }
+
     fn recover(&self) {
         self.windows.with(|state| {
             settle(state);
             state.land_all();
             state.landing_ms = 0;
+            state.arrival_ms = None;
             state.removal_ms = 0;
         });
     }

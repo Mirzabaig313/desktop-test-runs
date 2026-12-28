@@ -25,7 +25,7 @@ pub(super) fn read_end(payload: &[u8]) -> Result<u32, PluginError> {
 }
 
 /// Checks a channel name, which no surface uses.
-pub(super) fn read_channel_name(payload: &[u8]) -> Result<(), PluginError> {
+pub(crate) fn read_channel_name(payload: &[u8]) -> Result<(), PluginError> {
     let name = decode_channel_name(payload).map_err(|_| PluginError::BadMessage)?;
     validate_channel_name(name).map_err(|_| PluginError::BadMessage)
 }

@@ -1,10 +1,13 @@
-//! Entry point of the `secure_store_blob` fuzz target in `fuzz/`. Built only with `--cfg fuzzing`.
+//! Entry points of the `secure_store_blob` and `keyring_answer` fuzz targets in `fuzz/`. Built only
+//! with `--cfg fuzzing`.
 
 use framebind_plugin_secure_store::MAX_SECRET_BYTES;
 use framebind_plugin_secure_store::platform::ErrorCode;
 
 use crate::blob::stand_in::StandIn;
 use crate::blob::{Owner, open, seal};
+#[cfg(target_os = "linux")]
+pub use crate::service::fuzz_entry::keyring_answer;
 
 /// Reads `bytes` as the file of the secret `token` of the app `com.example.app`. A file that opens
 /// has to be the one that a put writes for the same secret, byte for byte. Only a file with a

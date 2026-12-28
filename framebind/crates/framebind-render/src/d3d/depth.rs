@@ -29,8 +29,8 @@ pub(crate) struct Depth {
 }
 
 impl Depth {
-    /// The view of a buffer of `size`, cleared for a new frame.
-    pub(crate) fn cleared_view(
+    /// The view of a buffer of `size`. A frame drawn with depth clears it first ([`clear`]).
+    pub(crate) fn view(
         &mut self,
         gpu: &Gpu,
         size: Size,
@@ -46,7 +46,6 @@ impl Depth {
             Some(target) => target,
             None => make(gpu, size)?,
         };
-        clear(gpu, &target.view);
         Ok(&self.target.insert(target).view)
     }
 
@@ -75,7 +74,8 @@ fn make(gpu: &Gpu, size: Size) -> Result<Target, RenderError> {
     })
 }
 
-fn clear(gpu: &Gpu, view: &ID3D11DepthStencilView) {
+/// Clears the buffer to [`CLEARED_DEPTH`] for a frame drawn with depth, and before its release.
+pub(crate) fn clear(gpu: &Gpu, view: &ID3D11DepthStencilView) {
     // SAFETY: the view is live, and only the renderer uses the context.
     unsafe {
         gpu.context
