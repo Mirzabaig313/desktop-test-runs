@@ -19,6 +19,7 @@ This list is made from the manifests. A crate, plugin or example that is not her
 | `framebind-linux` | The Linux host of Framebind: runs a Framebind app in a Wayland window. | [`crates/framebind-linux`](crates/framebind-linux/) |
 | `framebind-look-glass` | The Glass look for Framebind: the colours, type scale and control sizes of Apple's design language, as a theme an app installs. | [`crates/framebind-look-glass`](crates/framebind-look-glass/) |
 | `framebind-motion` | Motion helpers for Framebind: animated show and hide, cross-fade and animated size, built on the core's animation. | [`crates/framebind-motion`](crates/framebind-motion/) |
+| `framebind-notice-center` | The one place that talks to an Apple app's notification center and owns its delegate, for the platform halves of Framebind's plugins. | [`crates/framebind-notice-center`](crates/framebind-notice-center/) |
 | `framebind-plugin-connectivity` | Network state for Framebind apps: whether the device is online, whether the network is metered, and its kind. | [`plugins/connectivity/rust`](plugins/connectivity/rust/) |
 | `framebind-plugin-connectivity-apple` | The connectivity plugin's platform half for Apple systems, for Framebind apps. | [`plugins/connectivity/apple`](plugins/connectivity/apple/) |
 | `framebind-plugin-connectivity-desktop` | The connectivity plugin's platform half for desktop systems, for Framebind apps. | [`plugins/connectivity/desktop`](plugins/connectivity/desktop/) |
@@ -29,6 +30,7 @@ This list is made from the manifests. A crate, plugin or example that is not her
 | `framebind-plugin-https-apple` | The HTTPS plugin's platform half for Apple systems, in Rust over NSURLSession, for Framebind apps. | [`plugins/https/apple`](plugins/https/apple/) |
 | `framebind-plugin-https-desktop` | The HTTPS plugin's platform half for Linux and Windows, over the system's libcurl and WinHTTP, for Framebind apps. | [`plugins/https/desktop`](plugins/https/desktop/) |
 | `framebind-plugin-notifications` | Local notifications for Framebind apps: post, replace, schedule and remove them, and learn which one the user tapped. For Android, Linux and Windows. | [`plugins/notifications/rust`](plugins/notifications/rust/) |
+| `framebind-plugin-notifications-apple` | The notifications plugin's platform half for Apple systems, for Framebind apps. | [`plugins/notifications/apple`](plugins/notifications/apple/) |
 | `framebind-plugin-notifications-desktop` | The notifications plugin's platform half for Linux, over the desktop portal, and Windows, as toasts, for Framebind apps. | [`plugins/notifications/desktop`](plugins/notifications/desktop/) |
 | `framebind-plugin-secure-store` | Keeps a Framebind app's small secrets in the platform's secure store, at a strength the app names. | [`plugins/secure-store/rust`](plugins/secure-store/rust/) |
 | `framebind-plugin-secure-store-apple` | The secure store plugin's platform half for Apple systems, over the data protection keychain, for Framebind apps. | [`plugins/secure-store/apple`](plugins/secure-store/apple/) |

@@ -93,6 +93,9 @@ pub enum SecureStoreError {
     Locked,
     /// The user closed the system's window without unlocking the store. The app goes on without the
     /// secret and does not ask again by itself.
+    ///
+    /// From a **put**, on Linux: also a secret that the user's keyring does not take. The old one is
+    /// still there. The desktop half's docs say which.
     Refused,
     /// A newer version of the app stored this secret, in a form that this version does not know. It
     /// is kept, and a put does not replace it. The app asks the user to update it. `delete` gives

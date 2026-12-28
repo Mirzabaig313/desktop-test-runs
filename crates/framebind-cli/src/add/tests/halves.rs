@@ -94,6 +94,11 @@ fn a_half_goes_to_its_platforms_crate_and_its_line_is_printed() {
              .expect(\"each host is a name, or a name and a port\"))",
         ),
         (
+            "framebind-plugin-notifications-apple",
+            "hello-apple",
+            ".platform_half(framebind_plugin_notifications_apple::NotificationsHalf::new())",
+        ),
+        (
             "framebind-plugin-notifications-desktop",
             "hello-desktop",
             ".platform_half(framebind_plugin_notifications_desktop::NotificationsHalf::new())",
@@ -217,29 +222,22 @@ fn the_kotlin_half_of_each_new_plugin_is_named() {
     assert!(!printed.contains("permission"), "{printed}");
 }
 
-/// No crate of that name is published: `add` names none, and treats it as any unknown name.
+/// The Rust half names both of its others, and says of no system that it has none.
 #[test]
-fn the_notifications_have_no_apple_half() {
-    let name = "framebind-plugin-notifications";
-    let missing = "The plugin has no half for the iPhone and the Mac: each call answers \
-                   Unavailable there.\n";
-    let printed = add(&mut project(), name).expect("added");
-    assert!(printed.ends_with(&format!(
-        "framebind add framebind-plugin-notifications-desktop\n{missing}"
-    )));
-    assert!(!printed.contains("notifications-apple"), "{printed}");
-    let mut android_only = Project::new();
-    let printed = add(&mut android_only, name).expect("added");
-    assert!(!printed.contains("iPhone"), "{printed}");
-    let general = add(&mut project(), "star-rating-apple").expect("added");
-    let printed = add(&mut project(), "framebind-plugin-notifications-apple").expect("added");
-    assert_eq!(printed, general);
+fn the_notifications_have_a_half_for_each_system() {
+    let printed = add(&mut project(), "framebind-plugin-notifications").expect("added");
+    for half in ["apple", "desktop"] {
+        let line = format!("framebind add framebind-plugin-notifications-{half}\n");
+        assert!(printed.contains(&line), "{printed}");
+    }
+    assert!(!printed.contains("has no half"), "{printed}");
 }
 
 #[test]
 fn the_new_halves_say_what_a_line_cannot() {
     for (half, says) in [
         ("notifications-desktop", ".desktop file is installed"),
+        ("notifications-apple", "call request_access from a tap"),
         ("secure-store-apple", "every call answers NotSigned"),
         (
             "secure-store-desktop",

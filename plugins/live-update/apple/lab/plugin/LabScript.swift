@@ -145,9 +145,9 @@ enum LabCalls {
     }
   }
 
-  static func end(slot: Int) { framebind_live_activity_end(UInt32(slot), begin("end \(slot)"), completion) }
+  static func end(slot: Int) { framebind_live_activity_end_slot(UInt32(slot), true, begin("end \(slot)"), completion) }
 
-  static func endAll() { framebind_live_activity_end_all(begin("end_all"), completion) }
+  static func endAll() { framebind_live_activity_end_every(true, begin("end_all"), completion) }
 
   static func show(slot: Int, isFirst: Bool, form: LabForm, value: UInt32, staleMs: UInt32) {
     let isHidden = form == .hidden

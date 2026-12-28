@@ -23,6 +23,9 @@ protocol LiveActivity: Sendable {
     func followStates(_ told: @escaping @Sendable (LiveActivityState) -> Void) async
 }
 
+/// The app or the phone can have no Live Activity.
+struct LiveUnavailable: Error {}
+
 /// What a show posts.
 struct LivePost: Sendable {
     let attributes: FramebindLiveUpdateAttributesV1
@@ -35,7 +38,7 @@ protocol LiveSystem: Sendable {
     /// Every activity of these attributes, those of an earlier run included. It may block. It is empty
     /// also when the system cannot read them, and does not say so.
     func activities() -> [any LiveActivity]
-    /// Starts an activity. It may block.
+    /// Starts an activity. It may block. It throws `LiveUnavailable` when no later try can do better.
     func request(_ post: LivePost) throws -> any LiveActivity
     /// Runs `work`, which may block, on a thread that no other work waits for.
     func run(_ work: @escaping @Sendable () -> Void)
@@ -45,6 +48,9 @@ protocol LiveSystem: Sendable {
     var maxBlockedCalls: Int { get }
     /// Runs `work`, which does not block, after `delay`.
     func after(_ delay: Duration, _ work: @escaping @Sendable () -> Void)
+    /// How long the system still lets the app run once it left the screen, in seconds: very long while
+    /// it is in front.
+    var backgroundTimeRemaining: Double { get }
     /// Asks the system to let the app run on when it leaves the screen, until what this returns is
     /// called; `nil` when the system refuses. `onExpiry` is called when the system wants the time
     /// back.

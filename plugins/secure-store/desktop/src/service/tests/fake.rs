@@ -17,6 +17,7 @@ const PROMPT: &str = "org.freedesktop.Secret.Prompt";
 const SESSION_COLLECTION: &str = "/org/freedesktop/secrets/collection/session";
 const NO_SUCH_OBJECT: &str = "org.freedesktop.Secret.Error.NoSuchObject";
 const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
+const INVALID_ARGUMENTS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 const NO_SESSION: &str = "org.freedesktop.Secret.Error.NoSession";
 const NOT_SUPPORTED: &str = "org.freedesktop.DBus.Error.NotSupported";
 
@@ -683,6 +684,9 @@ impl Ring {
             return call.reply(&());
         }
         can_write?;
+        if self.refuses(&sent.2) {
+            return Err(INVALID_ARGUMENTS);
+        }
         let now = self.clock;
         self.change(&call.object, |item| {
             item.secret = sent.2;
@@ -713,6 +717,12 @@ impl Ring {
 
     fn prompt(&mut self, call: &Call<'_>, answered: &mut Answered) -> Reply {
         self.shown.push(call.object.clone());
+        if let Some(Pending::MakeItem { item, .. }) = self.prompts.get(&call.object)
+            && self.refuses(&item.secret)
+        {
+            self.leave_an_empty_item(call, answered)?;
+            return call.reply(&());
+        }
         match self.prompting {
             Prompting::Accepted if self.never_ends(&call.object) => {}
             Prompting::Accepted => {
@@ -727,17 +737,31 @@ impl Ring {
             }
             Prompting::Leaving => answered.leaves = true,
             Prompting::LeavingAnEmptyItem => {
-                let mut pending = self.prompts.remove(&call.object).ok_or(NO_SUCH_OBJECT)?;
-                if let Pending::MakeItem { item, .. } = &mut pending {
-                    item.secret.clear();
-                    item.content_type = "text/plain".to_owned();
-                }
-                self.accept(pending, &call.caller);
-                answered.signals.push(completed(&call.object, true, None));
+                self.leave_an_empty_item(call, answered)?;
             }
             Prompting::Waiting | Prompting::AcceptedAtTheDismissal => {}
         }
         call.reply(&())
+    }
+
+    /// Whether KeePassXC finds one of its references in a secret.
+    fn refuses(&self, secret: &[u8]) -> bool {
+        self.prompts_always && secret.windows(5).any(|part| part == b"{REF:")
+    }
+
+    fn leave_an_empty_item(
+        &mut self,
+        call: &Call<'_>,
+        answered: &mut Answered,
+    ) -> Result<(), &'static str> {
+        let mut pending = self.prompts.remove(&call.object).ok_or(NO_SUCH_OBJECT)?;
+        if let Pending::MakeItem { item, .. } = &mut pending {
+            item.secret.clear();
+            item.content_type = "text/plain".to_owned();
+        }
+        self.accept(pending, &call.caller);
+        answered.signals.push(completed(&call.object, true, None));
+        Ok(())
     }
 
     /// KeePassXC opens the window of one database alone, and waits for the others too.

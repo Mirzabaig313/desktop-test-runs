@@ -51,6 +51,7 @@ const GONE: [&str; 4] = [
 ];
 
 const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
+const INVALID_ARGUMENTS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 
 /// Why a step has no good answer. It holds nothing that the service said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +65,8 @@ pub(super) enum Failure {
     TimedOut,
     /// The object that was asked is there no more.
     Gone,
+    /// The service does not take what it was given, and changed nothing.
+    NotTaken,
     Locked,
     /// The user closed the service's window.
     Refused,
@@ -93,6 +96,8 @@ impl Failure {
             Failure::Gone
         } else if name == IS_LOCKED {
             Failure::Locked
+        } else if name == INVALID_ARGUMENTS {
+            Failure::NotTaken
         } else {
             Failure::Unavailable
         }
@@ -101,9 +106,11 @@ impl Failure {
     /// What the app hears.
     pub(super) fn code(self) -> ErrorCode {
         match self {
-            Failure::Unavailable | Failure::Lost | Failure::Gone | Failure::Malformed => {
-                ErrorCode::Unavailable
-            }
+            Failure::Unavailable
+            | Failure::Lost
+            | Failure::Gone
+            | Failure::NotTaken
+            | Failure::Malformed => ErrorCode::Unavailable,
             Failure::TimedOut => ErrorCode::TimedOut,
             Failure::Locked => ErrorCode::Locked,
             Failure::Refused => ErrorCode::Refused,

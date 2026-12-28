@@ -167,8 +167,6 @@ EOF
     lines="$out/$half-halves.txt"
     : >"$lines"
     for plugin in connectivity file-picker https notifications secure-store; do
-      # The notifications have no half for the iPhone and the Mac.
-      [ "$half-$plugin" != apple-notifications ] || continue
       framebind_in_app add "framebind-plugin-$plugin"
       [ "$half" != android ] || continue
       framebind_in_app add "framebind-plugin-$plugin-$half"

@@ -34,7 +34,7 @@ plugin.framebind-plugin-secure-store.class = dev.framebind.plugin.securestore.Se
 """
 # The crates of the halves, for each of which `framebind add` prints one line, in app.sh's order.
 PRINTED = {
-    "apple": ("connectivity", "file_picker", "https", "secure_store"),
+    "apple": ("connectivity", "file_picker", "https", "notifications", "secure_store"),
     "desktop": ("connectivity", "file_picker", "https", "notifications", "secure_store"),
 }
 HOSTS_KEY = "dev.framebind.plugin.https.ALLOWED_HOSTS"

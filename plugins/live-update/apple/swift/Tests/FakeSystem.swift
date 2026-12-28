@@ -169,13 +169,14 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
     private var holds = 0
     private var releases: [Int] = []
     private var expiresAtOnce = false
+    private var timeRemaining = Double.greatestFiniteMagnitude
     private var listHang: DispatchSemaphore?
     private var listCalls = 0
     private var emptyReads = 0
     private var usesThreads = false
     /// Work on a thread of its own that has not returned.
     private var openRuns = 0
-    private var refuses = false
+    private var refusal: (any Error)?
     private var onRequest: (@Sendable () -> Void)?
     private var newEnds: EndBehaviour = .dismissed
     private var listsNew = true
@@ -188,7 +189,7 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
     }
 
     // What a test sets.
-    func refuseRequests() { lock.withLock { refuses = true } }
+    func refuseRequests(with error: any Error = Refused()) { lock.withLock { refusal = error } }
     func beforeRequest(_ work: @escaping @Sendable () -> Void) { lock.withLock { onRequest = work } }
     func newActivities(end: EndBehaviour) { lock.withLock { newEnds = end } }
     /// The system's list never holds an activity that this run started.
@@ -220,6 +221,7 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
             held = [:]
         }
     }
+    func setTimeRemaining(_ seconds: Double) { lock.withLock { timeRemaining = seconds } }
     func expireAtOnce() { lock.withLock { expiresAtOnce = true } }
 
     // What a test reads.
@@ -272,7 +274,7 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
     func request(_ post: LivePost) throws -> any LiveActivity {
         lock.withLock { onRequest }?()
         return try lock.withLock {
-            if refuses { throw Refused() }
+            if let refusal { throw refusal }
             let id = "new \(requested.count)"
             let activity = FakeActivity(id, slot: post.attributes.slot, end: newEnds, post: post)
             requested.append(activity)
@@ -299,6 +301,8 @@ final class FakeSystem: LiveSystem, @unchecked Sendable {
     func after(_ delay: Duration, _ work: @escaping @Sendable () -> Void) {
         lock.withLock { timers.append((now + delay, work)) }
     }
+
+    var backgroundTimeRemaining: Double { lock.withLock { timeRemaining } }
 
     func beginBackgroundTask(
         onExpiry: @escaping @Sendable () -> Void
@@ -369,9 +373,9 @@ struct Calls {
         return answers
     }
 
-    func end(_ slots: Set<Int>?) -> Answers {
+    func end(_ slots: Set<Int>?, holdsApp: Bool = true) -> Answers {
         let answers = Answers()
-        activities.end(slots, answers.answer())
+        activities.end(slots, holdsApp: holdsApp, answers.answer())
         return answers
     }
 }

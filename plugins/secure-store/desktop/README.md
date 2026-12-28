@@ -100,9 +100,9 @@ under the app's name.** `in_hardware()` is `NoHardware`.
 ## What each keyring does
 
 Read in the sources of the versions named; the tests run against a fake service that behaves so.
-GNOME Keyring and KWallet also ran with this crate on 2026-12-27, in a container, over `dbus-daemon`
-and `dbus-broker`, with nobody at a window. **KeePassXC gave no result:** it crashed there. **No
-keyring of a person's own desktop has been tried.**
+All three also ran with this crate on 2026-12-28, in the versions of Debian 13 (GNOME Keyring 48.0,
+KWallet 6.13.0, KeePassXC 2.7.10), over `dbus-daemon` and `dbus-broker`, with nobody at a window.
+**What a person does at a window, and the keyring of a person's own desktop, have not been tried.**
 
 | | GNOME Keyring 48 | KWallet 6.13 | KeePassXC 2.7.10 |
 | --- | --- | --- | --- |
@@ -110,6 +110,7 @@ keyring of a person's own desktop has been tried.**
 | Says what a locked collection holds | yes | yes | no, so "nothing found" beside a locked one is `Locked` |
 | A new item | at once | at once; on the disk about 5 s later | behind a prompt, also with nothing to ask |
 | A deleted item | at once | at once | behind a prompt, which as installed asks the user; it goes to the recycle bin |
+| A secret it does not take | none | none | one that holds a reference, `{REF:...}` |
 | A prompt that is given up | closes its window | leaves its window | leaves its window |
 
 KWallet 5.97 to 5.99 refuses the plain transfer, and every call is `Unavailable`.
@@ -119,6 +120,12 @@ gives it up then and the call is `Locked`. **The window stays, and a later "yes"
 the item.** A put after that, in the same run of the app, makes a new item, which the late "yes"
 does not reach. After a restart of the app the window is not known any more. No other call but
 `unlock` shows a window.
+
+**KeePassXC (2.7.0 and later) refuses a secret that holds one of its references,** such as
+`{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}`, anywhere in it and in any case of letters. The put is
+`Refused`, and an old secret under that name stays as it was. Other placeholders (`{TITLE}`,
+`{T-CONV:...}`) are kept and read unchanged. An app that has to keep such a text encodes it first,
+in Base64 for example.
 
 The crate docs have the answer to each call by the state of the keyring, the time limits, and what
 is wiped.

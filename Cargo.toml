@@ -23,6 +23,8 @@ members = [
     "crates/framebind-look-glass",
     # Motion helpers (animated show and hide, cross-fade, animated size); uses core only.
     "crates/framebind-motion",
+    # An Apple app's notification center, which the plugins' Apple halves share.
+    "crates/framebind-notice-center",
     # The session-bus connection of the plugins' Linux halves.
     "crates/framebind-portal",
     "crates/framebind-render",
@@ -62,6 +64,8 @@ members = [
     "plugins/live-update/desktop",
     # The Live Updates plugin's Rust half; its Kotlin half is the Gradle module :plugin-live-update.
     "plugins/live-update/rust",
+    # The notifications plugin's platform half for Apple systems.
+    "plugins/notifications/apple",
     # The notifications plugin's platform half on desktop systems.
     "plugins/notifications/desktop",
     # The notifications plugin's Rust half; its Kotlin half is the Gradle module

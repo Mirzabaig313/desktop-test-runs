@@ -170,6 +170,13 @@
 //! place of writing over the old one, and a late "yes" does not reach it. The window of an earlier
 //! run is not known, and a late "yes" there deletes what was stored since.
 //!
+//! **KeePassXC does not take a secret that holds one of its references,** a text such as
+//! `{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}`, anywhere in it and in any case of letters
+//! (2.7.0 and later). The put is `Refused`, and an old secret under that name stays as it was. A
+//! random key practically never holds one; a text that the user wrote can. An app that has to keep
+//! such a text encodes it first, in Base64 for example. Everything else is read as it was put,
+//! KeePassXC's other placeholders too.
+//!
 //! A new item that KeePassXC ended half way can be left without a secret. The put was `Refused`,
 //! and a `get` takes that item for none.
 //!

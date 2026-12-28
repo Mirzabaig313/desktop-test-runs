@@ -498,6 +498,9 @@ impl Keyring {
         match self.ask(set).await {
             Ok(_) => progress.may_have_stored = true,
             Err(Failure::Gone) => return Ok(Vec::new()),
+            // KeePassXC takes no secret with one of its references in it, and says so before it
+            // changes the old one. For a new item its prompt ends as refused.
+            Err(Failure::NotTaken) => return Err(Failure::Refused),
             Err(failure) => {
                 progress.may_have_stored |= failure != Failure::Locked;
                 return Err(failure);

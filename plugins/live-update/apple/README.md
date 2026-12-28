@@ -44,12 +44,22 @@ bundle identifier, before it signs the app.
 
 ## What shows, and where
 
-| | A Live Activity (iPhone, iOS 16.2 or later, Live Activities on) | A notification (every other case) |
+| | A Live Activity (iPhone, iOS 16.2 or later, Live Activities on, in an app built for them) | A notification (every other case) |
 | --- | --- | --- |
 | Title, text | yes | yes |
 | Chip text, progress | yes | no |
 | Countdown | yes, at `LockScreen::Shown` only | no |
 | Needs the permission to post notifications | no | yes |
+
+**An app that is not built for Live Activities gets the notification:** one whose `Info.plist` lacks
+`NSSupportsLiveActivities`, or that has no WidgetKit extension with the key `FramebindLiveUpdates` (true) in its own
+`Info.plist`. The plugin's extension has it. An app that draws the plugin's activity in a widget
+extension of its own adds it there; without it, a live update is a notification. The Swift functions look at the app's
+own bundle, once, since ActivityKit takes an activity that no extension draws, and says that it is
+on screen. `access` answers `Unsupported` then. When ActivityKit itself refuses a start for good (no
+entitlement, a device without Live Activities, or the user just turned them off), that show is a
+notification too. It needs the permission to post: without that the show is answered
+`NotificationsOff`.
 
 A live update keeps the form its first show had. The first show of a notification raises a banner; a
 later one replaces it in Notification Center with neither banner nor sound.
@@ -79,23 +89,33 @@ shorter time (seen on iOS 18.3 and 26.3 with 15 seconds asked for).
 
 - **At lock and at sign-out: `end_all()`.** It succeeds when the system no longer lists the
   notifications and says that each Live Activity is dismissed. For a notification the system has not
-  delivered yet the half asks twice, a second apart. When it fails, something may still be on screen,
+  delivered yet the half asks once more, a second after the last end. When it fails, something may still be on screen,
   and the half asks again until nothing is.
-- **On an iPhone, a background task around it.** An app that locks as it leaves the screen is
-  suspended soon after, and a suspended app removes nothing: no second removal, no retry, no stale
-  live update, until it runs again. The app holds a background task until `end_all()` is answered. The
-  Swift functions hold one for a Live Activity's end.
+- **On an iPhone the half keeps the app awake for it.** An app that locks as it leaves the screen is
+  suspended within the second, before a removal is over. So `framebind-notice-center` holds a
+  background task from each post and each removal of a notification until the second removal is made,
+  and the Swift functions hold one for a Live Activity's end. Neither begins one in the 10 seconds
+  after the system took such time back: the system would kill the app with it. Neither keeps one when
+  the app has less than 10 seconds left: an app with background tasks of its own shares the 30
+  seconds with these. The app calls `end_all()` as it goes to
+  the background and does nothing more. The system gives about 30 seconds. What is owed after that,
+  and a live update that goes stale while the app is suspended, waits until the app runs again.
 - **Before it quits: `end_all()`, and wait for its answer.** A live update stays on screen when the app
   is killed, its texts for at least 2 minutes, and it can stay after a normal quit too: the process can end before the removal is out.
 - **When it starts: `end_all()`.** It removes what an earlier run left. The first live update call of a
   run does the same; an app that makes none leaves it there.
+  On a Mac this needs both builds signed by one developer. macOS does not list a notification of an
+  ad hoc signed build to a build with another signature, so a developer's own rebuild can leave one
+  that no call removes (seen on macOS 26.6).
 - **The notification center's delegate.** The system shows a notification while the app is in front only
-  when the center's one delegate says so. When the app has set none, the half sets one before the
-  first show of each live update. It shows the half's own notifications, no others, and passes no tap
-  on. An app that posts notifications of its own, or wants their taps, sets its own delegate when it
-  launches; one that it sets later replaces the half's. It then decides about the half's
+  when the center's one delegate says so. When the app has set none, the half sets the one of
+  [`framebind-notice-center`](../../../crates/framebind-notice-center) before the first show of each live
+  update. It shows the notifications of Framebind's plugins, no others; a tap on a live update opens the
+  app and tells it nothing. An app that posts notifications of its own, or wants their taps, sets its own
+  delegate when it launches; one that it sets later replaces the plugins'. It then decides about the half's
   notifications too, whose identifiers start with `dev.framebind.live_update.`. A delegate that lets
-  one through more than a second after its live update ended leaves it there until the next end.
+  one through after the half's second removal, a second after the last end, leaves it there until the
+  next end.
 
 ## What it cannot do
 
@@ -128,17 +148,24 @@ wiped; this crate copies no text of its own. Nothing is logged.
 ## Tests
 
 `cargo test -p framebind-plugin-live-update-apple` runs the half with a fake system on every host, and
-on a Mac the requests and the delegate with UserNotifications' own objects. It posts nothing. One
-program posts real notifications, for a person who follows what it prints:
+`cargo test -p framebind-notice-center` the notification calls, on a Mac with UserNotifications' own
+objects. Neither posts anything. `plugins/notifications/apple/tests/system/run.sh` posts real ones on a
+Mac or in a simulator and reads the system's own lists, with nobody to look. One program posts them
+for a person who follows what it prints:
 
 ```sh
 plugins/live-update/apple/tests/notices/run.sh             # the calls, one after the other
 plugins/live-update/apple/tests/notices/run.sh --lock      # a minute to look at the lock screen
 plugins/live-update/apple/tests/notices/run.sh --quit      # a normal quit with one on screen
+plugins/live-update/apple/tests/notices/run.sh --sweep     # the next run's first call removes it
+plugins/live-update/apple/tests/notices/run.sh --leave     # ends as before an update, one on screen
+plugins/live-update/apple/tests/notices/run.sh --clean     # the run after the update
 plugins/live-update/apple/tests/notices/run.sh --behind    # with another app in front
 plugins/live-update/apple/tests/notices/run.sh --delegate  # an app with a delegate of its own
 plugins/live-update/apple/tests/notices/run.sh --alerts    # alerts that stay until closed
 ```
+
+A second word, `--ask`, has it ask after each step what the person saw.
 
 The Swift side has tests of its own, which run on the Mac with a system and a clock of the test's own,
 and a build check, which makes a stand-in iPhone app with the extension in it and starts neither. Both

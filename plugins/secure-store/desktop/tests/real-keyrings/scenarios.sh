@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The scenarios of `run.sh`, inside the container: each in a new empty home folder, on a bus of its
-# own that ends with it. **Written from the programs' sources and not run.**
+# own that ends with it. Those that need nobody at a window ran on 2026-12-28, with the versions of
+# Debian 13. **Those marked `by hand` are written from the programs' sources and have not run.**
 #
 # Usage: scenarios.sh [--list] [scenario ...]    (`--one <bus> <scenario>` is the script's own)
 # shellcheck disable=SC2329 # each scenario is called by its name, which is a variable
@@ -97,12 +98,29 @@ make_database() { # name, recycle bin on or off
 }
 
 start_keepassxc() { # databases; the first one is opened with the password
-  local files=()
-  for name in "$@"; do files+=("$HOME/$name.kdbx"); done
-  printf '%s\n' "$password" \
-    | keepassxc --config "$HOME/keepassxc.ini" --localconfig "$HOME/local.ini" --pw-stdin "${files[@]}" &
+  local name open=1
+  keepassxc --config "$HOME/keepassxc.ini" --localconfig "$HOME/local.ini" &
   keep
+  # Not with `--pw-stdin`: with it KeePassXC 2.7.10 crashes as it shows its window, also with a
+  # database of its own making (2026-12-28).
+  for _ in $(seq 100); do
+    if keepassxc_window open 2>/dev/null; then open=0; break; fi
+    sleep 0.1
+  done
+  if [ "$open" != 0 ]; then echo "KeePassXC does not answer in 10 s" >&2; return 1; fi
+  keepassxc_window openDatabase string:"$HOME/$1.kdbx" string:"$password"
+  shift
+  for name in "$@"; do keepassxc_window openDatabase string:"$HOME/$name.kdbx"; done
   wait_for_service
+}
+
+# A call of KeePassXC's own D-Bus interface.
+keepassxc_window() { # method, arguments; `open` asks whether it is there
+  local method=$1 path=/keepassxc interface=org.keepassxc.KeePassXC.MainWindow
+  shift
+  if [ "$method" = open ]; then method=Introspect interface=org.freedesktop.DBus.Introspectable; fi
+  dbus-send --session --reply-timeout=20000 --print-reply --dest=org.keepassxc.KeePassXC.MainWindow \
+    "$path" "$interface.$method" "$@" >/dev/null
 }
 
 # KeePassXC has the name before it has opened the database, and says "locked" until then.
@@ -136,6 +154,9 @@ half() { # steps
 
 basics='put a every ok; get a every found; put a two ok; get a two found; count 1'
 gone='delete a true; get a two none; delete a false'
+# A text that is a reference to another entry for KeePassXC, and a text like any other for the rest.
+takes_a_reference='put a reference ok; get a reference found; put a two ok; put a reference ok
+        ; get a reference found; delete a true'
 
 two_programs() { # both put one new name at once
   local round
@@ -162,7 +183,8 @@ gnome_basics() {
     string:org.freedesktop.Secret.Service string:Collections)"
   [[ "$collections" == */collection/session* ]]
   restart; start_gnome
-  half "get a two found; $gone; put a reference ok; get a reference found"
+  half "get a two found; $gone"
+  half "$takes_a_reference"
 }
 gnome_two_programs() { start_gnome; two_programs; }
 gnome_lock_in_a_loop() {
@@ -208,7 +230,8 @@ kwallet_basics() {
   half "get a every Locked; unlock ok; $basics"
   sleep 6
   restart; start_kwallet
-  half "unlock ok; get a two found; $gone; put a reference ok; get a reference found"
+  half "unlock ok; get a two found; $gone"
+  half "unlock ok; $takes_a_reference"
   cat "$XDG_DATA_HOME"/kwalletd/*_attributes.json
 }
 kwallet_two_programs() { start_kwallet; half 'unlock ok'; two_programs; }
@@ -249,10 +272,26 @@ kwallet_killed_after_a_put() {
 keepassxc_basics() {
   make_database first True; keepassxc_settings false false
   start_keepassxc_opened first
-  half "$basics; $gone; put a reference ok; get a reference found; put a two ok"
+  half "$basics; $gone; put a two ok"
+  keepassxc_references
   sleep 2
   restart; start_keepassxc_opened first
-  half 'get a two found; clear ok'
+  # The refused put of a new name left an item without a secret.
+  half 'get a two found; get b reference none; count 2; put b one ok; get b one found; clear ok'
+}
+# It refuses a secret with a reference in it, for a new name and for `a`, whose secret stays. What
+# only looks like one, and its other placeholders, come back as they were put.
+keepassxc_references() {
+  local secret
+  for secret in reference 'x{REF:T@T:y}z' '{ref:p@i:x}' '{REF:P@O:x}' '255:{REF:P@I:1}'; do
+    half "put b $secret Refused; get b $secret none; put a $secret Refused; get a two found
+        ; delete b true"
+  done
+  for secret in '{TITLE}' '{T-CONV:/{TITLE}/UPPER/}' '{REF:X@I:1}' '{REF:P@I:}' '0:{REF:P@I:1}'; do
+    half "put b $secret ok; get b $secret found; put a $secret ok; get a $secret found
+        ; put a two ok; delete b true"
+  done
+  half 'put b reference Refused'
 }
 keepassxc_two_programs() {
   make_database first True; keepassxc_settings false false
@@ -328,7 +367,7 @@ if [ "${1:-}" = --one ]; then
   exit 0
 fi
 
-# A screen in memory: without one (Qt's "offscreen") KeePassXC 2.7.10 crashed as it opened its database.
+# A screen in memory, for KeePassXC's window.
 export QT_QPA_PLATFORM=xcb DISPLAY=:7
 Xvfb :7 -screen 0 1280x800x24 >/dev/null 2>&1 &
 screen=$!

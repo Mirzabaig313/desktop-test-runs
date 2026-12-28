@@ -106,7 +106,13 @@ pub(super) const PLUGINS: [Plugin; 5] = [
                    not ask by itself: call request_access from a tap of the user's. The README of \
                    framebind-plugin-notifications says how the app names its small icon.\n",
         },
-        apple: None,
+        apple: Some(RustHalf {
+            value: "framebind_plugin_notifications_apple::NotificationsHalf::new()",
+            note: "Nothing shows until the user allowed it, and the plugin does not ask by itself: \
+                   call request_access from a tap of the user's. A locked screen can show the title \
+                   of every notification: the README of framebind-plugin-notifications-apple says \
+                   what each system shows.\n",
+        }),
         desktop: Some(RustHalf {
             value: "framebind_plugin_notifications_desktop::NotificationsHalf::new()",
             note: "GNOME shows the notifications of an app only once its .desktop file is \

@@ -1,8 +1,7 @@
 # framebind-plugin-notifications
 
-**Android, Linux and Windows have a platform half; an iPhone and a Mac have none yet, and each call
-answers `NotificationError::Unavailable` there. So does each post on Windows of an app with no app id,
-or with one over 128 characters.**
+**Android, the iPhone, the Mac, Linux and Windows have a platform half. Each post on Windows of an app
+with no app id, or with one over 128 characters, answers `NotificationError::Unavailable`.**
 
 The API of local notifications for Framebind apps: post, replace, remove and schedule them, and learn
 which one the user tapped.
@@ -25,7 +24,8 @@ clear(|_| {});
 This crate is the Rust half of the plugin. A platform half answers on its channel,
 `framebind.notifications`. Android's is the Kotlin class
 `dev.framebind.plugin.notifications.NotificationsPlugin`, published as
-`dev.framebind:plugin-notifications`. The one for Linux and Windows is the crate
+`dev.framebind:plugin-notifications`. The one for the iPhone and the Mac is the crate
+`framebind-plugin-notifications-apple`, the one for Linux and Windows
 `framebind-plugin-notifications-desktop`. **An app registers each half itself:** see "Registering the
 plugin" below. With none registered every call answers `NotificationError::Unavailable`. The module
 `platform` is for a half written in Rust: it holds what every one of them needs, and an app does not
@@ -108,6 +108,21 @@ one show every 1.25 seconds with at most 8 waiting, and schedules of at most 30 
 The Gradle plugin then checks that the plugin entry matches this crate, and its generated unit
 test compares the channel, the message limit and the sensitive flag of `NotificationsPlugin` with
 this crate's `[package.metadata.framebind]`.
+
+## Registering the plugin in an app for the iPhone and the Mac
+
+The app's Apple crate (`crates/<name>-apple` in an app of `framebind create`) depends on
+`framebind-plugin-notifications-apple`, and its `app!` line registers the half:
+
+```rust,ignore
+framebind_apple::app!(|| {
+    framebind_apple::AppConfig::new(my_app::app)
+        .platform_half(framebind_plugin_notifications_apple::NotificationsHalf::new())
+});
+```
+
+Nothing shows until the user allowed it: the app calls `request_access`, as on Android. What a locked
+screen shows, and what stays after a `clear`, is in that crate's README.
 
 ## Registering the plugin in an app for Linux and Windows
 

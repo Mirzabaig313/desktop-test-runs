@@ -111,7 +111,7 @@ What is missing and when it is planned: [`docs/roadmap.md`](docs/roadmap.md). Yo
 ## Where to go on
 
 - **Build an app:** [Building an app](docs/guides/building-an-app.md), then [Testing](docs/guides/testing.md).
-- **Reach a feature of the phone or computer:** [Writing a plugin](docs/guides/writing-a-plugin.md). Plugins for HTTPS, connectivity, picking a file, notifications and a secure store for small secrets exist. Notifications have no half for the iPhone and the Mac. The secure store cannot keep other programs of the user out on Linux and Windows, and works on a Mac only in an app signed with a provisioning profile. [How far each one is](docs/framework.md).
+- **Reach a feature of the phone or computer:** [Writing a plugin](docs/guides/writing-a-plugin.md). Plugins for HTTPS, connectivity, picking a file, notifications and a secure store for small secrets exist. The secure store cannot keep other programs of the user out on Linux and Windows, and works on a Mac only in an app signed with a provisioning profile. [How far each one is](docs/framework.md).
 - **Judge the framework:** [`docs/framework.md`](docs/framework.md), and [`docs/decisions.md`](docs/decisions.md) for the reasons.
 - **Work on Framebind itself:** [Working on the framework](docs/guides/working-on-the-framework.md) for the setup, the gallery, the checks and the measuring. Coding agents start with [`AGENTS.md`](AGENTS.md).
 - Guides and reference: [`docs/`](docs/README.md). The published crates and artifacts: [`PACKAGES.md`](PACKAGES.md). How to contribute: [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). How to report a security problem: [`SECURITY.md`](SECURITY.md).

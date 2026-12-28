@@ -319,3 +319,18 @@ fn a_delete_as_the_wallet_closes_is_no_success() {
     });
     assert_eq!(put(&keeper, "token", b"new"), Err(ErrorCode::Unavailable));
 }
+
+#[test]
+#[ignore = "needs dbus-daemon: run with --include-ignored on Linux"]
+fn a_reference_of_keepassxc_is_refused() {
+    let (_bus, keyring, keeper) = served(Ring::keepassxc());
+    let reference = b"a{REF:P@I:46C9}b";
+    assert_eq!(put(&keeper, "token", b"old"), Ok(()));
+    let refused = Err(ErrorCode::Refused);
+    assert_eq!(put(&keeper, "token", reference), refused, "over a secret");
+    assert_eq!(get(&keeper, "token"), found(b"old"), "it stays");
+    assert_eq!(put(&keeper, "new", reference), refused, "a new name");
+    assert_eq!(get(&keeper, "new"), Ok(None));
+    assert_eq!(keeper.delete("new"), Ok(true));
+    assert_eq!(keyring.with(|ring| ring.secrets()), [b"old"]);
+}
