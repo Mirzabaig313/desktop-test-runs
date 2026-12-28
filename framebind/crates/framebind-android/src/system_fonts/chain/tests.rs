@@ -4,8 +4,7 @@ use framebind_text::{TextPainter, TextStyle};
 
 use super::*;
 
-/// Modelled on Android 14's file; the test support of framebind-text and framebind-gallery holds
-/// the chain it gives.
+/// Modelled on Android 14's file.
 const FONTS_XML: &str = include_str!("../../../tests/fixtures/fonts.xml");
 const LATIN: &[u8] = include_bytes!("../../../../framebind-text/tests/fixtures/MPLUS1p-Latin.ttf");
 const CJK: &str = "NotoSansCJK-Regular.ttc";
@@ -18,7 +17,7 @@ fn entry(file: &str, index: u32, langs: &[&str]) -> ChainFont {
     )
 }
 
-/// The fallbacks of `xml` as (file, face index), in order.
+/// As (file, face index), in order.
 fn fallbacks(xml: &str, prefer_lang: Option<&str>) -> Vec<(String, u32)> {
     let (_, fonts) = font_list(xml, prefer_lang).expect("a font list");
     fonts
@@ -30,9 +29,8 @@ fn fallbacks(xml: &str, prefer_lang: Option<&str>) -> Vec<(String, u32)> {
         .collect()
 }
 
-/// The files `fonts` asks its loader for when text has a character that no font has and no
-/// script hint names: the primary font, then every fallback in the order of the chain. Only the
-/// primary font is there.
+/// The files read for a character that no font has: the primary font, then every fallback in the
+/// chain's order.
 fn files_read(
     build: impl FnOnce(Box<dyn FnMut(&str) -> Option<Vec<u8>> + Send>) -> FontCollection,
 ) -> Vec<String> {
@@ -86,7 +84,6 @@ fn the_locale_moves_its_cjk_faces_to_the_front() {
         assert_eq!(cjk(Some(lang)), want, "{lang}");
         assert_eq!(first(Some(lang)), (CJK.to_owned(), want[0]), "{lang}");
     }
-    // Another language, and none, leave the order of the file.
     for lang in [None, Some("en-US"), Some("und"), Some("")] {
         assert_eq!(fallbacks(FONTS_XML, lang), fallbacks(FONTS_XML, None));
     }
@@ -110,12 +107,12 @@ fn a_family_gives_its_regular_font() {
             "<font style=\"italic\">i</font><font weight=\"900\">black</font>",
             Some("black"),
         ),
-        // No upright font: the first.
+        // No upright font.
         (
             "<font weight=\"700\" style=\"italic\">a</font><font style=\"italic\">b</font>",
             Some("a"),
         ),
-        // A font that stands in for the serif family only is never one.
+        // Stands in for the serif family only.
         (
             "<font fallbackFor=\"serif\">s</font><font weight=\"100\">thin</font>",
             Some("thin"),
@@ -133,7 +130,6 @@ fn the_primary_is_sans_serif_or_the_first_family() {
         </familyset>";
     let (primary, _) = font_list(xml, None).expect("a font list");
     assert_eq!(primary.file, "p");
-    // The primary's own face is no fallback of it.
     assert_eq!(
         files_read(|load| collection(xml, None, load).expect("xml")),
         ["p"]
@@ -150,15 +146,14 @@ fn fonts_xml_drops_duplicates_without_merging_tags() {
         <family lang=\"ja\"><font>a</font></family></familyset>";
     let list = |lang| font_list(xml, lang).expect("a font list").1;
     assert_eq!(list(None), [entry("a", 0, &[]), entry("b", 0, &[])]);
-    // The language is looked at first, so the entry it prefers is the one that stays.
+    // The language is looked at first, so the entry it prefers stays.
     assert_eq!(
         list(Some("ja")),
         [entry("a", 0, &["ja"]), entry("b", 0, &[])]
     );
 }
 
-/// The rule for the language is written here and in `FontCollection::from_chain`; for a list with
-/// no duplicates both must give one order.
+/// The language rule is written twice, here and in `FontCollection::from_chain`.
 #[test]
 fn the_order_is_from_chains() {
     let tags = [
@@ -230,7 +225,6 @@ fn malformed_xml_is_refused() {
             "the font list is malformed or has no usable default font"
         );
     }
-    // A default font that is there and does not parse is the other error.
     let xml = "<familyset><family><font>junk</font></family></familyset>";
     let refused = collection(xml, None, |_| Some(vec![1u8, 2, 3, 4])).err();
     assert!(matches!(refused, Some(TextError::BadFont)));

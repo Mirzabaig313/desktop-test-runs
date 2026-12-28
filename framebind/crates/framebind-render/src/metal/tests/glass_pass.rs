@@ -1,6 +1,4 @@
-//! The whole glass pass on Metal: the frames against the CPU reference, when a backdrop is blurred
-//! again and when it is not, what the targets hold and when they go, and the frame's two command
-//! buffers.
+//! The whole glass pass on Metal, against the CPU reference.
 
 use std::mem::size_of;
 use std::time::{Duration, Instant};
@@ -37,21 +35,21 @@ use crate::warnings::WarningLog;
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
-/// How many textures hold the levels of one layer: the first of [`textures`]. The light blur, where the
-/// layer has one, comes after them, and the page last.
+/// How many of [`textures`] hold the levels of one layer. Its light blur comes after them, the page
+/// last.
 const LEVELS: usize = DEEPEST_LEVEL as usize + 1;
 
 pub(super) fn renderer() -> Option<Renderer> {
     metal_or_skip(|| Renderer::new(surface(SIDE)))
 }
 
-/// What the renderer's last frame did: `true` when it drew and blurred a backdrop.
+/// Whether the last frame blurred a backdrop.
 pub(super) fn blurred(renderer: &Renderer) -> bool {
     let slot = renderer.core.last.expect("a frame was drawn");
     renderer.core.slots[slot].glass.is_some()
 }
 
-/// The frame of `page` on `renderer`, held to the reference's within the Metal bound.
+/// Draws `scene` and holds it to the reference.
 pub(super) fn draw_checked(renderer: &mut Renderer, what: &str, scene: &Scene) -> Image {
     let image = draw_image(renderer, scene, Vec::new(), PAGE);
     assert_close(what, scene, &image);
@@ -62,7 +60,6 @@ fn assert_close(what: &str, scene: &Scene, image: &Image) {
     assert_close_on(SIDE, what, scene, image);
 }
 
-/// [`assert_close`] for a frame on a surface of `side` px a side.
 fn assert_close_on(side: u32, what: &str, scene: &Scene, image: &Image) {
     let reference = render_glass(scene, PAGE, surface(side), &ReferenceAtlases::new());
     let counts = level_counts(&reference.pixels, &image.pixels);
@@ -77,7 +74,6 @@ fn assert_close_on(side: u32, what: &str, scene: &Scene, image: &Image) {
     );
 }
 
-/// The textures of every target the renderer holds.
 pub(super) fn textures(renderer: &Renderer) -> Vec<Texture> {
     renderer.core.glass.textures()
 }
@@ -109,7 +105,6 @@ fn surfaces_of_two_blurs_share_a_target() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    // One surface that reads the backdrop as it is, one light blur and one wide one.
     let mut scene = Page {
         upper: Glass {
             blur_px: 0.0,
@@ -135,7 +130,7 @@ fn every_rung_matches_the_reference() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    // Both reads on each rung and between each two, straight and bent by the lens.
+    // On each rung and between each two.
     for (i, blur_px) in [
         2.0, 4.0, 5.228, 8.0, 10.599, 16.0, 21.268, 30.0, 42.572, 60.0, 85.161, 102.0,
     ]
@@ -180,7 +175,7 @@ fn every_kind_lies_under_glass() {
     let reference = render_glass(&scene, PAGE, surface(64), &atlases);
     let counts = level_counts(&reference.pixels, &image.pixels);
     assert_eq!(counts.above_bound, 0, "the largest {}", counts.largest);
-    // The backdrop read the atlases of its own frame: without them the glyphs are missing.
+    // The backdrop samples the atlases of its own frame.
     let bare = render_glass(&scene, PAGE, surface(64), &ReferenceAtlases::new());
     assert!(level_counts(&bare.pixels, &image.pixels).above_bound > 0);
 }
@@ -190,7 +185,6 @@ fn a_ringful_of_layers_draws_the_fallbacks() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(96))) else {
         return;
     };
-    // Four surfaces, one only a fallback, some under others.
     let scene = glass_page(true);
     let image = draw_image(&mut renderer, &scene, Vec::new(), PAGE);
     let reference = render_glass(&scene, PAGE, surface(96), &ReferenceAtlases::new());
@@ -270,7 +264,6 @@ fn nothing_drawn_after_reaches_the_backdrop() {
     draw_checked(&mut renderer, "before", &page.scene());
     let first = textures(&renderer)[0].clone();
     let before = renderer.read_texture(&first).expect("the target");
-    // A field drawn on the bar, after it: over it and inside its reach.
     let mut scene = page.scene();
     scene.push_quad(plain(rect(0.0, 0.0, 400.0, 80.0), Rgba(255, 0, 255, 255)));
     draw_image(&mut renderer, &scene, Vec::new(), PAGE);
@@ -292,7 +285,7 @@ fn light_blurs_match_the_reference() {
     draw_checked(&mut renderer, "light blurs", &page.scene());
     let plan = renderer.core.glass.plan().expect("planned");
     assert!(plan.layers()[0].has_light_blur());
-    // The lower bar's reads both leave rung 1 for the backdrop as it is.
+    // The lower bar's reads both leave rung 1.
     page.lower = page.lower.map(|g| Glass {
         blur_px: 1.0,
         sharp_px: 1.0,
@@ -303,8 +296,7 @@ fn light_blurs_match_the_reference() {
 
 #[test]
 fn a_fallback_for_a_secret_zeroes_every_texture() {
-    // The light blur and the page go with the levels: a surface turned to its fallback leaves none of
-    // what it showed in any texture.
+    // The light blur and the page must go with the levels.
     let Some(mut renderer) = renderer() else {
         return;
     };
@@ -345,8 +337,6 @@ fn a_light_blur_is_made_where_read() {
     assert!(light(&renderer).is_some());
     let shown = textures(&renderer)[LEVELS].clone();
     assert!(holds_pixels(&mut renderer, &shown), "the light blur");
-    // It goes on its own when no frame reads it for a while, though its layer is drawn each frame, and
-    // it goes zeroed.
     draw_checked(&mut renderer, "none again", &wide_page().scene());
     assert!(light(&renderer).is_some(), "kept for a while");
     for _ in 0..3 {
@@ -368,7 +358,7 @@ fn the_page_goes_while_backdrops_stay() {
     assert!(renderer.core.glass.has_page());
     let page = textures(&renderer).last().expect("the page").clone();
     assert!(holds_pixels(&mut renderer, &page));
-    // Frames that keep every backdrop draw on no page: it goes, zeroed, and the layers stay.
+    // Frames that keep every backdrop draw on no page.
     for _ in 0..3 {
         renderer.core.glass.age(IDLE / 2);
         draw_checked(&mut renderer, "kept", &scene);
@@ -404,7 +394,6 @@ fn a_wider_page_zeroes_the_old_one() {
 
 #[test]
 fn a_reach_keeps_out_what_lies_past_it() {
-    // One quad crosses the reach, black or white past it, and a black one covers the reach.
     let Some(mut renderer) = renderer() else {
         return;
     };
@@ -421,8 +410,7 @@ fn a_reach_keeps_out_what_lies_past_it() {
 
 #[test]
 fn a_small_surface_on_a_larger_page_matches() {
-    // The pass over the page takes the bar's pixels alone, on a page made for a sheet that still holds the
-    // sheet's backdrop past them.
+    // The page was made for a sheet and still holds its backdrop past the bar's pixels.
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(1000))) else {
         return;
     };
@@ -471,14 +459,13 @@ fn a_fallback_for_a_secret_leaves_no_blur() {
     page.upper.fallback_only = true;
     draw_checked(&mut renderer, "the upper bar over a secret", &page.scene());
     assert_zeroed(&mut renderer, &shown);
-    // The lower bar is glass, from a target of its own, which the next frame uses again.
+    // The lower bar has a target of its own.
     assert!(blurred(&renderer));
     draw_checked(&mut renderer, "the same again", &page.scene());
     assert!(
         !blurred(&renderer),
         "a secret that stays blurs nothing again"
     );
-    // Both over a secret: no target is left.
     let shown = textures(&renderer);
     page.lower = page.lower.map(|g| Glass {
         fallback_only: true,
@@ -490,7 +477,6 @@ fn a_fallback_for_a_secret_leaves_no_blur() {
     assert!(!blurred(&renderer));
 }
 
-/// Past [`GLASS_TARGET_IDLE_NS`].
 const IDLE: Duration = Duration::from_nanos(GLASS_TARGET_IDLE_NS as u64 + 1);
 
 #[test]
@@ -505,7 +491,7 @@ fn targets_released_after_idle() {
     assert!(renderer.core.glass.has_targets(), "kept for a while");
     draw_checked(&mut renderer, "back in time", &page.scene());
     assert!(!blurred(&renderer), "with its blur");
-    // Surfaces that all draw their fallback use no target, as no glass does.
+    // Surfaces that all draw their fallback use no target.
     let mut solid = Page::new();
     solid.upper.fallback_only = true;
     solid.lower = None;
@@ -726,7 +712,7 @@ fn a_slot_waits_for_its_glass_buffer() {
     let scene = Page::new().scene();
     draw_image(&mut renderer, &scene, Vec::new(), PAGE);
     assert!(renderer.core.gpu_is_idle());
-    // The frame's own buffer is done, and the glass pass's is one that never runs.
+    // The frame's own buffer is done, and the glass pass's never runs.
     let slot = renderer.core.last.expect("a frame");
     let never = renderer.core.gpu.queue.commandBuffer().expect("a buffer");
     let done = renderer.core.slots[slot].buffer.take();
@@ -770,8 +756,8 @@ fn glass_reports_its_gpu_time_and_reuse() {
     assert!(ns > 0 && ns < 1_000_000_000, "{ns}");
 }
 
-/// Glass of a wide blur over each of `glasses` on a surface of `size`, over rows of colour, the first of
-/// them `first`, which reaches every surface: two scenes that differ in it draw every backdrop again.
+/// Glass with a wide blur over rows of colour. The first row reaches every surface, so two scenes
+/// that differ in it draw every backdrop again.
 pub(super) fn timed_scene(size: Size, glasses: &[Rect], first: Rgba) -> Scene {
     let (w, h) = (size.w as f32, size.h as f32);
     let mut scene = Scene::default();
@@ -789,8 +775,7 @@ pub(super) fn timed_scene(size: Size, glasses: &[Rect], first: Rgba) -> Scene {
     scene
 }
 
-/// How the page is drawn in one arm of [`page_gpu_time`]: its name, whether every page is whole, and
-/// whether a pass covers the whole texture.
+/// A name, whether every page is whole, and whether a pass covers the whole texture.
 const PAGE_ARMS: [(&str, bool, bool); 4] = [
     ("strips, constrained pass", false, false),
     ("strips, whole texture", false, true),
@@ -816,7 +801,7 @@ fn page_gpu_time() {
         ("a full-screen sheet", phone, &[sheet][..]),
     ] {
         let scenes = [PAGE, BLUE].map(|first| timed_scene(size, glasses, first));
-        // A renderer for each, so each has the page its own way of drawing needs.
+        // A renderer for each, so that each has the page it needs.
         let mut arms = Vec::new();
         for (name, whole_pages, over_whole_page) in PAGE_ARMS {
             let Some(mut renderer) = metal_or_skip(|| Renderer::new(size)) else {
@@ -869,7 +854,6 @@ fn a_steady_frame_allocates_nothing_with_glass() {
         return;
     };
     renderer.core.set_report(true);
-    // A light blur too.
     let red = light_page().scene();
     let blue = Page {
         card: BLUE,
@@ -879,7 +863,7 @@ fn a_steady_frame_allocates_nothing_with_glass() {
     for scene in [&red, &blue, &red, &blue] {
         renderer.draw(scene, Vec::new(), PAGE).expect("warm-up");
     }
-    // Every frame blurs again; then none does.
+    // Every frame blurs again, then none does.
     let moving = heap_ops(|| {
         for scene in [&red, &blue, &red] {
             renderer.draw(scene, Vec::new(), PAGE).expect("a frame");

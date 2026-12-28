@@ -1,12 +1,7 @@
-//! What one decode may spend: working memory, time, and the patience of who asked for it.
+//! What one decode may spend in memory and time.
 //!
-//! The memory is worked out from the file's own numbers before anything is made from them, and
-//! [`Budget::reserve`] refuses a decode that would pass its limit. The time and the cancel are
-//! asked at the points where a format's package gives control back: [`Budget::check`].
-//!
-//! Two decodes may run at once, on the two threads of the image pool. Only one of them may hold
-//! more than [`LARGE_WORK_BYTES`]: a second one that needs as much waits for its turn
-//! ([`LargeWork`]), so both together hold at most 320 MiB, the two encoded files left out.
+//! Memory is worked out from the file's header and reserved before the buffers are made. Time and
+//! cancellation are checked wherever a decoding package gives control back.
 
 use std::cell::Cell;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -15,24 +10,21 @@ use std::time::{Duration, Instant};
 use framebind_core::image::{ImageError, Zeroizing};
 use framebind_core::plugin::CancelToken;
 
-/// The most working memory of one decode, the packages' buffers and the decoded picture included:
-/// 256 MiB. A picture that would need more is refused [`ImageError::TooManyPixels`] before its
-/// buffers are made.
+/// The most memory of one decode, with the packages' buffers and the decoded picture.
 pub(crate) const MAX_DECODE_WORK_BYTES: u64 = 256 << 20;
 
-/// A decode that holds more than this is a large one, and one large decode runs at a time: 64 MiB.
+/// Decodes that need more than this run one at a time. The image pool has two threads, so both
+/// together hold at most 320 MiB beside the encoded files.
 pub(crate) const LARGE_WORK_BYTES: u64 = 64 << 20;
 
-/// The longest one decode runs, its wait for a turn included, in ms. Past it the decode ends with
-/// [`ImageError::TooManyPixels`] at its next check.
+/// The longest a decode runs, its wait for a turn included.
 pub(crate) const MAX_DECODE_MS: u32 = 10_000;
 
-/// What every estimate adds for the parts whose size no picture changes: a package's tables and
-/// states, and the profile, the EXIF block and the other notes in a file it keeps, each of which is
-/// held to 64 KiB.
+/// Added to every estimate for what does not depend on the picture's size: a package's tables, and
+/// the profile, EXIF block and other notes, each at most 64 KiB.
 pub(crate) const FIXED_WORK_BYTES: u64 = 2 << 20;
 
-/// The limits a decoder holds its decodes to. The tests make smaller ones and a clock of their own.
+/// Tests set lower limits and their own clock.
 #[derive(Clone, Copy)]
 pub(crate) struct Limits {
     pub(crate) work_bytes: u64,
@@ -46,7 +38,7 @@ impl Limits {
     };
 }
 
-/// When a decode has to stop. A package that polls it owns a clone.
+/// When a decode has to stop.
 #[derive(Clone)]
 pub(crate) struct Stop {
     cancel: CancelToken,
@@ -55,12 +47,11 @@ pub(crate) struct Stop {
 }
 
 impl Stop {
-    /// Whether the decode may go on.
     ///
     /// # Errors
     ///
-    /// [`ImageError::Cancelled`] once the token is cancelled; [`ImageError::TooManyPixels`] once
-    /// [`MAX_DECODE_MS`] have passed.
+    /// [`ImageError::Cancelled`] once the token is cancelled, [`ImageError::TooManyPixels`] after
+    /// [`MAX_DECODE_MS`].
     pub(crate) fn check(&self) -> Result<(), ImageError> {
         if self.cancel.is_cancelled() {
             return Err(ImageError::Cancelled);
@@ -72,14 +63,14 @@ impl Stop {
     }
 }
 
-/// Which decode of a decoder is the large one.
+/// Lets one large decode run at a time.
 pub(crate) struct LargeWork {
     taken: Mutex<bool>,
     freed: Condvar,
 }
 
 impl LargeWork {
-    /// How long a waiting decode sleeps between two looks at its cancel and its time.
+    /// How often a waiting decode checks its cancel token and its time.
     const WAIT_MS: u64 = 10;
 
     pub(crate) const fn new() -> LargeWork {
@@ -89,12 +80,11 @@ impl LargeWork {
         }
     }
 
-    /// Only the flag is read and set under the lock, so a poisoned one is whole.
+    /// Ignores poison: the lock guards a single flag.
     fn lock(&self) -> MutexGuard<'_, bool> {
         self.taken.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits until no other large decode runs, and makes the caller's the one that does.
     fn take_turn(&self, stop: &Stop) -> Result<(), ImageError> {
         let mut taken = self.lock();
         while *taken {
@@ -113,17 +103,15 @@ impl LargeWork {
     }
 }
 
-/// One decode's limits, running.
 pub(crate) struct Budget<'a> {
     stop: Stop,
     work_bytes: u64,
     large: &'a LargeWork,
-    /// Whether this is the large decode of `large`. It is until the budget drops, on a panic too.
+    /// Whether this decode holds the turn of `large`. Dropping the budget gives it back.
     has_turn: Cell<bool>,
 }
 
 impl<'a> Budget<'a> {
-    /// The budget of a decode that starts now, beside the others that share `large`.
     pub(crate) fn new(limits: Limits, cancel: &CancelToken, large: &'a LargeWork) -> Budget<'a> {
         Budget {
             stop: Stop {
@@ -141,18 +129,16 @@ impl<'a> Budget<'a> {
         &self.stop
     }
 
-    /// Whether the decode may go on: [`Stop::check`].
     pub(crate) fn check(&self) -> Result<(), ImageError> {
         self.stop.check()
     }
 
-    /// Whether the decode may hold `bytes` at its fullest moment. Nothing is counted down: each
-    /// format works out its own fullest moment and asks once, or again with a larger number. Past
-    /// [`LARGE_WORK_BYTES`] it waits for the decode's turn, before the memory is made.
+    /// Asks to hold `bytes` at the decode's peak. This is a maximum, not a sum: a later call
+    /// replaces an earlier one. Past [`LARGE_WORK_BYTES`] it waits for the decode's turn.
     ///
     /// # Errors
     ///
-    /// [`ImageError::TooManyPixels`] past the limit, and what ends the wait: [`Stop::check`]'s.
+    /// [`ImageError::TooManyPixels`] past the limit, and those of [`Stop::check`] while waiting.
     pub(crate) fn reserve(&self, bytes: u64) -> Result<(), ImageError> {
         if bytes > self.work_bytes {
             return Err(ImageError::TooManyPixels);
@@ -179,7 +165,7 @@ impl Drop for Budget<'_> {
 ///
 /// # Errors
 ///
-/// [`ImageError::Platform`] when the memory is refused.
+/// [`ImageError::Platform`] when the memory cannot be allocated.
 pub(crate) fn zeroed(len: usize) -> Result<Zeroizing<Vec<u8>>, ImageError> {
     let mut buffer = Vec::new();
     buffer
@@ -189,8 +175,7 @@ pub(crate) fn zeroed(len: usize) -> Result<Zeroizing<Vec<u8>>, ImageError> {
     Ok(Zeroizing::new(buffer))
 }
 
-/// What the last decode on this thread was allowed to hold, for the tests and the fuzz target that
-/// compare it with what the heap held.
+/// Records what a decode reserved, to compare it with what the heap held.
 #[cfg(any(test, fuzzing))]
 pub(crate) mod probe {
     use std::cell::Cell;
@@ -203,7 +188,7 @@ pub(crate) mod probe {
         RESERVED.set(RESERVED.get().max(bytes));
     }
 
-    /// The largest number reserved since the last call. One that was refused is not in it.
+    /// The largest reservation granted on this thread since the last call.
     pub(crate) fn take_reserved() -> u64 {
         RESERVED.replace(0)
     }

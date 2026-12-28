@@ -1,10 +1,5 @@
-//! The platforms an app builds for: the rules of a list of them, as `--platforms` takes it, and as
-//! `apple.platforms` of `framebind-apple.properties` and `desktop.platforms` of
-//! `framebind-desktop.properties` hold their parts.
-
 use crate::project::platforms::Platforms;
 
-/// The platforms in the order of the words: android, ios, mac, linux, windows.
 fn flags(platforms: Platforms) -> [bool; 5] {
     [
         platforms.android,

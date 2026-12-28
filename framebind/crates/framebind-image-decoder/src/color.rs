@@ -1,53 +1,46 @@
-//! The colour profiles photos carry, and the conversion of their pixels to sRGB.
+//! Converts pixels to sRGB from the ICC profiles that photos carry.
 //!
-//! Read are ICC profiles of versions 2 and 4 that are three primaries and three curves, or one grey
-//! curve. That covers what cameras, phones and picture editors write into photos. A profile made of
-//! tables, one for ink (CMYK) and a malformed one are ignored, and the picture is read as sRGB.
-//!
-//! The profile is hostile input. Seven tags are looked for, each offset and length is checked
-//! against the profile's own size, and no number in it can lead to a panic: the worst a profile
-//! does is wrong colours.
+//! Read are profiles of versions 2 and 4 made of three primaries and three curves, or of one grey
+//! curve. Any other or malformed profile is ignored, and the picture is taken as sRGB. A hostile
+//! profile can cause wrong colours, but no panic.
 
-/// The most bytes of a colour profile that is read; a longer one is ignored and the picture is read
-/// as sRGB.
+/// A longer profile is ignored.
 pub(crate) const MAX_PROFILE_BYTES: usize = 64 * 1024;
 
 const HEADER_BYTES: usize = 128;
-/// The tag table's count, then its entries: signature, offset, size.
+/// A tag table entry: signature, offset, size.
 const TAG_ENTRY_BYTES: usize = 12;
-/// A 16.16 fixed-point number's one.
+/// 1.0 as a 16.16 fixed-point number.
 const FIXED_ONE: f32 = 65_536.0;
 
-/// From the profile's connection space (XYZ under D50) to linear sRGB: the inverse of the primaries
-/// that sRGB's own ICC profiles hold (0x6fa2, 0x38f5, 0x0390; 0x6299, 0xb785, 0x18da; 0x24a0,
-/// 0x0f84, 0xb6cf, each over 65,536).
+/// From the profile connection space (XYZ under D50) to linear sRGB: the inverse of the primaries
+/// in sRGB's own ICC profiles (0x6fa2, 0x38f5, 0x0390; 0x6299, 0xb785, 0x18da; 0x24a0, 0x0f84,
+/// 0xb6cf, each over 65,536).
 const LINEAR_SRGB_FROM_XYZ: [[f32; 3]; 3] = [
     [3.134_112_2, -1.617_392_5, -0.490_633_4],
     [-0.978_787_3, 1.916_279_6, 0.033_454_71],
     [0.071_983_04, -0.228_985_85, 1.405_385_1],
 ];
 
-/// How far a number of the matrix may be from the one of sRGB's own, and a level from its own, for
-/// a profile to count as sRGB. Profiles named sRGB differ by their rounding.
+/// How far a profile may differ and still count as sRGB. Profiles named sRGB differ in their
+/// rounding.
 const SRGB_MATRIX_TOLERANCE: f32 = 1.0 / 256.0;
 const SRGB_LEVEL_TOLERANCE: u8 = 1;
 
-/// What the picture's pixels were before they became RGBA.
+/// The colour type of the file, before its pixels became RGBA.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StoredColor {
     Grey,
     Rgb,
 }
 
-/// The conversion of a picture's pixels to sRGB.
 pub(crate) struct ColorConversion {
     steps: Steps,
 }
 
 enum Steps {
-    /// Each channel by itself, for a grey picture with a grey profile.
+    /// One table for every channel, for grey pictures.
     Levels(Box<[u8; 256]>),
-    /// The three curves, the matrix, and sRGB's own curve.
     Matrix(Box<MatrixSteps>),
 }
 
@@ -58,9 +51,8 @@ struct MatrixSteps {
 }
 
 impl ColorConversion {
-    /// The conversion `profile` asks for. `None` when there is nothing to convert: the profile is
-    /// sRGB's own, does not fit the picture (a grey profile in a coloured picture), or is one the
-    /// module ignores.
+    /// `None` when there is nothing to convert: the profile is sRGB, is ignored, or is a grey
+    /// profile in a coloured picture.
     pub(crate) fn from_profile(profile: &[u8], stored: StoredColor) -> Option<Self> {
         let profile = whole_profile(profile)?;
         let steps = match profile.get(16..20)? {
@@ -71,8 +63,8 @@ impl ColorConversion {
         Some(Self { steps })
     }
 
-    /// Converts whole RGBA pixels in place. Alpha stays, and the colours are not premultiplied.
-    /// Colours outside sRGB are clipped to it.
+    /// Converts whole RGBA pixels in place, not premultiplied. Alpha stays. Colours outside sRGB
+    /// are clipped.
     pub(crate) fn convert_row(&self, rgba: &mut [u8]) {
         let (pixels, _) = rgba.as_chunks_mut::<4>();
         match &self.steps {
@@ -118,15 +110,14 @@ impl MatrixSteps {
     }
 }
 
-/// Whether each level stays as it is, but for a profile's rounding.
 fn keeps_levels(levels: &[u8; 256]) -> bool {
     (0..=u8::MAX)
         .zip(levels)
         .all(|(own, level)| own.abs_diff(*level) <= SRGB_LEVEL_TOLERANCE)
 }
 
-/// The profile up to the size it names, when it is one the module reads: not cut, marked as a
-/// profile, of a known version and class, and with XYZ as its connection space.
+/// The profile cut to the size it names, if it is of a known version and class and connects through
+/// XYZ.
 fn whole_profile(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.len() > MAX_PROFILE_BYTES {
         return None;
@@ -181,7 +172,6 @@ fn fixed_at(bytes: &[u8], offset: usize) -> Option<f32> {
     Some(number as f32 / FIXED_ONE)
 }
 
-/// The bytes of the first tag with this signature.
 fn tag<'a>(profile: &'a [u8], signature: &[u8; 4]) -> Option<&'a [u8]> {
     let count = usize_at(profile, HEADER_BYTES)?;
     let entries = profile
@@ -196,7 +186,6 @@ fn tag<'a>(profile: &'a [u8], signature: &[u8; 4]) -> Option<&'a [u8]> {
     profile.get(offset..offset.checked_add(usize_at(entry, 8)?)?)
 }
 
-/// The colour in an `XYZ ` tag.
 fn xyz(tag: &[u8]) -> Option<[f32; 3]> {
     if !tag.starts_with(b"XYZ ") {
         return None;
@@ -204,7 +193,7 @@ fn xyz(tag: &[u8]) -> Option<[f32; 3]> {
     Some([fixed_at(tag, 8)?, fixed_at(tag, 12)?, fixed_at(tag, 16)?])
 }
 
-/// The linear value, from 0 to 1, of each of the 256 levels under a curve tag.
+/// The linear value of each 8-bit level under a curve tag.
 fn linear_levels(tag: &[u8]) -> Option<[f32; 256]> {
     let curve = Curve::read(tag)?;
     let mut linear = [0.0; 256];
@@ -214,17 +203,16 @@ fn linear_levels(tag: &[u8]) -> Option<[f32; 256]> {
     Some(linear)
 }
 
-/// A curve tag's meaning.
 enum Curve<'a> {
     Identity,
     Gamma(f32),
-    /// Points at even steps from 0 to 1, two or more, 16 bits each.
+    /// Two or more points at even steps from 0 to 1.
     Table(&'a [[u8; 2]]),
     Formula(Formula),
 }
 
-/// `(a * x + b) ^ gamma + e` from `d` on, and `c * x + f` below it: the five kinds of the version 4
-/// curve, each with the numbers it leaves out filled in.
+/// `(a * x + b) ^ gamma + e` from `d` on, and `c * x + f` below it. Covers the five kinds of a
+/// parametric curve, with defaults for the numbers a kind leaves out.
 #[derive(Default)]
 struct Formula {
     gamma: f32,
@@ -258,7 +246,7 @@ impl<'a> Curve<'a> {
         }
     }
 
-    /// The curve at `x`, from 0 to 1.
+    /// `x` is from 0 to 1.
     fn value(&self, x: f32) -> f32 {
         match self {
             Self::Identity => x,
@@ -269,7 +257,7 @@ impl<'a> Curve<'a> {
     }
 }
 
-/// The straight line between the two points beside `x`.
+/// Interpolates linearly between the two points around `x`.
 fn table_value(points: &[[u8; 2]], x: f32) -> f32 {
     let point = |index: usize| f32::from(u16::from_be_bytes(points[index])) / 65_535.0;
     let last = points.len() - 1;
@@ -296,7 +284,7 @@ impl Formula {
         }
         match kind {
             0 => {}
-            // These two change at the place where `a * x + b` is 0.
+            // Both change over where `a * x + b` is 0.
             1 | 2 => {
                 formula.d = -formula.b / formula.a;
                 if kind == 2 {
@@ -326,15 +314,15 @@ impl Formula {
     }
 }
 
-/// How many equal steps of the linear range have a first guess of their level.
+/// Entries of the first-guess table over the linear range.
 const GUESSES: usize = 4_096;
 
-/// Linear values to the nearest level under sRGB's curve.
+/// Encodes linear values to the nearest sRGB level.
 struct SrgbEncoder {
-    /// The linear value from which the next level is nearer; nothing reaches the last one.
+    /// The linear value from which the next level is nearer.
     level_ends: [f32; 256],
     /// The level at the start of each step, or one below it. A step is shorter than the shortest
-    /// level, so the search from here takes two steps at most.
+    /// level, so a search from here takes at most two steps.
     guesses: [u8; GUESSES],
 }
 
@@ -347,7 +335,7 @@ impl SrgbEncoder {
         let mut guesses = [0; GUESSES];
         let mut level = 0;
         for (step, guess) in guesses.iter_mut().enumerate() {
-            // Half a step early: the rounding of `level`'s product never lands past the guess.
+            // Half a step early, so rounding in `level` never lands past the guess.
             let start = (step as f32 - 0.5) / (GUESSES - 1) as f32;
             level = level_from(&level_ends, level, start);
             *guess = level;
@@ -358,7 +346,6 @@ impl SrgbEncoder {
         }
     }
 
-    /// The level nearest to `linear`, which is clipped to 0 and 1 first.
     fn level(&self, linear: f32) -> u8 {
         let linear = linear.clamp(0.0, 1.0);
         let guess = self.guesses[(linear * (GUESSES - 1) as f32) as usize];
@@ -370,7 +357,7 @@ impl SrgbEncoder {
     }
 }
 
-/// The level of `linear`, searched upwards from `level`, which is not above it.
+/// Searches upwards from `level`, which must not be above the answer.
 fn level_from(level_ends: &[f32; 256], mut level: u8, linear: f32) -> u8 {
     while linear >= level_ends[usize::from(level)] {
         level += 1;
@@ -378,7 +365,7 @@ fn level_from(level_ends: &[f32; 256], mut level: u8, linear: f32) -> u8 {
     level
 }
 
-/// sRGB's curve (IEC 61966-2-1), from a stored value to a linear one.
+/// The sRGB curve (IEC 61966-2-1), from stored to linear.
 fn linear_from_srgb(value: f32) -> f32 {
     if value <= 0.040_45 {
         value / 12.92

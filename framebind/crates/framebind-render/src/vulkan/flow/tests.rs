@@ -38,8 +38,8 @@ enum Call {
 }
 use Call::*;
 
-/// A swapchain and surface as scripted results; records every call. Each submit writes
-/// `scene`'s instances and batches, as the backend's recording does.
+/// A swapchain and a surface that answer as the test says, and record every call. Each submit packs
+/// `scene` as the backend does.
 struct FakeOps {
     calls: Vec<Call>,
     swapchain: Option<(u32, u32)>,
@@ -47,53 +47,41 @@ struct FakeOps {
     fences: VecDeque<Result<(), vk::Result>>,
     acquires: VecDeque<Result<(u32, bool), vk::Result>>,
     presents: VecDeque<Result<bool, vk::Result>>,
-    /// Acquire and present report SUBOPTIMAL once their scripts run out.
+    /// Acquire and present report `SUBOPTIMAL` when nothing else is scripted.
     suboptimal: bool,
-    /// The surface capability query fails.
     surface_fails: bool,
     submits: VecDeque<Result<(), RenderError>>,
     next_image: u32,
     warnings: Vec<&'static str>,
-    /// The frame and image of each abandoned acquire; kept apart from `calls`, which the
-    /// loop's other tests compare whole.
+    /// The frame and the image of each abandoned acquire.
     abandoned: Vec<(usize, u32)>,
     scene: Scene,
     ring: Ring,
     ring_bytes: Vec<u8>,
     batches: Vec<Batch>,
-    /// With a tracker, a submit packs and hashes in draw order and commits the frame, as the
-    /// backend does with the partial redraw stage on; without one it packs as the stage off.
+    /// Packs with damage tracking.
     damage: Option<DamageTracker>,
-    /// With a partial redraw state, a submit packs and hashes in draw order, takes the acquired
-    /// image's region and records the pass commands, and the loop's hooks commit or fail the
-    /// frame, all through the production types of `vulkan::partial`.
+    /// Packs with partial redraw, through the backend's own types.
     partial: Option<PartialRedraw>,
-    /// The frame numbers of the fake swapchain's images; replaced with each new swapchain.
     history: ImageHistory,
-    /// The pass commands of each frame submitted with `partial`.
+    /// The pass of each frame submitted with `partial`.
     passes: Vec<PassCommands>,
-    /// The own damage of each frame submitted with `partial`.
+    /// What each frame submitted with `partial` changed.
     own_damage: Vec<Damage>,
-    /// How many frames the loop told `partial` were not presented.
     not_presented: usize,
-    /// How many rectangles the incremental present of each frame presented with `partial` would
-    /// pass (0 for a present with no region).
+    /// How many rectangles each incremental present would pass.
     present_rects: Vec<usize>,
-    /// What the fake swapchain's acquires and presents returned, as `Swapchain::present_signal`.
     signal: PresentSignal,
-    /// With `Some(depth_device)`, each submit packs, plans and draws as the backend does with the
-    /// opaque path on: `choose_packing`, `pack_frame` into the kept `runs`, the line routes and
-    /// `plan_draws` into `sink`, with the damage plan of the frame's layout.
+    /// `Some` packs with the opaque path. The value is whether the device has depth.
     opaque: Option<bool>,
     runs: Vec<Run>,
     routes: LineRoutes,
-    /// What the last opaque submit's plan did, as counts.
+    /// What the last opaque frame's plan did.
     sink: Sink,
-    /// The layout of the last opaque submit.
     layout: FrameLayout,
 }
 
-/// What a frame's plan did, as counts: no step is kept, so planning a frame allocates nothing.
+/// Counts the steps of a plan. Keeping them would allocate.
 #[derive(Default)]
 struct Sink {
     pass_a: bool,
@@ -150,8 +138,6 @@ impl FakeOps {
         }
     }
 
-    /// A fake whose submits take the opaque path (`opaque`), with the partial redraw path too, in
-    /// a ring large enough for the split frames of the tests' scenes.
     fn with_opaque(depth_device: bool) -> Self {
         let mut ops = Self::with_partial();
         ops.opaque = Some(depth_device);
@@ -160,8 +146,8 @@ impl FakeOps {
         ops
     }
 
-    /// One submit of the opaque path: what `VulkanBackend::write_instances`, `pass_plan` and
-    /// `draw_batches` do, through the same functions.
+    /// What `write_instances`, `pass_plan` and `draw_batches` of the backend do, without the Vulkan
+    /// calls.
     fn submit_opaque(&mut self, frame: usize, image: u32, depth_device: bool) {
         let surface = Size {
             w: PORTRAIT.0,
@@ -222,7 +208,6 @@ impl FakeOps {
         plan_draws(&plan, &self.batches, &mut |step| self.sink.take(step));
     }
 
-    /// A fake whose submits take the partial redraw path, on a swapchain of three images.
     fn with_partial() -> Self {
         let mut ops = Self::new();
         let mut partial = PartialRedraw::bare();
@@ -245,10 +230,8 @@ impl FrameOps for FakeOps {
         self.calls.push(Recreate);
         self.swapchain = Some(self.surface);
         if let Some(partial) = self.partial.as_mut() {
-            // As the backend does with each swapchain it makes.
             self.history = partial.new_swapchain(3).0;
         }
-        // A new swapchain has had no acquire and no present.
         self.signal = PresentSignal::default();
         Ok(())
     }
@@ -337,7 +320,6 @@ impl FrameOps for FakeOps {
                 Some((&mut *tracker, facts)),
                 write,
             );
-            // The image's region is read before the frame joins the history.
             let last = Some(tracker.committed()).filter(|&n| n > 0);
             let _region = tracker.region_for_image(last);
             tracker.commit();
@@ -361,7 +343,7 @@ impl FrameOps for FakeOps {
     unsafe fn present(&mut self, image: u32) -> Result<bool, vk::Result> {
         self.calls.push(Present(image));
         if let Some(partial) = self.partial.as_ref() {
-            // As `Draw::present`: before the loop's `commit_frame` hook, so the frame is pending.
+            // Before `commit_frame`, as in `Draw::present`.
             let target = PresentTarget {
                 extent: PORTRAIT,
                 pre_transform: vk::SurfaceTransformFlagsKHR::IDENTITY,
@@ -461,12 +443,9 @@ fn fence_timeout_skips_the_frame_and_keeps_its_uploads() {
     ops.fences.push_back(Err(vk::Result::TIMEOUT));
     let stats = flow.draw(&mut ops).expect("skipped, not failed");
     assert_eq!(stats, FrameStats::default());
-    // Nothing acquired, so the frame's semaphore and fence are as they were.
     assert_eq!(ops.take_calls(), [Wait(0)]);
     assert_eq!(ops.warnings, [WARN_FENCE_TIMEOUT]);
     assert_eq!(flow.pending, [region()]);
-    // The next frame uses the same frame in flight and records the kept upload, whose
-    // byte is wiped once recorded.
     let wiped = crate::backend::wiped_by(|| {
         flow.draw(&mut ops).expect("drawn");
     });
@@ -518,7 +497,6 @@ fn acquire_out_of_date_recreates_and_retries_once() {
         ]
     );
 
-    // Out of date again after the recreate: the frame fails, its uploads stay.
     flow.pending.push(region());
     ops.acquires.extend([Err(OUT_OF_DATE), Err(OUT_OF_DATE)]);
     assert!(matches!(flow.draw(&mut ops), Err(RenderError::OutOfDate)));
@@ -527,8 +505,6 @@ fn acquire_out_of_date_recreates_and_retries_once() {
         [Wait(1), Acquire(1), Recreate, Acquire(1)]
     );
     assert_eq!(flow.pending, [region()]);
-    // Nothing reached the screen: the frame is stale, and the next draw (or a redraw)
-    // starts with a fresh swapchain.
     assert!(flow.recreate);
     assert!(stale(&flow, &ops));
     flow.redraw(&mut ops).expect("drawn");
@@ -563,9 +539,8 @@ fn present_errors_fail_the_frame() {
     assert!(matches!(flow.draw(&mut ops), Err(RenderError::SurfaceLost)));
 }
 
-/// Android 10+ reports SUBOPTIMAL on every acquire and present while the
-/// pre-transform differs from the window's transform hint (in landscape). The surface is
-/// asked once per swapchain whether its size changed, not twice per frame.
+/// Android reports `SUBOPTIMAL` in every frame of a rotated window. The surface must not be asked
+/// each time.
 #[test]
 fn suboptimal_at_the_same_size_is_checked_once_per_swapchain() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
@@ -576,7 +551,6 @@ fn suboptimal_at_the_same_size_is_checked_once_per_swapchain() {
     assert_eq!(ops.surface_queries(), 1);
     assert!(!ops.calls.contains(&Recreate));
     assert!(!stale(&flow, &ops));
-    // A new swapchain (here after a resize) is checked again.
     flow.replaced();
     ops.calls.clear();
     for _ in 0..5 {
@@ -608,15 +582,12 @@ fn suboptimal_present_at_a_new_size_recreates_too() {
     assert!(flow.recreate);
 }
 
-/// The host reports a window drawn once its frame was presented, so only a present that
-/// went through counts: never a skipped frame, a failed submit or an outdated present.
 #[test]
 fn only_presented_frames_are_counted() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
     assert_eq!(flow.presented(), 0);
     flow.draw(&mut ops).expect("drawn");
     assert_eq!(flow.presented(), 1);
-    // Suboptimal still shows the frame.
     ops.presents.push_back(Ok(true));
     flow.draw(&mut ops).expect("drawn");
     assert_eq!(flow.presented(), 2);
@@ -627,7 +598,6 @@ fn only_presented_frames_are_counted() {
     ops.presents.push_back(Err(OUT_OF_DATE));
     flow.draw(&mut ops).expect("present out of date");
     assert_eq!(flow.presented(), 2);
-    // A redraw that presents counts like a draw.
     flow.redraw(&mut ops)
         .expect("redrawn after the outdated present");
     assert_eq!(flow.presented(), 3);
@@ -636,8 +606,7 @@ fn only_presented_frames_are_counted() {
     assert_eq!(flow.presented(), 3);
 }
 
-/// A skipped frame is not on screen; an app that draws only on change sends no other
-/// frame, so it counts as stale and is drawn again.
+/// An app that draws only on change sends no other frame, so this one has to be drawn again.
 #[test]
 fn a_skipped_frame_is_stale_until_drawn() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
@@ -646,7 +615,6 @@ fn a_skipped_frame_is_stale_until_drawn() {
     assert!(stale(&flow, &ops));
     ops.take_calls();
     flow.redraw(&mut ops).expect("drawn");
-    // Nothing about the swapchain changed, so it is kept.
     assert_eq!(ops.take_calls(), drawn(0, 0, 0));
     assert!(!stale(&flow, &ops));
 }
@@ -656,13 +624,10 @@ fn a_skipped_frame_without_a_surface_is_not_stale() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
     ops.fences.push_back(Err(vk::Result::TIMEOUT));
     flow.draw(&mut ops).expect("skipped");
-    // The surface lost its area (the window is going away): nothing could be shown.
     ops.swapchain = None;
     assert!(!stale(&flow, &ops));
 }
 
-/// The memo lasts one swapchain; a present that finds the swapchain out of date
-/// replaces it, and the new one is checked again.
 #[test]
 fn suboptimal_is_checked_again_after_present_out_of_date() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
@@ -677,8 +642,6 @@ fn suboptimal_is_checked_again_after_present_out_of_date() {
     assert_eq!(ops.surface_queries(), 2);
 }
 
-/// The image is acquired by then, so the frame must go on: a failed size check only
-/// schedules a recreate.
 #[test]
 fn a_failed_size_check_after_acquire_still_draws_the_frame() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
@@ -699,7 +662,6 @@ fn a_failed_size_check_after_acquire_still_draws_the_frame() {
         ]
     );
     assert!(flow.recreate);
-    // The same after the present.
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
     ops.surface_fails = true;
     ops.presents.push_back(Ok(true));
@@ -707,8 +669,7 @@ fn a_failed_size_check_after_acquire_still_draws_the_frame() {
     assert!(flow.recreate);
 }
 
-/// A submit that fails after the acquire leaves the frame's semaphore signalled (and
-/// maybe its fence reset): drawing with it again would be invalid, so later draws fail.
+/// The semaphore may still be signalled and the fence reset, so no later frame may use them.
 #[test]
 fn an_error_after_acquire_poisons_the_loop() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
@@ -726,8 +687,6 @@ fn an_error_after_acquire_poisons_the_loop() {
     );
 }
 
-/// The acquired image of a frame whose submit failed is never presented, so the loop hands it
-/// back before it poisons itself; a frame that was submitted hands nothing back.
 #[test]
 fn a_failed_submit_abandons_its_image() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
@@ -735,33 +694,28 @@ fn a_failed_submit_abandons_its_image() {
     assert!(ops.abandoned.is_empty());
     ops.submits.push_back(Err(RenderError::Device(-2)));
     assert!(flow.draw(&mut ops).is_err());
-    // The second frame slot, and the image the fake handed out for it.
     assert_eq!(ops.abandoned, [(1, 1)]);
-    // The poisoned loop acquires nothing more, so it abandons nothing more.
     assert!(flow.draw(&mut ops).is_err());
     assert_eq!(ops.abandoned.len(), 1);
 }
 
-/// A stale frame is redrawn every 16 ms for a while; while the surface still
-/// reports the swapchain's size, rebuilding the swapchain gains nothing.
+/// A stale frame is redrawn every 16 ms for a while, and a new swapchain each time would gain
+/// nothing.
 #[test]
 fn redraw_recreates_only_when_the_size_differs_or_a_recreate_is_pending() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
     flow.draw(&mut ops).expect("drawn");
     ops.take_calls();
 
-    // The surface still has the swapchain's size: nothing would change.
     flow.redraw(&mut ops).expect("nothing to do");
     assert_eq!(ops.take_calls(), [SurfaceQuery]);
 
-    // The surface reports its new size now.
     ops.surface = LANDSCAPE;
     flow.redraw(&mut ops).expect("redrawn");
     let calls = ops.take_calls();
     assert_eq!(calls[..2], [SurfaceQuery, Recreate]);
     assert_eq!(calls[2..], drawn(1, 1, 0));
 
-    // A recreate already pending needs no query.
     ops.presents.push_back(Err(OUT_OF_DATE));
     flow.draw(&mut ops).expect("drawn");
     ops.take_calls();
@@ -775,13 +729,11 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// A screenful of cards: shadow, card, a line of text, and a quad over the text (a new
-/// layer per card).
+/// A screen of cards. The text on each card starts a new layer.
 fn cards() -> Scene {
     cards_in(Rgba(10, 20, 30, 255))
 }
 
-/// [`cards`] in the colour `ink`, under a glass bar whose fallback is that colour.
 fn cards_in(ink: Rgba) -> Scene {
     let mut s = Scene::default();
     for row in 0..20 {
@@ -817,8 +769,6 @@ fn cards_in(ink: Rgba) -> Scene {
     s
 }
 
-/// Once the reused buffers have grown, a frame of an unchanged scene touches the
-/// heap neither for its instances nor for its batches.
 #[test]
 fn steady_frames_allocate_nothing() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
@@ -836,8 +786,6 @@ fn steady_frames_allocate_nothing() {
     assert_eq!(ops_count, 0, "heap operations in 10 steady frames");
 }
 
-/// The partial redraw stage packs in draw order and hashes every instance; once the reused
-/// buffers have grown, that costs no heap operation either, on frames that change.
 #[test]
 fn steady_frames_with_damage_allocate_nothing() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::new());
@@ -865,7 +813,7 @@ fn steady_frames_with_damage_allocate_nothing() {
     );
 }
 
-/// A card that never changes and a square at column `x`: each step moves only the square.
+/// Only the square at column `x` moves.
 fn hopper(x: f32) -> Scene {
     let mut s = Scene::default();
     let quad = |bounds, fill| Quad {
@@ -880,8 +828,6 @@ fn hopper(x: f32) -> Scene {
     s
 }
 
-/// The frames after the first cycle of images redraw a region with the LOAD pass, and the
-/// first cycle clears: the loop's hooks give each image the number of its presented frame.
 #[test]
 fn presented_frames_give_their_images_a_number() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::with_partial());
@@ -891,7 +837,7 @@ fn presented_frames_give_their_images_a_number() {
     }
     let loads: Vec<bool> = ops.passes.iter().map(|pass| pass.load).collect();
     assert_eq!(loads, [false, false, false, true, true]);
-    // Frame numbers start at 1; images 0, 1, 2, 0, 1 took frames 1 to 5.
+    // Images 0, 1, 2, 0 and 1 got frames 1 to 5.
     let numbers: Vec<_> = (0..3).map(|image| ops.history.last_drawn(image)).collect();
     assert_eq!(numbers, [Some(4), Some(5), Some(3)]);
 }
@@ -906,7 +852,6 @@ fn a_failed_present_commits_no_frame() {
     assert!(ops.passes.last().is_some_and(|pass| pass.load));
     let committed = ops.partial.as_ref().map(PartialRedraw::committed);
     assert_eq!(ops.not_presented, 0);
-    // This frame's present finds the swapchain out of date: it never reached the screen.
     ops.presents.push_back(Err(OUT_OF_DATE));
     ops.scene = hopper(200.0);
     flow.draw(&mut ops)
@@ -917,8 +862,6 @@ fn a_failed_present_commits_no_frame() {
         committed,
         "a frame that was not presented joins no history"
     );
-    // The frame after it is full damage, and every image redraws in full for a while after it,
-    // whatever the history says.
     for step in 0..3 {
         ops.scene = hopper(230.0 + step as f32 * 30.0);
         flow.draw(&mut ops).expect("drawn");
@@ -951,7 +894,6 @@ fn a_failed_submit_is_not_presented() {
 
 #[test]
 fn a_skipped_frame_is_neither_presented_nor_failed() {
-    // A skipped frame hashed nothing, so it has nothing to commit or fail.
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::with_partial());
     ops.fences.push_back(Err(vk::Result::TIMEOUT));
     flow.draw(&mut ops).expect("skipped");
@@ -961,8 +903,6 @@ fn a_skipped_frame_is_neither_presented_nor_failed() {
     assert!(ops.passes.is_empty());
 }
 
-/// The path that records the LOAD pass costs no heap operation per frame either: the plan, the
-/// region and the history are plain values.
 #[test]
 fn steady_partial_frames_allocate_nothing() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::with_partial());
@@ -988,7 +928,6 @@ fn steady_partial_frames_allocate_nothing() {
             .iter()
             .all(|pass| pass.load)
     );
-    // The incremental present's region is built inside the same measured frames.
     assert!(
         ops.present_rects[ops.present_rects.len() - 10..]
             .iter()
@@ -997,7 +936,6 @@ fn steady_partial_frames_allocate_nothing() {
     );
 }
 
-/// [`cards`] with two lines on it, so a steady frame routes lines too.
 fn lined_cards(ink: Rgba) -> Scene {
     let mut s = cards_in(ink);
     for y in [150.0, 450.0] {
@@ -1011,9 +949,6 @@ fn lined_cards(ink: Rgba) -> Scene {
     s
 }
 
-/// The opaque path's frames cost no heap operation once the reused buffers (the runs, the
-/// batches, the line routes, the damage tracker) have grown: packing split in depth mode, the
-/// runs, the routes and the plan of pass A and pass B, with the region plan, in 10 frames.
 #[test]
 fn steady_frames_with_depth_allocate_nothing() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::with_opaque(true));
@@ -1043,8 +978,6 @@ fn steady_frames_with_depth_allocate_nothing() {
     assert_eq!(ops_count, 0, "heap operations in 10 depth frames");
 }
 
-/// A depth frame redraws the whole surface whatever its image's damage says; the same frames
-/// drawn in runs redraw the region, and both hash as the plain frames do.
 #[test]
 fn depth_frames_redraw_the_whole_surface() {
     let mut damage = Vec::new();
@@ -1067,7 +1000,6 @@ fn depth_frames_redraw_the_whole_surface() {
         loads.push(ops.passes.iter().map(|pass| pass.load).collect::<Vec<_>>());
         damage.push(ops.own_damage);
     }
-    // The first cycle of images clears; after it the plain and the runs frames load a region.
     assert_eq!(loads[0], [false, false, false, true, true, true]);
     assert_eq!(loads[2], loads[0], "runs frames redraw the region");
     assert_eq!(loads[1], [false; 6], "depth frames redraw the surface");
@@ -1075,8 +1007,6 @@ fn depth_frames_redraw_the_whole_surface() {
     assert_eq!(damage[2], damage[0]);
 }
 
-/// The present of each frame sees the frame's own region: none for the first frame, which is
-/// full damage, then the old and the new place of the square.
 #[test]
 fn a_present_sees_the_frames_own_region() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::with_partial());
@@ -1085,7 +1015,6 @@ fn a_present_sees_the_frames_own_region() {
         flow.draw(&mut ops).expect("drawn");
     }
     assert_eq!(ops.present_rects, [0, 2, 2, 2, 2]);
-    // A frame whose present failed leaves the next frame without a region: it is full damage.
     ops.presents.push_back(Err(OUT_OF_DATE));
     ops.scene = hopper(200.0);
     flow.draw(&mut ops)
@@ -1095,8 +1024,6 @@ fn a_present_sees_the_frames_own_region() {
     assert_eq!(ops.present_rects[5..], [2, 0]);
 }
 
-/// A present that returned `SUBOPTIMAL` (the sign of a rotated window) holds back the region of
-/// the next present only; a plain one after it gives the region back.
 #[test]
 fn a_suboptimal_present_withholds_the_next_region() {
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::with_partial());
@@ -1108,11 +1035,9 @@ fn a_suboptimal_present_withholds_the_next_region() {
     assert_eq!(ops.present_rects, [0, 2, 2, 0, 2, 2]);
 }
 
-/// With every acquire and present `SUBOPTIMAL`, no present carries a region.
 #[test]
 fn a_rotated_window_passes_no_region() {
-    // Steady rotated frames: every present returns `SUBOPTIMAL` (the documented signal), while
-    // each acquire is plain.
+    // Only the presents say so.
     let (mut flow, mut ops) = (FrameLoop::default(), FakeOps::with_partial());
     ops.suboptimal = false;
     ops.presents.extend([Ok(true); 5]);

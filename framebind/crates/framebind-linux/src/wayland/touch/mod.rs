@@ -1,11 +1,10 @@
-//! The touch screen of a seat over the window (`wl_touch`): what its events become for the app.
+//! Decodes `wl_touch`.
 //!
-//! The events up to a `wl_touch.frame` belong together: they are kept in their order and applied
-//! at the frame. A cancel needs no frame and ends every touch of the window at once.
+//! Events are collected until `wl_touch.frame` and applied in order. A cancel ends every touch at
+//! once.
 //!
-//! A `wl_touch` id is any number the compositor picks, so each touch takes the lowest free place
-//! of the table, from its down to its up, and its place says its id for the host
-//! (`docs/host-contract.md` §5, duty 4).
+//! The compositor may pick any number as an id, so each touch gets the lowest free place in a
+//! table, and the place gives the host's pointer id.
 
 use framebind_core::PointerButton;
 use framebind_host::host::{
@@ -14,17 +13,16 @@ use framebind_host::host::{
 
 use super::input::{Batch, EventClock, InputStep, MOUSE_POINTER, Moment, NO_TIME};
 
-/// The most touches down at once: the host's ids are 0 to 31, and the mouse has the first.
+/// The host has the ids 0 to 31, and the mouse uses the first.
 pub(crate) const MAX_TOUCHES: usize = 31;
 
-/// The changes one frame holds. A further one first applies what the frame has so far.
+/// When a frame has more changes, the ones so far are applied early.
 pub(crate) const MAX_FRAME_TOUCHES: usize = 32;
 
-/// One `wl_touch` event, as plain numbers. The shape and the orientation of a touch are not
-/// here: the app takes a point.
+/// A `wl_touch` event. Shape and orientation are left out, because the app takes a point.
 #[derive(Clone, Copy)]
 pub(crate) enum TouchSignal {
-    /// A touch on the window; its position is in the surface's units.
+    /// The position is in surface units.
     Down {
         time_ms: u32,
         id: i32,
@@ -45,7 +43,6 @@ pub(crate) enum TouchSignal {
     Cancel,
 }
 
-/// What a touch did.
 #[derive(Clone, Copy)]
 enum TouchPhase {
     Down,
@@ -57,19 +54,17 @@ enum TouchPhase {
 struct TouchChange {
     phase: TouchPhase,
     id: i32,
-    /// Its position in physical pixels; `None` at an up, and for a position that is not finite.
+    /// In physical pixels. `None` for an up and for a position that is not finite.
     at: Option<(f32, f32)>,
     time_ns: i64,
 }
 
-/// A touch that is down.
 #[derive(Clone, Copy)]
 struct HeldTouch {
     id: i32,
     at: (f32, f32),
 }
 
-/// The touches of the seat on this window.
 #[derive(Default)]
 pub(crate) struct TouchState {
     clock: EventClock,
@@ -78,13 +73,12 @@ pub(crate) struct TouchState {
 }
 
 impl TouchState {
-    /// Whether a touch is down.
     pub(crate) fn is_pressed(&self) -> bool {
         self.places.iter().any(Option::is_some)
     }
 
-    /// Takes one event and makes its steps. A position that is not finite, a touch past the
-    /// table and an id that is not down are dropped. No heap operation.
+    /// Handles one event. Drops positions that are not finite, touches past the table and unknown
+    /// ids.
     pub(crate) fn event(
         &mut self,
         signal: TouchSignal,
@@ -114,8 +108,8 @@ impl TouchState {
         }
     }
 
-    /// Ends every touch with no tap and no fling, and drops what the frame has so far. The later
-    /// events of a touch that is still on the screen go nowhere.
+    /// Cancels every touch and drops the unfinished frame. Later events of those touches are
+    /// ignored.
     pub(crate) fn end(&mut self, emit: &mut impl FnMut(InputStep)) {
         self.frame = Batch::default();
         for place in 0..MAX_TOUCHES {
@@ -134,8 +128,8 @@ impl TouchState {
         }
     }
 
-    /// A touch takes a place. One whose id is down already lost its up: that press ends first.
-    /// The hover ends, so nothing stays hovered under a finger.
+    /// Starts a touch. If its id is down already, the up was lost and that press is cancelled
+    /// first. Ends the hover, so nothing stays hovered under a finger.
     fn down(&mut self, change: TouchChange, moment: &Moment, emit: &mut impl FnMut(InputStep)) {
         if let Some(lost) = self.place_of(change.id) {
             self.cancel(lost, emit);
@@ -146,8 +140,7 @@ impl TouchState {
             return;
         };
         self.places[place] = Some(HeldTouch { id: change.id, at });
-        // The first press of a gesture ends whatever the app was left with, so it can never
-        // block this one.
+        // `ACTION_DOWN` resets whatever the app had left open.
         let action = if alone {
             ACTION_DOWN
         } else {
@@ -190,9 +183,9 @@ impl TouchState {
     }
 }
 
-/// The host's id of the touch at `place`: the ones after the mouse's.
+/// Touch ids come after the mouse's.
 fn pointer_id(place: usize) -> i32 {
-    // `place` is under `MAX_TOUCHES`.
+    // Fits: `place` is below `MAX_TOUCHES`.
     MOUSE_POINTER + 1 + place as i32
 }
 

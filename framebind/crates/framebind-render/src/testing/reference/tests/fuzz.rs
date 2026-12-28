@@ -1,5 +1,4 @@
-//! Seeded random scenes through the reference: the clear-colour rule keeps the image, the
-//! generator is a function of its seed, and the seeds kept from failures still pass.
+//! Seeded random scenes through the reference, in every routing.
 
 use std::num::NonZero;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,23 +19,20 @@ use crate::testing::reference::shaders::shadow_vs_main;
 use crate::testing::reference::{Routing, render, render_routed};
 use crate::testing::reference::{covered_pixels, rect_of};
 
-/// The scenes one run draws, seeds `0..SCENES_PER_RUN`.
 const SCENES_PER_RUN: u64 = 10_000;
 
-/// The fewest scenes of the first 1,000 whose image the darken changes: half of the scenes darken
-/// and most of those hold a primitive under a darken that moves a pixel; the first 1,000 hold 317.
+/// Of the first 1,000 scenes, which hold 317.
 const MIN_DARKENED_SCENES_CHANGED: usize = 150;
 
-/// The fewest scenes of the first 1,000 in which a colour glyph changes a pixel; they hold 185.
+/// Of the first 1,000 scenes, which hold 185.
 const MIN_SCENES_WITH_COLOUR_GLYPH_DRAWN: usize = 90;
 
-/// The failed seeds, one per line with the date, the signature and what it found.
+/// The failed seeds, see `kept_seeds`.
 const SEEDS: &str = include_str!("seeds.txt");
 
 #[test]
 fn splitmix64_matches_published_vectors() {
-    // The first five outputs for the seed 1234567, computed from the published algorithm
-    // (Steele, Lea and Flood, 2014; the constants are in `SplitMix64`).
+    // The first outputs for this seed, computed from the published algorithm.
     let mut rng = SplitMix64::new(1_234_567);
     let got: Vec<u64> = (0..5).map(|_| rng.next_u64()).collect();
     assert_eq!(
@@ -72,8 +68,8 @@ fn a_darkened_scene_is_deterministic_for_a_seed() {
 
 #[test]
 fn a_darkened_scene_keeps_the_plain_primitives() {
-    // The darken has a generator of its own: the primitives, clips and layers of a seed are the
-    // same with and without it, so the plain scene's kept seeds still name the same scene.
+    // The darken has a generator of its own, so the kept seeds of plain scenes still name the same
+    // scene.
     let mut darkened = 0;
     for seed in 0..500 {
         let plain = generate(seed, false);
@@ -91,7 +87,7 @@ fn a_darkened_scene_keeps_the_plain_primitives() {
         assert_eq!(plain.clear, mixed.clear, "seed {seed}");
         darkened += u64::from(plain.signature() != mixed.signature());
     }
-    // About half of the scenes darken (some of those keep every darken at 0).
+    // About half of the scenes darken.
     assert!(
         (150..350).contains(&darkened),
         "{darkened} of 500 scenes differ in their darken"
@@ -100,8 +96,7 @@ fn a_darkened_scene_keeps_the_plain_primitives() {
 
 #[test]
 fn darkening_changes_the_image_of_many_scenes() {
-    // The darken must move pixels in the run, or the routings' agreement on darkened scenes
-    // says nothing about the darken.
+    // The darken must move pixels in the run.
     let changed = (0..1_000)
         .filter(|&seed| {
             let plain = generate(seed, true).render();
@@ -116,8 +111,7 @@ fn darkening_changes_the_image_of_many_scenes() {
 
 #[test]
 fn darkened_runs_draw_their_colour_glyphs() {
-    // The same scene drawn with the plain run's colour atlas, which has no texture: only the
-    // colour glyphs differ. Without them in the run, a darken of a colour glyph shows nowhere.
+    // The colour glyphs must draw in the run. The plain run's colour atlas has no texture.
     let drawn = (0..1_000)
         .filter(|&seed| {
             let case = generate_with(seed, true, Darkening::Mixed);
@@ -151,8 +145,7 @@ fn a_scene_renders_the_same_twice() {
     }
 }
 
-/// Draws the scene of `seed` with and without the clear-colour rule; whether the rule dropped
-/// a quad, or the message of the failure.
+/// Whether the clear-colour rule dropped a quad from the scene of `seed`, or how the image changed.
 fn rule_keeps_the_image(seed: u64, darkening: Darkening) -> Result<bool, String> {
     let with = generate_with(seed, true, darkening);
     let without = generate_with(seed, false, darkening);
@@ -176,43 +169,30 @@ fn ten_thousand_scenes_keep_clear_colour_rule_identical() {
         rule_keeps_the_image(seed, Darkening::Mixed)
     })
     .unwrap_or_else(|message| panic!("{message}"));
-    // The rule must act in the run, or equal images prove nothing.
+    // The rule must act in the run.
     assert!(
         dropped_something >= SCENES_PER_RUN / 20,
         "the rule dropped a quad in only {dropped_something} of {SCENES_PER_RUN} scenes"
     );
 }
 
-/// The fewest scenes of a run in which a clip must remove pixels, for the clamp's agreement
-/// with the clip test to mean something: 5% of the run. A clip push is two of the generator's 24
-/// steps, over 2 to 10 steps a scene, so about 39% of scenes push one; a clip removes pixels from
-/// a quad, shadow or glyph in 550 of the first 10,000 scenes. The floor is a share of that
-/// count; below it the generator no longer exercises the clamp and the test fails rather than
-/// pass on images that no clip touched.
+/// The scenes of a run in which a clip must remove pixels: 550 of the first 10,000 do.
 const MIN_SCENES_WITH_CUT: u64 = 500;
 
-/// The fewest lines of a run that must take each route, for the clamp's agreement to mean
-/// something about the line router: the first 10,000 scenes hold 3,287 lines inside their clip
-/// and 92 that cross it. Most clips of the generator reach the surface's edges, so most lines
-/// are inside and few cross. The floor is 50 and not 100 on purpose: the 92 crossing lines do not
-/// allow 100, and the crossing lines of the closed sides are the tight-clip pass's
-/// ([`MIN_TIGHT_CROSSING_LINES`]).
+/// The lines of a run that must take each route. The first 10,000 scenes hold 3,287 inside their
+/// clip and only 92 that cross it, since most clips reach the surface's edges.
+/// [`MIN_TIGHT_CROSSING_LINES`] covers the others.
 const MIN_LINES_PER_ROUTE: u64 = 50;
 
-/// The fewest lines of the larger-surface pass, under tight clips, that must take each route and
-/// that must lie near a closed bound: about half of what the first 10,000 scenes hold (1,013
-/// inside, 2,366 crossing, 666 near a closed bound; 784 of the inside lines overhang).
+/// As above under tight clips: about half of what the first 10,000 scenes hold.
 const MIN_TIGHT_INSIDE_LINES: u64 = 500;
 const MIN_TIGHT_CROSSING_LINES: u64 = 1_000;
 const MIN_NEAR_CLOSED_LINES: u64 = 300;
 
-/// The fewest inside lines of a run whose quad reaches past the surface, which are routed
-/// through an open side: the first 10,000 scenes hold 2,921.
+/// Lines inside their clip whose quad reaches past the surface: the first 10,000 scenes hold 2,921.
 const MIN_OVERHANGING_LINES: u64 = 500;
 
-/// Whether the clip removes a pixel from some quad, shadow or glyph of the scene: a pixel the
-/// primitive covers and its snapped clip does not hold. Lines are not counted: a line inside its
-/// clip loses no pixel, and one that crosses it keeps the clip test.
+/// Whether the clip removes a pixel from a quad, shadow or glyph. Lines are not cut.
 fn a_clip_removes_pixels(scene: &crate::scene::Scene) -> bool {
     let data = crate::testing::instances(scene);
     let drawn = data
@@ -234,8 +214,7 @@ fn a_clip_removes_pixels(scene: &crate::scene::Scene) -> bool {
     })
 }
 
-/// Draws the scene of `seed` through the clip test and through the clamp; whether a clip
-/// removed pixels in it, or the message of the failure.
+/// Whether a clip removed pixels in the scene of `seed`, or how the clamp changed the image.
 fn clamp_keeps_the_image(seed: u64, darkening: Darkening) -> Result<bool, String> {
     let case = generate_with(seed, true, darkening);
     let diff = crate::identity::compare_rgba(
@@ -267,20 +246,19 @@ fn fuzzed_scenes_clamp_like_the_clip_test() {
     );
 }
 
-/// How the lines of the scenes `0..SCENES_PER_RUN` route.
+/// How the lines of a run route.
 struct RouteCounts {
-    /// Lines that lie inside their clip, and so draw with no test.
+    /// Lines that lie inside their clip.
     inside: u64,
     /// Lines that cross it.
     crossing: u64,
-    /// The lines of `inside` whose quad reaches past the surface: routed through an open side.
+    /// Those of `inside` whose quad reaches past the surface.
     overhanging: u64,
-    /// The lines of `inside` with a corner within 1 px of a closed bound of the snapped clip: a
-    /// widened closed bound would route their neighbours wrongly.
+    /// Those of `inside` within 1 px of a closed bound, whose neighbours a wider bound would route
+    /// wrongly.
     near_closed: u64,
 }
 
-/// Whether a corner of the line's quad lies off `surface`.
 fn reaches_past_the_surface(line: &crate::scene::Line, surface: Size) -> bool {
     let (w, h) = (f64::from(surface.w), f64::from(surface.h));
     line_quad(line)
@@ -289,8 +267,7 @@ fn reaches_past_the_surface(line: &crate::scene::Line, surface: Size) -> bool {
         .any(|&[x, y]| x < 0.0 || y < 0.0 || x > w || y > h)
 }
 
-/// Whether a corner of the line's quad lies within 1 px of a closed bound of `clip` snapped to
-/// `surface`: a bound that is not on the surface's edge.
+/// A closed bound is one that is not on the surface's edge.
 fn near_a_closed_bound(line: &crate::scene::Line, clip: Rect, surface: Size) -> bool {
     let s = snap_clip(clip.to_array(), surface);
     let closed = |start: u32, end: u32, limit: u32| {
@@ -306,7 +283,6 @@ fn near_a_closed_bound(line: &crate::scene::Line, clip: Rect, surface: Size) -> 
     })
 }
 
-/// Adds the routes of `scene`'s lines on `surface` to `counts`.
 fn count_routes(counts: &mut RouteCounts, scene: &crate::scene::Scene, surface: Size) {
     for c in &scene.lines {
         if !line_inside_clip(&c.item, c.clip, surface) {
@@ -332,13 +308,11 @@ fn line_routes_in_the_run() -> RouteCounts {
     counts
 }
 
-/// A surface larger than the one the generator draws for, so that the clips that reach its 64 px
-/// have closed high sides.
+/// Larger than the generator's surface, so that clips reaching its 64 px have closed high sides.
 const LARGER: Size = Size { w: 80, h: 80 };
 
-/// `scene`'s lines pushed again, each under a clip around its quad with every side moved by -1.5
-/// to 3 px (from `seed`): the generator's clips reach the surface's edges or cut a line deeply, so
-/// almost no line of its scenes lies near a closed bound, and these do.
+/// Each of `scene`'s lines under a clip around its quad, with every side moved by -1.5 to 3 px. The
+/// generator's own clips hardly ever have a line near a closed bound.
 fn lines_under_tight_clips(scene: &crate::scene::Scene, seed: u64) -> crate::scene::Scene {
     let mut rng = SplitMix64::new(seed ^ 0x7165_6874);
     let mut margin = || (rng.next_u64() >> 40) as f32 / (1u32 << 24) as f32 * 4.5 - 1.5;
@@ -365,7 +339,6 @@ fn lines_under_tight_clips(scene: &crate::scene::Scene, seed: u64) -> crate::sce
     out
 }
 
-/// The routes of the lines under tight clips on [`LARGER`], over the run's scenes.
 fn tight_line_routes_in_the_run() -> RouteCounts {
     let mut counts = RouteCounts {
         inside: 0,
@@ -380,8 +353,8 @@ fn tight_line_routes_in_the_run() -> RouteCounts {
     counts
 }
 
-/// Draws `scene` on [`LARGER`] through the clip test and through the clamp, and returns the number
-/// of pixels that differ with the largest channel difference and the first one, if any.
+/// The number of pixels that differ on [`LARGER`], the largest channel difference and the first
+/// pixel.
 fn larger_surface_difference(
     scene: &crate::scene::Scene,
     case: &crate::testing::reference::fuzz::Case,
@@ -392,8 +365,7 @@ fn larger_surface_difference(
     crate::identity::compare_rgba(&tested.pixels, &clamped.pixels, LARGER.w)
 }
 
-/// Draws the scene of `seed`, and its lines under tight clips, on [`LARGER`] through both
-/// routings; whether the scene has a line, or the message of the failure.
+/// Whether the scene of `seed` has a line, or how the clamp changed the image on [`LARGER`].
 fn larger_surface_keeps_the_image(seed: u64, darkening: Darkening) -> Result<bool, String> {
     let case = generate_with(seed, true, darkening);
     let tight = lines_under_tight_clips(&case.scene, seed);
@@ -419,8 +391,7 @@ fn fuzzed_lines_clamp_on_a_larger_surface() {
     })
     .unwrap_or_else(|message| panic!("{message}"));
     assert!(with_lines > 0, "no scene had a line");
-    // Both routes, and lines close to a closed bound, must be in the run, or equal images prove
-    // nothing about the closed sides.
+    // Both routes, and lines close to a closed bound, must be in the run.
     let counts = tight_line_routes_in_the_run();
     assert!(
         counts.inside >= MIN_TIGHT_INSIDE_LINES,
@@ -442,7 +413,7 @@ fn fuzzed_lines_clamp_on_a_larger_surface() {
 #[test]
 fn fuzzed_lines_take_both_routes() {
     let counts = line_routes_in_the_run();
-    // Both routes must be in the run, or the clamp's agreement says nothing about the router.
+    // Both routes must be in the run.
     assert!(
         counts.inside >= MIN_LINES_PER_ROUTE,
         "{} inside",
@@ -453,8 +424,6 @@ fn fuzzed_lines_take_both_routes() {
         "{} crossing",
         counts.crossing
     );
-    // So must lines routed through an open side, which `fuzzed_scenes_clamp_like_the_clip_test`
-    // then draws without the test.
     assert!(
         counts.overhanging >= MIN_OVERHANGING_LINES,
         "{} lines overhang",
@@ -462,41 +431,33 @@ fn fuzzed_lines_take_both_routes() {
     );
 }
 
-/// What the three-ordering run saw besides equal images, so that equal images mean something.
+/// What the run of the orderings saw.
 #[derive(Default)]
 struct OrderingsSeen {
-    /// Scenes in which pass A's interiors hid at least one write.
+    /// Scenes in which an interior hid at least one write.
     hidden: AtomicU64,
-    /// Scenes in which the runs outnumber the quad batches: a run ended inside a quad batch, on an
-    /// overlap or a full list. A lower bound of such scenes, since a run that reaches into the
-    /// next quad batch takes a batch's place and hides a split elsewhere in the scene.
+    /// Scenes with more runs than quad batches, so a run ended inside one. A lower bound: a run
+    /// that reaches into the next batch hides a split elsewhere.
     overlap_splits: AtomicU64,
     /// Scenes with a run that reaches from one quad batch into the next.
     spanning: AtomicU64,
 }
 
-/// The fewest scenes of a run with an interior (a quad of 256 px or more that is opaque and
-/// clear of fractional edges), for the three orderings to differ in what they draw: the first
-/// 10,000 scenes hold 2,184.
+/// Of the first 10,000 scenes, which hold 2,184.
 const MIN_SCENES_WITH_INTERIOR: u64 = 1_000;
 
-/// The fewest scenes of a run in which depth hid at least one write (the first 10,000 hold 575),
-/// in which the runs outnumber the quad batches (294), and in which a run reaches into the next
-/// quad batch (397).
+/// Of the first 10,000 scenes, which hold 575, 294 and 397.
 const MIN_SCENES_WITH_HIDDEN: u64 = 250;
 const MIN_SCENES_WITH_OVERLAP_SPLIT: u64 = 150;
 const MIN_SCENES_WITH_SPANNING_RUN: u64 = 200;
 
-/// The scenes the clear-colour rule is on for: production always tells the scene its clear
-/// colour, and the rule drops the page backgrounds, so these scenes have fewer interiors (the
-/// first 10,000 hold 927: the rule keeps a background under a darken).
+/// With the clear-colour rule, which drops page backgrounds, there are fewer interiors: 927 in the
+/// first 10,000 scenes.
 const CLEAR_RULE_SCENES: u64 = SCENES_PER_RUN;
 const MIN_CLEAR_RULE_SCENES_WITH_INTERIOR: u64 = 300;
 
-/// Draws the scene of `seed` in painter's order (stage 1), with depth and in runs; whether it had
-/// an interior, or the message of the failure. The scene is built with the clear-colour rule on
-/// when `tell_clear`. The hidden count of depth must not pass stage 0's count of every write a
-/// later quad covers, which is an upper bound of what interiors hide.
+/// Draws the scene of `seed` in the clamped routing, with depth and in runs. Returns whether it had
+/// an interior, or how the images differ. Depth must not hide more than `Rendered::hidden_writes`.
 fn orderings_agree(
     seed: u64,
     tell_clear: bool,
@@ -532,7 +493,7 @@ fn orderings_agree(
         if ordering == FrameOrdering::Runs {
             seen.spanning
                 .fetch_add(u64::from(ordered.spanning_runs > 0), Ordering::Relaxed);
-            // More runs than quad batches: an overlap or the full list ended a run inside one.
+            // An overlap or a full list ended a run inside a batch.
             let quad_batches = case
                 .scene
                 .batches()
@@ -563,8 +524,8 @@ fn orderings_agree(
 fn fuzzed_scenes_agree_in_three_orderings() {
     let threads = available_parallelism().map_or(1, NonZero::get);
     let seen = OrderingsSeen::default();
-    // Without the clear-colour rule, so the page backgrounds the rule would drop (large opaque
-    // quads, the likeliest to have interiors) are drawn.
+    // Without the clear-colour rule, which would drop the page backgrounds, the likeliest to have
+    // interiors.
     let with_interior = run_seeds(SCENES_PER_RUN, threads, &|seed| {
         orderings_agree(seed, false, Darkening::Mixed, &seen)
     })
@@ -626,9 +587,8 @@ fn every_kept_seed_still_passes() {
     let seeds = kept_seeds(SEEDS).expect("seeds.txt is well formed");
     assert!(!seeds.is_empty(), "seeds.txt keeps no seed");
     for KeptSeed { seed, signature } in seeds {
-        // A changed generator draws another scene for the seed: the failure it was kept for
-        // may be gone, so the seed is recorded again after a check. A seed kept for a failure
-        // of a darkened scene names that scene's signature, any other the plain scene's.
+        // The generator now draws another scene for the seed, so the failure it was kept for may be
+        // gone. A seed kept for a darkened scene has that scene's signature.
         let now = generate(seed, false).signature();
         let now_darkened = generate_with(seed, false, Darkening::Mixed).signature();
         assert!(
@@ -692,6 +652,5 @@ fn the_generator_reaches_every_kind_and_odd_value() {
         let n = seen.get(*count);
         assert!(n >= 20, "only {n} of {count:?} in 2,000 scenes");
     }
-    // Low rates: the odd values are rare, not the rule.
     assert!(seen.get(Count::NonFinite) < seen.get(Count::Quads) / 2);
 }

@@ -1,5 +1,4 @@
-//! The mapping on the gallery's real trees, built by the core at scale 2: the pages the shell
-//! reads. A page opens through the tree's own `Click`, as an assistive technology opens it.
+//! The mapping on the gallery's real trees.
 
 use accesskit::{NodeId, Point, Role};
 use accesskit_consumer::Tree;
@@ -13,8 +12,7 @@ use super::super::{
 use super::{click, hit, with};
 use crate::test_support::{FRAME_NS, gallery_app, labelled, reachable};
 
-/// The gallery in an app at `scale`, 400 points wide and 800 high unless [`Shown::sized`] says
-/// otherwise.
+/// The gallery, 400 points wide, and 800 high unless [`Shown::sized`] says otherwise.
 struct Shown {
     app: App,
     now_ns: i64,
@@ -25,14 +23,12 @@ impl Shown {
         Shown::sized(scale, 800.0)
     }
 
-    /// [`Shown::at`] with a window `height` points high: a tall one shows a page's rows that a
-    /// phone-sized one leaves below its edge, out of the tree.
+    /// A tall window has rows in the tree that lie below the edge of a phone's.
     fn sized(scale: f32, height: f32) -> Shown {
         let (app, now_ns) = gallery_app(scale, height);
         Shown { app, now_ns }
     }
 
-    /// Frames until a transition or a scroll has ended.
     fn settle(&mut self) {
         for _ in 0..90 {
             self.now_ns += FRAME_NS;
@@ -44,7 +40,6 @@ impl Shown {
         Tree::new(self.app.accessibility_tree(), true)
     }
 
-    /// Clicks the node of `role` labelled `text` in the app's current tree.
     fn press_role(&mut self, role: Role, text: &str) {
         let update = self.app.accessibility_tree();
         let target = update
@@ -58,9 +53,8 @@ impl Shown {
         self.settle();
     }
 
-    /// Opens the page that Home's list item `title` names, in a window tall enough to show all
-    /// nine rows. A tab of the bar can carry the same label ("Fields", "Lab") and shows the page
-    /// as a tab root, with no Back button: only the list item pushes the page.
+    /// Opens a page by Home's list item, in a window that shows every row. A tab with the same
+    /// label would show the page without a Back button.
     fn page(scale: f32, title: &str) -> Shown {
         let mut shown = Shown::sized(scale, 1600.0);
         shown.press_role(Role::ListItem, title);
@@ -68,9 +62,6 @@ impl Shown {
     }
 }
 
-/// Home's controls as UIKit reads them: the Counter's buttons, the theme control's segments and
-/// the Reduce motion switch are buttons (the switch with the toggle trait too); each of the nine
-/// pages is a list item named by its title, a leaf element that opens through its click.
 #[test]
 fn home_controls_reach_voiceover_with_labels() {
     let mut shown = Shown::sized(2.0, 1600.0);
@@ -106,8 +97,6 @@ fn home_controls_reach_voiceover_with_labels() {
     }
 }
 
-/// A Home row opens a page through its click, so VoiceOver reads it as a button. The List page's
-/// rows answer a click too (they select the row).
 #[test]
 fn rows_that_open_or_select_are_buttons() {
     let mut shown = Shown::sized(2.0, 1600.0);
@@ -137,9 +126,7 @@ fn rows_that_open_or_select_are_buttons() {
 
 #[test]
 fn list_rows_offer_delete_as_an_action() {
-    // A row is a list item that opens through its click, a leaf element. The core hangs the swipe
-    // row's Delete beside it, over the row's whole box: it is the row's one custom action, no
-    // element of its own, and a hit anywhere on the row finds the row.
+    // The core puts the row's Delete beside it, over the row's whole box.
     let mut shown = Shown::page(2.0, "List");
     let tree = shown.tree();
     let elements = reachable(&tree);
@@ -189,7 +176,6 @@ fn bullets(count: usize) -> String {
     BULLET.to_string().repeat(count)
 }
 
-/// The Fields page with `TYPED` in its password field, which has the focus.
 fn fields_with_a_password() -> Shown {
     let mut shown = Shown::page(2.0, "Fields");
     let tree = shown.tree();
@@ -211,7 +197,6 @@ fn a_masked_field_maps_to_bullets() {
         with(&tree, field, value).as_deref(),
         Some(bullets(TYPED.chars().count()).as_str())
     );
-    // No string UIKit can ask for, on any element, holds the text.
     for (id, _, _) in reachable(&tree) {
         let leaked = with(&tree, id, |n| {
             [label(n), value(n), hint(n)]
@@ -228,7 +213,7 @@ fn a_masked_field_maps_to_bullets() {
 
 #[test]
 fn a_shown_field_maps_to_its_text() {
-    // D-SEC-23: a secret the person has shown reads as its text.
+    // A secret the user chose to show.
     let mut shown = fields_with_a_password();
     let tree = shown.tree();
     let field = labelled(&tree, "Password");
@@ -255,8 +240,7 @@ fn frames_are_points_at_scale_two() {
     let (Frame::Rect(twice), Frame::Rect(once)) = (back(2.0), back(1.0)) else {
         panic!("the back button has bounds");
     };
-    // The button's box is the layout's: 16 points in, 8 down, 44 high (the control height), whatever
-    // the scale.
+    // 16 points in, 8 down, 44 high, at any scale.
     for (at_two, at_one) in twice.iter().zip(once) {
         assert!((at_two - at_one).abs() < 0.01, "{twice:?} against {once:?}");
     }
@@ -274,13 +258,11 @@ fn the_hit_finds_the_deepest_element() {
     let tree = shown.tree();
     let back = labelled(&tree, "Back");
     assert_eq!(hit(&tree, center_px(&tree, back)), Some(back));
-    // The eye sits inside the password field, which is one element: the field answers.
     let field = labelled(&tree, "Password");
     let eye = with(&tree, field, |n| custom_actions(n).next())
         .expect("the eye")
         .0;
     assert_eq!(hit(&tree, center_px(&tree, eye)), Some(field));
-    // The scroll view's own margin is a container, which is no answer.
     assert_eq!(hit(&tree, Point::new(4.0, 800.0)), None);
 }
 
@@ -310,8 +292,6 @@ fn a_resting_page_plans_nothing() {
     );
 }
 
-/// The theme control's segments read as a `UISegmentedControl`'s do: a button, the chosen one
-/// with the selected trait; none is a toggle and none has an on or off value.
 #[test]
 fn a_chosen_segment_is_a_selected_button() {
     let mut shown = Shown::sized(2.0, 1600.0);

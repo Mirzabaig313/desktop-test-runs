@@ -1,14 +1,8 @@
-//! A measurement, not an assertion: where the render thread's time goes when the partial
-//! redraw stage packs a frame that changes whole (a scroll). It asserts only what the cases need
-//! to mean what they say (the scenes differ at every instance, the frames are whole damage).
+//! Times the damage tracker while a list scrolls, so that every instance changes. Prints numbers
+//! and asserts only that the frames are what they should be. Run it with:
 //!
-//! Run in release with one test thread, so the numbers are not shared with other tests:
-//!
-//! `CARGO_INCREMENTAL=0 cargo test -p framebind-render --release whole_frame_timing -- --ignored --nocapture --test-threads=1`
-//!
-//! The scene is a list of [`ROWS`] rows (a background quad, five glyphs, a shadow every tenth
-//! row) on the Poco's surface. The host's cores differ from the phone's, so the ratios carry
-//! over and the absolute numbers do not.
+//! `cargo test -p framebind-render --release whole_frame_timing -- --ignored --nocapture
+//! --test-threads=1`
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -20,12 +14,10 @@ use crate::pack::{Ring, Tracking, pack_instances, pack_sequenced, pack_with};
 const ROWS: usize = 250;
 const GLYPHS_PER_ROW: usize = 5;
 const PHONE: Size = Size { w: 1268, h: 2756 };
-/// Frames timed in each case, after [`WARM_FRAMES`] untimed ones.
 const TIMED_FRAMES: usize = 2_000;
 const WARM_FRAMES: usize = 200;
 
-/// A list scrolled by `dy` pixels: every instance sits at a different position for another
-/// `dy`, and the rows fill the surface, so the change is whole damage.
+/// A list scrolled by `dy`. Its rows fill the surface.
 fn list_scene(dy: f32) -> Scene {
     let row_h = PHONE.h as f32 / ROWS as f32;
     let mut scene = Scene::default();
@@ -59,7 +51,6 @@ fn phone_facts() -> FrameFacts {
     }
 }
 
-/// The instances of a scene as the hash reads them: the kind and the bytes.
 struct Collect(Vec<(Kind, Vec<u8>)>);
 
 impl InstanceSink for Collect {
@@ -71,7 +62,6 @@ impl InstanceSink for Collect {
         self.instance(Kind::Glass, &surface.instance, clip, reach);
     }
 
-    /// The bytes the hash reads; the slot, which it folds in, is not timed apart.
     fn picture(
         &mut self,
         instance: &PictureInstance,
@@ -83,7 +73,7 @@ impl InstanceSink for Collect {
     }
 }
 
-/// Microseconds a frame takes on average over `TIMED_FRAMES`, after the warm-up.
+/// The average over [`TIMED_FRAMES`], after [`WARM_FRAMES`].
 fn per_frame_us(mut frame: impl FnMut(usize)) -> f64 {
     for i in 0..WARM_FRAMES {
         frame(i);
@@ -95,15 +85,14 @@ fn per_frame_us(mut frame: impl FnMut(usize)) -> f64 {
     start.elapsed().as_secs_f64() * 1e6 / TIMED_FRAMES as f64
 }
 
-/// How the frames are packed: kind by kind, or in draw order with paint-order numbers (what the
-/// phone packs with stage 1 on and no split).
+/// Kind by kind, or in draw order with paint-order numbers.
 #[derive(Clone, Copy)]
 enum Packing {
     Plain,
     Sequenced,
 }
 
-/// What a case measured, in microseconds a frame, and how many of the timed frames were hashed.
+/// In microseconds per frame.
 struct Timed {
     all: f64,
     hashed: f64,
@@ -111,8 +100,8 @@ struct Timed {
     hashed_frames: usize,
 }
 
-/// Packs the two scenes alternately, with the stage off (`tracker` `None`) or on, timing each
-/// frame and sorting it by whether it hashed an instance.
+/// Packs the two scenes in turn, so that every frame changes. `tracker` is `None` for no damage
+/// tracking.
 fn pack_alternating(
     scenes: &[Scene; 2],
     packing: Packing,
@@ -160,7 +149,6 @@ fn pack_alternating(
                         write,
                     ),
                 });
-                // The caller's part of a frame: the image's region and the commit.
                 black_box(tracker.region_for_image(Some(tracker.committed())));
                 tracker.commit();
             }
@@ -204,7 +192,6 @@ fn whole_frame_timing() {
     walk_scene(&mut collected, &scenes[0], GlassForm::Fallback);
     assert_eq!(collected.0.len(), instances);
 
-    // The frames really are whole damage, or the cases would measure something else.
     let mut probe = DamageTracker::new();
     frame(&mut probe, &scenes[0]);
     let first = probe.track(&scenes[1], phone_facts());

@@ -1,21 +1,17 @@
-//! The two-finger trackpad swipe, through `framebind_host_scroll` and
-//! `framebind_host_trackpad_back`: when a horizontal scroll goes Back and when a scroll view
-//! keeps it, on a root with a scroller model (`AppMode::SwipePages`) and on the gallery.
+//! The two-finger Back swipe of a trackpad, through the exports.
 
 use super::back::{recorded, started_left};
 use super::*;
 use crate::codes::{BACK_PROGRESS, EDGE_NONE, SCROLL_CANCEL, SWIPE_BEGIN};
 
-/// Over the scroller of `AppMode::SwipePages` (its top half), and below it, in px at `SCALE`.
+/// Over the scroller of `AppMode::SwipePages`, and below it, in px.
 const TOP: (f32, f32) = (390.0, 400.0);
 const BOTTOM: (f32, f32) = (390.0, 1300.0);
-/// The layer's width in the tests, in px.
 const WIDTH_PX: f32 = 780.0;
 const NOTHING: (f32, f32) = (0.0, 0.0);
 
-/// The root of `AppMode::SwipePages` drawing into a fake backend at 780 by 1688 px, with its
-/// scroller `offset_dp` from its start and `can_go_back` for its back handler. Trackpad Back is
-/// switched on when `back_on`; a host never told is off. Nothing is recorded yet.
+/// Its scroller is `offset_dp` from its start. Without `back_on` the host is never told about
+/// trackpad Back.
 fn swipe_host(back_on: bool, offset_dp: f32, can_go_back: bool) -> (i64, Clock) {
     SWIPE_CAN_GO_BACK.set(can_go_back);
     SCROLLER_OFFSET.set(offset_dp);
@@ -32,7 +28,6 @@ fn swipe_host(back_on: bool, offset_dp: f32, can_go_back: bool) -> (i64, Clock) 
     (host, clock)
 }
 
-/// What the scroller's handler got since the last call.
 fn scroller_saw() -> Vec<AxisScroll> {
     SCROLLER_EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()))
 }
@@ -41,8 +36,7 @@ fn pad(host: i64, clock: &mut Clock, phase: i32, at: (f32, f32), delta: (f32, f3
     scroll_over(host, at, phase, delta, clock, NOTHING)
 }
 
-/// A trackpad scroll as the shell sends it: a begin with the first move, then each move as an
-/// update (the first one again), left open.
+/// The begin carries the first move, and the first update sends it again.
 fn pad_moves(host: i64, clock: &mut Clock, at: (f32, f32), moves: &[(f32, f32)]) {
     pad(host, clock, SCROLL_BEGIN, at, moves[0]);
     for &delta in moves {
@@ -54,7 +48,7 @@ fn pad_end(host: i64, clock: &mut Clock, at: (f32, f32), velocity: (f32, f32)) -
     scroll_over(host, at, SCROLL_END, NOTHING, clock, velocity)
 }
 
-/// A swipe to the right of 20 px and then 600 px more: past half the layer's width.
+/// Past half the layer's width.
 fn long_swipe_right(host: i64, clock: &mut Clock, at: (f32, f32)) {
     pad_moves(host, clock, at, &[(20.0, 0.0), (300.0, 0.0), (300.0, 0.0)]);
 }
@@ -138,8 +132,7 @@ fn a_leftward_swipe_scrolls_the_scroller() {
     framebind_host_destroy(host);
 }
 
-/// What a scroller at its start does with a rightward swipe when nothing takes it to Back: it
-/// gets the begin, then the begin of 0 that stretches it, then the moves.
+/// A scroller at its start gets a begin, a begin of 0 that stretches it, then the moves.
 fn assert_stretches(host: i64, clock: &mut Clock) {
     pad_moves(host, clock, TOP, &[(20.0, 0.0), (300.0, 0.0)]);
     pad_end(host, clock, TOP, NOTHING);
@@ -206,7 +199,7 @@ fn a_short_swipe_cancels() {
 fn a_fast_flick_goes_back() {
     let (host, mut clock) = swipe_host(true, 0.0, true);
     pad_moves(host, &mut clock, BOTTOM, &[(20.0, 0.0), (60.0, 0.0)]);
-    // 1,400 px/s at 2 px per dp is 700 dp/s, over the 500 dp/s of a release.
+    // 700 dp/s is fast enough.
     pad_end(host, &mut clock, BOTTOM, (1_400.0, 0.0));
     assert_eq!(recorded().last(), Some(&BackEvent::Invoked));
     framebind_host_destroy(host);
@@ -230,7 +223,7 @@ fn a_cancelled_swipe_cancels() {
     let (host, mut clock) = swipe_host(true, 0.0, true);
     long_swipe_right(host, &mut clock, BOTTOM);
     recorded();
-    // Past half, with a speed that would go back: a cancel is not an end.
+    // Far and fast enough to go back, if it were an end.
     scroll_over(
         host,
         BOTTOM,
@@ -283,7 +276,7 @@ fn a_new_begin_cancels_the_swipe_before_it() {
 
 #[test]
 fn a_vertical_begin_ends_a_running_swipe() {
-    // A begin is a new gesture: the swipe before it is over, even when the new one is no swipe.
+    // A begin ends the swipe before it, even when it starts none itself.
     let (host, mut clock) = swipe_host(true, 0.0, true);
     pad_moves(host, &mut clock, BOTTOM, &[(20.0, 0.0), (100.0, 0.0)]);
     recorded();
@@ -300,7 +293,6 @@ fn an_edge_swipe_is_not_moved_by_scroll_updates() {
     let (host, mut clock) = swipe_host(true, 0.0, true);
     assert!(framebind_host_back_swipe(host, SWIPE_BEGIN, 0.0, 0.0));
     assert_eq!(recorded(), vec![started_left()]);
-    // A scroll that is not a trackpad Back swipe goes to the scroll routing, not to the pan.
     pad(host, &mut clock, SCROLL_UPDATE, BOTTOM, (100.0, 0.0));
     pad_end(host, &mut clock, BOTTOM, (1_400.0, 0.0));
     assert_eq!(recorded(), vec![], "the pan's swipe was not moved or ended");
@@ -322,7 +314,7 @@ fn an_edge_begin_takes_the_swipe_from_the_trackpad() {
         ],
         "the trackpad swipe ended and the pan's began"
     );
-    // The pan's swipe moves through `back_swipe` only.
+    // The pan's swipe takes only `back_swipe`.
     pad(host, &mut clock, SCROLL_UPDATE, BOTTOM, (100.0, 0.0));
     assert_eq!(recorded(), vec![]);
     framebind_host_destroy(host);
@@ -370,7 +362,6 @@ fn a_wheel_step_never_goes_back() {
         pad(host, &mut clock, SCROLL_STEP, BOTTOM, delta);
     }
     assert_eq!(recorded(), vec![]);
-    // A step over the scroller is the scroller's, as before.
     pad(host, &mut clock, SCROLL_STEP, TOP, (20.0, 0.0));
     assert_eq!(scroller_saw(), vec![AxisScroll::Step { delta_dp: 10.0 }]);
     assert_eq!(recorded(), vec![]);
@@ -380,7 +371,7 @@ fn a_wheel_step_never_goes_back() {
 #[test]
 fn a_begin_huge_in_dp_starts_no_swipe() {
     let (host, mut clock) = swipe_host(true, 0.0, true);
-    // At a quarter of a pixel per dp, `f32::MAX` px is infinite in dp.
+    // `f32::MAX` px is infinite in dp at this scale.
     assert!(framebind_host_config(host, 0.25, 1.0, 0, false));
     let at = (10.0, 10.0);
     assert!(!pad(host, &mut clock, SCROLL_BEGIN, at, (f32::MAX, 0.0)));
@@ -398,7 +389,7 @@ fn a_move_huge_in_dp_is_refused() {
     assert!(framebind_host_config(host, 0.25, 1.0, 0, false));
     pad(host, &mut clock, SCROLL_BEGIN, BOTTOM, (20.0, 0.0));
     assert_eq!(recorded(), vec![started_left()]);
-    // Finite in px, infinite in dp at a quarter of a pixel per dp: no move, no end.
+    // Finite in px, infinite in dp.
     assert!(!pad(
         host,
         &mut clock,
@@ -421,14 +412,12 @@ fn a_move_huge_in_dp_is_refused() {
 fn the_list_page_swipes_back_on_the_gallery() {
     let (host, mut clock) = list_host();
     framebind_host_trackpad_back(host, true);
-    // A vertical scroll moves the List and never goes back.
     let top = first_row(host);
     trackpad_moves(host, -30.0, 10, &mut clock);
     scroll(host, SCROLL_END, (0.0, 0.0), (0.0, 0.0), &mut clock);
     settle(host, &mut clock);
     assert!(first_row(host) > top, "the List scrolled");
     assert!(shows(host, "Back"), "and stayed on its page");
-    // A horizontal one goes Home.
     pad_moves(
         host,
         &mut clock,
@@ -447,7 +436,7 @@ fn a_swipe_update_adds_no_heap_over_back() {
     let (host, mut clock) = list_host();
     framebind_host_trackpad_back(host, true);
     pad(host, &mut clock, SCROLL_BEGIN, LIST_AT, (10.0, 0.0));
-    // Warm up: the first events build the navigator's gesture and size its buffers.
+    // The first events size the navigator's buffers.
     for _ in 0..4 {
         assert!(pad(host, &mut clock, SCROLL_UPDATE, LIST_AT, (10.0, 0.0)));
         framebind_host_frame(host, clock.next());
@@ -476,8 +465,6 @@ fn a_swipe_update_adds_no_heap_over_back() {
 
 #[test]
 fn an_offered_begin_adds_no_heap_over_scroll_input() {
-    // A begin the scroller takes with its direction, through the export (which offers it) and
-    // through `scroll_input` on an app of the same shape.
     let begin_through_export = || {
         let (host, mut clock) = swipe_host(true, 100.0, true);
         pad(host, &mut clock, SCROLL_BEGIN, TOP, (20.0, 0.0));

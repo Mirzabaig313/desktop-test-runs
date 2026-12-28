@@ -1,19 +1,16 @@
-//! The shadow's fast path along straight edges: far from every corner a blurred rounded
-//! rectangle is a blurred rectangle, whose coverage is the product of an exact blur along each
-//! axis. Inside the corner zones the four-sample integral stays.
+//! The shadow's fast path along straight edges, where a blurred rounded rectangle is a blurred
+//! rectangle.
 
 use super::shadow::{erf_f64, shadow_instance};
 use super::*;
 use crate::testing::reference::shaders::{four_samples, shadow_flat_outputs, shadow_shade};
 
-/// The alphas of the raised shadow in the light and dark themes, out of 255. The fast path is
-/// held to one level of them, so a deeper shadow is the harder case: the two forms differ by up
-/// to 1.07% of the coverage (about 1.17 levels at an alpha of 110, 0.96 at 90).
+/// A raised shadow's alphas in the light and dark themes. The fast path differs from the samples by
+/// up to 1.07% of the coverage, so it stays within a level only up to these.
 const THEME_ALPHAS: [f32; 2] = [52.0, 90.0];
 
-/// Sizes (half width, half height), radii and sigmas in physical pixels that cover a card, a
-/// dialog panel, a narrow bar, a square, a pill and a sigma from sharp to the card's 2.5 dp at a
-/// density of 2.75.
+/// In physical pixels: a card, a dialog panel, a narrow bar, a square and a pill, with sigmas from
+/// sharp to a card's.
 const HALF_SIZES: [[f32; 2]; 5] = [
     [179.0, 60.0],
     [120.0, 150.0],
@@ -24,8 +21,6 @@ const HALF_SIZES: [[f32; 2]; 5] = [
 const RADII: [f32; 4] = [0.0, 8.0, 44.0, 1000.0];
 const SIGMAS: [f32; 4] = [1.0, 2.5, 6.875, 12.0];
 
-/// The shadows of the grid: the unblurred rectangle is centred on (0, 0) of its own `local`
-/// space, as the shader sees it, so a point is relative to the centre.
 fn grid() -> Vec<([f32; 2], f32, f32)> {
     let mut all = Vec::new();
     for half in HALF_SIZES {
@@ -38,7 +33,7 @@ fn grid() -> Vec<([f32; 2], f32, f32)> {
     all
 }
 
-/// The pixel centres relative to the shadow's centre over the whole quad, every `stride` px.
+/// Relative to the shadow's centre, over the whole quad.
 fn points(half: [f32; 2], sigma: f32, stride: f32) -> Vec<[f32; 2]> {
     let (reach_x, reach_y) = (half[0] + 3.0 * sigma, half[1] + 3.0 * sigma);
     let mut all = Vec::new();
@@ -54,9 +49,7 @@ fn points(half: [f32; 2], sigma: f32, stride: f32) -> Vec<[f32; 2]> {
     all
 }
 
-/// Whether `p` is in a corner zone: not farther than `radius + 3 sigma` from a corner along an
-/// edge in either direction. The rule is written again here, from the description, not taken
-/// from the replica.
+/// Written from the description, not taken from the replica.
 fn in_corner_zone(p: [f32; 2], half: [f32; 2], radius: f32, sigma: f32) -> bool {
     let reach = [
         half[0] - radius - 3.0 * sigma,
@@ -65,7 +58,7 @@ fn in_corner_zone(p: [f32; 2], half: [f32; 2], radius: f32, sigma: f32) -> bool 
     p[0].abs() > reach[0] && p[1].abs() > reach[1]
 }
 
-/// The blur of the plain rectangle, exact along each axis, in f64.
+/// Exact along each axis, in `f64`.
 fn separable_f64(p: [f64; 2], half: [f64; 2], sigma: f64) -> f64 {
     let along = |x: f64, h: f64| {
         let k = 0.5f64.sqrt() / sigma;
@@ -74,7 +67,6 @@ fn separable_f64(p: [f64; 2], half: [f64; 2], sigma: f64) -> f64 {
     along(p[0], half[0]) * along(p[1], half[1])
 }
 
-/// The coverage the replica writes for a white shadow at the local position `p`.
 fn replica_coverage(half: [f32; 2], radius: f32, sigma: f32, p: [f32; 2]) -> f32 {
     let bounds = rect(
         100.0 - half[0],
@@ -131,7 +123,7 @@ fn the_fast_path_is_within_one_level_of_four_samples() {
             }
         }
     }
-    // The two are not the same function: the grid sees the fast path differ from the samples.
+    // The fast path is in use.
     assert!(worst > 0.0, "the fast path is not in use");
 }
 
@@ -161,9 +153,7 @@ fn a_corner_zone_keeps_the_four_sample_value() {
 
 #[test]
 fn the_four_sample_value_of_a_card_corner_is_unchanged() {
-    // The bits of the four-sample coverage at points in the corner zones of a card shadow
-    // (half 179 by 60, radius 44, sigma 6.875), written down from the code before the fast path
-    // came in: they hold the corner zones to what they were.
+    // These bits pin the four-sample coverage in the corner zones.
     let (half, radius, sigma) = ([179.0, 60.0], 44.0, 6.875);
     let points = [
         [-170.5, 50.5],
@@ -187,9 +177,8 @@ fn the_four_sample_value_of_a_card_corner_is_unchanged() {
 
 #[test]
 fn a_negative_height_shadow_takes_no_fast_path() {
-    // Its half height is -1, so the shader limits the radius to -1: the rectangle formula would
-    // give a negative coverage along the middle of the long side, where the four samples
-    // draw nothing because the column has no height.
+    // The radius is limited to the half height, -1. The rectangle formula would give a negative
+    // coverage where the four samples draw nothing.
     let shadow = shadow_instance(rect(0.0, 0.0, 40.0, -2.0), 2.0, 0.5);
     let varying = shadow_flat_outputs(&shadow);
     for p in [[0.5, 0.5], [10.5, 1.5], [-15.5, -0.5]] {
@@ -199,9 +188,7 @@ fn a_negative_height_shadow_takes_no_fast_path() {
 
 #[test]
 fn the_fast_path_keeps_its_exact_f32_result() {
-    // The bits of the coverage at points on the straight edges of a card shadow (half 179 by 60,
-    // radius 44, sigma 6.875): they pin the order of the f32 operations, as the corner pin
-    // above does, for the platform's `sqrt` the golden hashes also bind to.
+    // These bits pin the order of the `f32` operations on the straight edges.
     let (half, radius, sigma) = ([179.0, 60.0], 44.0, 6.875);
     let points = [
         [0.5, 0.5],

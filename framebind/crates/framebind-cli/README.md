@@ -16,9 +16,9 @@ Tools with "Desktop development with C++"). Install that first.
 ## Commands
 
 - `framebind doctor [--fix] [--offline]`: checks the machine and, inside an app's folder, the
-  app. `--fix` installs the Rust toolchain and targets and the Android pieces it can, after one
-  confirmation. It never accepts a licence and never installs a JDK, a system package, a driver or
-  Microsoft's build tools. No file of the app decides which program the checks run.
+  app. `--fix` asks once and then installs the Rust toolchain, its targets, cargo-ndk and missing
+  Android SDK packages. It never accepts a licence and never installs a JDK, a system package, a
+  driver or Microsoft's build tools. No file of the app decides which program the checks run.
 - `framebind create <folder>`: writes a new app from the tool's own templates, for Android, iOS, the
   Mac, Linux and Windows, or for those `--platforms` names.
 - `framebind build` and `framebind run`: build and run the app for Android, for iOS, the iOS
@@ -26,17 +26,11 @@ Tools with "Desktop development with C++"). Install that first.
   Linux or Windows is a folder and an archive of it, with no signature and no installer.
 - `framebind add`: adds a Rust package or a plugin to the app.
 
-The Windows commands ran on GitHub's Windows Server only, not yet on a developer's own PC.
-Linux apps need Wayland: X11 is not supported.
+The Windows commands were tested on Windows Server only. Linux apps need Wayland: X11 is not
+supported.
 
-The tool depends on no other `framebind-*` crate and none depends on it, and it has no
-third-party dependency. A generated app carries the Gradle wrapper (the JAR, `gradlew` and
+The tool has no dependencies. A new app carries the Gradle wrapper (the JAR, `gradlew` and
 `gradlew.bat`) and the Swift shell it needs.
-
-## Repository-only tests
-
-The package leaves out `tests/pins.rs` and `tests/template.rs`, which read files from the rest of
-the Framebind repository. They run there.
 
 ## Licence
 

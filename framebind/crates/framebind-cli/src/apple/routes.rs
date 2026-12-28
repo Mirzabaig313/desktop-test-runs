@@ -1,11 +1,8 @@
-//! The three routes: `ios` (an `.ipa`), `ios-sim` (a zip of the simulator app, both slices) and
-//! `mac` (an `.app`), each the sequence of `scripts/build-apple.sh`'s `ipa`, `sim` and `mac`
-//! routes for an app made by `framebind create`. The shell and the app's own Swift files are one
-//! Swift module, `App`, which the scene delegate of the iPhone `Info.plist` names.
+//! The three Apple builds: `ios` makes an `.ipa`, `ios-sim` a zip of the app, `mac` an `.app`.
 //!
-//! Each route empties and writes its own folder under `target/apple/` only. The bundle is named
-//! after the executable (`CFBundleExecutable`), a name the build checks, so no name from the
-//! Apple settings reaches a path.
+//! The shell and the app's own Swift files are compiled as one module, `App`, a name the iPhone's
+//! `Info.plist` uses. The bundle is named after the executable, so no name from the settings
+//! reaches a path.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -26,7 +23,7 @@ use crate::machine_paths;
 use crate::system::ErrorTo;
 use crate::tools::{is_absolute_entry, rust_probe};
 
-/// The Rust target and the Swift target of a route (all three are Apple silicon only).
+/// The targets of a route, for Apple silicon only.
 struct Slice {
     rust_target: &'static str,
     swift_target: &'static str,
@@ -47,13 +44,11 @@ const MAC: Slice = Slice {
     swift_target: "arm64-apple-macos14.0",
 };
 
-/// The minimum versions: iOS 16.0 for the iPhone and its simulator, macOS 14.0.
 const IOS_MINIMUM: &str = "16.0";
 const MAC_MINIMUM: &str = "14.0";
 
-/// The frameworks every app of the iPhone family links, and of the Mac (AppKit, with CoreText for
-/// the font discovery). The host's image decoder calls ImageIO and CoreGraphics. What the app's
-/// crates name comes after them ([`frameworks`]).
+/// The frameworks every app links. The host's image decoder needs ImageIO and CoreGraphics, and
+/// font discovery on the Mac CoreText.
 const IOS_FRAMEWORKS: [&str; 6] = [
     "Metal",
     "QuartzCore",
@@ -72,23 +67,23 @@ const MAC_FRAMEWORKS: [&str; 7] = [
     "CoreGraphics",
 ];
 
-/// `otool`'s platform numbers.
+/// The platform numbers of `LC_BUILD_VERSION`.
 const PLATFORM_MAC: u32 = 1;
 const PLATFORM_IPHONE: u32 = 2;
 const PLATFORM_SIMULATOR: u32 = 7;
 
-/// The link flag that takes out what nothing calls: a Rust library has parts of std and `objc2`
-/// whose required-reason APIs would otherwise stay in the executable.
+/// Removes unused code. Unused parts of the standard library and `objc2` would otherwise leave
+/// required-reason APIs in the executable.
 const DEAD_STRIP: [&str; 2] = ["-Xlinker", "-dead_strip"];
 
-/// `#file` is the module and the file's name, in the text of a `fatalError` too, and not the path
-/// `swiftc` was given. In debug builds as well, so that a file means the same in both.
+/// `#file` becomes the module and the file's name. Debug builds use it too, so it means the same in
+/// both.
 const SHORT_FILE_NAMES: [&str; 2] = ["-enable-upcoming-feature", "ConciseMagicFile"];
 
-/// The name the app's folder has in a release.
+/// Stands for the app's folder in a release.
 const NEUTRAL_FOLDER: &str = "/src";
 
-/// The shell's function names the Rust archive must define, read from the header.
+/// The functions of the shell's header that the Rust archive must define.
 fn needed_functions(build: &Build<'_>, app: &AppleApp) -> Result<Vec<String>, Failure> {
     let bytes = build
         .system
@@ -103,15 +98,56 @@ fn needed_functions(build: &Build<'_>, app: &AppleApp) -> Result<Vec<String>, Fa
     Ok(names)
 }
 
-/// What a route made: the file it prints (an `.ipa`, a `.zip` or an `.app`), the app bundle that
-/// file holds or is, and the executable inside the bundle, for `run`.
+/// What a route made. `file` is an `.ipa`, a `.zip` or the bundle itself.
 pub(super) struct Made {
     pub(super) file: PathBuf,
     pub(super) bundle: PathBuf,
     pub(super) executable: PathBuf,
 }
 
-/// The iPhone route: the `.ipa`.
+/// Builds, signs and checks the bundle for the iPhone or the simulator. Returns its executable.
+fn build_phone_bundle(
+    build: &Build<'_>,
+    app: &AppleApp,
+    signing: &Signing,
+    platform: Platform,
+    bundle: &Path,
+) -> Result<PathBuf, Failure> {
+    let simulator = platform == Platform::IosSim;
+    let (slice, sdk_name, platform_number) = if simulator {
+        (&SIMULATOR, "iphonesimulator", PLATFORM_SIMULATOR)
+    } else {
+        (&IPHONE, "iphoneos", PLATFORM_IPHONE)
+    };
+    let executable = bundle.join(&app.executable);
+    let sdk = show_sdk(build, sdk_name)?;
+    let Compiled { archive, named } = cargo_archive(build, app, slice)?;
+    build.ok("cargo")?;
+    let needed = needed_functions(build, app)?;
+    checks::check_defined(build, &archive, &needed)?;
+    checks::check_launch_symbols(build, &archive)?;
+    build.ok("nm")?;
+    let files = app.swift_files(build.system, "iOS")?;
+    make_folder(build, bundle)?;
+    let inputs = Inputs {
+        sdk: &sdk,
+        archive: &archive,
+        files: &files,
+        named: &named,
+    };
+    compile(build, app, slice, &inputs, &executable)?;
+    build.ok("swiftc")?;
+    let plist = bundle.join("Info.plist");
+    write_plist(build, app, "iOS", &plist, simulator)?;
+    add_privacy_manifest(build, &app.privacy_manifest(), bundle, &executable)?;
+    copy_assets(build, app, bundle)?;
+    check_paths(build, bundle, &archive)?;
+    sign_and_check(build, bundle, platform, signing, &app.settings.id)?;
+    checks::check_build_version(build, &executable, platform_number, IOS_MINIMUM)?;
+    build.ok("otool")?;
+    Ok(executable)
+}
+
 pub(super) fn build_ios(
     build: &Build<'_>,
     app: &AppleApp,
@@ -121,81 +157,29 @@ pub(super) fn build_ios(
         .out
         .join("Payload")
         .join(format!("{}.app", app.executable));
-    let executable = bundle.join(&app.executable);
     check_profile(build, signing, &app.settings.id, &app.settings.team)?;
-    let sdk = show_sdk(build, "iphoneos")?;
-    let Compiled { archive, named } = cargo_archive(build, app, &IPHONE)?;
-    build.ok("cargo")?;
-    let needed = needed_functions(build, app)?;
-    checks::check_defined(build, &archive, "", &needed)?;
-    checks::check_launch_symbols(build, &archive, "")?;
-    build.ok("nm")?;
-    let files = app.swift_files(build.system, "iOS")?;
-    make_folder(build, &bundle)?;
-    let inputs = Inputs {
-        sdk: &sdk,
-        archive: &archive,
-        files: &files,
-        named: &named,
-    };
-    compile(build, "swiftc", app, &IPHONE, &inputs, &executable)?;
-    build.ok("swiftc")?;
-    let plist = bundle.join("Info.plist");
-    write_plist(build, app, "iOS", &plist, false)?;
-    add_privacy_manifest(build, &app.privacy_manifest(), &bundle, &executable, &[])?;
-    check_paths(build, &bundle, &archive)?;
-    sign_and_check(build, &bundle, Platform::Ios, signing, &app.settings.id)?;
-    checks::check_build_version(build, &executable, PLATFORM_IPHONE, IOS_MINIMUM, None)?;
-    build.ok("otool")?;
-    let ipa = build.out.join(format!("{}.ipa", app.executable));
+    let executable = build_phone_bundle(build, app, signing, Platform::Ios, &bundle)?;
+    let ipa = format!("{}.ipa", app.executable);
     let zip = build
         .tool_invocation_in("zip", &build.out)
-        .args(["-qr", "-X"])
-        .arg(format!("{}.ipa", app.executable))
-        .arg("Payload");
+        .args(["-qr", "-X", &ipa, "Payload"]);
     build.run_tool("zip", zip)?;
     build.ok("zip")?;
     Ok(Made {
-        file: ipa,
+        file: build.out.join(ipa),
         bundle,
         executable,
     })
 }
 
-/// The simulator route: one arm64 slice, in one `.app`, and its zip. The Mac build is Apple
-/// silicon only too, so an Intel slice would double the build and the targets to install for
-/// the Macs this project does not run on.
+/// Builds for Apple silicon only.
 pub(super) fn build_simulator(
     build: &Build<'_>,
     app: &AppleApp,
     signing: &Signing,
 ) -> Result<Made, Failure> {
     let bundle = build.out.join(format!("{}.app", app.executable));
-    let executable = bundle.join(&app.executable);
-    let sdk = show_sdk(build, "iphonesimulator")?;
-    let Compiled { archive, named } = cargo_archive(build, app, &SIMULATOR)?;
-    build.ok("cargo")?;
-    let needed = needed_functions(build, app)?;
-    checks::check_defined(build, &archive, "", &needed)?;
-    checks::check_launch_symbols(build, &archive, "")?;
-    build.ok("nm")?;
-    let files = app.swift_files(build.system, "iOS")?;
-    make_folder(build, &bundle)?;
-    let inputs = Inputs {
-        sdk: &sdk,
-        archive: &archive,
-        files: &files,
-        named: &named,
-    };
-    compile(build, "swiftc", app, &SIMULATOR, &inputs, &executable)?;
-    build.ok("swiftc")?;
-    let plist = bundle.join("Info.plist");
-    write_plist(build, app, "iOS", &plist, true)?;
-    add_privacy_manifest(build, &app.privacy_manifest(), &bundle, &executable, &[])?;
-    check_paths(build, &bundle, &archive)?;
-    sign_and_check(build, &bundle, Platform::IosSim, signing, &app.settings.id)?;
-    checks::check_build_version(build, &executable, PLATFORM_SIMULATOR, IOS_MINIMUM, None)?;
-    build.ok("otool")?;
+    let executable = build_phone_bundle(build, app, signing, Platform::IosSim, &bundle)?;
     let zip = build.out.join(format!("{}.zip", app.executable));
     let ditto = build
         .tool_invocation("ditto")
@@ -211,8 +195,7 @@ pub(super) fn build_simulator(
     })
 }
 
-/// The Mac route: the `.app`. A Mac is not on Apple's required-reason list, so no manifest is
-/// copied or checked.
+/// Copies no privacy manifest, since Macs are not on Apple's required-reason list.
 pub(super) fn build_mac(
     build: &Build<'_>,
     app: &AppleApp,
@@ -224,7 +207,7 @@ pub(super) fn build_mac(
     let Compiled { archive, named } = cargo_archive(build, app, &MAC)?;
     build.ok("cargo")?;
     let needed = needed_functions(build, app)?;
-    checks::check_defined(build, &archive, "", &needed)?;
+    checks::check_defined(build, &archive, &needed)?;
     build.ok("nm")?;
     let files = app.swift_files(build.system, "macOS")?;
     make_folder(build, &bundle.join("Contents/MacOS"))?;
@@ -235,13 +218,14 @@ pub(super) fn build_mac(
         files: &files,
         named: &named,
     };
-    compile(build, "swiftc", app, &MAC, &inputs, &executable)?;
+    compile(build, app, &MAC, &inputs, &executable)?;
     build.ok("swiftc")?;
     let plist = bundle.join("Contents/Info.plist");
     write_plist(build, app, "macOS", &plist, false)?;
+    copy_assets(build, app, &bundle.join("Contents/Resources"))?;
     check_paths(build, &bundle, &archive)?;
     sign_and_check(build, &bundle, Platform::Mac, signing, &app.settings.id)?;
-    checks::check_build_version(build, &executable, PLATFORM_MAC, MAC_MINIMUM, None)?;
+    checks::check_build_version(build, &executable, PLATFORM_MAC, MAC_MINIMUM)?;
     build.ok("otool")?;
     Ok(Made {
         file: bundle.clone(),
@@ -250,8 +234,17 @@ pub(super) fn build_mac(
     })
 }
 
-/// A release's bundle names no folder of whoever built it, checked before the signature, which would
-/// cover it. A debug build keeps the paths for the debugger.
+/// Copies the app's pictures into `resources`, where the host reads them. Runs before signing.
+fn copy_assets(build: &Build<'_>, app: &AppleApp, resources: &Path) -> Result<(), Failure> {
+    let Some(assets) = &app.assets else {
+        return Ok(());
+    };
+    assets.copy_into(build.system, resources, "the bundle")?;
+    build.ok("assets")
+}
+
+/// Checks a release for paths of this machine. Runs before signing. A debug build keeps the paths
+/// for the debugger.
 fn check_paths(build: &Build<'_>, bundle: &Path, archive: &Path) -> Result<(), Failure> {
     if !build.release {
         return Ok(());
@@ -264,7 +257,7 @@ fn check_paths(build: &Build<'_>, bundle: &Path, archive: &Path) -> Result<(), F
     build.ok("paths")
 }
 
-/// Cargo's target folder, which holds the library as `<target>/<triple>/<profile>/<file>`.
+/// The archive is at `<target>/<triple>/<profile>/<file>`.
 fn target_folder(archive: &Path) -> Option<&Path> {
     archive.ancestors().nth(3)
 }
@@ -276,7 +269,7 @@ fn make_folder(build: &Build<'_>, folder: &Path) -> Result<(), Failure> {
         .map_err(|_| Failure::step_failed(format!("{} cannot be written", build.rel_out)))
 }
 
-/// `xcrun --sdk <name> --show-sdk-path`, the SDK folder it prints.
+/// The folder of an SDK.
 fn show_sdk(build: &Build<'_>, name: &str) -> Result<PathBuf, Failure> {
     let invocation = build
         .tool_invocation("xcrun")
@@ -284,7 +277,7 @@ fn show_sdk(build: &Build<'_>, name: &str) -> Result<PathBuf, Failure> {
     let captured = build.run_tool("xcrun", invocation)?;
     let printed = String::from_utf8_lossy(&captured.output);
     let path = printed.lines().next().unwrap_or_default().trim();
-    // The path goes to `swiftc -sdk` and `SDKROOT`, so it must be a folder, written absolute.
+    // The path goes to `swiftc -sdk` and `SDKROOT`.
     if !is_absolute_entry(build.system.os(), path)
         || !build.system.exists(Path::new(path))
         || build.system.is_file(Path::new(path))
@@ -296,19 +289,17 @@ fn show_sdk(build: &Build<'_>, name: &str) -> Result<PathBuf, Failure> {
     Ok(PathBuf::from(path))
 }
 
-/// What `cargo build` of the Apple crate gives a route.
+/// What cargo made of the Apple crate.
 struct Compiled {
-    /// The static library cargo reported.
+    /// The static library.
     archive: PathBuf,
-    /// The frameworks the crates of the build name, each once. Cargo reports every crate it
-    /// built, so a procedural macro's names and a build script's dependencies' are among them.
+    /// The frameworks its crates name. Procedural macros and build scripts count too, since cargo
+    /// reports them the same way.
     named: BTreeSet<String>,
 }
 
-/// `cargo build` of the Apple crate for one target, with the deployment target the minimum
-/// version names: the static library it reports and the frameworks its crates name. Compiler flags
-/// left in the developer's shell do not reach it, as in the Android and desktop builds: one of them
-/// could turn on code that is for tests only.
+/// Builds the Apple crate for one target. Compiler flags from the environment are removed, as in
+/// the other builds: they could turn on code that is only for tests.
 fn cargo_archive(build: &Build<'_>, app: &AppleApp, slice: &Slice) -> Result<Compiled, Failure> {
     let deployment = if slice.rust_target == MAC.rust_target {
         ("MACOSX_DEPLOYMENT_TARGET", MAC_MINIMUM)
@@ -366,8 +357,7 @@ fn cargo_archive(build: &Build<'_>, app: &AppleApp, slice: &Slice) -> Result<Com
     Ok(Compiled { archive, named })
 }
 
-/// What `swiftc` reads: the SDK, the Rust archive, the Swift files and the frameworks the app's
-/// crates name.
+/// What `swiftc` reads. `named` are the frameworks of the app's crates.
 struct Inputs<'a> {
     sdk: &'a Path,
     archive: &'a Path,
@@ -375,10 +365,9 @@ struct Inputs<'a> {
     named: &'a BTreeSet<String>,
 }
 
-/// `swiftc` over the shell and the app's files and the Rust archive into `output`.
+/// Compiles the Swift files and links them with the Rust archive.
 fn compile(
     build: &Build<'_>,
-    label: &str,
     app: &AppleApp,
     slice: &Slice,
     inputs: &Inputs<'_>,
@@ -413,7 +402,7 @@ fn compile(
     if build.release {
         invocation = invocation.arg("-O").args(neutral_names(build, archive));
     }
-    // As paths from the app's folder, where swiftc runs: `#filePath` is the path it is given.
+    // `#filePath` is the path `swiftc` is given, so it is relative to the app's folder.
     let files = files
         .iter()
         .map(|file| file.strip_prefix(&build.folder).unwrap_or(file));
@@ -425,15 +414,14 @@ fn compile(
     }
     invocation = invocation.arg("-lobjc").arg("-o").arg(output);
     if !mac {
-        // Without SDKROOT the link step uses the macOS sysroot and clang warns about it.
+        // Without it the link uses the macOS SDK, with a warning.
         invocation = invocation.set("SDKROOT", sdk);
     }
-    build.run_tool(label, invocation).map(drop)
+    build.run_tool("swiftc", invocation).map(drop)
 }
 
-/// The arguments that keep the builder's folders out of what `swiftc` and the linker write: the app's
-/// folder has a neutral name, and the linker's note of the library for a debugger leaves out cargo's
-/// target folder.
+/// Keeps the folders of this machine out of a release: the app's folder is renamed, and the
+/// linker's debugger note leaves out cargo's target folder.
 fn neutral_names(build: &Build<'_>, archive: &Path) -> Vec<OsString> {
     let mut map = build.folder.clone().into_os_string();
     map.push("=");
@@ -452,8 +440,7 @@ fn neutral_names(build: &Build<'_>, archive: &Path) -> Vec<OsString> {
     arguments
 }
 
-/// The bundle's `Info.plist`: the app's own file for the platform, its name and identifier from
-/// the Apple settings, the iPhone keys, the icon and a `plutil -lint`.
+/// Writes the bundle's `Info.plist` and compiles the icon.
 fn write_plist(
     build: &Build<'_>,
     app: &AppleApp,
@@ -506,7 +493,6 @@ fn write_plist(
     build.ok("plist")
 }
 
-/// The Rust targets a route builds for.
 pub(super) fn rust_targets(platform: Platform) -> Vec<&'static str> {
     match platform {
         Platform::Ios => vec![IPHONE.rust_target],

@@ -1,16 +1,11 @@
-//! `build linux`: the program, its desktop entry and icon in `target/desktop/linux/<debug|release>/`
-//! of the app, and for a release an archive of that folder beside it.
+//! `build linux`: the program, the app's assets, its desktop entry and its icon in
+//! `target/desktop/linux/<debug|release>/`, and an archive of that folder for a release.
 //!
-//! The program is checked where it ships, by the tool's own ELF reader: the processor, the dynamic
-//! loader, and that it names only the libraries of [`LINUX_LIBRARIES`] and no place to look for
-//! others. The host loads the rest itself (Wayland, the Vulkan loader, fontconfig), and a search path
-//! in the program would change where those come from too.
+//! The program may link only [`LINUX_LIBRARIES`] and may name no search path. The host opens every
+//! other library at run time, and a search path would change where those come from.
 //!
-//! A program for NixOS names the Nix store's loader and search path: a debug `run` takes it, and no
-//! build that ships does.
-//!
-//! The tool installs nothing. The archive is made by the system's GNU tar, with no name or number of
-//! the user who built it.
+//! On NixOS a program names the loader and the search path of the Nix store. `run` allows that in a
+//! debug build, and nothing else does.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -29,24 +24,24 @@ use crate::pins::LINUX_LIBRARIES;
 use crate::system::{Os, SharedMode, System};
 use crate::tools::{self, rust_probe};
 
-/// The sentence of a Linux route on another system.
+/// The refusal on another system.
 const NEEDS_LINUX: &str =
     "Linux apps build on a Linux machine; the guide's desktop section says why";
 
-/// The library every Rust program of these targets needs, so a list without it was not read whole.
+/// Every Rust program needs it, so a list without it is incomplete.
 const C_LIBRARY: &str = "libc.so.6";
 
-/// The icon's name beside the desktop crate's `Cargo.toml`.
+/// Beside the desktop crate's `Cargo.toml`.
 const ICON_FILE: &str = "icon.svg";
 
-/// One processor a Linux app is built for.
+/// A processor a Linux app is built for.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Target {
     pub(super) triple: &'static str,
     machine: ElfMachine,
-    /// The processor's name in the archive's.
+    /// The processor in the archive's name.
     processor: &'static str,
-    /// The dynamic loader the kernel starts such a program with.
+    /// The dynamic loader of this processor.
     loader: &'static str,
 }
 
@@ -81,7 +76,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
     }
     let target = host_target(&app, request)?;
     app.ready(request, target.triple)?;
-    let built = app.cargo_program(
+    let compiled = app.cargo_program(
         request,
         &CargoBuild {
             triple: target.triple,
@@ -90,6 +85,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
             feature: None,
         },
     )?;
+    let built = compiled.program;
     let name = program_name(&built.path)?;
     let archive = tar.map(|tar| {
         let name = format!("{name}-{}-linux-{}", built.version, target.processor);
@@ -101,6 +97,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
         app: &app,
         name,
         built: &built,
+        has_notifications: compiled.has_notifications,
         target,
         program: below(&place, name),
     };
@@ -126,8 +123,9 @@ struct LinuxParts<'a> {
     /// The program's file name.
     name: &'a str,
     built: &'a Program,
+    has_notifications: bool,
     target: &'static Target,
-    /// Where the program ends, for the desktop entry.
+    /// The program's final path, for the desktop entry.
     program: PathBuf,
 }
 
@@ -146,16 +144,15 @@ impl Parts for LinuxParts<'_> {
         self.write_share(out)
     }
 
-    /// The options are GNU tar's, which every distribution with glibc has. `TAR_OPTIONS` of the
-    /// developer's shell does not reach it, and `gzip`, which tar starts, comes from the absolute
-    /// `PATH` entries.
+    /// The options are those of GNU tar. `TAR_OPTIONS` is removed, the archive names no user, and its
+    /// order does not depend on the disk's.
     fn pack(&self, tar: &Path, out: &OutFolder<'_>, name: &str, file: &str) -> Result<(), Failure> {
         let invocation = rust_probe(self.request.system, tar, &out.work)
             .remove("TAR_OPTIONS")
             .without_input()
             .args(["--create", "--gzip"])
             .arg(format!("--file={file}"))
-            .args(["--owner=0", "--group=0", "--numeric-owner"])
+            .args(["--sort=name", "--owner=0", "--group=0", "--numeric-owner"])
             .arg(format!("--transform=s,^release,{name},"))
             .arg("release");
         if run_tar(self.request, &invocation) {
@@ -205,15 +202,13 @@ impl LinuxParts<'_> {
     }
 }
 
-/// Whether `loader` is `target`'s dynamic loader in the Nix store, which nixpkgs' linker writes into
-/// every program, with a RUNPATH of the store's folders.
+/// The linker of nixpkgs writes the Nix store's loader into every program.
 fn is_nix_loader(loader: &str, target: &Target) -> bool {
     loader.starts_with("/nix/store/")
         && Path::new(loader).file_name() == Path::new(target.loader).file_name()
 }
 
-/// `relative`, whose parts are joined by `/`, below `folder`, in Linux's form on whatever machine
-/// the tests run: the text goes into the desktop entry.
+/// Joins with `/` on any machine, since the text goes into the desktop entry.
 fn below(folder: &Path, relative: &str) -> PathBuf {
     let mut path = OsString::from(folder);
     path.push("/");
@@ -226,9 +221,8 @@ fn find_tar(system: &dyn System) -> Result<PathBuf, Failure> {
         .ok_or_else(|| Failure::setup("tar is not on PATH, and a release build packs with it"))
 }
 
-/// A debug build's desktop entry holds the program's path in `place`, so a folder an entry cannot name
-/// is refused, unless `--exec` names another place. A run needs no entry and goes on without one, and
-/// a release's holds no path of this machine.
+/// Refuses a folder that a debug build's desktop entry cannot name. A run needs no entry, and a
+/// release names no path of this machine.
 fn check_exec_path(request: &Request<'_>, place: &Path) -> Result<(), Failure> {
     let writes_path =
         !request.is_release() && request.purpose == Purpose::Ship && request.options.exec.is_none();
@@ -242,7 +236,7 @@ fn check_exec_path(request: &Request<'_>, place: &Path) -> Result<(), Failure> {
     ))
 }
 
-/// `path` as the program of a desktop entry, when it can be one.
+/// `path` as text, when a desktop entry can hold it.
 fn exec_text(path: &Path) -> Option<&str> {
     path.to_str().filter(|text| is_exec_path(text))
 }
@@ -260,10 +254,8 @@ fn host_target(app: &DesktopApp, request: &Request<'_>) -> Result<&'static Targe
         })
 }
 
-/// Whether the program asks the dynamic loader for what a Framebind app needs and no more; the
-/// sentence of the first thing that is wrong otherwise. A name read from the program is printable
-/// ASCII (`binary`), so it is printed. With `is_nix` the loader is the Nix store's, and a search path
-/// goes with it.
+/// Checks that the program links only what every Linux desktop has. The error is a sentence. Names
+/// read from the program are printable ASCII ([`crate::binary`]).
 fn check_links(links: &ElfLinks, target: &Target, is_nix: bool) -> Result<(), String> {
     if !is_nix && links.interpreter.as_deref() != Some(target.loader) {
         return Err(format!(
@@ -298,9 +290,8 @@ fn check_links(links: &ElfLinks, target: &Target, is_nix: bool) -> Result<(), St
 }
 
 impl LinuxParts<'_> {
-    /// What the desktop entry starts: the path `--exec` names; else, in a release, the program's name
-    /// alone, which says nothing about this machine; else the program where it ends, when an entry can
-    /// name that place.
+    /// What the desktop entry starts: the path of `--exec`, else the name alone in a release, else
+    /// the program where it was built.
     fn exec(&self) -> Option<&str> {
         if let Some(path) = &self.request.options.exec {
             return Some(path);
@@ -311,8 +302,8 @@ impl LinuxParts<'_> {
         exec_text(&self.program)
     }
 
-    /// `share/` beside the program: the desktop entry, without which GNOME shows none of the app's
-    /// notifications, and the icon, both named after the app id, for a package to install.
+    /// Writes the desktop entry and the icon to `share/`, named after the app id. GNOME shows no
+    /// notification of an app without an entry.
     fn write_share(&self, out: &OutFolder<'_>) -> Result<(), Failure> {
         let request = self.request;
         let Some(exec) = self.exec() else {
@@ -345,11 +336,36 @@ impl LinuxParts<'_> {
                     out.shown
                 ))
             })?;
+        if self.has_notifications {
+            self.write_service(out, exec)?;
+        }
         request.say("ok share")
+    }
+
+    /// Writes the file by which the session bus starts the app for a tap on a notification.
+    ///
+    /// With this file installed, the plugin offers taps. One that names no program would lose them,
+    /// so none is written then.
+    fn write_service(&self, out: &OutFolder<'_>, exec: &str) -> Result<(), Failure> {
+        let id = &self.app.settings.id;
+        let Some(text) = entry::service_text(id, exec) else {
+            return self.request.say(
+                "The D-Bus service file for taps on notifications is not written: it needs the \
+                 installed program's absolute path, with no quote, backslash, backtick or $; \
+                 --exec <path> names it.",
+            );
+        };
+        let services = shared_folder(out, &["share", "dbus-1", "services"])?;
+        let file = below(&services, &format!("{id}.service"));
+        let system = self.request.system;
+        system
+            .write_new(&file, text.as_bytes())
+            .and_then(|()| system.set_mode(&file, SharedMode::Reads))
+            .map_err(|_| out.unwritable())
     }
 }
 
-/// The folder `parts` name below the one that ships, each of them one every user may open.
+/// Makes the folder with every parent open to all users.
 fn shared_folder(out: &OutFolder<'_>, parts: &[&str]) -> Result<PathBuf, Failure> {
     let mut folder = out.path.clone();
     for part in parts {

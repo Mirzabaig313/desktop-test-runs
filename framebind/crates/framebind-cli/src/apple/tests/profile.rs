@@ -1,7 +1,3 @@
-//! An iPhone build with an identity and a provisioning profile: `security cms -D` decodes the
-//! profile, `plutil` reads its entitlements, `codesign --entitlements` gets them in a private file
-//! that is gone after signing, whatever happens, and nothing the profile holds is printed.
-
 use std::path::Path;
 
 use super::steps::{
@@ -33,7 +29,6 @@ fn machine(steps: &[Step]) -> Mac {
     mac
 }
 
-/// Everything the build printed or left, as one text.
 fn everything(mac: &Mac, out: &str, err: &str) -> String {
     let mut text = format!("{out}\n{err}\n");
     for file in mac.fake.file_paths() {
@@ -80,7 +75,7 @@ fn an_identity_and_a_profile_sign_with_the_entitlements() {
             .map(|each| each.line().replace(NAME, "<identity>"))
             .collect::<Vec<_>>()
     );
-    // The entitlements file a call was given, read as that call started: its bytes, and private.
+    // The entitlements file as it was when `codesign` started.
     let calls = mac.fake.invocations();
     let signing = calls
         .iter()
@@ -146,8 +141,7 @@ fn the_decoded_profile_is_private_and_gone_before_the_build_goes_on() {
         "the decoded profile stayed through the build"
     );
     assert!(runs[sdk][0].is_none());
-    // At signing the entitlements are there and the decoded profile is gone: it was removed as
-    // soon as its entitlements and identifier were read, not left until the build ended.
+    // The decoded profile is removed as soon as it was read.
     let signing = calls
         .iter()
         .position(|each| {
@@ -245,7 +239,6 @@ fn a_wildcard_for_another_prefix_is_refused() {
     );
 }
 
-/// A failing call: the exit code and sentence, no temporary file left, no marker anywhere.
 fn fails_at(program: &str, first: &[&str], nth: usize, outcome_wanted: Outcome) -> String {
     let steps = ios_profile_steps(APP_ID, NAME);
     let matching: Vec<&Step> = steps
@@ -369,7 +362,7 @@ fn security_missing_or_a_profile_that_is_no_file_is_refused_early() {
             .starts_with("the file --profile names cannot be read")
     );
     assert!(mac.ran().is_empty());
-    // A folder (or a pipe) is refused before any read: reading a pipe would block.
+    // Reading a pipe would block, so only a regular file is read.
     assert!(
         mac.fake
             .reads()
@@ -392,12 +385,10 @@ fn a_profile_build_without_a_profile_runs_no_security() {
 }
 
 const OTHER_TEAM: &str = "OTHERTEAM9";
-/// An `apple.team` that is not the profile's.
 const MY_TEAM: &str = "MYTEAM0001";
 const TEAM_SENTENCE: &str = "apple.team in framebind-apple.properties is not a team of the \
                              provisioning profile; use a profile of that team or change apple.team";
 
-/// [`machine`] for an app whose `apple.team` is `team`.
 fn machine_of_team(steps: &[Step], team: &str) -> Mac {
     let mut mac = machine(steps);
     let properties = PROPERTIES.replace("apple.team =\n", &format!("apple.team = {team}\n"));
@@ -436,7 +427,7 @@ fn a_profile_of_the_apple_team_passes() {
     }
 }
 
-/// What a refused build printed, with the properties file left out: it holds `apple.team`.
+/// Leaves out the settings file, which holds `apple.team` itself.
 fn printed(failure: &impl std::fmt::Display, console: &super::Recorder) -> String {
     format!("{failure} {} {}", console.out(), console.err())
 }
@@ -519,8 +510,7 @@ fn a_team_prefix_of_another_form_is_refused() {
 
 #[test]
 fn an_iphone_failure_advises_no_dash_identity() {
-    // An iPhone build takes `--sign` only with `--profile` and refuses `-`, so the advice of a
-    // Mac build ("--sign=- signs ad hoc") would send the developer to a refusal.
+    // The advice for a Mac build, `--sign=-`, is refused for an iPhone.
     for first in [&["--force"][..], &["--verify"][..]] {
         let sentence = fails_at("codesign", first, 0, Outcome::StepFailed);
         assert!(
@@ -533,8 +523,7 @@ fn an_iphone_failure_advises_no_dash_identity() {
 
 #[test]
 fn the_next_build_removes_a_killed_builds_file() {
-    // A kill during `codesign` runs no `Drop`, so the entitlements file stays until the route's
-    // folder is emptied at the start of the next build.
+    // A killed run leaves the entitlements file.
     let mut mac = machine(&ios_profile_steps(APP_ID, NAME));
     mac.fake
         .file(Path::new(ENTITLEMENTS_FILE), b"left by a killed build");

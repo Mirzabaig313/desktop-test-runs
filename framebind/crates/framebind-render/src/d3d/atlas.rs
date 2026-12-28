@@ -1,13 +1,8 @@
-//! The two glyph atlas textures (grey `R8_UNORM`, colour `R8G8B8A8_UNORM_SRGB`, which decodes the
-//! straight sRGB texels on a load) and the steps that change them: a new texture, a clear, and the
-//! regions, written with `UpdateSubresource` straight from the upload's bytes. Direct3D copies them
-//! before the call returns, so the bytes are wiped when the upload drops, and no staging buffer of our
-//! own holds a glyph.
+//! The two glyph atlas textures, grey and colour, and the steps that change them.
 //!
-//! A new texture holds whatever its memory held ("ID3D11Device::CreateTexture2D": without initial
-//! data the contents are undefined), so it is cleared to zero first: the plan's model is a texture of
-//! zeros. A texture is cleared again before its last reference goes, so glyph pixels never reach
-//! freed memory: Direct3D frees a resource only after the GPU work queued before its release.
+//! `UpdateSubresource` copies an upload's bytes before it returns, so there is no staging buffer to
+//! wipe. A new texture's contents are undefined, so it is cleared first. A texture is cleared again
+//! before its last reference goes, so that no glyph stays in freed memory.
 
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, ID3D11RenderTargetView,
@@ -23,8 +18,7 @@ use super::{call_error, made};
 use crate::backend::{Atlas, RenderError, TextureUpload};
 use crate::upload_plan::{CopyRegion, UploadPlan, plan_uploads};
 
-/// A sampled texture of the backend: the texture, the view the shaders read, the view a clear
-/// writes, and its width and height in texels.
+/// A texture with a view the shaders read and a view a clear writes.
 pub(crate) struct Sampled {
     pub(crate) texture: ID3D11Texture2D,
     pub(crate) view: ID3D11ShaderResourceView,
@@ -32,14 +26,13 @@ pub(crate) struct Sampled {
     pub(crate) size: [u32; 2],
 }
 
-/// The view a shader reads `texture` through, in its own format.
 pub(crate) fn shader_view(
     gpu: &Gpu,
     texture: &ID3D11Texture2D,
 ) -> Result<ID3D11ShaderResourceView, RenderError> {
     let mut view = None;
-    // SAFETY: the texture is live and was made with the shader resource bind flag; the out pointer
-    // outlives the call; no description makes a view of the whole texture in its format.
+    // SAFETY: the texture was made with the shader resource bind flag, and the out pointer outlives
+    // the call.
     unsafe {
         gpu.device
             .CreateShaderResourceView(texture, None, Some(&mut view))
@@ -48,12 +41,11 @@ pub(crate) fn shader_view(
     made(view)
 }
 
-/// The bind flags of a sampled texture: the shaders read it and a clear writes it.
+/// The shaders read the texture, and a clear writes it.
 pub(crate) const SAMPLED_BIND: u32 =
     (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32;
 
 impl Sampled {
-    /// The views of `texture`, `size` texels.
     pub(crate) fn of(
         gpu: &Gpu,
         texture: ID3D11Texture2D,
@@ -69,20 +61,17 @@ impl Sampled {
         })
     }
 
-    /// Queues a clear of every texel to zero, then lets the texture go.
     pub(crate) fn clear_and_release(self, gpu: &Gpu) {
         clear_view(gpu, &self.target);
     }
 }
 
-/// The grey and the colour atlas, each with no texture until its first valid resize (index 0 grey,
-/// 1 colour).
+/// Grey, then colour, each with no texture until its first valid resize.
 #[derive(Default)]
 pub(crate) struct Atlases {
     textures: [Option<Sampled>; 2],
 }
 
-/// The position of `atlas` in a pair ordered grey, then colour.
 pub(crate) fn index(atlas: Atlas) -> usize {
     match atlas {
         Atlas::Grey => 0,
@@ -98,8 +87,7 @@ fn format(atlas: Atlas) -> DXGI_FORMAT {
 }
 
 impl Atlases {
-    /// The plans of both atlases for one frame's `uploads`, with `max_side` the device's largest
-    /// texture. The plan's staging offsets are not read: each region is written from its own bytes.
+    /// The staging offsets of the plans are not used.
     pub(crate) fn plans<'a>(
         &self,
         uploads: &'a [TextureUpload],
@@ -110,12 +98,8 @@ impl Atlases {
             .map(|atlas| plan_uploads(uploads, atlas, side(atlas), max_side, 0))
     }
 
-    /// Carries out both plans: for a resize a new texture, cleared, in place of the old one, which is
-    /// cleared before it goes; for a clear, a clear; then each region, in order (a later one that
-    /// overlaps an earlier one writes over it, as the queue runs them in order).
-    ///
-    /// # Errors
-    /// `Device` when Direct3D makes no texture or view: the frame fails.
+    /// Carries out both plans. The context runs the regions in order, so a later one writes over an
+    /// earlier one it overlaps. When Direct3D makes no texture or view, the frame fails.
     pub(crate) fn apply(
         &mut self,
         gpu: &Gpu,
@@ -144,12 +128,12 @@ impl Atlases {
         Ok(())
     }
 
-    /// The atlases a frame samples, grey first, each with its side.
+    /// The atlases a frame samples, each with its side.
     pub(crate) fn views(&self) -> [Option<(&ID3D11ShaderResourceView, u32)>; 2] {
         [0, 1].map(|i| self.textures[i].as_ref().map(|t| (&t.view, t.size[0])))
     }
 
-    /// Queues a clear of both textures and lets them go: the drop's step.
+    /// Clears and frees both textures.
     pub(crate) fn clear_and_release(&mut self, gpu: &Gpu) {
         for texture in self.textures.iter_mut().filter_map(Option::take) {
             texture.clear_and_release(gpu);
@@ -157,10 +141,8 @@ impl Atlases {
     }
 }
 
-/// Writes `region`, of `texel` bytes a texel, into `texture` from the region's own bytes.
-///
-/// The plan keeps only a region that lies inside the atlas after this frame's resize and whose bytes
-/// are `w * h * texel` long.
+/// Writes `region` into `texture`, whose format has `texel` bytes a texel. The plan has checked
+/// that the region lies inside the texture and has `w * h * texel` bytes.
 pub(crate) fn write_region(
     gpu: &Gpu,
     texture: &ID3D11Texture2D,
@@ -177,9 +159,8 @@ pub(crate) fn write_region(
     };
     let row_bytes = region.w as usize * texel;
     debug_assert_eq!(region.data.len(), row_bytes * region.h as usize);
-    // SAFETY: the box lies inside the texture's level 0 (the plan's check, above), and the source
-    // holds `h` rows of `row_bytes`, which Direct3D copies before the call returns; the texture is a
-    // default-usage texture on the context the renderer alone uses.
+    // SAFETY: the box lies inside the texture, and the source holds `h` rows of `row_bytes` (the
+    // plan's checks, above). Direct3D copies them before the call returns.
     unsafe {
         gpu.context.UpdateSubresource(
             texture,

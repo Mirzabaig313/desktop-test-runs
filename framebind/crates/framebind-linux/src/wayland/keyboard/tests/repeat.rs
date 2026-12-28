@@ -1,5 +1,3 @@
-//! The repeat of a held key: when its timer runs, how fast, and every way it ends.
-
 use framebind_core::{Key, Modifiers};
 
 use super::super::fake::*;
@@ -16,7 +14,7 @@ fn pace(keyboard: &mut Keyboard, rate: i32, delay_ms: i32) {
     keyboard.send(KeyboardSignal::RepeatInfo { rate, delay_ms });
 }
 
-/// A keyboard with `a` held down, its timer set.
+/// A keyboard with `a` held down.
 fn holding() -> Keyboard {
     let mut keyboard = keyboard();
     keyboard.down(CODE_A);
@@ -24,7 +22,7 @@ fn holding() -> Keyboard {
     keyboard
 }
 
-/// Nothing repeats: the timer was cancelled, and one that fires all the same does nothing.
+/// The timer was cancelled, and does nothing if it fires all the same.
 #[track_caller]
 fn assert_ended(keyboard: &mut Keyboard) {
     assert!(!keyboard.state.is_repeating());
@@ -58,14 +56,14 @@ fn another_key_ends_the_repeat() {
     let mut keyboard = holding();
     keyboard.down(CODE_SHIFT);
     assert_ended(&mut keyboard);
-    // A key that repeats takes over, and the first one's release changes nothing.
+    // Another repeating key takes over, and the first one's release changes nothing.
     let mut keyboard = holding();
     keyboard.down(CODE_X);
     assert_eq!(keyboard.state.take_timer_change(), fires_after(400));
     keyboard.up(CODE_A);
     assert_eq!(keyboard.state.take_timer_change(), None);
     assert_eq!(keyboard.fire(), [Step::Repeat(Key::Char('x'))]);
-    // Also a key the keymap does not know.
+    // Also a key the keymap does not have.
     let mut keyboard = holding();
     keyboard.down(u32::MAX);
     assert_ended(&mut keyboard);
@@ -147,7 +145,7 @@ fn a_repeat_reads_the_modifiers_again() {
     let mut keyboard = holding();
     keyboard.hold(SHIFT);
     assert_eq!(keyboard.fire(), [Step::Repeat(Key::Char('A'))]);
-    // Held with nothing the app has a use for, the key stops.
+    // The held key has no event any more.
     keyboard.send(KeyboardSignal::Modifiers(ModifierMasks::default()));
     keyboard.state.layout = None;
     keyboard.state.take_timer_change();

@@ -3,19 +3,14 @@ import AppKit
 import FramebindHostFFI
 import Foundation
 
-/// The system's display settings the app follows on a Mac: Reduce Transparency and Increase
-/// Contrast (System Settings, Accessibility, Display, read from `NSWorkspace`) and Low Power Mode
-/// (`ProcessInfo`). `flags` packs the three as the header's `FRAMEBIND_DISPLAY_*` bits, and `start`
-/// calls back on the main queue after the system changes any of them. The owner calls `stop()`
-/// before it ends the session.
+/// Reduce Transparency, Increase Contrast, Reduce Motion and Low Power Mode, as
+/// `FRAMEBIND_DISPLAY_*` bits. Call `stop()` before the session ends.
 final class DisplaySettings {
-    /// The observers and the centre each was added to: `NSWorkspace` posts its accessibility
-    /// display change on its own centre, `ProcessInfo` its power change on the default one.
+    /// Each observer with its centre: `NSWorkspace` posts on a centre of its own.
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     deinit { stop() }
 
-    /// The three settings now, each as its bit.
     static var flags: UInt32 {
         let workspace = NSWorkspace.shared
         var flags: UInt32 = 0
@@ -28,12 +23,14 @@ final class DisplaySettings {
         if ProcessInfo.processInfo.isLowPowerModeEnabled {
             flags |= UInt32(FRAMEBIND_DISPLAY_POWER_SAVING)
         }
+        if workspace.accessibilityDisplayShouldReduceMotion {
+            flags |= UInt32(FRAMEBIND_DISPLAY_REDUCE_MOTION)
+        }
         return flags
     }
 
-    /// Starts calling `onChange` on the main queue when one of the three changes. The power
-    /// notification may arrive on another thread, and every call into the host is on the main one,
-    /// so each observer names the main queue.
+    /// Calls `onChange` on the main queue after each change. The power notification can arrive on
+    /// another thread.
     func start(onChange: @escaping () -> Void) {
         let sources: [(NotificationCenter, Notification.Name)] = [
             (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
@@ -44,7 +41,6 @@ final class DisplaySettings {
         }
     }
 
-    /// Stops the callbacks.
     func stop() {
         observers.forEach { center, observer in center.removeObserver(observer) }
         observers = []

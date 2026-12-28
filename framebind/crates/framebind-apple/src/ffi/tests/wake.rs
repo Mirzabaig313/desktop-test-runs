@@ -1,10 +1,7 @@
-//! `framebind_host_set_wake` and `framebind_host_deliver`: a value sent from another thread while
-//! the host rests calls the shell's hook once, with the host's handle, and the delivery the hook
-//! posts runs it on the main thread, with or without a layer.
+//! The shell's wake hook and the delivery it posts.
 //!
-//! Handles are numbered per thread, so two tests running at once can hold hosts with the same
-//! handle: each test has its own hook (`wake_into::<SLOT>`) and its own count.
-
+//! Handles are numbered per thread, so hosts of parallel tests can have the same handle. Each test
+//! has a hook and a count of its own (`wake_into::<SLOT>`).
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::thread;
 
@@ -12,17 +9,14 @@ use framebind_core::{UiSender, ui_channel};
 
 use super::*;
 
-/// The value the root of [`wake_app`] sends while it is built, when asked to.
 const SENT_AT_BUILD: u32 = 7;
 
-/// One slot per test that sets a hook.
+/// One for each test that sets a hook.
 const SLOTS: usize = 15;
 
 static CALLS: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
 static HANDLES: [AtomicI64; SLOTS] = [const { AtomicI64::new(0) }; SLOTS];
 
-/// A shell's hook as the header types it: records the handle and counts the call, from any
-/// thread, and calls no export.
 extern "C" fn wake_into<const SLOT: usize>(host: i64) {
     HANDLES[SLOT].store(host, Ordering::SeqCst);
     CALLS[SLOT].fetch_add(1, Ordering::SeqCst);
@@ -36,22 +30,19 @@ fn woken_handle(slot: usize) -> i64 {
     HANDLES[slot].load(Ordering::SeqCst)
 }
 
-/// Sets `wake` as `host`'s hook.
 fn set_wake(host: i64, wake: Option<WakeFn>) -> bool {
-    // SAFETY: every hook these tests pass is a `wake_into`, which may be called from any thread
-    // for the rest of the process, only stores two atomics, and calls no export.
+    // SAFETY: every hook here is a `wake_into`, which only stores two atomics and may be called
+    // from any thread.
     unsafe { framebind_host_set_wake(host, wake) }
 }
 
 thread_local! {
-    /// The sender the root of [`wake_app`] made, until the test takes it.
     static SENDER: RefCell<Option<UiSender<u32>>> = const { RefCell::new(None) };
-    /// The values the receiver of [`wake_app`] ran, in order.
     static RECEIVED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
-/// An app whose root shows the last value its `ui_channel` receiver ran, and keeps the sender
-/// for the test; with `send_at_build`, the root sends [`SENT_AT_BUILD`] while it is built.
+/// Shows the last value it received and keeps the sender for the test. With `send_at_build` the
+/// root sends one while it is built.
 fn wake_app(send_at_build: bool) -> AppConfig {
     AppConfig::new(move || {
         let shown = signal(0_u32);
@@ -75,12 +66,10 @@ fn wake_app(send_at_build: bool) -> AppConfig {
     })
 }
 
-/// A host of [`wake_app`] with no layer, its handle and the receiver's sender.
 fn wake_host(send_at_build: bool) -> (i64, UiSender<u32>) {
     host_of_config(wake_app(send_at_build))
 }
 
-/// A host of `config`, an app of [`wake_app`], with no layer, its handle and its sender.
 fn host_of_config(config: AppConfig) -> (i64, UiSender<u32>) {
     RECEIVED.with(|received| received.borrow_mut().clear());
     let host = create_with(
@@ -96,12 +85,10 @@ fn host_of_config(config: AppConfig) -> (i64, UiSender<u32>) {
     (hand_out(host), sender)
 }
 
-/// A host of [`wake_app`] drawing into a fake backend, its first frame settled.
 fn drawing_wake_host() -> (i64, UiSender<u32>, Clock) {
     drawing_host_of(wake_app(false))
 }
 
-/// A host of `config`, an app of [`wake_app`], drawing into a fake backend, settled.
 fn drawing_host_of(config: AppConfig) -> (i64, UiSender<u32>, Clock) {
     let (host, sender) = host_of_config(config);
     assert!(framebind_host_config(host, SCALE, 1.0, 0, false));
@@ -114,7 +101,6 @@ fn drawing_host_of(config: AppConfig) -> (i64, UiSender<u32>, Clock) {
     (host, sender, clock)
 }
 
-/// Sends `values` from a thread of the test's own and waits for it to end.
 fn send_from_a_thread(sender: &UiSender<u32>, values: &[u32]) {
     let sender = sender.clone();
     let values = values.to_vec();
@@ -136,7 +122,7 @@ fn set_wake_refuses_a_null_hook() {
     const SLOT: usize = 0;
     let (host, _sender) = wake_host(true);
     assert!(!set_wake(host, None));
-    // The refusal set nothing: the value of the build still owes the wake a real hook gets.
+    // The value sent at the build still owes a wake.
     assert!(set_wake(host, Some(wake_into::<SLOT>)));
     assert_eq!(calls(SLOT), 1);
     framebind_host_destroy(host);
@@ -340,7 +326,6 @@ fn a_delivery_posted_before_destroy_is_refused() {
     assert!(set_wake(host, Some(wake_into::<SLOT>)));
     send_from_a_thread(&sender, &[5]);
     assert_eq!(calls(SLOT), 1, "the hook posted its delivery");
-    // The shell destroys the host before the posted block runs.
     framebind_host_destroy(host);
     assert!(
         !framebind_host_deliver(woken_handle(SLOT)),

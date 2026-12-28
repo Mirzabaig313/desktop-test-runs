@@ -1,11 +1,10 @@
-//! Plugin tests: calls reaching the native queue, replies wanting frames, delivery without a
-//! surface, and closing on drop.
+//! Plugin calls and replies through the host, delivery without a surface, and the close on drop.
 
 use super::*;
 
 const PING: Channel = Channel::plain("framebind.ping");
 
-/// The bytes `PING.call(method, payload)` with call id `id` is sent to Kotlin as.
+/// What Kotlin gets for `PING.call(method, payload)` with the call id `id`.
 fn ping_bytes(id: u64, method: u32, payload: &[u8]) -> Vec<u8> {
     let mut w = Writer::new();
     w.u8(0)
@@ -17,7 +16,6 @@ fn ping_bytes(id: u64, method: u32, payload: &[u8]) -> Vec<u8> {
     w.finish()
 }
 
-/// A host running one button, with a frame drawn and nothing left to draw.
 fn idle_host() -> (Host, Probe) {
     let (mut host, probe, _) = attached_with(AppConfig::new(|| button(|| "Only me".to_owned())));
     assert!(!draw(&mut host, &probe, 0).0);
@@ -28,8 +26,8 @@ fn idle_host() -> (Host, Probe) {
 fn plugin_call_reaches_queue_and_reply_wants_frame() {
     let got = Rc::new(RefCell::new(None));
     let sink = Rc::clone(&got);
-    // The root view calls in its builder, before the host has set the queue: the bridge
-    // holds the call and `Host::new` sends it on.
+    // The root view calls before the host has set the queue. The bridge holds the call, and
+    // `Host::new` sends it on.
     let config = AppConfig::new(move || {
         PING.call(7, vec![9], move |r| {
             *sink.borrow_mut() = Some(r.map(|p| p.to_vec()));
@@ -78,8 +76,7 @@ fn a_reply_that_comes_during_a_frame_wants_the_next() {
     let second = Rc::new(Cell::new(false));
     let ran = Rc::clone(&second);
     host.core.app.update(|| {
-        // The first reply's callback answers the second call, as another thread could while
-        // the frame runs.
+        // Answers the second call while the frame runs, as another thread could.
         PING.call(1, Vec::new(), move |_| {
             bridge.reply(2, Ok(Vec::new()));
         });
@@ -128,8 +125,7 @@ fn destroying_the_host_closes_the_native_side() {
 
 #[test]
 fn input_handler_plugin_work_wants_a_frame() {
-    // A payload over the channel's limit is refused at call time, and the refusal is
-    // answered through the UI thread's inbox.
+    // Refused at call time. The refusal comes through the UI thread's inbox.
     const SMALL: Channel = Channel::plain("t").max_message(4);
     let got = Rc::new(RefCell::new(None));
     let sink = Rc::clone(&got);
@@ -164,8 +160,7 @@ fn input_handler_plugin_work_wants_a_frame() {
         got.borrow().is_none(),
         "answered on delivery, not in the call"
     );
-    // Kotlin asks for the deadline after any call that wanted no frame: "now" (a time
-    // already past) schedules one at once.
+    // A past time means "now".
     let deadline = host.next_deadline_ns().expect("a frame is wanted");
     assert!(deadline <= host.core.last_frame_ns.max(host.core.last_touch_ns));
     host.frame(FRAME_NS);

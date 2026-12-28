@@ -1,5 +1,5 @@
-//! What a lossless WebP's code tables take, counted from its data before the package reads it. That
-//! the count covers what the heap then holds is measured in `tests/memory/`.
+//! The memory of a lossless WebP's code tables, counted from its data. `tests/memory/` compares the
+//! count with the heap.
 
 use framebind_core::image::{DecodeAsk, ImageError};
 use framebind_core::plugin::CancelToken;
@@ -13,7 +13,7 @@ use super::{decode, whole};
 use crate::RustDecoder;
 use crate::webp::tables::{TableReader, TwoSymbols, package_bytes};
 
-/// The bytes counted for lossless data of `sides`, its head included.
+/// The bytes counted for lossless data of `sides`, with its header.
 fn counted(sides: (u32, u32), data: &[u8]) -> Result<u64, ImageError> {
     let decoder = RustDecoder::new();
     let budget = decoder.budget(&CancelToken::new());
@@ -22,10 +22,8 @@ fn counted(sides: (u32, u32), data: &[u8]) -> Result<u64, ImageError> {
 
 #[test]
 fn random_pictures_are_read_as_the_package_reads() {
-    // The groups that a file names are the package's own answer, and depend on every bit of the
-    // small pictures before them: their codes, the runs copied in them, their colour caches and the
-    // picture's width behind a palette. A reading that strays from the package's counts something
-    // else.
+    // The number of groups depends on every bit of the small pictures before them, so a reader that
+    // strays from the package's counts something else.
     let decoder = RustDecoder::new();
     let (mut copies, mut packed) = (0, 0);
     for seed in 1..=100 {
@@ -48,8 +46,8 @@ fn random_pictures_are_read_as_the_package_reads() {
 
 #[test]
 fn the_packages_own_files_are_counted() {
-    // Its writer uses a predictor and one group of codes; each of the five has a table of at most
-    // 1,024 entries of 2 bytes and a second one.
+    // The writer uses a predictor and one group of codes. Each of the five has a table of at most
+    // 1,024 entries of 2 bytes, and a second one.
     for sides in [(1, 1), (5, 3), (64, 64), (200, 131)] {
         let data = noise(sides.0 as usize * sides.1 as usize * 4);
         let file = webp(sides, WebPKind::Lossless, &data);
@@ -75,7 +73,7 @@ fn every_group_is_counted() {
 
 #[test]
 fn too_many_groups_are_refused() {
-    // A picture of one pixel that names 65,536 groups: 5 MB of codes that would take 650 MB.
+    // One pixel that names 65,536 groups: 5 MB of codes that would take 650 MB.
     let data = lossless_with_groups((1, 1), 65_536, |bits| put_deep_code(bits, 10));
     assert!(data.len() < 6 << 20, "{} bytes", data.len());
     let file = riff(&[(b"VP8L", &data)]);
@@ -83,7 +81,7 @@ fn too_many_groups_are_refused() {
         decode(&file, whole()).err(),
         Some(ImageError::TooManyPixels)
     );
-    // The same data as the alpha of a lossy picture, where its head is left out.
+    // The same data as the alpha of a lossy picture, where it has no header.
     let lossy = webp_chunk(&webp((1, 1), WebPKind::Lossy, &[9; 3]), b"VP8 ");
     let mut alpha = vec![1];
     alpha.extend(&data[5..]);
@@ -100,8 +98,7 @@ fn too_many_groups_are_refused() {
 
 #[test]
 fn tables_in_doubt_are_counted() {
-    // How many groups there are depends on how the package reads a code of two symbols, which its
-    // 0.2.5 does in a way of its own. The larger number counts, so another version holds it too.
+    // The number of groups depends on how a code of two symbols is read. The larger count is used.
     for (name, data) in [
         ("the larger first", lossless_with_groups_in_doubt()),
         ("one symbol twice", lossless_with_a_doubled_symbol()),
@@ -149,7 +146,7 @@ fn data_that_ends_early_is_malformed() {
 fn a_transform_named_twice_is_malformed() {
     let mut bits = lossless_head((8, 8), false);
     for _ in 0..2 {
-        // A transform follows, and it is the green one, which has no data.
+        // Subtract green, which has no data.
         bits.put(1, 1);
         bits.put(2, 2);
     }
@@ -160,7 +157,7 @@ fn a_transform_named_twice_is_malformed() {
 #[test]
 fn a_code_that_leaves_bits_unused_is_malformed() {
     let mut bits = lossless_head((8, 8), false);
-    // No transform, no cache, one group; a code for lengths with one length of 1 bit and one of 2.
+    // No transform, no cache, one group. The length code has one length of 1 bit and one of 2.
     bits.put(0, 3);
     bits.put(0, 1);
     bits.put(0, 4);
@@ -194,12 +191,12 @@ fn a_distance_before_the_picture_is_malformed() {
     bits.put(3, 2);
     bits.put(1, 8);
     bits.put(0, 1);
-    // Green: one symbol, a length. It is past 255, so the code is written in full: a run of zeros
-    // to 256, then a length of 1.
+    // Green has one symbol, a length. It is past 255, so the code is written in full: zeros up to
+    // 256, then a length of 1.
     bits.put(0, 1);
     bits.put(4, 4);
     for place in 0..8 {
-        // The order starts with 17, 18, 0, 1: 18 and 1 have one bit each.
+        // The order starts with 17, 18, 0, 1. 18 and 1 have one bit each.
         bits.put(u32::from(place == 1 || place == 3), 3);
     }
     bits.put(0, 1);
@@ -214,7 +211,7 @@ fn a_distance_before_the_picture_is_malformed() {
         put_single_code(&mut bits, symbol);
     }
     bits.put(0, 32);
-    // Only the package looks where a run comes from: it changes no count.
+    // Only the package checks where a run comes from.
     let file = riff(&[(b"VP8L", &bits.bytes)]);
     assert_eq!(decode(&file, whole()).err(), Some(ImageError::Malformed));
 }

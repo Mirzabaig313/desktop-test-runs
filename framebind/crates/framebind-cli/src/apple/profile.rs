@@ -1,21 +1,12 @@
-//! The entitlements of an iPhone build signed with a provisioning profile.
+//! The entitlements of an iPhone build that is signed with a provisioning profile.
 //!
-//! `security cms -D -i <profile>` decodes the profile, a message Apple signed (it also checks that
-//! signature; it reads no keychain item), `plutil` reads its `Entitlements`, and `codesign
-//! --entitlements <file>` signs with them. That `security` call is the only one a build makes.
+//! `security cms -D` decodes the profile, and `codesign` gets its entitlements. The decoded profile
+//! holds the developer's name and the ids of the devices. It and the entitlements are written for
+//! their owner alone (mode 0600) and removed after use ([`PrivateFiles`]). When the tool is killed
+//! they stay until the next build of the route.
 //!
-//! The decoded profile and the entitlements hold the team id, and the profile also the developer's
-//! name and the devices' ids, so they exist only in files made for their owner alone (mode 0600)
-//! in the route's folder. [`PrivateFiles`] removes the decoded profile right after it is
-//! read and the entitlements when its owner drops, an error or a `?` included. The tool has no
-//! signal handler, so a Ctrl-C or a kill while `codesign` runs leaves the entitlements file in
-//! the route's folder until the next build of that route empties the folder. Nothing read from
-//! the files is printed or kept in a log. The profile's application identifier must be the bundle
-//! identifier of `apple.id`, or a wildcard that covers it (`TEAMID.*`, or
-//! `TEAMID.com.example.*`), in which case the identifier is put in its place in the entitlements,
-//! as Xcode does. When `apple.team` is set it must be one of the profile's `TeamIdentifier`
-//! entries; the team is never taken from the application identifier's prefix. A message names the
-//! profile and the key by their names, never by what they hold.
+//! Messages never quote the profile. A wildcard identifier is replaced with the app's own, as Xcode
+//! does.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -26,19 +17,16 @@ use crate::exit::Failure;
 use crate::project::apple::is_team_id;
 use crate::system::{MAX_CAPTURE_BYTES, System};
 
-/// The decoded profile and the entitlements, in the route's folder.
+/// In the route's folder.
 const DECODED_NAME: &str = ".profile.plist";
 const ENTITLEMENTS_NAME: &str = ".entitlements.plist";
 
 const IDENTIFIER_KEY: &str = "Entitlements.application-identifier";
 
-/// The most entries of a profile's `TeamIdentifier` array the check reads; Apple's profiles name
-/// one.
+/// Apple's profiles name one team.
 pub(super) const MAX_PROFILE_TEAMS: usize = 8;
 
-/// The files made for the owner alone that are removed when this goes out of scope, so no way
-/// out of a step (an error, a `?`) leaves one behind; a signal that ends the tool does not run
-/// this.
+/// Removes its files when it is dropped.
 pub(super) struct PrivateFiles<'a> {
     system: &'a dyn System,
     paths: RefCell<Vec<PathBuf>>,
@@ -77,8 +65,7 @@ fn setup(sentence: &str) -> Failure {
     Failure::setup(sentence)
 }
 
-/// Decodes the profile and checks its application identifier and, when `team` (`apple.team`) is
-/// not empty, its team, to refuse a bad profile before the build starts; nothing it read stays.
+/// Refuses a bad profile before the build starts. `team` is `apple.team` and may be empty.
 pub(super) fn check(
     build: &Build<'_>,
     profile: &Profile,
@@ -90,7 +77,7 @@ pub(super) fn check(
     decode(build, profile, apple_id, wanted, &files).map(drop)
 }
 
-/// The entitlements file for `codesign`, written for its owner alone and removed with `files`.
+/// Writes the entitlements for `codesign`. The file is removed with `files`.
 pub(super) fn entitlements_file(
     build: &Build<'_>,
     profile: &Profile,
@@ -103,8 +90,7 @@ pub(super) fn entitlements_file(
     Ok(file)
 }
 
-/// The profile's entitlements as property list text, the application identifier fixed for a
-/// wildcard profile. With `team` it also checks that team against the profile's `TeamIdentifier`.
+/// The entitlements as property list text, for the app `apple_id`. Checks `team` when it is given.
 fn decode(
     build: &Build<'_>,
     profile: &Profile,
@@ -137,9 +123,8 @@ fn decode(
     with_bundle_identifier(&text, &identifier, apple_id)
 }
 
-/// Whether `team` is one of the first [`MAX_PROFILE_TEAMS`] entries of the decoded profile's
-/// `TeamIdentifier` array, read one at a time with `plutil`. A profile with no entry is refused
-/// with its own sentence. Neither sentence holds a team id.
+/// Checks that `team` is in the profile's `TeamIdentifier`. The application identifier's prefix is
+/// not used, since it can differ from the team.
 fn check_team(build: &Build<'_>, decoded: &Path, team: &str) -> Result<(), Failure> {
     let mut seen = 0;
     for index in 0..MAX_PROFILE_TEAMS {
@@ -164,8 +149,7 @@ fn check_team(build: &Build<'_>, decoded: &Path, team: &str) -> Result<(), Failu
     ))
 }
 
-/// `security cms -D -i <profile>`: the decoded profile's bytes. A tool that fails, or prints
-/// more than the port keeps, is refused with a sentence that holds nothing it printed.
+/// Decodes the profile. What `security` prints when it fails is not repeated.
 fn decoded_profile(build: &Build<'_>, profile: &Profile) -> Result<Vec<u8>, Failure> {
     let invocation = build
         .tool_invocation("security")
@@ -183,9 +167,7 @@ fn decoded_profile(build: &Build<'_>, profile: &Profile) -> Result<Vec<u8>, Fail
     })
 }
 
-/// `entitlements` with the identifier `identifier` of the profile made to be `apple_id`'s:
-/// unchanged when it is that id, with the wildcard replaced when it covers it, and a refusal for
-/// any other.
+/// Puts `apple_id` in place of a wildcard identifier. An identifier for another app is refused.
 fn with_bundle_identifier(
     entitlements: &str,
     identifier: &str,

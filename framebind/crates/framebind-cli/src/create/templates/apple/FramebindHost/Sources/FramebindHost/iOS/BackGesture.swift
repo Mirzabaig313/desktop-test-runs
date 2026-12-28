@@ -3,18 +3,9 @@ import FramebindHostFFI
 import UIKit
 
 extension HostView {
-    /// A pan from the screen's left edge, which goes back. It is off until the app can go back
-    /// (`backEnabled`), so a swipe on the root page reaches the platform. It takes fingers only
-    /// (`.direct`): a mouse click is no edge swipe, and the Mac's Back is Escape, Command-[ and
-    /// the two-finger trackpad swipe.
-    ///
-    /// `cancelsTouchesInView` is true, so a press that began on the content is cancelled when the
-    /// pan takes the gesture (Rust cancels the press as well, when the swipe starts). The pan
-    /// sends UIKit's own numbers in physical pixels, and the host decides everything:
-    /// `.began` is a begin and its first move, `.changed` a move, `.ended` the last move and an
-    /// end with the release speed, `.cancelled` and `.failed` a cancel.
-    ///
-    /// Fingers only, so on Mac Catalyst this pan does not fire from a click or a trackpad.
+    /// The pan from the left edge that goes back. It is on only while the app can go back, so a
+    /// swipe on the root page is the platform's. It takes fingers only: on a Mac, Back is Escape,
+    /// Command-[ or a two-finger swipe.
     func installBackRecognizer() {
         let recognizer = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgePanned(_:)))
         recognizer.edges = .left
@@ -43,7 +34,7 @@ extension HostView {
         }
     }
 
-    /// Sends what the pan moved since the last call: it is read, then set back to zero.
+    /// Sends the move since the last call.
     private func moveSwipe(_ recognizer: UIScreenEdgePanGestureRecognizer) {
         let translation = recognizer.translation(in: self)
         recognizer.setTranslation(.zero, in: self)
@@ -56,7 +47,6 @@ extension HostView {
     }
 }
 
-/// The codes of `framebind_host_back_swipe`'s phase, as Swift values.
 enum BackSwipePhase {
     static let begin = Int32(FRAMEBIND_SWIPE_BEGIN)
     static let move = Int32(FRAMEBIND_SWIPE_MOVE)
@@ -64,7 +54,6 @@ enum BackSwipePhase {
     static let cancel = Int32(FRAMEBIND_SWIPE_CANCEL)
 }
 
-/// The codes of `framebind_host_back`'s kind and edge that the shell sends, as Swift values.
 enum BackCode {
     static let invoked = Int32(FRAMEBIND_BACK_INVOKED)
     static let noEdge = Int32(FRAMEBIND_EDGE_NONE)

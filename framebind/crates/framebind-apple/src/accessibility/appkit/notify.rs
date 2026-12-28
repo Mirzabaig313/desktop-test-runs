@@ -1,11 +1,8 @@
-//! Telling the assistive technologies what one update changed: the layout, the keyboard focus,
-//! controls with a new value, the texts to speak, and the elements that are gone.
+//! Posts what one update changed. The layout is posted about the window, since the host view is no
+//! element, and an announcement about the application object, as `NSAccessibilityConstants.h` asks.
 //!
-//! The layout is posted about the window, which AppKit's own apps do: the host view is no
-//! element. An announcement is posted about the application object, as
-//! `NSAccessibilityConstants.h` asks. The caller posts after its guard of the host is gone, and
-//! no borrow of the shared state is held here while a notification is posted: AppKit may ask an
-//! element at once.
+//! The caller's guard of the host is gone and no borrow of the shared state is held, since AppKit
+//! may ask an element at once.
 
 use std::rc::Rc;
 
@@ -20,25 +17,22 @@ use super::system::{application, post_notification};
 use crate::accessibility::mapping::Priority;
 use crate::accessibility::{Layout, Posting, Target};
 
-/// The notifications, as `NSAccessibilityConstants.h` has them.
+// The names of `NSAccessibilityConstants.h`.
 pub(super) const LAYOUT_CHANGED: &str = "AXLayoutChanged";
 pub(super) const FOCUS_CHANGED: &str = "AXFocusedUIElementChanged";
 pub(super) const VALUE_CHANGED: &str = "AXValueChanged";
 pub(super) const DESTROYED: &str = "AXUIElementDestroyed";
 pub(super) const ANNOUNCEMENT: &str = "AXAnnouncementRequested";
-/// An announcement's keys: its text, and an `NSAccessibilityPriorityLevel`.
+/// The keys of an announcement: its text and an `NSAccessibilityPriorityLevel`.
 pub(super) const ANNOUNCEMENT_KEY: &str = "AXAnnouncementKey";
 pub(super) const PRIORITY_KEY: &str = "AXPriorityKey";
 
-/// `NSAccessibilityPriorityMedium` and `NSAccessibilityPriorityHigh`
-/// (`NSAccessibilityConstants.h`).
+/// `NSAccessibilityPriorityMedium` and `NSAccessibilityPriorityHigh`.
 const PRIORITY_MEDIUM: isize = 50;
 const PRIORITY_HIGH: isize = 90;
 
-/// Posts `posting`: that elements moved, where the focus went, each new value, then the
-/// announcements in order. Off the main thread it posts nothing. With the view in no window
-/// nothing is posted about the window, while the focus moves to elements, the new values and the
-/// announcements, which go to the application object, are still posted.
+/// Posts the layout, the focus, the new values, then the announcements in order. Without a window
+/// only what is posted about the window is left out. Does nothing off the main thread.
 pub(super) fn post(shared: &Rc<AppKitShared>, posting: &Posting) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -75,8 +69,7 @@ pub(super) fn post(shared: &Rc<AppKitShared>, posting: &Posting) {
     }
 }
 
-/// Tells that `element` is gone, as AppKit asks of an object that posts notifications
-/// (`NSAccessibility.h`).
+/// AppKit asks this of an object that posts notifications (`NSAccessibility.h`).
 pub(super) fn gone(element: Retained<Element>) {
     if MainThreadMarker::new().is_some() {
         tell(&Element::into_object(element), DESTROYED);
@@ -88,7 +81,7 @@ fn tell(object: &AnyObject, name: &str) {
     unsafe { post_notification(object, name, None) };
 }
 
-/// Speaks `text`: a polite one when VoiceOver has finished what it says, an assertive one at once.
+/// VoiceOver finishes what it says before a polite announcement, and says an assertive one at once.
 fn announce(app: &AnyObject, text: &str, priority: Priority) {
     let text = NSString::from_str(text);
     let level = NSNumber::new_isize(match priority {
@@ -103,7 +96,7 @@ fn announce(app: &AnyObject, text: &str, priority: Priority) {
         &[&*text_key, &*level_key],
         &[text.as_ref(), level.as_ref()],
     );
-    // SAFETY: the announcement's two keys, with the types `NSAccessibilityConstants.h` documents: a
-    // string, and a number that holds an `NSAccessibilityPriorityLevel`.
+    // SAFETY: the two keys have the types of `NSAccessibilityConstants.h`: a string, and a number
+    // with an `NSAccessibilityPriorityLevel`.
     unsafe { post_notification(app, ANNOUNCEMENT, Some(&info)) };
 }

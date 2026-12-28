@@ -1,24 +1,21 @@
-//! Whether the session is locked, from what the bus says. Three programs say it, and none on every
-//! desktop, so the host listens to all of them ([`LockSource`]):
+//! Combines what several programs say about the session's lock.
 //!
-//! - `systemd-logind`, on the system bus: the session's `Lock` and `Unlock` signals, which are asks
-//!   (`loginctl lock-session`, an idle daemon), and its `LockedHint`, which GNOME's and KDE's lock
-//!   screens set;
-//! - the screen saver's `ActiveChanged` on the session bus, under the name KDE's lock screen has
-//!   (`org.freedesktop.ScreenSaver`) and under GNOME's (`org.gnome.ScreenSaver`).
+//! No single source works on every desktop, so the host listens to all of them:
 //!
-//! Nothing here is asked at start: the app shows nothing then. After a bus was lost the hint and the
-//! screen savers are asked once (`super::session`), and the loss itself ends no lock. A sandbox that hides these names
-//! leaves the host without a word on the lock, as a desktop with none of the three does.
+//! - `systemd-logind` on the system bus: the session's `Lock` and `Unlock` signals, and
+//!   `LockedHint`, which the lock screens of GNOME and KDE set.
+//! - The screen saver's `ActiveChanged` on the session bus, under the names of KDE
+//!   (`org.freedesktop.ScreenSaver`) and GNOME (`org.gnome.ScreenSaver`).
+//!
+//! Where a sandbox hides these names the host does not learn of a lock.
 
-/// Who said whether the session is locked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LockSource {
     Logind,
     FreedesktopScreenSaver,
     GnomeScreenSaver,
-    /// Nobody: the system bus was lost, so what `logind` would say is not known. It has a bit of its
-    /// own, so that its end undoes no other's word.
+    /// The system bus is lost, so `logind`'s state is unknown. A source of its own, so its end does
+    /// not undo what another one said.
     LostBus,
 }
 
@@ -33,14 +30,13 @@ impl LockSource {
     }
 }
 
-/// Which sources say that the session is locked now, one bit each.
+/// The sources that say locked, one bit each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SessionLocks(u8);
 
 impl SessionLocks {
-    /// `source` says that the session is `locked` or not. What the app is told: every lock, also a
-    /// repeated one, since the user's input may have ended the last one for the app; and an unlock
-    /// once no source says locked any more, so that one program's word does not undo another's.
+    /// Returns what to tell the app. A lock is always passed on, even a repeated one, because the
+    /// user's input may have ended the last one. An unlock is passed on once no source says locked.
     pub(crate) fn says(&mut self, source: LockSource, locked: bool) -> Option<bool> {
         if locked {
             self.0 |= source.bit();

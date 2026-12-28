@@ -1,7 +1,5 @@
-//! What the backends share about their pipelines, with no pipeline object in it: the push
-//! constant block's size, the instance layouts that feed each shader, which set of pipelines a
-//! frame draws with, and which render pass a draw is recorded in. Vulkan builds its pipelines
-//! from the layouts, and the Metal backend its vertex descriptors.
+//! What the backends share about their pipelines: the push constants, the instance layouts, and the
+//! names of the pipeline sets and render passes.
 
 use std::mem::{offset_of, size_of};
 
@@ -14,21 +12,12 @@ use crate::instances::{
 };
 use crate::vertex_format::VertexFormat;
 
-/// The size of the push constant block of `common.wgsl`:
-///
-/// - `viewport.xy, atlas_size.xy` as `f32`, 16 bytes, which every pipeline bind pushes;
-/// - the batch's sequence base as `u32`, 4 bytes, pushed once for each grey glyph batch and each run of
-///   glass surfaces of a depth frame's pass B, whose two shaders alone read it;
-/// - 12 reserved bytes;
-/// - the backdrop map, `surface_origin.xy` as `f32`, 8 bytes, which only the
-///   glass pass's backdrop variants read;
-/// - 8 reserved bytes.
-///
-/// The vertex stage alone reads it, but for the backdrop variants, whose fragment stages read the
-/// map too.
+/// The size of [`PushBlock`].
 pub(crate) const PUSH_CONSTANT_BYTES: u32 = 48;
 
-/// The push block, as `common.wgsl` declares it.
+/// The push constants, laid out as in `common.wgsl`. `sequence_base` is only read by the depth
+/// variants of grey glyphs and glass, and `surface_origin` only by the glass pass's backdrop
+/// variants.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct PushBlock {
@@ -50,9 +39,7 @@ const _: () = assert!(size_of::<PushBlock>() == PUSH_CONSTANT_BYTES as usize);
     )
 )]
 impl PushBlock {
-    /// The block of a main-pass bind: `viewport` and the size of the texture the pipeline samples,
-    /// in pixels. The sequence base, the backdrop map and the reserved words are 0: the main pass's shaders
-    /// read no map, and pass B's number has a push of its own.
+    /// The block for binding a pipeline. `atlas_size` is the size of the texture it samples.
     pub(crate) fn new(viewport: Size, atlas_size: [f32; 2]) -> PushBlock {
         PushBlock {
             viewport: [viewport.w as f32, viewport.h as f32],
@@ -67,7 +54,6 @@ impl PushBlock {
 
 pub(crate) const F4: VertexFormat = VertexFormat::F32x4;
 pub(crate) const F1: VertexFormat = VertexFormat::F32;
-/// Four `u16`, read by the shader as `vec4<u32>`.
 #[cfg_attr(
     target_os = "ios",
     expect(
@@ -76,11 +62,9 @@ pub(crate) const F1: VertexFormat = VertexFormat::F32;
     )
 )]
 pub(crate) const U16X4: VertexFormat = VertexFormat::U16x4;
-/// One `u32`.
 pub(crate) const U1: VertexFormat = VertexFormat::U32;
 
-/// How one instance struct feeds a pipeline: its stride, and per shader
-/// `@location` (attribute `i` is location `i`) the format and byte offset.
+/// How an instance feeds a pipeline. Attribute `i` is `@location(i)`, given as format and offset.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InstanceLayout {
     pub stride: usize,
@@ -137,13 +121,11 @@ pub(crate) const COLOR_GLYPH_LAYOUT: InstanceLayout = InstanceLayout {
         (F4, offset_of!(ColorGlyphInstance, uv)),
         (F4, offset_of!(ColorGlyphInstance, clip)),
         (F1, offset_of!(ColorGlyphInstance, opacity)),
-        // The darken factor, at byte 56, after the paint-order number's four bytes at 52.
         (F1, offset_of!(ColorGlyphInstance, color_factor)),
     ],
 };
 
-/// The picture: the colour glyph's inputs with the corner radii before the clip. The paint-order
-/// number, at byte 68, and the generation, at byte 76, are no attribute.
+/// The paint-order number and the generation are not attributes.
 pub(crate) const PICTURE_LAYOUT: InstanceLayout = InstanceLayout {
     stride: size_of::<PictureInstance>(),
     attrs: &[
@@ -152,15 +134,12 @@ pub(crate) const PICTURE_LAYOUT: InstanceLayout = InstanceLayout {
         (F4, offset_of!(PictureInstance, radii)),
         (F4, offset_of!(PictureInstance, clip)),
         (F1, offset_of!(PictureInstance, opacity)),
-        // The darken factor, at byte 72, after the paint-order number's four bytes at 68.
         (F1, offset_of!(PictureInstance, color_factor)),
     ],
 };
 
-/// The glass surface: nine vectors, the border's width, the darken factor, the place's origin, the
-/// opacity, and the two reads' places on the blur ladder with the blurred one's share of the bend: 16
-/// attributes, as many as every Vulkan device takes. The fallback, the paint-order number and the
-/// flags, from byte 172, are no attribute.
+/// 16 attributes, the most that every Vulkan device supports. The fallback, the paint-order number
+/// and the flags are therefore not attributes.
 pub(crate) const GLASS_LAYOUT: InstanceLayout = InstanceLayout {
     stride: size_of::<GlassInstance>(),
     attrs: &[
@@ -183,8 +162,6 @@ pub(crate) const GLASS_LAYOUT: InstanceLayout = InstanceLayout {
     ],
 };
 
-/// The flat opaque rectangle (`opaque.wgsl`): 28 bytes read of the 32 of an `OpaqueInstance`,
-/// the last 4 are padding.
 #[cfg_attr(
     target_os = "ios",
     expect(
@@ -201,13 +178,9 @@ pub(crate) const OPAQUE_LAYOUT: InstanceLayout = InstanceLayout {
     ],
 };
 
-/// Which pipelines draw the kinds that have variants: today's, with the coordinates
-/// interpolated from the vertices; the position variants of the four kinds with interpolated
-/// coordinates, which compute them from the fragment's position (`shaders/*_position.wgsl`);
-/// or the clamped variants, which also apply the clip in the vertex stage
-/// (`shaders/*_clamped.wgsl`). Lines have today's pipeline in the first two sets. The clamped
-/// set has a line pipeline with no clip test beside it, for the lines that lie inside their
-/// clip (`Pipelines::line_pipeline`).
+/// Which variant of the shaders draws. `Interpolated` interpolates coordinates from the vertices,
+/// `Position` computes them from the pixel's position (`*_position.wgsl`), and `Clamped` also
+/// applies the clip in the vertex shader (`*_clamped.wgsl`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PipelineSet {
     #[cfg_attr(
@@ -222,11 +195,11 @@ pub(crate) enum PipelineSet {
     Clamped,
 }
 
-/// The render pass a group's pipelines are made for, and a draw is recorded in.
+/// The render pass a pipeline is made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RenderPassUse {
-    /// Today's pass: one colour attachment, and the framebuffers made with the swapchain.
+    /// One colour attachment.
     ColourOnly,
-    /// One colour attachment and a lazily allocated D16 depth attachment.
+    /// A colour attachment and a lazily allocated D16 depth attachment.
     ColourDepth,
 }

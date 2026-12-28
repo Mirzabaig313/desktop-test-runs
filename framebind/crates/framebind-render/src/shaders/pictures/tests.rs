@@ -2,8 +2,7 @@ use super::*;
 use crate::color::srgb_to_linear;
 use crate::test_support::{normalise, wgsl_function};
 
-// How `build.rs` composes the picture shaders: the same file. The depth variants of the other
-// kinds and the list of shaders that take `rounded_rect.wgsl` are not read here.
+// The composition that `build.rs` uses.
 #[path = "../../../shaders/compose.rs"]
 #[expect(
     dead_code,
@@ -11,7 +10,6 @@ use crate::test_support::{normalise, wgsl_function};
 )]
 mod compose;
 
-/// The files the picture shaders are composed from.
 fn picture_files(base: &str) -> compose::PictureFiles<'static> {
     let base = match base {
         "picture" => include_str!("../../../shaders/picture.wgsl"),
@@ -31,7 +29,6 @@ fn picture_files(base: &str) -> compose::PictureFiles<'static> {
     }
 }
 
-/// The composed source of picture shader `name`.
 fn picture_source(name: &str) -> String {
     let variant = compose::PICTURE_VARIANTS
         .iter()
@@ -40,7 +37,6 @@ fn picture_source(name: &str) -> String {
     compose::picture_source(variant, &picture_files(variant.base))
 }
 
-/// Each picture shader's words with its name, in `compose::PICTURE_VARIANTS`' order.
 fn picture_words() -> Vec<(&'static str, ShaderModuleWords)> {
     let words = [UNORM, SRGB]
         .into_iter()
@@ -59,11 +55,9 @@ fn picture_shaders_compile_to_spirv_and_msl() {
         for stage in [module.vertex, module.fragment] {
             assert!(stage.len() > 5, "{name}: SPIR-V too short");
             assert_eq!(stage[0], 0x0723_0203, "{name}: SPIR-V magic");
-            // Vulkan 1.1 accepts SPIR-V up to 1.3.
             assert!(stage[1] <= 0x0001_0300, "{name}: SPIR-V version");
         }
     }
-    // Eight modules, none another's, and each form's fragment words differ from the other's.
     let mut fragments: Vec<&[u32]> = words.iter().map(|(_, m)| m.fragment).collect();
     fragments.sort_unstable();
     fragments.dedup();
@@ -90,10 +84,8 @@ fn picture_shaders_compile_to_spirv_and_msl() {
     }
 }
 
-/// The functions every picture shader shares (`picture_shade.wgsl`), as the CPU replica in
-/// `src/testing/reference/shaders.rs` copies them: `inset_texel` is `inset_texel`,
-/// `picture_sample` is `sample_texture` with the nearest or the linear filter, and
-/// `picture_shade` is `picture_shade` with `rounded_coverage` written out. Form U's colour line.
+/// The shared functions of `picture_shade.wgsl`. The CPU replica in
+/// `src/testing/reference/shaders.rs` copies them, so a change here has to be made there too.
 const SHARED: [(&str, &str); 3] = [
     (
         "inset_texel",
@@ -124,8 +116,7 @@ const SHARED: [(&str, &str); 3] = [
     ),
 ];
 
-/// Form U's decode (`picture_decode.wgsl`): `srgb_decode` is `color::srgb_to_linear`, and
-/// `picture_decode` is `unpremultiplied_decode`.
+/// The replica's are `color::srgb_to_linear` and `unpremultiplied_decode`.
 const DECODE: [(&str, &str); 2] = [
     (
         "srgb_decode",
@@ -153,9 +144,7 @@ const DECODE: [(&str, &str); 2] = [
     ),
 ];
 
-/// The stages of each base: `picture_vs_main` for the flat outputs (with `corner_local` and
-/// `corner_texel` for the interpolating one), and `picture_fs_main` (`position_local`,
-/// `position_texel`), `picture_fs_main_at` or, clamped, `picture_shade` alone.
+/// `(base, vertex stage, fragment stage)`.
 const STAGES: [(&str, &str, &str); 3] = [
     (
         "picture",
@@ -262,7 +251,6 @@ fn each_form_matches_its_cpu_replica() {
         for (f, snapshot) in SHARED {
             let mut want = normalise(snapshot);
             if variant.srgb {
-                // Form S's texture decodes before the filter: the sample is the colour.
                 want = want.replace(&form_u_colour, &form_s_colour);
             }
             assert_eq!(wgsl_function(&source, f), want, "{}", message(f));
@@ -313,8 +301,7 @@ fn each_form_matches_its_cpu_replica() {
 
 #[test]
 fn the_decode_constants_are_the_replicas() {
-    // The constants are read from the `srgb_decode` snapshot itself, in the order they appear, so
-    // a change made to the shader and the snapshot together still fails here.
+    // Read from the snapshot, so changing the shader and the snapshot together still fails.
     let constants: Vec<f32> = DECODE[0]
         .1
         .split(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
@@ -324,7 +311,6 @@ fn the_decode_constants_are_the_replicas() {
     let [edge, slope, offset, scale, gamma] = constants[..] else {
         panic!("srgb_decode's snapshot holds five constants, not {constants:?}");
     };
-    // The snapshot's constants give what the replica's decode gives, at every byte and between.
     let snapshot = |c: f32| {
         if c <= edge {
             c / slope
@@ -338,8 +324,7 @@ fn the_decode_constants_are_the_replicas() {
     }
 }
 
-/// Whether a SPIR-V module calls GLSL.std.450 `Pow`: an `OpExtInst` (opcode 12) whose set is the
-/// `OpExtInstImport` (opcode 11) of "GLSL.std.450" and whose instruction is `Pow` (26).
+/// Looks for an `OpExtInst` (12) that calls `Pow` (26) of the imported "GLSL.std.450".
 fn calls_pow(words: &[u32]) -> bool {
     let name: Vec<u32> = b"GLSL.std.450\0\0\0\0"
         .as_chunks::<4>()
@@ -368,8 +353,6 @@ fn calls_pow(words: &[u32]) -> bool {
 
 #[test]
 fn each_form_embeds_its_own_fragment_words() {
-    // Only form U decodes, and its decode is the only `pow` in a picture shader: a form S file
-    // named under `UNORM`, or the reverse, fails here.
     for (form, decodes) in [(UNORM, true), (SRGB, false)] {
         for (stage, module) in [
             ("interpolated", form.interpolated),

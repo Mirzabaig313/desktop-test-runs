@@ -3,16 +3,15 @@ import XCTest
 
 @testable import LiveActivityParts
 
-/// The bar as it is drawn. The card behind it is the system's, light or dark, and the app that chose
-/// the colours cannot know which.
+/// The app does not know whether the card behind the bar is light or dark.
 @MainActor
 final class BarPictureTests: XCTestCase {
     private static let width = 200
     private static let height = 10
     private static let scale = 4
 
-    /// How far a point's edge is from the card, 0 to 255: the strongest difference in the rows
-    /// over the bar itself, where nothing but the point is drawn.
+    /// The strongest difference between a point and the card, 0 to 255, in the rows above the bar,
+    /// where only the point is drawn.
     private func edge(pointColor: UInt32, card: Color, scheme: ColorScheme) throws -> Int {
         let bar = try XCTUnwrap(
             LiveBar(
@@ -38,7 +37,7 @@ final class BarPictureTests: XCTestCase {
             context.draw(image, in: CGRect(x: 0, y: 0, width: columns, height: rows))
         }
         let background = Int(gray[0])
-        // The bar is 6 points high in the middle of 10, so the first point and a half is above it.
+        // The bar is the middle 6 of 10 points.
         let above = gray[0..<(columns * Self.scale * 3 / 2)]
         return above.map { abs(Int($0) - background) }.max() ?? 0
     }

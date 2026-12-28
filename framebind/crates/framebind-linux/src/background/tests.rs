@@ -5,7 +5,6 @@ use super::*;
 use crate::test_support::gallery;
 use PlaceEvent::{Focused, KeyboardGone, Pressed, SessionLocked, Suspended};
 
-/// The moves `events` make, one after the other.
 fn moves(masks_on_focus_loss: bool, events: &[PlaceEvent]) -> Vec<Option<AppMove>> {
     let mut background = Background::new(masks_on_focus_loss);
     let moves = events.iter().map(|event| background.happened(*event));
@@ -27,8 +26,7 @@ fn a_locked_session_is_too() {
     assert_eq!(moves(false, &events), [AWAY, BACK]);
 }
 
-/// A lock usually hides the window as well, in either order: one move, and the app is back only
-/// once both are over.
+/// A lock usually hides the window as well, in either order.
 #[test]
 fn two_reasons_make_one_move() {
     let events = [
@@ -47,9 +45,7 @@ fn focus_loss_counts_only_with_the_option() {
     assert_eq!(moves(true, &events), [AWAY, BACK]);
 }
 
-/// A click that was on its way when the lock was told brings the app back too early, on a desktop
-/// that tells of a lock once. The lock screen then takes the keyboard, and that hides the app again;
-/// a later loss of the focus is one as any other.
+/// On a desktop that reports a lock only once.
 #[test]
 fn a_press_before_the_lock_screen_does_not_undo_the_lock() {
     let events = [
@@ -60,7 +56,6 @@ fn a_press_before_the_lock_screen_does_not_undo_the_lock() {
         Focused(false),
     ];
     assert_eq!(moves(false, &events), [AWAY, BACK, AWAY, BACK, None]);
-    // The keyboard left first: the press is the user's, back from the lock screen.
     let events = [SessionLocked(true), Focused(false), Pressed, Focused(false)];
     assert_eq!(moves(false, &events), [AWAY, None, BACK, None]);
     let events = [
@@ -72,7 +67,7 @@ fn a_press_before_the_lock_screen_does_not_undo_the_lock() {
     assert_eq!(moves(false, &events), [AWAY, BACK, None, None]);
 }
 
-/// A keyboard taken off a tablet sends no enter again: touches alone must bring the app back.
+/// A keyboard taken off a tablet sends no enter again, so touches alone must bring the app back.
 #[test]
 fn a_lost_keyboard_ends_the_lost_focus() {
     let events = [Focused(false), KeyboardGone, KeyboardGone];
@@ -81,8 +76,7 @@ fn a_lost_keyboard_ends_the_lost_focus() {
     assert_eq!(moves(true, &locked), [AWAY, None], "no word on the lock");
 }
 
-/// A configure that says suspended leaves the driver's own word alone, so that the move after it
-/// finds something to do.
+/// So the move after it still finds something to do.
 #[test]
 fn a_suspended_configure_leaves_the_move_to_the_background() {
     let mut driver = gallery().driver;
@@ -97,21 +91,20 @@ fn a_suspended_configure_leaves_the_move_to_the_background() {
     assert!(in_its_place(asked(false), &driver).suspended, "until told");
 }
 
-/// A window opens before the keyboard comes to it.
 #[test]
 fn a_new_window_has_not_lost_the_focus() {
     let mut background = Background::new(true);
     assert_eq!(background.happened(Suspended(false)), None);
 }
 
-/// `swaylock` and its like never say that the session was unlocked.
+/// `swaylock` never says that the session was unlocked.
 #[test]
 fn input_in_the_window_ends_a_lock() {
     for input in [Focused(true), Pressed] {
         let events = [SessionLocked(true), input, SessionLocked(true)];
         assert_eq!(moves(false, &events), [AWAY, BACK, AWAY], "{input:?}");
     }
-    // The keyboard goes to the lock screen: no sign of an unlocked session.
+    // The keyboard goes to the lock screen.
     let events = [SessionLocked(true), Focused(false)];
     assert_eq!(moves(false, &events), [AWAY, None]);
 }

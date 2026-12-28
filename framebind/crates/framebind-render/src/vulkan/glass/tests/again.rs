@@ -1,5 +1,4 @@
-//! The lab's switch that draws every backdrop again in every frame, with replay after the frame: what the
-//! glass weight of the cost model is measured with.
+//! The lab's switch that draws every backdrop again in every frame, with replay after it.
 
 use super::*;
 use crate::glass_scenes::{BLUE, PAGE, Page, SIDE};
@@ -17,7 +16,6 @@ fn lab() -> RendererConfig {
         .with_frame_report(true)
 }
 
-/// The value of `key` in `line`, a number.
 fn number(line: &str, key: &str) -> u64 {
     let fields = line.split(' ').filter_map(|field| field.split_once('='));
     let value = fields.into_iter().find(|(name, _)| *name == key);
@@ -37,12 +35,11 @@ fn a_scene_that_stands_still_blurs_in_every_frame() {
         let glass = report.cost.glass;
         assert_eq!((glass.surfaces, glass.reused), (2, 0), "frame {frame}");
     }
-    // The same images, not new ones for each frame.
     assert!(going(&gpu).is_empty());
 }
 
-/// Draws two lines' worth of frames of a page that stands still, each held to the reference, and gives the
-/// second line: the first has no glass times, which come two draws late.
+/// Draws frames for two lines and returns the second. The first has no glass times, which come two
+/// draws late.
 fn second_line(gpu: &mut Headless) -> String {
     let mut lines = Vec::new();
     for _ in 0..2 * LINE {
@@ -87,7 +84,6 @@ fn a_secret_stays_solid_when_every_backdrop_is_drawn_again() {
     page.lower = None;
     glass_binds();
     draw_checked(&mut gpu, "glass", page.scene());
-    // The frame and each replay pass draw the surface as glass.
     assert_eq!(glass_binds(), 1 + usize::from(PASSES));
     let shown = images(&gpu);
     assert!(!shown.is_empty());
@@ -98,7 +94,7 @@ fn a_secret_stays_solid_when_every_backdrop_is_drawn_again() {
     assert!(!blurred(&gpu));
     assert_eq!(glass_binds(), 0, "solid in the frame and in the replay");
     assert_gone_zeroed(&mut gpu, &shown);
-    // The page under it changes while it is solid: what comes back is the new page.
+    // The page changes while the glass is solid, so the old backdrop must not come back.
     page.card = BLUE;
     draw_checked(&mut gpu, "still over a secret", page.scene());
     assert_eq!(glass_binds(), 0);
@@ -110,7 +106,7 @@ fn a_secret_stays_solid_when_every_backdrop_is_drawn_again() {
 
 #[test]
 fn a_readback_beside_the_switch_still_holds_glass_back() {
-    // It draws the frame before the frame's backdrops are drawn, whatever replay does.
+    // The readback check draws before the frame's backdrops are there.
     let config = lab()
         .with_glass_drawn_again(true)
         .with_replay_passes(PASSES)

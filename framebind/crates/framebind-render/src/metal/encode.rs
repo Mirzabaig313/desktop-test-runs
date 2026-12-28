@@ -1,5 +1,4 @@
-//! Encoding one frame's draws: the push block, and the walk over the Vulkan backend's draw plan
-//! that turns each step into Metal render commands.
+//! Turns the steps of the draw plan, which the Vulkan backend shares, into Metal render commands.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -29,22 +28,17 @@ pub(crate) use crate::pipelines::PushBlock;
 use crate::scene::Batch;
 use crate::scene::{Clipped, Kind, Picture};
 
-/// The push block of a bind: `viewport` in pixels and the side of the atlas the pipeline
-/// samples as `f32` in both lanes, 1.0 without an atlas (as `draw_batches_with` pushes it).
+/// The atlas size is 1.0 without an atlas.
 pub(crate) fn push_block(viewport: Size, atlas_side: Option<u32>) -> PushBlock {
     PushBlock::new(viewport, [atlas_side.map_or(1.0, |side| side as f32); 2])
 }
 
-/// An atlas texture and its side in texels.
 pub(crate) struct AtlasView<'a> {
     pub(crate) texture: &'a ProtocolObject<dyn MTLTexture>,
     pub(crate) side: u32,
 }
 
-/// What a frame's draws read: the pipelines, the ring holding the packed instances, where each
-/// array lies in it and how many instances it kept, the scene's batches, the viewport, the
-/// atlases (index 0 grey, 1 colour; `None` for one that has no texture) and the glass pass, which
-/// says how each glass surface is drawn and holds the backdrops.
+/// What a frame's draws read.
 pub(crate) struct EncodeFrame<'a> {
     pub(crate) pipelines: &'a Pipelines,
     pub(crate) ring: &'a ProtocolObject<dyn MTLBuffer>,
@@ -55,15 +49,13 @@ pub(crate) struct EncodeFrame<'a> {
     pub(crate) glass: &'a GlassPass,
     /// The scene's pictures, whose slots the plan reads.
     pub(crate) pictures: &'a [Clipped<Picture>],
-    /// The textures of the slots.
     pub(super) picture_slots: &'a Pictures,
 }
 
-/// Encodes every draw of the frame into `encoder`, in the order the Vulkan plan gives for a
-/// plain frame drawn with the position shaders. A step that frame never has is refused. Returns what
-/// the plan found of the pictures: the slots it drew nothing for.
+/// Encodes every draw of the frame. Returns what the plan found of the pictures: the slots it drew
+/// nothing for.
 ///
-/// The ring must hold the arrays `frame.arrays` names, with no command buffer writing them.
+/// No command buffer may write the ring while this one reads it.
 pub(crate) fn encode_draws(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
@@ -94,7 +86,7 @@ pub(crate) fn encode_draws(
     result.map(|()| planned)
 }
 
-/// The refusal of a step the plain position frame never has.
+/// The plan of a plain frame has no such step.
 fn refuse_step() -> Result<(), RenderError> {
     debug_assert!(false, "the plain position plan has no such step");
     Err(RenderError::Unsupported("metal step"))
@@ -108,10 +100,9 @@ fn carry_out(
     match step {
         Step::Bind { pipeline, array } => bind(encoder, frame, pipeline, array),
         Step::Draw { first, count } => {
-            // SAFETY: the pipeline and the instance buffer of this draw were bound by the `Bind`
-            // before it (`plan_draws` keeps that order), the plan draws only instances the ring
-            // kept (`first + count` is at most the array's count, from `frame.arrays`), and the
-            // strip has 4 vertices, the count the vertex stage's `[[vertex_id]]` reads.
+            // SAFETY: `plan_draws` gives the `Bind` for the pipeline and the instances before the
+            // draw, and `first + count` is at most the number of instances the ring kept. The
+            // vertex stage makes the strip's 4 vertices from `[[vertex_id]]`.
             unsafe {
                 encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
                     MTLPrimitiveType::TriangleStrip,
@@ -128,9 +119,8 @@ fn carry_out(
     }
 }
 
-/// Binds the pipeline of a kind, its ring array, the push block, for a glyph kind the atlas and both
-/// samplers, and for a picture both samplers; or the glass pipeline with a glass layer's target. A
-/// picture's texture and its own push block come with the [`Step::Texture`] after the bind.
+/// Binds what a kind draws with. A picture's texture and its push block come with the
+/// [`Step::Texture`] that follows.
 fn bind(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
@@ -167,14 +157,13 @@ fn bind(
     }
 }
 
-/// Binds the texture of picture slot `slot`, and pushes its width and height as the
-/// atlas size, for the picture pipeline bound before it.
+/// Binds the texture of `slot` and pushes its size, for the picture pipeline bound before it.
 fn bind_picture(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
     slot: TextureSlot,
 ) -> Result<(), RenderError> {
-    // The plan gives the step only for a slot in `PictureTextures::held`, which has a texture.
+    // The plan gives the step only for a slot that has a texture.
     let Some(texture) = frame.picture_slots.texture(slot) else {
         return refuse_step();
     };
@@ -184,8 +173,6 @@ fn bind_picture(
     Ok(())
 }
 
-/// Binds the glass pipeline, the ring array of the placed surfaces and the push block with the size of
-/// layer `layer`'s target, and that target's rungs with the pass's sampler.
 fn bind_glass(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
@@ -198,9 +185,8 @@ fn bind_glass(
     let push = PushBlock::new(frame.viewport, [draw.size.w as f32, draw.size.h as f32]);
     encoder.setRenderPipelineState(draw.pipeline);
     set_instances(encoder, frame, array, &push);
-    // SAFETY: the textures and the sampler outlive the command buffer, which retains what it uses
-    // until it completes; the indices are the slot table's, far below Metal's 31 textures and 16
-    // samplers.
+    // SAFETY: the command buffer retains what it uses, and the slot table's indices are below
+    // Metal's 31 textures and 16 samplers.
     unsafe {
         encoder.setFragmentTexture_atIndex(Some(draw.backdrop), usize::from(ATLAS_TEXTURE));
         encoder.setFragmentTexture_atIndex(Some(draw.light_blur), usize::from(LIGHT_BLUR_TEXTURE));
@@ -210,10 +196,6 @@ fn bind_glass(
     Ok(())
 }
 
-/// Binds ring array `array` as the instance buffer, and `push` for the vertex stage.
-///
-/// # Panics
-/// When the ring has no such array.
 fn set_instances(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
@@ -224,18 +206,14 @@ fn set_instances(
     set_push(encoder, push);
 }
 
-/// Binds ring array `array` as the instance buffer.
-///
-/// # Panics
-/// When the ring has no such array.
 pub(super) fn set_array(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
     array: usize,
 ) {
     let (offset, _) = frame.arrays[array];
-    // SAFETY: `offset` lies inside the ring and starts the array the packer wrote there (from
-    // `frame.arrays`); `INSTANCE_BUFFER` is below Metal's 31 buffer slots.
+    // SAFETY: `offset` is where the packer put the array inside the ring, and `INSTANCE_BUFFER` is
+    // below Metal's 31 buffer slots.
     unsafe {
         encoder.setVertexBuffer_offset_atIndex(
             Some(frame.ring),
@@ -245,10 +223,9 @@ pub(super) fn set_array(
     }
 }
 
-/// Sets `push` as the vertex stage's push block for the draws that follow.
 pub(super) fn set_push(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, push: &PushBlock) {
-    // SAFETY: the push block is 48 bytes, far below the 4 KiB `setVertexBytes` takes, copied by
-    // Metal before this returns, at `PUSH_BUFFER`, below Metal's 31 buffer slots.
+    // SAFETY: the push block is 48 bytes, below the 4 KiB limit of `setVertexBytes`. Metal copies
+    // it before this returns. `PUSH_BUFFER` is below Metal's 31 buffer slots.
     unsafe {
         encoder.setVertexBytes_length_atIndex(
             NonNull::from(bytes_of(push)).cast::<c_void>(),
@@ -258,7 +235,6 @@ pub(super) fn set_push(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, pu
     }
 }
 
-/// Binds atlas `sampled` and both samplers for the fragment stage.
 fn set_atlas(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     frame: &EncodeFrame<'_>,
@@ -272,18 +248,15 @@ fn set_atlas(
     Ok(())
 }
 
-/// Binds `texture`, an atlas or a picture, for the fragment stage.
 pub(super) fn set_texture(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     texture: &ProtocolObject<dyn MTLTexture>,
 ) {
-    // SAFETY: the texture outlives the command buffer, which retains every resource it uses until it
-    // completes, an atlas texture a resize replaced and a picture a release took among them; the index
-    // is far below Metal's 31 textures.
+    // SAFETY: the command buffer retains the texture, also one that a resize or a release lets go
+    // of, and the index is below Metal's 31 textures.
     unsafe { encoder.setFragmentTexture_atIndex(Some(texture), usize::from(ATLAS_TEXTURE)) };
 }
 
-/// Binds both samplers for the fragment stage.
 pub(super) fn set_samplers(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     pipelines: &Pipelines,
@@ -293,8 +266,7 @@ pub(super) fn set_samplers(
         (pipelines.linear(), LINEAR_SAMPLER),
     ];
     for (sampler, slot) in samplers {
-        // SAFETY: the renderer keeps the pipelines, and so the samplers, past the command buffer; both
-        // indices are far below Metal's 16 samplers.
+        // SAFETY: the command buffer retains the samplers, and both indices are below Metal's 16.
         unsafe { encoder.setFragmentSamplerState_atIndex(Some(sampler), usize::from(slot)) };
     }
 }

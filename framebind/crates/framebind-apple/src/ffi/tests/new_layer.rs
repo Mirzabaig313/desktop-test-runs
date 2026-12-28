@@ -1,10 +1,9 @@
-//! A layer the shell attaches gets its newest picture drawn again (`HostCore::draw_again_on_new_surfaces`):
-//! iPhones and Macs can lose the last of a new layer's first frames. When and how often is tested in
-//! `framebind-host` (`host/tests/new_surface.rs`); a layer in no window soon gives no drawable.
+//! A new layer gets its newest picture drawn again. When and how often is tested in
+//! `framebind-host` (`host/tests/new_surface.rs`), since a layer in no window soon has no drawable.
 
 use super::*;
 
-/// Draws until the app wants no frame, from `now` on, and returns the time of the last one handed over.
+/// Returns the time of the last frame that was handed over.
 fn drawn_until_rest(host: i64, mut now: i64) -> i64 {
     let mut newest = now;
     for _ in 0..600 {

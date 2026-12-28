@@ -1,12 +1,10 @@
-//! Reading a memo that is up to date touches no heap: `framebind-core`'s reactive runtime,
-//! counted here because this test binary has the counting allocator ([`super::heap`]) and
-//! `framebind-core`, which forbids `unsafe`, cannot install one.
+//! Reading an up-to-date memo touches no heap. Tested here because `framebind-core` forbids
+//! `unsafe` and cannot install a counting allocator.
 
 use super::heap;
 use framebind_core::{Memo, Runtime, Signal, memo, signal, untrack};
 
-/// Heap operations of reading `m` untracked (as dispatch reads an enabled value) and tracked
-/// with no observer, on this thread.
+/// Heap operations of an untracked read of `m` and of a tracked one with no observer.
 fn read_ops(m: Memo<i32>) -> (u64, u64) {
     let untracked = heap::ops_here(|| {
         untrack(|| m.try_get());
@@ -17,7 +15,7 @@ fn read_ops(m: Memo<i32>) -> (u64, u64) {
     (untracked, tracked)
 }
 
-/// A memo of two signals, read once so it is up to date.
+/// Read once, so it is up to date.
 fn sum_of(a: Signal<i32>, b: Signal<i32>) -> Memo<i32> {
     let m = memo(move || a.get() + b.get());
     assert_eq!(m.get(), a.get_untracked() + b.get_untracked());
@@ -34,10 +32,6 @@ fn reading_an_up_to_date_memo_touches_no_heap() {
     });
 }
 
-/// Three memos in a chain, the last reading the two before it, all up to date: none of the
-/// reads touches the heap. After an input changes, the first read brings the chain up to date
-/// (it may allocate: the memos run their functions again, and the ones marked to check walk a
-/// copy of their sources); the read after it touches the heap no more.
 #[test]
 fn reading_a_chain_of_up_to_date_memos_touches_no_heap() {
     let rt = Runtime::new();

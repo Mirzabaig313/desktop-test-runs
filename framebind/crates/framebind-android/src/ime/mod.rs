@@ -1,10 +1,8 @@
-//! The keyboard bridge's numbers: what a field asks of the keyboard (`EditorInfo.inputType` and
-//! `imeOptions`), `KeyEvent` codes as keys, the `nativeImeEdit` op codes and `nativeImeText`
-//! queries, and the platform requests as `nativeTakeRequest` hands them to Kotlin.
-//! `RustInputConnection` and `HostActivity` mirror the op codes, queries and request kinds.
+//! The keyboard bridge's numbers: `EditorInfo` values, `KeyEvent` codes, and the op codes and
+//! queries that `RustInputConnection` and `HostActivity` mirror.
 //!
-//! Everything from Kotlin is untrusted: each function here checks its values and
-//! gives `None` for anything it does not know, so the call changes nothing.
+//! Everything from Kotlin is untrusted. Each function checks its values and returns `None` for one
+//! it does not know, so the call changes nothing.
 
 mod request;
 
@@ -46,7 +44,7 @@ pub const KEYCODE_DPAD_LEFT: i32 = 21;
 pub const KEYCODE_DPAD_RIGHT: i32 = 22;
 pub const KEYCODE_DPAD_CENTER: i32 = 23;
 pub const KEYCODE_A: i32 = 29;
-// Copy, paste and cut: the tests send them; the host reads them as characters with Ctrl.
+// The host reads these as characters with Ctrl; only the tests send them.
 #[cfg(test)]
 pub const KEYCODE_C: i32 = 31;
 #[cfg(test)]
@@ -67,8 +65,7 @@ pub const KEYCODE_MOVE_END: i32 = 123;
 pub const KEYCODE_F10: i32 = 140;
 pub const KEYCODE_NUMPAD_ENTER: i32 = 160;
 
-/// Modifier and lock keys (`KeyEvent.isModifierKey`, and Caps, Scroll and Num Lock): pressed
-/// between a dead key and its letter (Shift for a capital), they leave the accent held.
+/// Pressed between a dead key and its letter, these leave the accent held.
 const MODIFIER_KEYS: [i32; 14] = [
     57, 58, // ALT_LEFT, ALT_RIGHT
     59, 60, // SHIFT_LEFT, SHIFT_RIGHT
@@ -87,18 +84,17 @@ pub const META_ALT_ON: i32 = 0x2;
 pub const META_CTRL_ON: i32 = 0x1000;
 pub const META_META_ON: i32 = 0x1_0000;
 
-/// `KeyCharacterMap.COMBINING_ACCENT`: set (the sign bit) in `getUnicodeChar`'s answer for a
-/// dead key, whose spacing accent is the rest (`COMBINING_ACCENT_MASK`).
+/// `KeyCharacterMap.COMBINING_ACCENT`, the sign bit: set in `getUnicodeChar`'s answer for a dead
+/// key. The other bits are its spacing accent.
 pub const COMBINING_ACCENT: i32 = i32::MIN;
 pub const COMBINING_ACCENT_MASK: i32 = i32::MAX;
 
-/// `nativeKey`'s answer, as bits: the key did something (false leaves it to the platform), and
-/// a frame is wanted. A held accent's edit wants a frame even when its key goes on to the
-/// platform (Escape after a dead key).
+/// Bits of `nativeKey`'s answer: the app took the key, and a frame is wanted. A held accent can
+/// want a frame for a key that goes on to the platform, such as Escape.
 pub const KEY_HANDLED: i32 = 1;
 pub const KEY_FRAME: i32 = 2;
 
-/// `nativeImeEdit` op codes (`RustInputConnection` mirrors them).
+/// `nativeImeEdit` op codes.
 pub const OP_COMMIT: i32 = 0;
 pub const OP_COMPOSE: i32 = 1;
 pub const OP_COMPOSE_REGION: i32 = 2;
@@ -112,8 +108,8 @@ pub const OP_END_BATCH: i32 = 8;
 pub const OP_ACTION: i32 = 9;
 /// `a` is a `MENU_*` value.
 pub const OP_MENU: i32 = 10;
-/// The platform made a new connection (`onCreateInputConnection`): finish composing and
-/// close any batch the old one left open.
+/// The platform made a new connection: finishes composing and closes any batch the old one left
+/// open.
 pub const OP_RESET: i32 = 11;
 
 /// `OP_MENU`'s `a`: `android.R.id.cut`, `copy`, `paste` and `selectAll`.
@@ -127,18 +123,13 @@ pub const TEXT_BEFORE: i32 = 0;
 pub const TEXT_AFTER: i32 = 1;
 pub const TEXT_SELECTED: i32 = 2;
 
-/// The most one `getTextBeforeCursor`/`getTextAfterCursor` answers with: 64 KiB of UTF-16, so
-/// 32 Ki units. A larger `n` is capped. The twin of the Apple host's `MAX_IME_QUERY_UNITS`
-/// (`framebind-apple`'s `codes` module), which clamps `framebind_host_ime_text`'s range the same
-/// way.
+/// The most one text query answers with, in UTF-16 units. A larger `n` is capped.
 pub const MAX_QUERY_UNITS: usize = 32 * 1024;
 
 /// What a field with `config` asks of the keyboard: `(inputType, imeOptions)`.
 ///
-/// Every field keeps the keyboard out of fullscreen and its extract view (our own field is the
-/// only place the text shows). A secret asks for no suggestions and no learning whatever the
-/// config says, and the visible-password variation only while revealed. A multiline field's
-/// Enter types a newline, as Android's `TextView` sets it up.
+/// A secret never allows suggestions or learning, whatever the config says. Enter in a multiline
+/// field types a newline, as in Android's `TextView`.
 pub fn editor_info(config: &InputConfig) -> (i32, i32) {
     let caps = match config.capitalize {
         Capitalize::None => 0,
@@ -184,8 +175,7 @@ fn action_code(a: EnterAction) -> i32 {
     }
 }
 
-/// `performEditorAction`'s code as an action. `IME_ACTION_NONE`, `PREVIOUS` and custom codes
-/// are none of ours.
+/// `None` for `IME_ACTION_NONE`, `IME_ACTION_PREVIOUS` and custom codes.
 fn enter_action(code: i32) -> Option<EnterAction> {
     Some(match code {
         IME_ACTION_UNSPECIFIED => EnterAction::Default,
@@ -198,10 +188,9 @@ fn enter_action(code: i32) -> Option<EnterAction> {
     })
 }
 
-/// One `nativeImeEdit` call as a keyboard edit, or `None` when any value is bad: an unknown
-/// op, action or menu item, a negative count or offset (a commit's or compose's `cursor`, `a`,
-/// may be negative), or text that is missing, too long or not valid UTF-16. Values an op does
-/// not use are not looked at.
+/// One `nativeImeEdit` call as an edit. `None` for an unknown op, action or menu item, a negative
+/// count or offset, and text that is missing, too long or not valid UTF-16. Only the cursor of a
+/// commit or compose may be negative. Values an op does not use are ignored.
 pub fn ime_edit(op: i32, text: Option<&[u16]>, a: i32, b: i32) -> Option<ImeEdit> {
     let count = |v: i32| usize::try_from(v).ok();
     let text = || text.and_then(decode_utf16);
@@ -246,8 +235,7 @@ pub fn ime_edit(op: i32, text: Option<&[u16]>, a: i32, b: i32) -> Option<ImeEdit
     })
 }
 
-/// One `nativeImeText` query, or `None` for an unknown `which` or a negative `n`. `n` is
-/// capped at [`MAX_QUERY_UNITS`]; `Selected` ignores it.
+/// One `nativeImeText` query. `None` for an unknown `which` or a negative `n`.
 pub fn ime_text(which: i32, n: i32) -> Option<ImeText> {
     let n = || usize::try_from(n).ok().map(|n| n.min(MAX_QUERY_UNITS));
     Some(match which {
@@ -258,13 +246,11 @@ pub fn ime_text(which: i32, n: i32) -> Option<ImeText> {
     })
 }
 
-/// A `KeyEvent` as a key: `key_code` is `getKeyCode`, `meta_state` `getMetaState` and
-/// `unicode_char` `getUnicodeChar(metaState)` (0 for none). Ctrl with a letter is resolved
-/// from the key code, so a layout that gives no character with Ctrl still has its shortcuts.
-/// The Menu key and Shift+F10 are the context-menu key, as on desktop keyboards.
-/// `None` for keys the app has no name for (Back among them, which must reach the platform)
-/// and for a dead key (`KeyCharacterMap.COMBINING_ACCENT`, a negative `int`): [`DeadKeys`]
-/// takes those first.
+/// A `KeyEvent` as a key, from its key code, meta state and `getUnicodeChar(metaState)`.
+///
+/// Ctrl with a letter is read from the key code, as some layouts give no character with Ctrl.
+/// `None` for keys the app has no name for, such as Back, and for a dead key, which [`DeadKeys`]
+/// takes first.
 pub fn key(key_code: i32, meta_state: i32, unicode_char: i32) -> Option<(Key, Modifiers)> {
     let mods = Modifiers {
         shift: meta_state & META_SHIFT_ON != 0,
@@ -275,7 +261,6 @@ pub fn key(key_code: i32, meta_state: i32, unicode_char: i32) -> Option<(Key, Mo
     let key = match key_code {
         KEYCODE_DEL => Key::Backspace,
         KEYCODE_FORWARD_DEL => Key::Delete,
-        // A D-pad's centre button clicks the focused control, as Enter does.
         KEYCODE_ENTER | KEYCODE_NUMPAD_ENTER | KEYCODE_DPAD_CENTER => Key::Enter,
         KEYCODE_TAB => Key::Tab,
         KEYCODE_ESCAPE => Key::Escape,
@@ -290,12 +275,11 @@ pub fn key(key_code: i32, meta_state: i32, unicode_char: i32) -> Option<(Key, Mo
         KEYCODE_MENU => Key::ContextMenu,
         KEYCODE_F10 if mods.shift => Key::ContextMenu,
         KEYCODE_A..=KEYCODE_Z if mods.ctrl => {
-            // In range, so the offset is 0..=25.
             let offset = u8::try_from(key_code - KEYCODE_A).ok()?;
             Key::Char(char::from(b'a' + offset))
         }
         _ => {
-            // Negative: no character, or a dead key (`COMBINING_ACCENT` is the sign bit).
+            // Negative for a dead key, 0 for no character.
             let c = char::from_u32(u32::try_from(unicode_char).ok()?)?;
             if c.is_control() {
                 return None;
@@ -306,51 +290,46 @@ pub fn key(key_code: i32, meta_state: i32, unicode_char: i32) -> Option<(Key, Mo
     Some((key, mods))
 }
 
-/// A hardware keyboard's dead keys, composed as `KeyCharacterMap.getDeadChar` and Android's
-/// `TextView` compose them. A dead key (´ on a German layout, ^ on a French one) is held; the
-/// next key's character combines with it, so ´ then e gives é. Space, or the same dead key
-/// again, gives the accent itself. A character that does not combine, or a key with no
-/// character, gives the accent on its own and then the key; a plain Backspace takes the
-/// accent back. Ctrl and Meta presses are shortcuts and never combine.
+/// A hardware keyboard's dead keys, composed as Android's `TextView` does.
 ///
-/// This is only the state; the host shows a held accent as composing text and carries out
-/// each [`DeadStep`].
+/// A dead key is held, and the next character combines with it: ´ then e gives é. Space, or the
+/// same dead key again, gives the accent itself. When they do not combine, the accent goes in on
+/// its own, then the key. A plain Backspace takes the accent back. Ctrl and Meta shortcuts never
+/// combine.
 #[derive(Debug, Default)]
 pub struct DeadKeys {
     held: Option<char>,
 }
 
-/// What one key press is, given the held accent.
+/// What the host does with one key press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeadStep {
-    /// The key as it came: nothing is held, it is a modifier, or a dead key with no field.
+    /// Handle the key as it came.
     Key,
-    /// A dead key, now held: `commit` (the accent held before, which did not combine with this
-    /// one) goes into the text first, then `accent` shows as composing.
+    /// Put `commit`, an accent held before that did not combine, into the text. Then show `accent`
+    /// as composing text.
     Hold { commit: Option<char>, accent: char },
-    /// The held accent becomes this character (combined, or the accent itself); the press is
-    /// done.
+    /// Replace the held accent with this character. The press is done.
     Commit(char),
-    /// The held accent goes into the text on its own, then the key as it came.
+    /// Put the held accent into the text, then handle the key.
     AccentThenKey(char),
-    /// Backspace took the held accent back; the press is done.
+    /// Take the held accent out. The press is done.
     Cancel,
-    /// A held dead key's repeat: nothing happens.
+    /// A held dead key repeats: do nothing.
     Repeat,
 }
 
 impl DeadKeys {
-    /// The held accent, if any.
     pub fn held(&self) -> Option<char> {
         self.held
     }
 
-    /// Drops the held accent, and says which it was.
+    /// Drops the held accent and returns it.
     pub fn forget(&mut self) -> Option<char> {
         self.held.take()
     }
 
-    /// One key press, with [`key`]'s values; `field` says whether a field has the focus.
+    /// One key press, with [`key`]'s values. Without a focused `field` nothing is held.
     pub fn press(
         &mut self,
         key_code: i32,
@@ -416,9 +395,8 @@ impl DeadKeys {
     }
 }
 
-/// `KeyCharacterMap.getDeadChar`: dead key `accent` (a spacing accent) then character `c`.
-/// The accent itself for Space or the same accent again; otherwise the one character that
-/// `c` and the accent's combining mark make under NFC, or `None` when they make none.
+/// `KeyCharacterMap.getDeadChar`: what the spacing accent `accent` and then `c` give, or `None`
+/// when they do not combine.
 pub fn dead_char(accent: char, c: char) -> Option<char> {
     if c == accent || c == ' ' {
         return Some(accent);
@@ -434,10 +412,10 @@ pub fn dead_char(accent: char, c: char) -> Option<char> {
     composed.next().is_none().then_some(first)
 }
 
-/// The combining stroke, which NFC never composes: AOSP lists its letters (`STROKED`).
+/// The combining stroke, which NFC never composes.
 const STROKE: char = '\u{0335}';
 
-/// AOSP's own stroke compositions (`KeyCharacterMap.addDeadKey`).
+/// From AOSP's `KeyCharacterMap.addDeadKey`.
 const STROKED: [(char, char); 14] = [
     ('D', '\u{0110}'),
     ('G', '\u{01E4}'),
@@ -455,8 +433,7 @@ const STROKED: [(char, char); 14] = [
     ('t', '\u{0167}'),
 ];
 
-/// A dead key's spacing accent as its combining mark: AOSP's `sAccentToCombining`, with its
-/// legacy and one-way entries (` ^ ~ ' " and the approximate . and -).
+/// The combining mark of a spacing accent, from AOSP's `sAccentToCombining` and its legacy entries.
 fn combining_mark(accent: char) -> Option<char> {
     Some(match accent {
         '\u{02CB}' | '`' => '\u{0300}',

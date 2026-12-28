@@ -1,6 +1,5 @@
-//! The glass pass of a build without the `glass` feature: it holds nothing and does nothing, so every
-//! surface is drawn as its fallback quad. The methods are the ones of the real pass (`glass/mod.rs`)
-//! that the renderer calls.
+//! The glass pass of a build without the `glass` feature: every surface is drawn as its fallback
+//! quad. It has the methods of `glass/mod.rs` that the renderer calls.
 
 use std::time::Instant;
 
@@ -21,7 +20,6 @@ use crate::picture_plan::PictureStamps;
 use crate::scene::Scene;
 use crate::warnings::WarningLog;
 
-/// What the main pass draws one layer's surfaces with: nothing makes one in this build.
 pub(crate) struct SurfaceDraw<'a> {
     pub(crate) pipeline: &'a PipelineState,
     pub(crate) backdrop: &'a ProtocolObject<dyn MTLTexture>,
@@ -31,7 +29,7 @@ pub(crate) struct SurfaceDraw<'a> {
     pub(crate) sampler: &'a ProtocolObject<dyn MTLSamplerState>,
 }
 
-/// No glass pass: the list of textures it let go of stays empty.
+/// The list of retired textures, which stays empty.
 pub(crate) struct GlassPass(Vec<Texture>);
 
 type Encoded = Result<(), RenderError>;
@@ -98,7 +96,6 @@ impl GlassPass {
 
     pub(crate) fn retire_all(&mut self) {}
 
-    /// Nothing to zero.
     pub(crate) fn retired(&mut self) -> &mut Vec<Texture> {
         &mut self.0
     }

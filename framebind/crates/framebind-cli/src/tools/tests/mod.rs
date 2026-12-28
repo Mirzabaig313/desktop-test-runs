@@ -1,9 +1,3 @@
-//! The lookups, each for every operating system, through the fake system.
-//!
-//! Windows paths are written in Windows form (`C:\a\bin`) and joined with the same `Path::join`
-//! the lookups use, so the expected path and the fake's file are one key on the Mac and on
-//! Windows alike.
-
 mod windows;
 
 use std::ffi::{OsStr, OsString};
@@ -11,15 +5,14 @@ use std::path::{Path, PathBuf};
 
 use super::{
     adb, apple_tool, batch_name, cargo, cargo_ndk, check_batch_argument, curl, exe_name, gradlew,
-    home, is_absolute_entry, java, ndk, plist_buddy, rust_probe, rustup, sdkmanager, security,
+    home, is_absolute_entry, java, plist_buddy, rust_probe, rustup, sdkmanager, security,
     split_path_list, xcode_select, xcodebuild, xcrun, zipalign,
 };
 use crate::exit::Outcome;
-use crate::pins::{BUILD_TOOLS_VERSION, NDK_VERSION};
+use crate::pins::BUILD_TOOLS_VERSION;
 use crate::system::Os;
 use crate::system::fake::{FakeSystem, non_utf8_argument};
 
-/// Two absolute `PATH` folders, a home folder and an SDK folder in `os`'s own form.
 struct Places {
     first: &'static str,
     second: &'static str,
@@ -44,13 +37,11 @@ fn places(os: Os) -> Places {
     }
 }
 
-/// `entries` joined into a `PATH` value with `os`'s separator.
 fn path_value(os: Os, entries: &[&str]) -> String {
     let separator = if os == Os::Windows { ";" } else { ":" };
     entries.join(separator)
 }
 
-/// The tool `name` in `folder`, with `os`'s executable name.
 fn tool(os: Os, folder: &str, name: &str) -> PathBuf {
     Path::new(folder).join(exe_name(os, name))
 }
@@ -62,7 +53,6 @@ fn home_cargo(os: Os) -> PathBuf {
         .join(exe_name(os, "cargo"))
 }
 
-/// A fake on `os` with `HOME` set and `PATH` set to `entries`.
 fn fake_with_path(os: Os, entries: &[&str]) -> FakeSystem {
     let mut fake = FakeSystem::new(os);
     fake.variable("HOME", places(os).home)
@@ -126,7 +116,6 @@ fn a_file_without_the_executable_bit_is_skipped() {
         fake.file(&tool(os, at.first, "cargo"), b"");
         assert_eq!(cargo(&fake), None, "{os:?}");
     }
-    // Windows has no executable bit: a file that exists runs.
     let at = places(Os::Windows);
     let mut fake = fake_with_path(Os::Windows, &[at.first]);
     fake.file(&tool(Os::Windows, at.first, "cargo"), b"");
@@ -144,7 +133,7 @@ fn windows_looks_for_cargo_exe() {
     assert_eq!(cargo(&fake), None);
     fake.executable(&Path::new(at.first).join("cargo.exe"));
     assert_eq!(cargo(&fake), Some(Path::new(at.first).join("cargo.exe")));
-    // On macOS and Linux a cargo.exe is not cargo.
+    // `cargo.exe` is not cargo on these systems.
     let unix = places(Os::MacOs);
     let mut fake = fake_with_path(Os::MacOs, &[unix.first]);
     fake.executable(&Path::new(unix.first).join("cargo.exe"));
@@ -212,7 +201,6 @@ fn windows_home_falls_back_to_userprofile() {
     assert_eq!(cargo(&fake), Some(home_cargo(Os::Windows)));
     fake.variable("HOME", r"D:\home");
     assert_eq!(home(&fake), Some(PathBuf::from(r"D:\home")));
-    // macOS and Linux read HOME only.
     for os in [Os::MacOs, Os::Linux] {
         let mut fake = FakeSystem::new(os);
         fake.variable("USERPROFILE", "/home/me");
@@ -326,7 +314,7 @@ fn the_mac_tools_come_from_the_absolute_path_entries() {
         for (name, lookup) in lookups {
             let mut fake = fake_with_path(os, &["bin", at.first, at.second]);
             assert_eq!(lookup(&fake), None, "{os:?} {name}");
-            // A relative entry is skipped, and the first absolute entry that has it wins.
+            // The relative entry is skipped.
             fake.executable(&tool(os, "bin", name))
                 .executable(&tool(os, at.second, name));
             assert_eq!(
@@ -389,22 +377,6 @@ fn zipalign_and_sdkmanager_sit_in_the_sdk() {
 }
 
 #[test]
-fn the_ndk_is_found_at_the_pinned_version() {
-    for os in Os::ALL {
-        let sdk = Path::new(places(os).sdk);
-        let mut fake = FakeSystem::new(os);
-        fake.folder(&sdk.join("ndk").join("29.0.14206865"));
-        assert_eq!(ndk(&fake, sdk), None, "{os:?}");
-        let pinned = sdk.join("ndk").join(NDK_VERSION);
-        fake.file(&pinned, b"");
-        assert_eq!(ndk(&fake, sdk), None, "a file is not the NDK: {os:?}");
-        let mut fake = FakeSystem::new(os);
-        fake.folder(&pinned);
-        assert_eq!(ndk(&fake, sdk), Some(pinned), "{os:?}");
-    }
-}
-
-#[test]
 fn the_wrapper_on_windows_is_the_batch_file() {
     let root = Path::new(r"C:\apps\hello\android");
     let mut fake = FakeSystem::new(Os::Windows);
@@ -438,7 +410,6 @@ fn probes_never_install_a_toolchain() {
     );
 }
 
-/// The `PATH` value a probe of `program` sets on `fake`.
 fn probe_path(fake: &FakeSystem, program: &Path) -> OsString {
     let probe = rust_probe(fake, program, Path::new("/work"));
     let set = probe.variables_set();

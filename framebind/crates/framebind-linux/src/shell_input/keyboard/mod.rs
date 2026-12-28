@@ -1,19 +1,12 @@
-//! The shell's keyboard input: the steps of the decoder (`wayland::keyboard`) as calls on the app's
-//! core, the timer of a held key, and the dead key the field shows.
+//! Turns the keyboard decoder's steps (`wayland::keyboard`) into calls on the app.
 //!
-//! A key that is held and a dead key that waits end on every way out: the key's own release or
-//! the next key, the compositor's leave, a new keymap, the keyboard or the whole seat gone
-//! ([`SeatEvents::devices`]), the window suspended ([`Driver::configure`]) and its close
-//! ([`Driver::finish`]). A dead key ends too when anything happens to the field it waits in: the
-//! focus moves, the caret moves, or the app changes the text ([`ShellInput::after_app_call`]).
-//! What the field shows of it stays as typed text then, as on Android; a press of the mouse or a
-//! finger takes it out instead ([`AccentHold`]).
+//! A held key and a pending dead key end on every way out: the next key, the keyboard's leave, a
+//! new keymap, a lost device, a suspended window and the close. A dead key also ends when its field
+//! changes in any other way. Its accent then stays as typed text, but a mouse press or a touch
+//! removes it ([`AccentHold`]).
 //!
-//! [`SeatEvents::devices`]: super::seat::SeatEvents::devices
-//! [`ShellInput::after_app_call`]: framebind_host::driver::ShellInput::after_app_call
-//!
-//! A secret field shows nothing of a dead key, masked or revealed: the accent is held here until
-//! the next key makes it a character, and is dropped when no such key comes.
+//! A secret field never shows a pending dead key. The accent is kept here until the next key
+//! completes it, and is dropped if none does.
 
 use framebind_core::{App, ElementId, ImeEdit};
 use framebind_host::host::{AccentHold, HostCore, TypingField};
@@ -27,37 +20,34 @@ use crate::wayland::keyboard::{
 };
 use framebind_host::driver::Driver;
 
-/// What the shell keeps of the keyboard.
 #[derive(Default)]
 pub(super) struct KeyboardInput {
     state: KeyboardState,
-    /// The field a dead key waits in, as the last key left it. Another one means that something
-    /// else happened to it since.
+    /// The field a dead key waits in, as the last key left it. If the focused field differs,
+    /// something else changed it.
     waits_in: Option<TypingField>,
-    /// The element that had the focus when the last key went down, before the app took the key,
-    /// which may move the focus (Enter on a button that focuses a field).
+    /// The focused element when the last key went down. The app may move the focus while it handles
+    /// the key.
     pressed_on: Option<ElementId>,
 }
 
 impl KeyboardInput {
-    /// The window lost the keyboard, or the keyboard is gone.
+    /// The window lost the keyboard, or the seat did.
     pub(super) fn leave(&mut self, core: &mut HostCore, wanted: &mut Option<bool>) {
         self.state.leave(&mut carry_out(core, wanted));
     }
 
-    /// Ends the held key and the dead key; the window keeps the keyboard.
+    /// Ends the held key and the dead key. The window keeps the keyboard.
     pub(super) fn end(&mut self, core: &mut HostCore, wanted: &mut Option<bool>) {
         self.state.end(&mut carry_out(core, wanted));
     }
 
-    /// Whether a held key repeats, so its timer runs.
     pub(super) fn is_repeating(&self) -> bool {
         self.state.is_repeating()
     }
 
-    /// What follows every call into the app, a frame included: a dead key ends when something
-    /// happened to its field. Returns whether a frame is wanted for it. No heap operation of its
-    /// own.
+    /// Ends a dead key whose field changed. Returns whether a frame is needed. Call it after every
+    /// call into the app.
     pub(super) fn after_app_call(&mut self, core: &mut HostCore) -> bool {
         let mut wanted = None;
         if self.state.is_waiting() && self.waits_in != core.typing_field() {
@@ -68,8 +58,7 @@ impl KeyboardInput {
     }
 }
 
-/// The dead key for the touches and the back of `HostCore`, which end it before they reach the
-/// app.
+/// Lets `HostCore` end the dead key before a touch or a back gesture reaches the app.
 impl AccentHold for KeyboardInput {
     fn drop_accent(&mut self, app: &mut App) -> bool {
         if !self.state.is_waiting() {
@@ -79,7 +68,7 @@ impl AccentHold for KeyboardInput {
         if self.waits_in == TypingField::of(app) {
             self.state.take_back(&mut edit_app(app, &mut changed));
         } else {
-            // It left the field already: what is there is not the accent's to take.
+            // The field has changed, so the accent is not there to remove.
             self.state.end_waiting(&mut |_| ());
         }
         changed
@@ -92,25 +81,24 @@ impl AccentHold for KeyboardInput {
     }
 }
 
-/// The keyboard's events, as the shell hands them to the driver.
+/// The driver's entry points for keyboard events.
 pub(crate) trait KeyboardEvents {
-    /// Takes one event of the keyboard, received at `now_ns`. A leave also ends what the pointer
-    /// and the touches have open, as a window that lost the focus does (`docs/host-contract.md`
-    /// §5). The shell asks for [`KeyboardEvents::repeat_timer`] after it.
+    /// Handles one event. A leave also ends open presses of the pointer and the touches. Call
+    /// [`KeyboardEvents::repeat_timer`] after it.
     fn keyboard(&mut self, signal: KeyboardSignal, now_ns: i64) -> NextWake;
 
-    /// Takes the keyboard's new keymap. What was held or waits ends.
+    /// Sets a new keymap and ends a held key and a dead key.
     fn key_layout(&mut self, layout: Box<dyn KeyLayout>, now_ns: i64) -> NextWake;
 
-    /// Takes the compose table of the user's locale.
+    /// Sets the compose table of the user's locale.
     fn compose_keys(&mut self, compose: Box<dyn ComposeKeys>);
 
-    /// The held key's timer fired: the key once more, however late it is, unless the focus moved
-    /// since its press (`KeyboardState::repeat`).
+    /// Repeats the held key once, however late the timer is, unless the focus moved since the
+    /// press.
     fn key_repeated(&mut self, now_ns: i64) -> NextWake;
 
-    /// What to do with the held key's timer; `None` when it stays as it is. The shell asks after
-    /// every call into the driver.
+    /// The new setting of the held key's timer, if it changed. Call it after every call into the
+    /// driver.
     fn repeat_timer(&mut self) -> Option<TimerSetting>;
 }
 
@@ -134,7 +122,7 @@ impl<W: SurfaceWindow> KeyboardEvents for Driver<W, LinuxInput> {
         let mut wanted = None;
         let (input, core) = (&mut self.shell_input, &mut self.core);
         input.keyboard.state.event(signal, typing, &mut |step| {
-            // A step that acts keeps the input method's preedit first; a modifier makes none.
+            // Not called for a modifier alone, which has no step.
             if let Some(kept) = input.text_input.keep_preedit(core) {
                 wanted = Some(wanted.unwrap_or(false) | kept);
             }
@@ -177,7 +165,7 @@ impl<W: SurfaceWindow> KeyboardEvents for Driver<W, LinuxInput> {
     }
 }
 
-/// What wakes the app next after the steps of a key; `wanted` is `None` when there was none.
+/// `wanted` is `None` if the key had no step.
 fn after_key<W: SurfaceWindow>(
     driver: &mut Driver<W, LinuxInput>,
     wanted: Option<bool>,
@@ -195,8 +183,8 @@ fn after_key<W: SurfaceWindow>(
     }
 }
 
-/// Makes each step's call on `core`. `wanted` is `Some` once a step came, and true when one of
-/// them wants a frame.
+/// Applies each step to `core`. `wanted` becomes `Some` with the first step, and true once one
+/// needs a frame.
 fn carry_out<'a>(
     core: &'a mut HostCore,
     wanted: &'a mut Option<bool>,
@@ -210,8 +198,8 @@ fn carry_out<'a>(
     }
 }
 
-/// Makes the edits of the steps on `app` itself, where `HostCore` is in the middle of a touch.
-/// `changed` is true once one of them reached a field.
+/// Applies each step to `app` directly, for when `HostCore` is in the middle of a touch. Sets
+/// `changed` once a step reached a field.
 fn edit_app<'a>(app: &'a mut App, changed: &'a mut bool) -> impl FnMut(KeyStep<'_>) + use<'a> {
     move |step| {
         if let Some(edit) = edit_of(step, TypingField::of(app)) {
@@ -220,10 +208,8 @@ fn edit_app<'a>(app: &'a mut App, changed: &'a mut bool) -> impl FnMut(KeyStep<'
     }
 }
 
-/// The edit a step makes of `field`; `None` for a key and for one that changes nothing. A secret
-/// field gets no composing text, so what waits never shows in it.
-///
-/// The field wipes the text of the edit when it is a secret (`App::ime_edit`).
+/// The edit that a step makes in `field`, if any. A secret field gets no composing text, so a dead
+/// key does not show in it. `App::ime_edit` wipes the text for a secret field.
 fn edit_of(step: KeyStep<'_>, field: Option<TypingField>) -> Option<ImeEdit> {
     let field = field?;
     match step {

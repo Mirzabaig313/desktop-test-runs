@@ -1,36 +1,25 @@
-//! A reader of Java properties text with `java.util.Properties.load`'s rules, so the tool and
-//! the Gradle plugin (whose manifest reader is `Properties`) read one file the same way.
+//! Reads properties files by the rules of `java.util.Properties.load`, as the Gradle plugin does.
 //!
-//! Lines end at `\r\n`, `\r` or `\n`. Leading blanks (space, tab, form feed) are skipped; a line
-//! that is then empty, or starts with `#` or `!`, holds no key. The key runs to the first
-//! unescaped `=`, `:` or blank; blanks, then one `=` or `:`, then blanks follow; the rest is the
-//! value, trailing blanks kept. In keys and values `\t`, `\n`, `\r`, `\f` and `\uXXXX` are
-//! decoded and a backslash before any other character is dropped (`\:`, `\=`, `\\`, `\ `).
-//!
-//! Two departures, both refusals: a line that `Properties` would join with the next (it ends in
-//! an odd run of backslashes) is refused, and a `\u` escape that leaves a lone UTF-16
-//! surrogate, which a Rust string cannot hold, is refused as malformed. A repeated key keeps its
-//! last value, as `Properties` does; the manifest reader refuses one on top.
+//! Two things are refused that Java takes: a value continued on the next line, and a `\u` escape
+//! that leaves a lone surrogate, which a Rust string cannot hold.
 
 use std::collections::HashMap;
 
-/// Why a line was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineProblem {
-    /// It ends in an odd run of backslashes: a value continued on the next line.
+    /// It ends in an odd number of backslashes, so the next line continues it.
     Continued,
-    /// A `\u` not followed by four ASCII hex digits, or one that leaves a lone surrogate.
+    /// A `\u` without four hex digits, or one that leaves a lone surrogate.
     MalformedUnicodeEscape,
 }
 
-/// A refused line: its number, from 1, and why.
+/// Lines count from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LineError {
     pub(crate) line: usize,
     pub(crate) problem: LineProblem,
 }
 
-/// One `key = value` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     key: String,
@@ -40,14 +29,13 @@ struct Entry {
     value_has_backslash: bool,
 }
 
-/// The entries of a properties text, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Properties {
     entries: Vec<Entry>,
 }
 
 impl Properties {
-    /// The last value of `key`.
+    /// The last value of `key`, as in Java.
     pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.entries
             .iter()
@@ -56,14 +44,14 @@ impl Properties {
             .map(|entry| entry.value.as_str())
     }
 
-    /// Each entry as its key, its value and its line, in the file's order.
+    /// Key, value and line of each entry, in the file's order.
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str, usize)> {
         self.entries
             .iter()
             .map(|entry| (entry.key.as_str(), entry.value.as_str(), entry.line))
     }
 
-    /// The first key given twice: the lines of its first and second entry.
+    /// The first key given twice, as the lines of its first and second entry.
     pub(crate) fn repeated_key(&self) -> Option<(usize, usize)> {
         let mut first_line: HashMap<&str, usize> = HashMap::new();
         for entry in &self.entries {
@@ -75,7 +63,7 @@ impl Properties {
         None
     }
 
-    /// The first line whose key, as written, holds a backslash.
+    /// The first line with a backslash in its key.
     pub(crate) fn escaped_key_line(&self) -> Option<usize> {
         self.entries
             .iter()
@@ -83,7 +71,7 @@ impl Properties {
             .map(|entry| entry.line)
     }
 
-    /// The first line whose value, as written, holds a backslash.
+    /// The first line with a backslash in its value.
     pub(crate) fn escaped_value_line(&self) -> Option<usize> {
         self.entries
             .iter()
@@ -92,7 +80,7 @@ impl Properties {
     }
 }
 
-/// Reads `text`, refusing the first line `Properties` would continue or could not decode.
+/// Fails at the first line that is refused.
 pub(crate) fn parse(text: &str) -> Result<Properties, LineError> {
     let mut entries = Vec::new();
     for (index, raw) in split_lines(text).into_iter().enumerate() {
@@ -120,7 +108,6 @@ pub(crate) fn parse(text: &str) -> Result<Properties, LineError> {
     Ok(Properties { entries })
 }
 
-/// The lines of `text`, split at `\r\n`, `\r` and `\n`.
 fn split_lines(text: &str) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut rest = text;
@@ -139,7 +126,7 @@ fn split_lines(text: &str) -> Vec<&str> {
     lines
 }
 
-/// White space as `Properties` counts it: space, tab and form feed.
+/// Blanks as `Properties` counts them.
 fn is_blank(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\u{c}')
 }
@@ -149,7 +136,6 @@ fn ends_in_odd_backslashes(line: &str) -> bool {
     run % 2 == 1
 }
 
-/// The raw key and the raw value of a line whose leading blanks are gone.
 fn split_key(line: &str) -> (&str, &str) {
     let mut escaped = false;
     let mut key_end = line.len();
@@ -170,7 +156,7 @@ fn split_key(line: &str) -> (&str, &str) {
     (&line[..key_end], rest)
 }
 
-/// `raw` with its escapes decoded; none for a malformed `\u` escape or a lone surrogate.
+/// Decodes the escapes. `None` for a malformed `\u` escape or a lone surrogate.
 fn unescape(raw: &str) -> Option<String> {
     let mut units: Vec<u16> = Vec::with_capacity(raw.len());
     let mut characters = raw.chars();
@@ -179,7 +165,7 @@ fn unescape(raw: &str) -> Option<String> {
             push_char(&mut units, character);
             continue;
         }
-        // A backslash is never the last character: an odd run at the end was refused.
+        // There is a next character: a line that ends in an odd number of backslashes was refused.
         let escaped = characters.next()?;
         match escaped {
             't' => units.push(u16::from(b'\t')),
@@ -198,7 +184,7 @@ fn push_char(units: &mut Vec<u16>, character: char) {
     units.extend_from_slice(character.encode_utf16(&mut buffer));
 }
 
-/// The four ASCII hex digits of a `\u` escape as one UTF-16 unit.
+/// The four hex digits of a `\u` escape.
 fn hex_unit(characters: &mut std::str::Chars<'_>) -> Option<u16> {
     let mut unit = 0_u16;
     for _ in 0..4 {

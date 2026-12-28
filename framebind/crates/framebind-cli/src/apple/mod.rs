@@ -1,23 +1,12 @@
-//! `framebind build ios`, `ios-sim` and `mac`: builds an app made by `framebind create` for an
-//! iPhone, the iOS Simulator or the Mac, with the Mac's own tools, as `scripts/build-apple.sh`
-//! builds the gallery.
+//! `framebind build ios`, `ios-sim` and `mac`.
 //!
-//! The build reads only `framebind-apple.properties` (through `project::apple::read_apple`, which
-//! checks every value) and the app's Cargo files. It never opens `framebind-app.properties`, a
-//! Gradle file or anything else Android, so an app whose Android half is broken still builds for
-//! Apple. The shell in `apple/FramebindHost` is the tool's own copy and carries a version stamp:
-//! another tool's shell is refused before any tool runs. Everything that can be refused without
-//! running a tool is refused first: the OS, the app, its settings and platforms, the stamp, the
-//! app's path, the tools and the signing options.
+//! Only `framebind-apple.properties` and the Cargo files are read, so an app with a broken Android
+//! half still builds. The Swift shell in `apple/FramebindHost` is the tool's own copy and must have
+//! the tool's version.
 //!
-//! Each route is in `routes`; the checks of its output are in `checks`, `fstat` and `privacy`;
-//! the bundle's files in `bundle`; the frameworks the app's crates name in `frameworks`; signing in
-//! `signing`, and a provisioning profile's entitlements in `profile`; the installed Rust targets in
-//! `targets`; the shared steps in `steps`. The tools' output is read, never printed, except
-//! cargo's diagnostics, which reach the terminal. A failed tool's output is kept in a log under the
-//! route's folder, `target/apple/<ios|ios-sim|mac>/` of the app, which only that route clears;
-//! `codesign` with a named identity and `security` leave no log, since their output holds what must
-//! not be kept.
+//! The output of the tools is not printed, except for cargo's messages. When a tool fails, its
+//! output is kept in a log in the route's folder, `target/apple/<ios|ios-sim|mac>/`. `security`,
+//! and `codesign` with a named identity, leave no log, since their output names the developer.
 
 mod bundle;
 mod checks;
@@ -38,6 +27,7 @@ use std::path::{Path, PathBuf};
 pub(crate) use launch::run as run_app;
 
 use crate::arguments::{BuildOptions, Platform, Profile};
+use crate::assets::Assets;
 use crate::exit::Failure;
 use crate::output::{Console, Terminal};
 use crate::pins::FRAMEWORK_VERSION;
@@ -50,11 +40,11 @@ use routes::Made;
 use signing::Signing;
 use steps::{Build, Tools};
 
-/// The sentence of an Apple route off a Mac.
+/// The refusal on another system.
 const NEEDS_A_MAC: &str = "Apple builds need a Mac with Xcode; framebind doctor shows what is \
                            missing";
 
-/// The tools every route runs, and the ones a route adds.
+/// The tools of every route. The lists below are added to it.
 const COMMON_TOOLS: [&str; 7] = [
     "xcrun",
     "cargo",
@@ -67,13 +57,13 @@ const COMMON_TOOLS: [&str; 7] = [
 const IPHONE_TOOLS: [&str; 2] = ["strings", "zip"];
 const SIMULATOR_TOOLS: [&str; 2] = ["strings", "ditto"];
 
-/// An app found for an Apple build: its folder, its settings, and the folders and files of the
-/// shell and the app's own part that the routes read.
+/// The app an Apple build is of.
 pub(super) struct AppleApp {
     pub(super) folder: PathBuf,
     pub(super) settings: AppleSettings,
-    /// `CFBundleExecutable` of the platform's `Info.plist`, a name checked to be one path part.
+    /// `CFBundleExecutable` of the platform's `Info.plist`.
     pub(super) executable: String,
+    pub(super) assets: Option<Assets>,
 }
 
 impl AppleApp {
@@ -85,12 +75,12 @@ impl AppleApp {
         self.apple_folder().join("FramebindHost")
     }
 
-    /// The shell's `Common`, `iOS` and `macOS` folders are under this.
+    /// Holds the folders `Common`, `iOS` and `macOS`.
     fn shell_folder(&self) -> PathBuf {
         self.host_folder().join("Sources").join("FramebindHost")
     }
 
-    /// The folder of the C header and its module map.
+    /// Holds the C header and its module map.
     pub(super) fn ffi_folder(&self) -> PathBuf {
         self.host_folder()
             .join("Sources")
@@ -102,7 +92,7 @@ impl AppleApp {
         self.ffi_folder().join("framebind_host.h")
     }
 
-    /// `apple/App/<part>` (`iOS` or `macOS`): the app's own Swift files and `Info.plist`.
+    /// The app's own Swift files and `Info.plist`. `part` is `iOS` or `macOS`.
     pub(super) fn part_folder(&self, part: &str) -> PathBuf {
         self.apple_folder().join("App").join(part)
     }
@@ -117,8 +107,7 @@ impl AppleApp {
             .join("PrivacyInfo.xcprivacy")
     }
 
-    /// The Swift files of one module: the shell's `Common` part and its platform part, then the
-    /// app's own files of the platform, each folder's files in name order.
+    /// The Swift files of the app's one module: the shell's, then the app's own.
     pub(super) fn swift_files(
         &self,
         system: &dyn System,
@@ -140,7 +129,7 @@ impl AppleApp {
     }
 }
 
-/// The `.swift` files of `folder`, in name order; none for a folder that cannot be listed.
+/// The `.swift` files in `folder`, sorted by name.
 fn swift_files_in(system: &dyn System, folder: &Path) -> Vec<PathBuf> {
     let names = system.list_dir(folder).unwrap_or_default();
     names
@@ -150,13 +139,11 @@ fn swift_files_in(system: &dyn System, folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// An app built for a platform: its settings and what the route made.
 struct Built {
     app: AppleApp,
     made: Made,
 }
 
-/// Builds the app for the platform the options name and prints the result's path.
 pub(crate) fn run(
     options: &BuildOptions,
     verbose: bool,
@@ -165,7 +152,7 @@ pub(crate) fn run(
     build(options, verbose, system, &Terminal)
 }
 
-/// [`run`] with the lines it prints going to `console`.
+/// [`run`] with the console given, for tests.
 pub(crate) fn build(
     options: &BuildOptions,
     verbose: bool,
@@ -175,7 +162,7 @@ pub(crate) fn build(
     build_app(options, verbose, system, console).map(drop)
 }
 
-/// [`build`] that hands back what it built, for `run`, which installs the bundle.
+/// [`build`], returning what was built.
 fn build_app(
     options: &BuildOptions,
     verbose: bool,
@@ -228,7 +215,7 @@ fn build_app(
     Ok(Built { app, made })
 }
 
-/// The tools a route runs and its folder's name under `target/apple/`.
+/// The tools of a route, and the name of its folder in `target/apple/`.
 fn route_tools(platform: Platform) -> (Vec<&'static str>, &'static str) {
     let (extra, folder): (&'static [&'static str], &'static str) = match platform {
         Platform::Ios => (&IPHONE_TOOLS, "ios"),
@@ -239,8 +226,7 @@ fn route_tools(platform: Platform) -> (Vec<&'static str>, &'static str) {
     (names, folder)
 }
 
-/// The app from the current folder up: the nearest folder with an Apple or Android file, its
-/// Apple settings, and the platform the build is for, which the settings must list.
+/// Finds the app from the current folder up. Its settings must list the platform.
 fn find_app(system: &dyn System, platform: Platform) -> Result<AppleApp, Failure> {
     let Some(folder) = project::locate(system)? else {
         return Err(Failure::setup(
@@ -269,15 +255,15 @@ fn find_app(system: &dyn System, platform: Platform) -> Result<AppleApp, Failure
         )));
     }
     Ok(AppleApp {
+        assets: Assets::find(system, &folder)?,
         folder,
         settings,
         executable: String::new(),
     })
 }
 
-/// The shell's version stamp, `apple/FramebindHost/VERSION`, must be this tool's version: the
-/// shell is the tool's own copy and talks to the Rust library through a C interface that a
-/// minor version may change. A missing or unreadable stamp, or another version, is exit 2.
+/// Checks that the shell has this tool's version. Its C interface to the Rust library may change
+/// with a minor version.
 pub(crate) fn check_stamp(system: &dyn System, folder: &Path) -> Result<(), Failure> {
     let stamp = folder.join("apple").join("FramebindHost").join("VERSION");
     let bytes = system.read(&stamp).map_err(|_| {
@@ -304,8 +290,7 @@ pub(crate) fn check_stamp(system: &dyn System, folder: &Path) -> Result<(), Fail
     ))
 }
 
-/// The app's path goes into a `PlistBuddy` command inside double quotes, so a quote, a
-/// backslash or a line break in it is refused.
+/// The path is quoted inside a `PlistBuddy` command.
 fn check_app_path(folder: &Path) -> Result<(), Failure> {
     let text = folder.to_string_lossy();
     if text.contains(['"', '\\', '\n', '\r']) {
@@ -317,9 +302,8 @@ fn check_app_path(folder: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `CFBundleExecutable` of the platform's `Info.plist`, read with `plutil`. It names the
-/// executable and the bundle, so it must be one path part: a letter or digit, then letters,
-/// digits, `_`, `-` or `.`.
+/// Reads `CFBundleExecutable`. It names the executable and the bundle, so it must be a plain file
+/// name.
 fn executable_name(
     build: &Build<'_>,
     app: &AppleApp,

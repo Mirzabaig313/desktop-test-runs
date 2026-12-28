@@ -1,6 +1,5 @@
-//! Host-run flings on the Rust side of the Android host (D-ANIM-06): the two
-//! requests in px, the platform's limits in dp, the per-frame reports, their checks and their
-//! cost on the heap.
+//! Flings run by the platform's scroller: the requests in px, the limits in dp, the reports and
+//! their cost on the heap.
 
 use super::*;
 use crate::host::fling::{MAX_SAMPLE_FLOATS, fling_sample_floats};
@@ -12,29 +11,24 @@ use framebind_core::{
 use framebind_host::host::event_time::{MAX_RELEASE_AFTER_FRAME_NS, MAX_RELEASE_BEFORE_FRAME_NS};
 use std::time::Duration;
 
-/// The test phone's density and its platform's fling limits (`ViewConfiguration`, read by the
-/// scroller probe of 2026-11-16).
+/// A phone's density and its `ViewConfiguration` limits.
 const PHONE_DENSITY: f32 = 3.25;
 const MIN_FLING_PX: i32 = 163;
 const MAX_FLING_PX: i32 = 26_000;
-/// A frame time after the start, ns.
 const T: i64 = 50 * FRAME_NS;
 
-/// A host on an app whose root holds two host-fling handles, and the app's `Env`.
 struct Rig {
     host: Host,
     env: Env,
     flings: [HostFling; 2],
 }
 
-/// What the rig's root view hands out when it is built.
 type Built = (Env, [HostFling; 2]);
 
 fn rig(density: f32) -> Rig {
     rig_on(density, gallery())
 }
 
-/// A [`rig`] whose host was built from `config`: the app's own choices, such as its fling curve.
 fn rig_on(density: f32, config: AppConfig) -> Rig {
     let (mut host, _) = host_with(config);
     assert!(host.config(density, 1.0, 0, false));
@@ -52,7 +46,6 @@ fn rig_on(density: f32, config: AppConfig) -> Rig {
 }
 
 impl Rig {
-    /// Starts handle `i`'s fling at `speed` dp/s, vertically, and takes its start request.
     fn start(&mut self, i: usize, speed: f32) -> FlingId {
         let fling = self.flings[i];
         assert!(
@@ -78,7 +71,7 @@ impl Rig {
     }
 }
 
-/// An id as Kotlin carries it, in the samples' float array.
+/// As Kotlin carries it, in the samples' float array.
 fn float(id: FlingId) -> f32 {
     id.get() as f32
 }
@@ -115,7 +108,6 @@ fn fling_requests_encode_in_px() {
         encoded(PlatformRequest::FlingStop { id }),
         (ime::REQUEST_FLING_STOP, [9, 0, 0, 0], None)
     );
-    // The speed is a whole px/s from 1 to `i32::MAX`.
     for (speed, px) in [(0.01, 1), (1e12, i64::from(i32::MAX)), (f32::NAN, 1)] {
         let r = PlatformRequest::FlingStart {
             id,
@@ -128,7 +120,6 @@ fn fling_requests_encode_in_px() {
     fling_requests_keep_their_place_among_the_keyboards();
 }
 
-/// Through the host, the fling requests come in order with the keyboard's.
 fn fling_requests_keep_their_place_among_the_keyboards() {
     let (mut host, _probe, _) = focused_field(false);
     assert!(host.fling_config(true, MIN_FLING_PX, MAX_FLING_PX));
@@ -146,7 +137,7 @@ fn fling_requests_keep_their_place_among_the_keyboards() {
         .find(|r| r.kind == ime::REQUEST_FLING_START)
         .map(|r| r.numbers()[ime::SLOT_FLING_ID])
         .expect("a start");
-    // 4,240 dp/s at the tests' density of 2.75.
+    // 4,240 dp/s at the density of 2.75.
     assert_eq!(
         drained,
         [
@@ -178,7 +169,6 @@ fn fling_config_reaches_the_app_in_dp() {
     assert!(r.host.fling_config(false, MIN_FLING_PX, MAX_FLING_PX));
     assert_eq!(r.config().curve, FlingCurve::Spline);
     assert!((r.config().min_speed - 50.15).abs() < 0.01);
-    // Limits that are not positive, or out of order, keep the defaults' (the curve stays).
     let default = FlingConfig::default();
     for (min, max) in [
         (0, MAX_FLING_PX),
@@ -201,17 +191,13 @@ fn an_app_spline_choice_keeps_the_spline_config() {
         PHONE_DENSITY,
         gallery().with_fling_curve(FlingCurve::Spline),
     );
-    // The phone's scroller is enabled, and the app's choice still wins; the limits are the
-    // platform's.
     assert!(r.host.fling_config(true, MIN_FLING_PX, MAX_FLING_PX));
     let c = r.config();
     assert_eq!(c.curve, FlingCurve::Spline);
     assert!((c.min_speed - 50.15).abs() < 0.01, "{}", c.min_speed);
     assert!((c.max_speed - 8_000.0).abs() < 0.01, "{}", c.max_speed);
-    // A scroller the phone does not offer gives the spline too.
     assert!(r.host.fling_config(false, MIN_FLING_PX, MAX_FLING_PX));
     assert_eq!(r.config().curve, FlingCurve::Spline);
-    // A density change converts the limits again and keeps the choice.
     assert!(r.host.fling_config(true, MIN_FLING_PX, MAX_FLING_PX));
     assert!(r.host.config(2.0, 1.0, 0, false));
     let c = r.config();
@@ -228,7 +214,6 @@ fn no_choice_or_a_host_choice_keeps_the_host_config() {
         let c = r.config();
         assert_eq!(c.curve, FlingCurve::Host);
         assert!((c.min_speed - 50.15).abs() < 0.01, "{}", c.min_speed);
-        // A phone with no scroller to offer still falls back to the spline.
         assert!(r.host.fling_config(false, MIN_FLING_PX, MAX_FLING_PX));
         assert_eq!(r.config().curve, FlingCurve::Spline);
     }
@@ -264,8 +249,7 @@ fn fling_samples_reach_the_app_in_dp() {
             FlingState::Dropped
         ))
     );
-    // The time follows the event-time rule: a report a little before the last frame is for
-    // that frame, and one with no time (0) too.
+    // A report a little before the last frame, or with no time, counts for that frame.
     let c = r.start(0, 4_240.0);
     r.host.frame(2 * T);
     r.host
@@ -301,14 +285,14 @@ fn bad_fling_samples_are_ignored() {
         r.host.fling_samples(T, &bad);
         assert_eq!(r.sample(0), None, "{bad:?} is ignored");
     }
-    // A bad entry leaves the good one beside it, and a part entry at the end is not read.
+    // A bad entry leaves the good one beside it. The partial entry at the end is not read.
     r.host
         .fling_samples(T, &[nan, 0.0, 0.0, 0.0, id, 325.0, 6_500.0, 0.0, id, 650.0]);
     assert_eq!(
         r.sample(0),
         Some(FlingSample::new(100.0, 2_000.0, T, FlingState::Moving))
     );
-    // The floats read from Kotlin's array: whole entries, at most the array's and eight.
+    // Whole entries only, at most the array's and at most eight.
     for (len, count, floats) in [
         (32, 2, 8),
         (32, 8, 32),
@@ -340,17 +324,14 @@ fn the_density_changing_drops_host_flings() {
             None
         )]
     );
-    // The platform's limits again, at the new density.
     let c = r.config();
     assert_eq!(c.curve, FlingCurve::Host);
     assert!((c.min_speed - 81.5).abs() < 0.01, "{}", c.min_speed);
     assert!((c.max_speed - 13_000.0).abs() < 0.01, "{}", c.max_speed);
-    // A late report for it changes nothing.
     r.host
         .fling_samples(T + FRAME_NS, &[float(a), 650.0, 0.0, 1.0]);
     assert_eq!(r.sample(0).map(|s| s.state), Some(FlingState::Dropped));
 
-    // A host that never sent limits keeps the spline across a density change.
     let mut plain = rig(PHONE_DENSITY);
     assert!(plain.host.config(2.0, 1.0, 0, false));
     assert_eq!(plain.config(), FlingConfig::default());
@@ -396,60 +377,48 @@ fn fling_samples_touch_no_heap() {
     ];
     let ops = heap::ops_here(|| r.host.fling_samples(T, &samples));
     assert_eq!(ops, 0, "heap operations in fling_samples");
-    // It did its work.
     assert_eq!(r.sample(0).map(|s| s.travelled), Some(100.0));
     assert_eq!(r.sample(1).map(|s| s.state), Some(FlingState::Finished));
 }
 
-/// Frames of a gallery page's fling measured after the release.
 const FLING_FRAMES: i64 = 24;
 
-/// A fake platform scroller in px: distance and speed `t` s after a start at `v` px/s (an
-/// exponential decay at 2.15 per second, as the scroll view's tests use).
+/// Distance and speed `t` s after a start at `v` px/s: an exponential decay at 2.15 per second.
 fn fake_scroller(v: f32, t: f32) -> (f32, f32) {
     let decay = (-2.15 * t).exp();
     (v / 2.15 * (1.0 - decay), v * decay)
 }
 
-/// Waits until the fake renderer has been quiet for a while, so no frame of before is still
-/// on its way.
+/// Waits until the fake renderer has been quiet for a while.
 fn drain_drawn(probe: &Probe) {
     while probe.drawn.recv_timeout(Duration::from_millis(200)).is_ok() {}
 }
 
-/// A host that has flicked a list of the gallery and released it.
 struct Flicked {
     host: Host,
     probe: Probe,
     log_lines: Arc<Mutex<Vec<String>>>,
-    /// The last frame number the drag used.
+    /// The last frame number of the drag.
     n: i64,
-    /// The release's event time, ns.
     up_ns: i64,
-    /// The fling start the release asked of the platform, if it asked for one.
+    /// The fling start the release asked the platform for.
     start: Option<ime::Request>,
 }
 
-/// A host on `config` that flicks the gallery's List page after a slow drag (which fills the
-/// statistics window and lets the renderer hand scenes back). The phone offers its scroller
-/// (`fling_config`) when `platform_scroller` is set.
+/// Flicks the gallery's List page after a slow drag, which fills the statistics window. The phone
+/// offers its scroller when `platform_scroller` is set.
 fn flick_list(config: AppConfig, platform_scroller: bool) -> Flicked {
     flick_page(config, platform_scroller, &[LIST_PAGE])
 }
 
-/// The steps from the Home screen to the List page: the label of the row to tap.
+/// The label of the row to tap on Home.
 const LIST_PAGE: &str = "List";
-/// The steps to the Mixed heights screen: a row of Home, then a row of the Lists page.
+/// The rows to tap, first on Home, then on the Lists page.
 const MIXED_PAGE: [&str; 2] = ["Lists", "Mixed heights"];
 
-/// [`flick_list`] on the screen at the end of `path`, the label of the row to tap on each screen
-/// from Home on; each is settled before the next tap.
+/// [`flick_list`] on the screen reached by tapping the rows of `path`.
 fn flick_page(config: AppConfig, platform_scroller: bool, path: &[&str]) -> Flicked {
-    let (mut host, log_lines) = host_with(config);
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, log_lines) = recycling_with(config);
     if platform_scroller {
         assert!(host.fling_config(true, 138, 22_000));
     }
@@ -476,13 +445,12 @@ fn flick_page(config: AppConfig, platform_scroller: bool, path: &[&str]) -> Flic
         y,
         n * FRAME_NS,
     ));
-    let warm_up = framebind_host::statistics::WINDOW as i64 + 3;
-    for step in 0..warm_up + 4 {
+    for step in 0..WARM_UP_FRAMES + 4 {
         n += 1;
         // The first move passes the touch slop, so every frame after it scrolls.
         y -= match step {
             0 => 60.0,
-            s if s < warm_up => 2.0,
+            s if s < WARM_UP_FRAMES => 2.0,
             _ => 60.0,
         };
         host.touch(PointerSample::new(
@@ -517,15 +485,13 @@ fn flick_page(config: AppConfig, platform_scroller: bool, path: &[&str]) -> Flic
     }
 }
 
-/// The UI thread's heap operations in each of [`FLING_FRAMES`] frames of a flick on the
-/// gallery's List page (or the screen at the end of `path`), after the release, on the spline or (`host_curve`) on a fake platform
-/// scroller that reports before each frame as Kotlin does. `None` for a frame in which the
-/// host wrote its statistics line.
+/// Heap operations of each of [`FLING_FRAMES`] frames after the release, on the spline or on a fake
+/// platform scroller. `None` for a frame that wrote the statistics line.
 fn list_fling_heap(host_curve: bool) -> Vec<Option<u64>> {
     page_fling_heap(host_curve, &[LIST_PAGE])
 }
 
-/// [`list_fling_heap`] for the screen at the end of `path`.
+/// [`list_fling_heap`] for the screen reached by `path`.
 fn page_fling_heap(host_curve: bool, path: &[&str]) -> Vec<Option<u64>> {
     let Flicked {
         mut host,
@@ -561,8 +527,6 @@ fn page_fling_heap(host_curve: bool, path: &[&str]) -> Vec<Option<u64>> {
         .collect()
 }
 
-/// A release on a scroll view starts a platform fling under the default curve, and none when the
-/// app chose the spline, though the phone offers its scroller in both.
 #[test]
 fn a_spline_choice_sends_no_fling_start_on_a_release() {
     let default = flick_list(gallery(), true);
@@ -579,10 +543,7 @@ fn a_spline_choice_sends_no_fling_start_on_a_release() {
     assert_eq!(spline.start, None, "the app's spline runs in the core");
 }
 
-/// A frame of a host-run fling costs the UI thread no more heap operations than a frame of
-/// the spline's: the reports go into fixed slots. Both move the list and write its
-/// offset, which allocates, and a row coming into view builds; so the fewest operations of a
-/// mid-fling frame are compared, the frame that only moves the list.
+/// A frame that builds a row allocates, so the cheapest frames are compared.
 #[test]
 fn a_host_fling_frame_costs_no_more_heap_than_a_spline_fling_frame() {
     let _serial = heap::exclusive();
@@ -597,14 +558,12 @@ fn a_host_fling_frame_costs_no_more_heap_than_a_spline_fling_frame() {
     );
 }
 
-/// The fewest operations of a mid-fling frame: the frame that only moves the list.
+/// The frame that only moves the list.
 fn fewest_fling_ops(frames: &[Option<u64>]) -> Option<u64> {
     frames[4..].iter().flatten().min().copied()
 }
 
-/// A mid-fling frame of the Mixed heights screen (a measured, keyed list) costs no more heap
-/// operations than the same frame of the List page's fixed list, under the spline and under the
-/// host's curve: measuring adds nothing to a frame that builds no row.
+/// Measuring adds nothing to a frame that builds no row.
 #[test]
 fn mixed_list_fling_frame_costs_a_fixed_ones() {
     let _serial = heap::exclusive();
@@ -621,9 +580,8 @@ fn mixed_list_fling_frame_costs_a_fixed_ones() {
     }
 }
 
-/// A fling start taken right after a finger's `Up` carries that `Up`'s event time as its fourth
-/// number, so Kotlin starts the platform's fling from it; a start taken after a
-/// frame (the bounce's throw-back) carries 0, and so does one before any frame.
+/// Kotlin starts the platform's fling at the `Up`'s time, the fourth number. It is 0 for a fling
+/// that starts after a frame, such as the bounce's.
 #[test]
 fn a_fling_start_after_an_up_carries_the_up_time() {
     let mut r = rig(PHONE_DENSITY);
@@ -689,8 +647,6 @@ fn a_fling_start_after_an_up_carries_the_up_time() {
     );
 }
 
-/// One `Up` starts one fling from its time: the first fling start request after it takes the
-/// time, and a second one before the next `Up` carries 0.
 #[test]
 fn only_the_first_fling_start_after_an_up_carries_its_time() {
     let mut r = rig(PHONE_DENSITY);
@@ -726,8 +682,7 @@ fn only_the_first_fling_start_after_an_up_carries_its_time() {
     );
 }
 
-/// The `Up`'s time comes from Kotlin, so it is checked against the last frame's time before
-/// it is handed back: one too far before that frame, or too far after it, is not used (0).
+/// The time comes from Kotlin, so one too far from the last frame's is not used.
 #[test]
 fn an_up_time_out_of_bounds_is_not_used() {
     let frame = 100 * FRAME_NS;

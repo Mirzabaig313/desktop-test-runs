@@ -1,6 +1,6 @@
-// Reads the words in pictures with Apple's Vision: `ocr <file>...` prints one JSON line for each file,
-// {"file": ..., "words": [[text, x, y, w, h], ...]}, boxes in shares of the picture from its top left.
-// A lab tool for a Mac (`swiftc -O ocr.swift`), used by read-cover.py.
+// Reads the words in pictures with Vision, for read-cover.py. `ocr <file>...` prints one JSON line
+// for each file: {"file": ..., "words": [[text, x, y, w, h], ...]}, with boxes as shares of the
+// picture from its top left. Build it on a Mac with `swiftc -O ocr.swift`.
 import Foundation
 import ImageIO
 import Vision

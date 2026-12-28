@@ -1,5 +1,4 @@
-//! What a decode may spend: its memory, its scans and its time, and how it ends when it is
-//! cancelled or a package panics.
+//! The limits of a decode in memory, scans and time, and how it ends on a cancel or a panic.
 
 use std::cell::{Cell, RefCell};
 use std::io::{Read, Seek, SeekFrom};
@@ -45,11 +44,11 @@ fn the_memory_estimate_refuses_past_the_limit() {
 
 #[test]
 fn large_pictures_that_need_too_much_are_refused() {
-    // Each within the caps of a source, and past 256 MiB in the way its format is decoded.
+    // Within the limits for a source picture, but past 256 MiB as its format is decoded.
     let color = |_: usize, _: usize| [0; 3];
     let small = DecodeAsk::new(64, 64);
-    // 5 bytes a pixel for the coefficients of a progressive file with halved colours, 12 for a file
-    // with a scan for each component, 4 for an interlaced PNG.
+    // Bytes a pixel: 5 for a progressive file with halved colours, 12 for a file with a scan for
+    // each component, 4 for an interlaced PNG.
     let progressive = jpeg((8_000, 6_000), Scans::Progressive, color);
     let apart = jpeg((6_000, 4_000), Scans::Apart, color);
     let interlaced = png_of(&[
@@ -75,7 +74,7 @@ fn large_pictures_that_need_too_much_are_refused() {
 #[test]
 fn a_png_past_its_size_stops_there() {
     // One row of pixels, and data that would unpack to 64 MB. The package reads no further than the
-    // picture, as other decoders do, so the file is a picture with something behind it.
+    // picture, so the file decodes.
     let file = png_of(&[
         (b"IHDR", &ihdr((8, 1), 8, 0, false)),
         (b"IDAT", &zeros_zlib(64 << 20)),
@@ -91,7 +90,8 @@ fn a_png_past_its_size_stops_there() {
     assert!(probe::take_reserved() < 8 << 20);
 }
 
-/// A progressive JPEG with this many scans: the means, then one more bit of them again and again.
+/// A progressive JPEG with this many scans: the DC values, then a refinement of them again and
+/// again.
 fn jpeg_with_scans(scans: usize) -> Vec<u8> {
     let file = Jpeg {
         sides: (8, 8),
@@ -106,7 +106,7 @@ fn jpeg_with_scans(scans: usize) -> Vec<u8> {
         .filter(|(_, kind)| *kind == [0xff, 0xda])
         .map(|(at, _)| at)
         .collect();
-    // The scan of the rest may come again at full precision.
+    // The AC scan may come again at full precision.
     let (rest, end) = (&file[starts[1]..file.len() - 2], &file[file.len() - 2..]);
     let mut many = file[..starts[1]].to_vec();
     for _ in 1..scans {
@@ -127,8 +127,8 @@ fn a_jpeg_with_too_many_scans_is_refused() {
 
 #[test]
 fn a_long_profile_is_dropped() {
-    // A profile that converts, and the same one behind 64 KiB of padding: the second is ignored,
-    // and the picture decodes.
+    // The second profile is the same behind 64 KiB of padding. It is ignored, and the picture
+    // decodes.
     let mut long = super::color::display_p3();
     let read = decode(&jpeg_with_profile(&long), whole()).expect("decodes");
     long.resize(70_000, 0);
@@ -158,7 +158,7 @@ fn jpeg_with_profile(profile: &[u8]) -> Vec<u8> {
     .file(|component, _, _| [200, 40, 90][component])
 }
 
-/// What the test's clock does at each look, on this thread.
+/// What the scripted clock does when a decode on this thread looks at it.
 #[derive(Clone, Copy)]
 enum AtLook {
     Nothing,
@@ -166,7 +166,6 @@ enum AtLook {
     TimeIsUp(u32),
     /// The token is cancelled at this look.
     Cancel(u32),
-    /// The look panics, inside whatever asked.
     Panic(u32),
 }
 
@@ -177,8 +176,7 @@ thread_local! {
     static START: Instant = Instant::now();
 }
 
-/// The clock of these tests: it stands still but for what [`AT_LOOK`] says. Its first look is the
-/// one that starts the decode.
+/// A clock that stands still except for what [`AT_LOOK`] says. Its first look starts the decode.
 fn scripted_clock() -> Instant {
     let look = LOOKS.replace(LOOKS.get() + 1);
     let start = START.with(|start| *start);
@@ -189,14 +187,13 @@ fn scripted_clock() -> Instant {
         AtLook::Cancel(at) if look == at => {
             TOKEN.with_borrow(|token| token.as_ref().expect("set").cancel());
         }
-        // A panic that the hook does not print, since there are hundreds of them.
+        // Skips the panic hook, which would print hundreds of messages.
         AtLook::Panic(at) if look == at => resume_unwind(Box::new("the test's clock")),
         _ => {}
     }
     start
 }
 
-/// A decoder under the scripted clock.
 fn scripted_decoder() -> RustDecoder {
     RustDecoder::with_limits(Limits {
         clock: scripted_clock,
@@ -204,7 +201,7 @@ fn scripted_decoder() -> RustDecoder {
     })
 }
 
-/// Decodes under the scripted clock and answers how often it was looked at.
+/// Decodes under the scripted clock and returns how often it was looked at.
 fn decode_scripted(encoded: &[u8], script: AtLook) -> (Result<(), ImageError>, u32) {
     decode_scripted_by(&scripted_decoder(), encoded, script)
 }
@@ -222,8 +219,7 @@ fn decode_scripted_by(
     (answer.map(|_| ()), LOOKS.get())
 }
 
-/// A WebP of one pixel whose tables take some 100 MB: a decode that has to have the turn of the
-/// large ones, and that no count of pixels tells from a small one.
+/// A WebP of one pixel whose tables take some 100 MB, so its decode needs the turn for large ones.
 fn large_work() -> Vec<u8> {
     let data = lossless_with_groups((1, 1), 9_000, |bits| put_deep_code(bits, 10));
     riff(&[(b"VP8L", &data)])
@@ -236,7 +232,7 @@ fn a_large_decode_waits_for_its_turn() {
     AT_LOOK.set(AtLook::Nothing);
     let first = decoder.budget(&CancelToken::new());
     assert_eq!(first.reserve(LARGE_WORK_BYTES + 1), Ok(()));
-    // It waits, and looks at its time and its cancel meanwhile.
+    // While it waits it checks its time and its cancel token.
     for (script, end) in [
         (AtLook::TimeIsUp(40), ImageError::TooManyPixels),
         (AtLook::Cancel(40), ImageError::Cancelled),
@@ -256,7 +252,7 @@ fn a_large_decode_waits_for_its_turn() {
         let (answer, _) = decode_scripted_by(&decoder, &small, AtLook::Nothing);
         assert_eq!(answer, Ok(()), "{name}");
     }
-    // The turn is free once the first ends, also when a decode that has it panics.
+    // The turn is free once the first ends, also after a panic.
     drop(first);
     let (answer, all) = decode_scripted_by(&decoder, &file, AtLook::Nothing);
     assert_eq!(answer, Ok(()));
@@ -280,7 +276,7 @@ fn two_large_decodes_both_end() {
     });
 }
 
-/// The looks to try: all of the first ones and the last ones, and some between.
+/// The first and the last looks, and some between.
 fn looks(all: u32) -> impl Iterator<Item = u32> {
     (1..all).filter(move |look| *look < 60 || all - look < 40 || look % 17 == 0)
 }
@@ -304,7 +300,7 @@ fn a_decode_past_its_time_is_refused() {
 
 #[test]
 fn work_that_makes_no_pixel_is_looked_into() {
-    // 2 MiB of blocks that hold nothing: the package would go through them in one call.
+    // 2 MiB of empty blocks, which the package would go through in one call.
     let file = png_of(&[
         (b"IHDR", &ihdr((4, 4), 8, 6, false)),
         (b"IDAT", &empty_blocks_zlib(2 << 20)),
@@ -317,8 +313,8 @@ fn work_that_makes_no_pixel_is_looked_into() {
     assert!(looks < 60, "{looks} looks");
 }
 
-/// Holds the decode of `file` to at least `least` looks, and to an end soon after the time is up in
-/// the middle of them.
+/// Checks that decoding `file` looks at the clock at least `least` times, and ends soon after the
+/// time is up.
 fn assert_looked_into(file: &[u8], least: u32) {
     let (answer, looks) = decode_scripted(file, AtLook::Nothing);
     assert_eq!(answer, Ok(()));
@@ -330,14 +326,14 @@ fn assert_looked_into(file: &[u8], least: u32) {
 
 #[test]
 fn a_lossless_webp_is_looked_into() {
-    // 12,000 pixels of noise in 4 rows: the looks at the rows alone are a few.
+    // 12,000 pixels of noise in 4 rows. Checks at the rows alone would be a few.
     let file = webp((3_000, 4), WebPKind::Lossless, &noise(3_000 * 4 * 4));
     assert_looked_into(&file, 40);
 }
 
 #[test]
 fn an_interlaced_gif_is_looked_into() {
-    // A look for each row as it is read, and one as it is drawn.
+    // One look for each row read and one for each row drawn.
     let numbers: Vec<u8> = noise(40 * 400).iter().map(|level| level % 4).collect();
     let frame = GifFrame {
         place: (0, 0),
@@ -357,7 +353,7 @@ fn the_reader_looks_by_reads_bytes_and_seeks() {
     token.cancel();
     let file = vec![0; 200_000];
     let pieces = [&file[..]];
-    // One byte at a time: the 256th read ends it. By 16 KiB: the fifth.
+    // One byte at a time the 256th read ends it, by 16 KiB the fifth.
     for (length, reads) in [(1, 255), (16 * 1024, 4)] {
         let mut reader = Pieces::new(&pieces, &budget);
         let mut out = vec![0; length];
@@ -373,7 +369,7 @@ fn the_reader_looks_by_reads_bytes_and_seeks() {
     );
 }
 
-/// A lossy WebP of `sides` whose data is made `bytes` long.
+/// A lossy WebP of `sides` with its data padded to `bytes`.
 fn padded_lossy(sides: (u16, u16), bytes: usize) -> Vec<u8> {
     let small = webp((16, 16), WebPKind::Lossy, &noise(16 * 16 * 3));
     let mut data = webp_chunk(&small, b"VP8 ");
@@ -385,8 +381,7 @@ fn padded_lossy(sides: (u16, u16), bytes: usize) -> Vec<u8> {
 
 #[test]
 fn a_lossy_webp_of_long_work_is_refused() {
-    // Nothing can stop the package once it has the data, so what it may have is limited: many
-    // bytes, many pixels, and less of each when both are there.
+    // Past the limit by bytes, by pixels, and by less of each together.
     let refused = Some(ImageError::TooManyPixels);
     for (sides, bytes) in [
         ((16, 16), 12_000_000),
@@ -412,7 +407,7 @@ fn a_cancelled_token_stops_each_format() {
         assert_eq!(decoder.decode(&file, whole(), &cancelled).err(), refused);
         let (_, all) = decode_scripted(&file, AtLook::Nothing);
         for look in looks(all) {
-            // The look that cancels has read the token already; the next one ends the decode.
+            // The look that cancels has read the token already, so the next one ends the decode.
             let (answer, looked) = decode_scripted(&file, AtLook::Cancel(look));
             if look + 1 < all {
                 assert_eq!(
@@ -431,7 +426,7 @@ fn a_cancelled_token_stops_each_format() {
 
 #[test]
 fn a_panicking_package_is_malformed() {
-    // The clock panics where the package asks it, with the package's own frames below it.
+    // The clock panics below the package's own frames.
     for (name, file) in whole_files() {
         let (_, all) = decode_scripted(&file, AtLook::Nothing);
         for look in looks(all) {
@@ -442,7 +437,7 @@ fn a_panicking_package_is_malformed() {
                 "{name} at {look} of {all}"
             );
         }
-        // Nothing stays from it: the next decode is whole.
+        // The next decode is not affected.
         assert_eq!(decode_scripted(&file, AtLook::Nothing), (Ok(()), all));
     }
 }

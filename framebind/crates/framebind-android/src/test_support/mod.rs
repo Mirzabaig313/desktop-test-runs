@@ -1,5 +1,4 @@
-//! Test doubles for the host tests: the ones `framebind-host` shares, an event batch from the
-//! accessibility adapter, and the counting allocator over `ZeroOnFree`.
+//! Test doubles for the host tests, and the counting allocator they run on.
 
 use framebind_text::Font;
 
@@ -13,14 +12,12 @@ pub fn font() -> Font {
     Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses")
 }
 
-/// The tests of this crate run on the allocator that wipes on free, counted by
-/// [`heap`]; its doctests do not.
+/// Counts over the allocator that wipes on free. Doctests do not run on it.
 #[global_allocator]
 static COUNTING: heap::Counting<crate::ZeroOnFree> =
     heap::Counting::new(crate::ZeroOnFree::system());
 
-/// An event batch as the adapter hands one out: a hover exit with nothing hovered queues an
-/// empty batch without asking for a tree.
+/// A hover exit with nothing hovered queues an empty batch without asking for a tree.
 pub fn queued_events() -> accesskit_android::QueuedEvents {
     struct NoTree;
     impl accesskit::ActivationHandler for NoTree {

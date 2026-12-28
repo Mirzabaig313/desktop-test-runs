@@ -69,7 +69,8 @@ pub(super) fn canvas(cx: &mut BuildCx, shared: &Shared) -> ElementId {
         let at = position(reduce_motion.get(), slide, reduced);
         let theme = source.get();
         let style = theme.controls.segmented;
-        let (width, _) = p.size();
+        // The track grows with large text.
+        let (width, height) = p.size();
         let inner = width - 2.0 * style.padding();
         let gaps = style.gap * (count - 1) as f32;
         let each = (inner - gaps) / count as f32;
@@ -77,7 +78,7 @@ pub(super) fn canvas(cx: &mut BuildCx, shared: &Shared) -> ElementId {
             style.padding() + at * (each + style.gap),
             style.padding(),
             each,
-            style.thumb_height(),
+            (height - 2.0 * style.padding()).max(0.0),
         );
         draw_thumb(p, &theme, rect);
     });

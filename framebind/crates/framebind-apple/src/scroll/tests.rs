@@ -1,6 +1,3 @@
-//! The shell's scroll phases against the core's: each code maps to the one phase the core takes,
-//! the velocity travels with an end only, and nothing else is let through.
-
 use framebind_core::ScrollInputPhase;
 
 use super::ScrollArgs;
@@ -39,8 +36,7 @@ fn each_code_maps_to_one_phase() {
 
 #[test]
 fn cancel_maps_to_end_without_velocity() {
-    // The shell sends a cancelled or failed recognizer as its own code, whatever velocity the
-    // recognizer still holds: the core gets an end that flings nothing.
+    // The cancelled recognizer may still hold a velocity.
     let input = args(SCROLL_CANCEL).input(1).expect("a named phase");
     assert_eq!(input.phase, ScrollInputPhase::End { velocity: [0.0; 2] });
     let end = args(SCROLL_END).input(1).expect("a named phase");

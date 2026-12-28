@@ -1,6 +1,3 @@
-//! `doctor --fix` and the Apple rows: it adds the Apple Rust targets through its existing kind
-//! and consent, and nothing else; every other Apple row keeps its printed step.
-
 use super::{Machine, TARGET_LIST};
 use crate::arguments::DoctorOptions;
 use crate::doctor::{Check, doctor};
@@ -54,8 +51,7 @@ fn target_add(targets: &[&str]) -> Vec<String> {
     line.into_iter().map(str::to_owned).collect()
 }
 
-/// The Android targets are installed and the Apple ones listed in `installed` are too; the
-/// `rustup target add` of `missing` succeeds, and the checks run again then find all three.
+/// `rustup target add` of `missing` succeeds, and the next checks find all of them.
 fn lack_apple_targets(machine: &mut Machine, installed: &[&str]) {
     let rustup = machine.rustup();
     let listing = format!("{}\n{}\n", ANDROID_TARGETS.join("\n"), installed.join("\n"));
@@ -107,7 +103,6 @@ fn fix_adds_the_missing_apple_targets_and_nothing_else() {
         "{}",
         run.printed
     );
-    // The checks run again and find the targets.
     let (_, again) = run
         .printed
         .split_once("The checks, run again:\n")
@@ -121,7 +116,7 @@ fn fix_adds_the_missing_apple_targets_and_nothing_else() {
 #[test]
 fn fix_adds_nothing_for_the_other_apple_rows() {
     let mut machine = Machine::healthy(Os::MacOs);
-    // Every Apple row but the targets fails or warns.
+    // Makes every Apple row fail or warn, except for the targets.
     let select = machine.apple_tool("xcode-select");
     machine.answer(&select, &["-p"], 2, "", "");
     let security = machine.apple_tool("security");
@@ -217,7 +212,7 @@ fn off_a_mac_no_apple_target_is_installed_or_offered() {
     for os in [Os::Linux, Os::Windows] {
         let mut machine = Machine::healthy(os);
         let rustup = machine.rustup();
-        // Only the Android targets: a Mac would fail the Apple row here.
+        // On a Mac the Apple targets would be missing.
         let android = format!("{}\n", ANDROID_TARGETS.join("\n"));
         machine.answer(&rustup, &TARGET_LIST, 0, &android, "");
         machine.answer(&rustup, &["toolchain", "list"], 0, "stable-x86_64\n", "");
@@ -231,7 +226,6 @@ fn off_a_mac_no_apple_target_is_installed_or_offered() {
         machine.fake.input("y");
         let run = fix_on(&machine.fake);
         let ran = streamed(&machine.fake);
-        // The toolchain and the Android targets, and nothing else.
         assert_eq!(ran.len(), 2, "{os:?}: {ran:?}");
         assert_eq!(
             words(&ran[0]),

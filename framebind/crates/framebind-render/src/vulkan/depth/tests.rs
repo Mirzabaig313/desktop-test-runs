@@ -6,8 +6,7 @@ const HOST_VISIBLE: u32 = vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw();
 const HOST_COHERENT: u32 = vk::MemoryPropertyFlags::HOST_COHERENT.as_raw();
 const LAZILY_ALLOCATED: u32 = vk::MemoryPropertyFlags::LAZILY_ALLOCATED.as_raw();
 
-/// The memory types of a phone with a tile-based GPU: device local, host visible, and a lazily
-/// allocated device-local type (the Pixel 6's `propertyFlags` 17) last.
+/// The memory types of a phone with a tile-based GPU. The last is lazily allocated.
 fn phone_types() -> [u32; 4] {
     [
         DEVICE_LOCAL,
@@ -35,9 +34,8 @@ fn no_lazy_memory_chooses_runs() {
 
 #[test]
 fn a_lazy_type_outside_the_bits_chooses_runs() {
-    // The device has a lazily allocated type (3), but a transient D16 image may not use it.
+    // The device has a lazily allocated type, but the image cannot use it.
     assert_eq!(depth_mode(&phone_types(), 0b0111, true), DepthMode::Runs);
-    // A lazy type the image may use is found past types it may not.
     assert_eq!(
         depth_mode(&phone_types(), 0b1000, true),
         DepthMode::Depth { memory_type: 3 }
@@ -95,8 +93,6 @@ fn depth_memory_is_lazily_allocated_only() {
 #[test]
 fn an_allowed_lazy_type_is_returned() {
     let types = phone_types();
-    // The type the image may use and that is lazily allocated comes back as the index to
-    // allocate from.
     assert_eq!(depth_memory_type(&types, 3, 0b1111).ok(), Some(3));
     assert_eq!(depth_memory_type(&types, 3, 0b1000).ok(), Some(3));
 }
@@ -111,7 +107,6 @@ fn a_type_that_is_not_lazy_is_refused() {
 
 #[test]
 fn a_type_outside_the_image_bits_is_refused() {
-    // Lazy, but the image's `memoryTypeBits` does not have it.
     assert!(depth_memory_type(&phone_types(), 3, 0b0111).is_err());
     assert!(depth_memory_type(&phone_types(), 3, 0).is_err());
 }
@@ -123,7 +118,7 @@ fn a_memory_type_past_the_types_is_refused() {
     assert!(depth_memory_type(&types, 32, u32::MAX).is_err());
     assert!(depth_memory_type(&types, u32::MAX, u32::MAX).is_err());
     assert!(depth_memory_type(&[], 0, u32::MAX).is_err(), "no types");
-    // A lazy type at index 32 or more is out of reach of the 32-bit mask.
+    // Beyond the 32 bits of the mask.
     let many = [LAZILY_ALLOCATED; 40];
     assert!(depth_memory_type(&many, 33, u32::MAX).is_err());
     assert!(depth_memory_type(&many, 31, u32::MAX).is_ok());
@@ -133,12 +128,10 @@ fn a_memory_type_past_the_types_is_refused() {
 fn the_depth_pass_clears_and_discards_depth() {
     let format = vk::Format::B8G8R8A8_SRGB;
     let plan = depth_pass_plan(format);
-    // Attachment 0 is the colour attachment of today's pass.
     assert_eq!(
         plan.attachments[0],
         AttachmentPlan::colour(format, vk::ImageLayout::PRESENT_SRC_KHR)
     );
-    // Attachment 1 is D16, cleared on load and not kept.
     let depth = plan.attachments[1];
     assert_eq!(depth.format, vk::Format::D16_UNORM);
     assert_eq!(depth.samples, vk::SampleCountFlags::TYPE_1);
@@ -151,7 +144,6 @@ fn the_depth_pass_clears_and_discards_depth() {
         depth.final_layout,
         vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
     );
-    // The clear is 1.0 (the far plane), which a depth test of LESS needs.
     assert_eq!(DEPTH_CLEAR_VALUE, 1.0);
 }
 
@@ -181,7 +173,6 @@ fn the_dependency_covers_depth_tests() {
             .contains(vk::AccessFlags::COLOR_ATTACHMENT_WRITE),
         "the colour writes still do"
     );
-    // The colour half is today's dependency: nothing was taken away.
     let today = AttachmentPlan::colour(vk::Format::R8G8B8A8_SRGB, vk::ImageLayout::PRESENT_SRC_KHR)
         .dependency();
     assert!(dependency.src_stage_mask.contains(today.src_stage_mask));
@@ -191,7 +182,6 @@ fn the_dependency_covers_depth_tests() {
 
 #[test]
 fn every_swapchain_image_gets_a_depth_image() {
-    // `DepthTargets::fill` makes an image and a framebuffer for each view this picks.
     for images in 1..=8 {
         let views = vec![vk::ImageView::null(); images];
         assert_eq!(views_with_depth(&views).len(), images);

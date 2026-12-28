@@ -1,6 +1,5 @@
-//! The heap cost of a blinking caret: a caret quad is pushed in both halves of the blink, so a
-//! repainted frame of either half makes no UI-thread heap operation and draws the quad in the
-//! same place.
+//! A blinking caret is a quad in both halves of the blink, so a repainted frame of either half
+//! allocates nothing.
 
 use super::frames::STEADY_FRAMES;
 use super::*;
@@ -11,11 +10,10 @@ use framebind_render::color::Rgba;
 const INK: Rgba = Rgba(20, 20, 20, 255);
 const CARET: Rgba = Rgba(0, 90, 200, 255);
 
-/// The signals the test drives: whether the caret is in its on half.
 type Blink = Rc<Cell<Option<Signal<bool>>>>;
 
-/// One editor over "hello" whose caret is shown always and drawn in `CARET` while the signal
-/// handed out through `made` is true, and transparent while it is false.
+/// An editor whose caret is drawn in `CARET` while the signal handed out through `made` is true,
+/// and transparent while it is false.
 fn blinking_config(made: Blink) -> AppConfig {
     AppConfig::new(move || {
         move |cx: &mut BuildCx| -> ElementId {
@@ -33,15 +31,11 @@ fn blinking_config(made: Blink) -> AppConfig {
     })
 }
 
-/// The UI thread's heap operations of one write of the colour's signal: the write boxes its new
-/// value (and frees the old one), and the editor's marks effect runs again, off the heap. It
-/// belongs to the signal machinery, as `CARET_MOVE_OPS` of a caret move does; the paint of
-/// either half adds none. Measured and pinned (10 before effect reruns kept their lists' room,
-/// 2026-12-17).
+/// Heap operations of one write of the colour's signal.
 const SWITCH_WRITE_OPS: u64 = 0;
 
-/// Draws a repainted frame `n`, returning its UI-thread heap operations, whether it wrote the
-/// statistics line, and what it drew.
+/// Draws repainted frame `n`. Returns its heap operations, whether it wrote the statistics line,
+/// and what it drew.
 fn repainted(
     host: &mut Host,
     probe: &Probe,
@@ -63,30 +57,21 @@ fn a_blinking_caret_allocates_nothing_in_either_half() {
     let _serial = heap::exclusive();
     heap::mark(heap::Role::Ui);
     let made = Rc::new(Cell::new(None));
-    let (mut host, log) = host_with(blinking_config(Rc::clone(&made)));
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, log) = recycling_with(blinking_config(Rc::clone(&made)));
     let on = made.get().expect("the editor was built");
-    // The statistics window fills, the layouts, textures and kept lists are made.
-    let warm_up = framebind_host::statistics::WINDOW as i64 + 3;
     let mut n = 0;
-    while n < warm_up {
+    while n < WARM_UP_FRAMES {
         repainted(&mut host, &probe, &log, n);
         n += 1;
     }
     let mut seen = Vec::new();
-    // The first write of the signal grows its subscriber list once: one switch each way is part
-    // of the warm-up. The editor starts in the on half.
+    // The first write of the signal grows its subscriber list.
     for half in [false, true] {
         host.core.app.update(move || on.set(half));
         repainted(&mut host, &probe, &log, n);
         n += 1;
     }
     for half in [false, true, false, true] {
-        // The write of the colour's signal, which wakes the editor's effects, then the frame
-        // that shows it (nothing made), then the steady frames.
         let (write_ops, _) = heap::measure(|| host.core.app.update(move || on.set(half)));
         assert_eq!(
             write_ops, SWITCH_WRITE_OPS,

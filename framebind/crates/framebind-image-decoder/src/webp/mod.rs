@@ -1,19 +1,9 @@
 //! WebP, through `image-webp`: lossy and lossless, with or without alpha, and the first frame of an
 //! animation.
 //!
-//! The container is read here. The package gets a small file made on the spot, which holds the one
-//! picture and its alpha and nothing else, so its readers of animations, profiles and notes meet no
-//! stranger's bytes, and the sides inside the picture's own data are compared with the container's
-//! before the package makes a buffer from them.
-//!
-//! **Where a decode ends.** The package reads through [`Pieces`], which asks the budget. A lossless
-//! picture is read to its last pixel, and only the inverse transforms run after that. A lossy
-//! picture is read into memory first, and its whole decode runs to its end, so [`lossy_ms`] works
-//! out how long that can take, and one past [`MAX_LOSSY_MS`] is refused.
-//!
-//! **What the package holds** (read in the source of 0.2.5): [`WebPFile::package_bytes`]. The
-//! memory of a lossless picture's code tables follows from no side of the picture, so [`tables`]
-//! works it out from the data before the package reads it.
+//! The container is read here. The package gets a new file with the one picture and its alpha, so
+//! its parsers for animations, profiles and metadata never see the original. The sides in the
+//! picture's own data are compared with the container's before any buffer is made.
 
 pub(crate) mod tables;
 
@@ -26,49 +16,48 @@ use crate::color::{ColorConversion, StoredColor};
 use crate::orientation::Orientation;
 use crate::pieces::Pieces;
 
-/// The chunk type and size before a chunk's data.
+/// A chunk's type and size.
 const CHUNK_HEAD_BYTES: usize = 8;
-/// `RIFF`, its size and `WEBP`.
+/// `RIFF`, the size and `WEBP`.
 const FILE_HEAD_BYTES: usize = 12;
-/// The place, the sides, the duration and the flags before a frame's own chunks.
+/// Place, sides, duration and flags of an animation frame.
 const FRAME_HEAD_BYTES: usize = 16;
 
-/// The bits of the extended header's flags.
+/// Flags of the extended header.
 const FLAG_ANIMATION: u8 = 0x02;
 const FLAG_ALPHA: u8 = 0x10;
 
-/// The largest number a lossy picture's 24-bit partition size can hold. The package makes a buffer
-/// of that size before it looks whether the data is there.
+/// The largest partition size a lossy picture can claim in its 24 bits. The package allocates that
+/// much before it checks that the data is there.
 const MAX_CLAIMED_PARTITION_BYTES: u64 = 1 << 24;
 
-/// The longest a lossy picture may take by [`lossy_ms`], in ms: nothing can stop its decode, which
-/// runs past a cancel and past the time of a decode.
+/// The longest a lossy picture may take by [`lossy_ms`]. The package decodes it in one call that
+/// cannot be stopped.
 const MAX_LOSSY_MS: u64 = 1_000;
 
-/// The longest that a lossy picture of these sides was seen to take the package, in ms: measured on
-/// a Linux machine with an AMD EPYC processor, so a slower computer takes longer.
+/// The longest a lossy decode takes. Measured on a Linux machine with an AMD EPYC, so other
+/// computers may be slower.
 ///
-/// The costliest files made (`src/tests/time.rs`) predict each 4 by 4 pixels on its own and filter
-/// every edge. With coefficients that take next to no data they take 27 ns a pixel. More data makes
-/// more of each coefficient, at most 91 ns a byte, up to 150 ns a pixel.
+/// In the costliest files each 4 by 4 pixels are predicted on their own and every edge is filtered:
+/// 27 ns a pixel, and at most 91 ns for each byte of coefficients. `src/tests/time.rs` makes such
+/// files.
 fn lossy_ms((width, height): (u32, u32), data_bytes: usize) -> u64 {
     let pixels = u64::from(width) * u64::from(height);
     (pixels * 27 + data_bytes as u64 * 91) / 1_000_000
 }
 
-/// The data of a picture, as its chunk names it.
 #[derive(Clone, Copy)]
 enum Bitstream<'a> {
-    /// `VP8 `, and the `ALPH` chunk before it.
+    /// `VP8 `, with the `ALPH` chunk before it.
     Lossy {
         data: &'a [u8],
         alpha: Option<&'a [u8]>,
     },
-    /// `VP8L`, and whether it says that its alpha is used.
+    /// `VP8L`. `has_alpha` is false when the alpha channel is to be ignored.
     Lossless { data: &'a [u8], has_alpha: bool },
 }
 
-/// Where the picture lies on the canvas.
+/// The picture's place on the canvas.
 #[derive(Clone, Copy)]
 struct Place {
     left: u32,
@@ -77,7 +66,6 @@ struct Place {
     height: u32,
 }
 
-/// A WebP whose container and picture header were read.
 pub(crate) struct WebPFile<'a> {
     canvas: (u32, u32),
     place: Place,
@@ -86,16 +74,14 @@ pub(crate) struct WebPFile<'a> {
     orientation: Orientation,
 }
 
-/// A chunk's type and data.
 type Chunk<'a> = (&'a [u8; 4], &'a [u8]);
 
-/// The chunks of a file or a frame, in order.
 struct Chunks<'a> {
     rest: &'a [u8],
 }
 
 impl<'a> Chunks<'a> {
-    /// The next chunk's type and data; `None` once fewer bytes are left than a chunk's head.
+    /// `None` when fewer bytes are left than a chunk's head.
     ///
     /// # Errors
     ///
@@ -108,7 +94,7 @@ impl<'a> Chunks<'a> {
         let after_head = &self.rest[CHUNK_HEAD_BYTES..];
         let data = after_head.get(..size).ok_or(ImageError::Malformed)?;
         let kind = self.rest.first_chunk().ok_or(ImageError::Malformed)?;
-        // A chunk of an odd size has a byte of padding, which some writers leave off at the end.
+        // Odd sizes are padded, but some writers leave the last padding byte off.
         self.rest = after_head.get(size + size % 2..).unwrap_or_default();
         Ok(Some((kind, data)))
     }
@@ -119,8 +105,7 @@ impl<'a> WebPFile<'a> {
     ///
     /// # Errors
     ///
-    /// [`ImageError::Malformed`] when either cannot be read or they disagree about the sides, and
-    /// [`ImageError::TooManyPixels`] for a frame past the caps of a source.
+    /// [`ImageError::Malformed`] when either is broken or they disagree about the sides.
     pub(crate) fn open(encoded: &'a [u8]) -> Result<WebPFile<'a>, ImageError> {
         let size = encoded
             .get(4..8)
@@ -152,7 +137,7 @@ impl<'a> WebPFile<'a> {
         })
     }
 
-    /// A file with an extended header: `head`, then `chunks`.
+    /// `head` is the data of the `VP8X` chunk, `chunks` what follows it.
     fn open_extended(head: &'a [u8], mut chunks: Chunks<'a>) -> Result<WebPFile<'a>, ImageError> {
         let &[flags, _, _, _, w0, w1, w2, h0, h1, h2] =
             head.first_chunk().ok_or(ImageError::Malformed)?;
@@ -205,18 +190,19 @@ impl<'a> WebPFile<'a> {
         self.orientation
     }
 
-    /// The picture scaled to `scaled`, the stored sides of the target.
+    /// Decodes the picture scaled to `scaled`, the target before the turn.
     ///
     /// # Errors
     ///
     /// [`ImageError::Malformed`] for data the package refuses, [`ImageError::TooManyPixels`] for a
-    /// lossy picture that would take it too long, and the budget's.
+    /// frame past the limits of a source picture or a lossy one that could take too long, and those
+    /// of [`Budget::reserve`].
     pub(crate) fn decode(
         &self,
         scaled: (u32, u32),
         budget: &Budget,
     ) -> Result<(Zeroizing<Vec<u8>>, bool), ImageError> {
-        // The canvas may be larger than the frame, whose sides are within their own type's reach.
+        // The caller checked the canvas only.
         let sides = (self.place.width, self.place.height);
         ImageHeader::new(sides.0, sides.1)?;
         if let Bitstream::Lossy { data, .. } = self.bitstream
@@ -225,12 +211,12 @@ impl<'a> WebPFile<'a> {
             return Err(ImageError::TooManyPixels);
         }
         let layout = self.bitstream.layout();
-        let row_bytes = self.place.width as usize * layout_bytes(layout);
+        let row_bytes = self.place.width as usize * usize::from(layout.pixel_bytes());
         let pixel_bytes = row_bytes as u64 * u64::from(self.place.height);
         let fixed = FIXED_WORK_BYTES + pixel_bytes;
         budget.reserve(fixed + canvas_bytes(self.canvas, scaled))?;
         budget.reserve(fixed + self.package_bytes(fixed, budget)?)?;
-        // Within the budget, so it fits.
+        // Fits a `usize`: it is within the budget.
         let mut pixels = zeroed(pixel_bytes as usize)?;
         self.read_picture(&mut pixels, budget)?;
         budget.check()?;
@@ -252,7 +238,6 @@ impl<'a> WebPFile<'a> {
         canvas.finish()
     }
 
-    /// Has the package decode the picture into `pixels`, from a file that holds only it.
     fn read_picture(&self, pixels: &mut [u8], budget: &Budget) -> Result<(), ImageError> {
         let file = self.alone()?;
         let pieces = file.pieces();
@@ -261,7 +246,7 @@ impl<'a> WebPFile<'a> {
         decoder.read_image(pixels).map_err(refused)
     }
 
-    /// The file made for the package.
+    /// The file for the package.
     fn alone(&self) -> Result<PictureAlone<'a>, ImageError> {
         let sides = (self.place.width, self.place.height);
         Ok(match self.bitstream {
@@ -284,8 +269,8 @@ impl<'a> WebPFile<'a> {
                     second: data,
                 }
             }
-            // Under an extended header that names alpha the package writes the four channels it
-            // decodes. Without one it decodes them into a buffer of its own and copies three.
+            // With an extended header that names alpha the package decodes straight into the
+            // output. Without one it decodes into a buffer of its own and copies three channels.
             Bitstream::Lossless { data, .. } => PictureAlone {
                 head: file_head(Some(sides), b"VP8L", data, 0)?,
                 first: data,
@@ -295,9 +280,9 @@ impl<'a> WebPFile<'a> {
         })
     }
 
-    /// An upper bound of what the package holds beside the pixels it writes to, for a picture that
-    /// takes `fixed` without it. A lossless picture's tables are counted as they are found, so a
-    /// file that asks for too many is refused before the rest of it is looked at.
+    /// An upper bound of what the package holds beside the output, read in the source of
+    /// `image-webp` 0.2.5. `fixed` is what the decode holds already, so a lossless picture with too
+    /// many tables is refused as soon as they pass the limit.
     fn package_bytes(&self, fixed: u64, budget: &Budget) -> Result<u64, ImageError> {
         let (width, height) = (self.place.width, self.place.height);
         let pixels = u64::from(width) * u64::from(height);
@@ -308,14 +293,14 @@ impl<'a> WebPFile<'a> {
             }
             Bitstream::Lossy { data, alpha } => {
                 let blocks = u64::from(width.div_ceil(16)) * u64::from(height.div_ceil(16));
-                // The planes: 256 bytes of brightness and 128 of colour for each block of 16 by 16.
+                // 256 bytes of luma and 128 of chroma for each block of 16 by 16.
                 let planes = blocks * 384;
-                // Its list of blocks, of 21 bytes each, grows by doubling, so for a moment there
-                // are three times as many places as blocks. The data is copied, the last part of it
-                // by a vector that grows in the same way.
+                // The list of blocks, 21 bytes each, grows by doubling and briefly has three times
+                // as many places as blocks. The data is copied, its last part into a vector that
+                // grows the same way.
                 let reading = blocks * 72 + data.len() as u64 * 3 + MAX_CLAIMED_PARTITION_BYTES;
                 let alpha = match alpha.and_then(<[u8]>::split_first) {
-                    // Its lossless form is decoded as a whole picture, then copied to one channel.
+                    // Lossless alpha is decoded as a whole picture, then copied to one channel.
                     Some((method, stream)) if method & 0x03 == 1 => {
                         let fixed = fixed + planes + pixels * 5;
                         pixels * 5 + tables::package_bytes(stream, (width, height), fixed, budget)?
@@ -329,7 +314,7 @@ impl<'a> WebPFile<'a> {
     }
 }
 
-/// The mark, the sides and the flags before a lossless picture's data.
+/// The signature, sides and flags before a lossless picture's data.
 const LOSSLESS_HEAD_BYTES: usize = 5;
 
 impl<'a> Bitstream<'a> {
@@ -348,7 +333,7 @@ impl<'a> Bitstream<'a> {
         }
     }
 
-    /// The sides the picture's own data names, each 1 to 16,384.
+    /// The sides in the picture's own data, each from 1 to 16,384.
     fn sides(&self) -> Result<(u32, u32), ImageError> {
         let sides = match *self {
             Bitstream::Lossy { data, .. } => {
@@ -357,7 +342,7 @@ impl<'a> Bitstream<'a> {
                 else {
                     return Err(ImageError::Malformed);
                 };
-                // A frame that builds on an earlier one is no picture.
+                // Only a key frame stands alone.
                 if tag & 1 != 0 {
                     return Err(ImageError::Malformed);
                 }
@@ -370,7 +355,7 @@ impl<'a> Bitstream<'a> {
                     return Err(ImageError::Malformed);
                 };
                 let bits = u32::from_le_bytes([b0, b1, b2, b3]);
-                // The version, which is 0.
+                // The version must be 0.
                 if bits >> 29 != 0 {
                     return Err(ImageError::Malformed);
                 }
@@ -383,7 +368,7 @@ impl<'a> Bitstream<'a> {
         Ok(sides)
     }
 
-    /// The samples the package gives for the file made for it.
+    /// The layout the package writes for the file from [`alone`](WebPFile::alone).
     fn layout(&self) -> Samples {
         match self {
             Bitstream::Lossy { alpha: None, .. } => Samples::Rgb,
@@ -395,11 +380,6 @@ impl<'a> Bitstream<'a> {
     }
 }
 
-fn layout_bytes(layout: Samples) -> usize {
-    if layout == Samples::Rgb { 3 } else { 4 }
-}
-
-/// The place and the picture of an animation's frame.
 fn open_frame(frame: &[u8]) -> Result<(Place, Bitstream<'_>), ImageError> {
     let &[x0, x1, x2, y0, y1, y2, w0, w1, w2, h0, h1, h2, ..] = frame
         .first_chunk::<FRAME_HEAD_BYTES>()
@@ -424,7 +404,7 @@ fn open_frame(frame: &[u8]) -> Result<(Place, Bitstream<'_>), ImageError> {
     Err(ImageError::Malformed)
 }
 
-/// A file that holds one picture: what is made here, around the data of its one or two chunks.
+/// A file with one picture: new heads around the data of its one or two chunks.
 struct PictureAlone<'a> {
     head: Vec<u8>,
     first: &'a [u8],
@@ -450,14 +430,13 @@ fn u24([low, middle, high]: [u8; 3]) -> u32 {
     u32::from_le_bytes([low, middle, high, 0])
 }
 
-/// A chunk's type and size.
 fn chunk_head(kind: &[u8; 4], data: &[u8]) -> Result<Vec<u8>, ImageError> {
     let size = u32::try_from(data.len()).map_err(|_| ImageError::TooLarge)?;
     Ok([&kind[..], &size.to_le_bytes()].concat())
 }
 
-/// The start of a file whose first picture chunk is `kind` with `data`, and which has `after` more
-/// bytes behind that. With `sides` it has an extended header that names alpha.
+/// The start of a file whose first picture chunk is `kind` with `data`, followed by `after` more
+/// bytes. `sides` adds an extended header that names alpha.
 fn file_head(
     sides: Option<(u32, u32)>,
     kind: &[u8; 4],

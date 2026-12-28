@@ -1,5 +1,4 @@
-//! The host actions through the exports: what the app asks for reaches the shell with its code, a
-//! link's and a share's text is handed out once and wiped, and none comes in the background.
+//! The host actions, through the exports.
 
 use framebind_core::{ActionError, Haptic, haptic, open_app_settings, open_url, share_text};
 
@@ -10,7 +9,6 @@ use crate::codes::{
 };
 use crate::ime::{WireRequest, wipes};
 
-/// Runs `f` as the app's own code.
 fn in_app<R>(host: i64, f: impl FnOnce() -> R) -> R {
     host_of(host)
         .expect("a live host")
@@ -23,7 +21,6 @@ fn take(host: i64) -> Option<WireRequest> {
     host_of(host).expect("a live host").take_request()
 }
 
-/// The held text through the export, into a buffer of `units`.
 fn held_text(host: i64, units: usize) -> Option<String> {
     let mut out = vec![0_u16; units];
     // SAFETY: `out` is live for the call, with the capacity given.
@@ -71,9 +68,7 @@ fn a_haptic_and_the_settings_reach_the_shell() {
     framebind_host_destroy(host);
 }
 
-/// All four kinds wait when the app goes to the background: none reaches the shell, and no text is
-/// held for it. That core wipes the link's and the share's text as it drops them is seen in
-/// `framebind-test`'s `host_actions` tests, which own a spying allocator.
+/// That the texts are wiped is tested in `framebind-test`'s `host_actions`.
 #[test]
 fn no_host_action_comes_in_the_background() {
     const ACTIONS: [i32; 4] = [

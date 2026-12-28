@@ -2,32 +2,28 @@
 import AppKit
 import FramebindHostFFI
 
-/// What one trackpad move sends: nothing while the moves are under the slop, the begin with their
-/// total (then one update with the same total) once they reach it, and an update after that.
+/// What one trackpad move sends. Moves are held back until they add up to `beginSlopPoints`, and
+/// the begin then carries their sum.
 enum ScrollStep {
     case begin(CGPoint)
     case update(CGPoint)
 }
 
-/// Where a trackpad scroll is: whether its begin has been sent (updates and an end follow a begin
-/// only, so a scroll that never moved past the slop sends nothing), the moves held back until the
-/// slop, the last position sent, and its last moves, from which the release velocity is worked
-/// out. AppKit gives a scroll event no velocity, and the momentum events that carry the system's
-/// glide are not used.
+/// A trackpad scroll in progress. AppKit gives no velocity with a scroll, so it is worked out from
+/// the last moves.
 struct ScrollGesture {
-    /// How far, in points, the moves of a scroll add up to before its begin is sent. The begin
-    /// picks the axis and whether the scroll is a Back swipe, so it is not decided from one
-    /// AppKit sample, which can be a point or less across on a slow vertical scroll.
+    /// The begin decides the axis and whether the scroll is a Back swipe. One AppKit sample can be
+    /// a point or less, which is too little for that.
     static let beginSlopPoints: CGFloat = 5
-    /// How far back from the end the moves count towards the velocity.
+    /// Moves older than this do not count towards the velocity.
     private static let velocityWindowSeconds: TimeInterval = 0.1
-    /// Fingers that last moved longer ago than this before they lifted were at rest: no glide.
+    /// Fingers that rested this long before they lifted start no glide.
     private static let restSeconds: TimeInterval = 0.05
-    /// The most moves kept; at 120 events a second the window holds 12.
+    /// Enough for the velocity's window at 120 events a second.
     private static let maxMoves = 16
 
     private(set) var begun = false
-    /// The position of the last move sent, in physical pixels, for a cancel that has no event.
+    /// Where the last move was, for a cancel that comes without an event.
     var lastPixels: (x: Float, y: Float) = (0, 0)
     private var held = CGPoint.zero
     private var moves: [(time: TimeInterval, dx: CGFloat, dy: CGFloat)] = []
@@ -36,7 +32,6 @@ struct ScrollGesture {
         moves.reserveCapacity(Self.maxMoves)
     }
 
-    /// A new gesture starts: nothing sent, nothing held, no moves.
     mutating func reset() {
         begun = false
         held = .zero
@@ -57,17 +52,14 @@ struct ScrollGesture {
         return .begin(total)
     }
 
-    /// Marks the gesture as ended; true when a begin was sent, so an end or a cancel is owed.
+    /// True when a begin was sent, so an end or a cancel is owed.
     mutating func finish() -> Bool {
         defer { reset() }
         return begun
     }
 
-    /// The release velocity in points per second at `end`: the moves of the last
-    /// `velocityWindowSeconds` over the time they took. The first move of the window counts only
-    /// as its start, since the time before it is not known. Zero when the fingers rested before
-    /// they lifted, when fewer than two moves fall in the window, and when a component is not
-    /// finite.
+    /// In points per second, zero when the fingers rested. The first move only starts the clock,
+    /// since the time before it is not known.
     func velocity(at end: TimeInterval) -> CGPoint {
         guard let last = moves.last, end - last.time <= Self.restSeconds else { return .zero }
         let recent = moves.filter { end - $0.time <= Self.velocityWindowSeconds }
@@ -87,23 +79,13 @@ struct ScrollGesture {
 }
 
 extension HostView {
-    /// A wheel's line in points, for a wheel whose deltas are lines (`hasPreciseScrollingDeltas`
-    /// false): AppKit's own scroll view moves this far per line.
+    /// AppKit's own scroll views move this far for each line of a wheel that counts in lines.
     private static let pointsPerLine: CGFloat = 10
 
-    /// Every scroll event that reaches the view:
-    /// - fingers that come to rest on the trackpad (`.mayBegin`) are told as they are, so a glide
-    ///   under the pointer stops;
-    /// - a momentum event (after the fingers lift) is dropped: the host glides from the end's
-    ///   velocity;
-    /// - an event with no phase is a wheel notch, one `FRAMEBIND_SCROLL_STEP`;
-    /// - an event with a phase is a trackpad's (or a Magic Mouse's) continuous scroll.
+    /// An event without a phase is a wheel notch, and one with a phase belongs to a trackpad or a
+    /// Magic Mouse. Momentum events are dropped, since the host glides by itself.
     ///
-    /// `scrollingDeltaX` and `scrollingDeltaY` are sent as AppKit gives them, in points times the
-    /// layer's scale: AppKit has already turned them for the user's natural scrolling setting, so
-    /// a positive delta is the content moving right or down, as the header asks, and nothing here
-    /// or in the framework turns them again. The host decides whether a trackpad scroll is a
-    /// scroll or a Back swipe (`framebind_host_trackpad_back`); this sends the same calls for both.
+    /// The deltas already follow the user's natural scrolling setting, so their signs stay.
     override func scrollWheel(with event: NSEvent) {
         if event.phase.contains(.mayBegin) {
             fingersRested(event)
@@ -117,9 +99,7 @@ extension HostView {
         }
     }
 
-    /// Ends a trackpad scroll in progress with a cancel (the host ends a held scroll with no
-    /// velocity, and a Back swipe as cancelled): the window stopped being key or is hidden, and no
-    /// end may come for it.
+    /// The window lost the keys or is hidden, and no end may come for the scroll.
     func cancelScroll() {
         guard scrollGesture.finish() else { return }
         let (x, y) = scrollGesture.lastPixels
@@ -130,9 +110,8 @@ extension HostView {
                 timeNanoseconds: FrameDriver.nanoseconds(ofSeconds: CACurrentMediaTime()) ?? 0))
     }
 
-    /// Fingers rest on the trackpad and have not moved: one `FRAMEBIND_SCROLL_TOUCH_DOWN`, which
-    /// starts no scroll. When they lift without moving AppKit sends `.cancelled`, which then has
-    /// nothing to cancel. A scroll whose end never came is cancelled first.
+    /// Fingers that rest on the trackpad stop a glide under the pointer. When they lift without a
+    /// move, AppKit sends `.cancelled`, which then has nothing to end.
     private func fingersRested(_ event: NSEvent) {
         cancelScroll()
         sendScroll(ScrollInputPhase.touchDown, event, delta: .zero)
@@ -145,9 +124,6 @@ extension HostView {
         sendScroll(ScrollInputPhase.step, event, delta: delta)
     }
 
-    /// `.began` starts a gesture and its moves count, `.changed` is a move, `.ended` the last
-    /// move and an end with the release velocity, `.cancelled` a cancel (which the host takes as
-    /// an end with no velocity, and as a cancelled Back swipe). `.stationary` sends nothing.
     private func trackpadScrolled(_ event: NSEvent) {
         if event.phase.contains(.began) {
             scrollGesture.reset()
@@ -167,9 +143,7 @@ extension HostView {
         }
     }
 
-    /// Sends one move once the slop is reached: the begin with the moves held so far (it picks
-    /// the axis and is not applied), then an update with the same total, so nothing is lost; after
-    /// the begin, each move as an update.
+    /// The begin does not move the content, so its delta is sent again as the first update.
     private func moveScroll(_ event: NSEvent) {
         let delta = CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY)
         guard delta != .zero else { return }
@@ -197,7 +171,6 @@ extension HostView {
     }
 }
 
-/// The codes of `framebind_host_scroll`'s phase, as Swift values.
 enum ScrollInputPhase {
     static let step = Int32(FRAMEBIND_SCROLL_STEP)
     static let begin = Int32(FRAMEBIND_SCROLL_BEGIN)

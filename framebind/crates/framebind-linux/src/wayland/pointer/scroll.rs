@@ -1,54 +1,50 @@
-//! The scrolling of one pointer: a frame's axis events ([`AxisFrame`]) as the app's
-//! [`ScrollInput`]s.
+//! Turns a pointer's axis events into [`ScrollInput`]s.
 //!
-//! - **A finger** on a touchpad is a gesture: a `Begin` and an `Update` with the first move (the
-//!   `Begin` picks the direction and moves nothing), an `Update` for each later frame, and an
-//!   `End` with the measured velocity when the fingers lift (`axis_stop`).
-//! - **Everything else** (a wheel, its tilt, a continuous device, an unnamed source) is one `Step`
-//!   a frame: the protocol does not promise that such a scroll is ever stopped, and a gesture
-//!   with no end would keep the scroll for good.
+//! - A finger on a touchpad is a gesture: `Begin` and `Update` with the first move, `Update` for
+//!   each later frame, and `End` with the velocity when the fingers lift.
+//! - Anything else (a wheel, a continuous device, an unnamed source) is one `Step` per frame. The
+//!   protocol does not promise that such a scroll is ever stopped, so a gesture might never end.
 //!
-//! An axis value is positive to the right and down, the way the view moves; a `ScrollInput`'s
-//! deltas are the way the content moves, so the sign is turned here, once. The compositor has
-//! already applied the user's natural scrolling.
+//! An axis value is positive when the view moves right or down. A `ScrollInput` tells how the
+//! content moves, so the sign is flipped. Natural scrolling is applied by the compositor already.
 
 use framebind_core::{ScrollInput, ScrollInputPhase};
 
 use crate::wayland::input::{InputStep, Moment, NO_TIME};
 
-/// `wl_pointer.axis`: the vertical one; the horizontal one is 1.
+/// Values of `wl_pointer.axis`.
 const AXIS_VERTICAL: u32 = 0;
 const AXIS_HORIZONTAL: u32 = 1;
 
 /// `wl_pointer.axis_source`: a finger on a touchpad.
 const SOURCE_FINGER: u32 = 1;
 
-/// One step of `axis_discrete` in `axis_value120`.
+/// One step of `axis_discrete` as an `axis_value120`.
 const DISCRETE_VALUE120: i32 = 120;
 
-/// One notch of a wheel in `axis_value120`. A high-resolution wheel sends parts of it.
+/// One wheel notch as an `axis_value120`. High-resolution wheels send parts of it.
 pub(crate) const NOTCH_VALUE120: f64 = 120.0;
 
-/// How far one notch scrolls: three lines of 16 dp. The compositor's own value of a notch is
-/// 10 to 15, which is not a distance to scroll.
+/// Three lines of 16 dp. The compositor's own value for a notch, 10 to 15, is not a distance to
+/// scroll.
 pub(crate) const NOTCH_DP: f64 = 48.0;
 
-/// How far back from the end a finger's moves count towards its velocity.
+/// How far back a finger's moves count towards its velocity.
 pub(crate) const VELOCITY_WINDOW_MS: u32 = 100;
 
-/// Fingers that last moved longer than this before they lifted were at rest: no velocity.
+/// Fingers that did not move for this long before they lifted were at rest.
 pub(crate) const FINGER_REST_MS: u32 = 50;
 
-/// Moves that took less than this together say nothing of a speed: no velocity.
+/// Moves within a shorter time than this give no useful velocity.
 pub(crate) const MIN_VELOCITY_SPAN_MS: u32 = 5;
 
-/// The moves kept for the velocity: the window of a touchpad that sends 320 a second.
+/// Enough for the velocity window of a touchpad with 320 moves a second.
 pub(crate) const MAX_SCROLL_MOVES: usize = 32;
 
-/// The two directions of a scroll, horizontal first.
+/// Horizontal first.
 const DIRECTIONS: usize = 2;
 
-/// The place of a `wl_pointer.axis` in a pair, or `None` for one the protocol does not name.
+/// The index of a `wl_pointer.axis`.
 fn direction(axis: u32) -> Option<usize> {
     match axis {
         AXIS_HORIZONTAL => Some(0),
@@ -57,26 +53,23 @@ fn direction(axis: u32) -> Option<usize> {
     }
 }
 
-/// When an axis event happened.
 #[derive(Clone, Copy)]
 pub(super) struct AxisTime {
-    /// The compositor's stamp. Two of one scroll are compared with each other only, so their
-    /// distance is right whatever the stamps count from and however late they are read.
+    /// The compositor's time. Only compared with others of the same scroll, so neither its base nor
+    /// a late read matters.
     pub(super) stamp_ms: u32,
-    /// The time on the frame clock.
+    /// On the frame clock.
     pub(super) time_ns: i64,
 }
 
-/// The axis events of one frame.
 #[derive(Clone, Copy, Default)]
 pub(super) struct AxisFrame {
     source: Option<u32>,
-    /// The sum of each direction's values, in the surface's units.
+    /// The sum for each direction, in surface units.
     values: [f64; DIRECTIONS],
-    /// The sum of each direction's `axis_value120`, when the frame has one.
+    /// The sum for each direction, if the frame has any.
     values120: [Option<i32>; DIRECTIONS],
     stopped: [bool; DIRECTIONS],
-    /// The last event's time.
     time: Option<AxisTime>,
 }
 
@@ -85,7 +78,7 @@ impl AxisFrame {
         self.source = Some(source);
     }
 
-    /// A value along `axis`. An unknown axis and a value that is not finite are dropped.
+    /// Drops an unknown axis and a value that is not finite.
     pub(super) fn add(&mut self, axis: u32, value: f64, time: AxisTime) {
         let Some(direction) = direction(axis).filter(|_| value.is_finite()) else {
             return;
@@ -94,7 +87,7 @@ impl AxisFrame {
         self.time = Some(time);
     }
 
-    /// A wheel's value along `axis`, 120 a notch. An unknown axis is dropped.
+    /// Drops an unknown axis.
     pub(super) fn add_value120(&mut self, axis: u32, value120: i32) {
         if let Some(direction) = direction(axis) {
             let sum = self.values120[direction].unwrap_or(0);
@@ -102,18 +95,16 @@ impl AxisFrame {
         }
     }
 
-    /// A wheel's whole steps along `axis`, which a seat under version 8 sends in place of
-    /// `axis_value120`.
+    /// Sent instead of `axis_value120` by a seat below version 8.
     pub(super) fn add_discrete(&mut self, axis: u32, steps: i32) {
         self.add_value120(axis, steps.saturating_mul(DISCRETE_VALUE120));
     }
 
-    /// Whether the frame has no axis event.
     pub(super) fn is_empty(&self) -> bool {
         self.time.is_none() && self.values120 == [None; DIRECTIONS]
     }
 
-    /// The scrolling along `axis` stopped. An unknown axis is dropped.
+    /// Drops an unknown axis.
     pub(super) fn stop(&mut self, axis: u32, time: AxisTime) {
         if let Some(direction) = direction(axis) {
             self.stopped[direction] = true;
@@ -121,8 +112,8 @@ impl AxisFrame {
         }
     }
 
-    /// How far the content moves along `direction`, in the surface's units. A notch comes as an
-    /// `axis_value120` beside its axis value, so only the first counts.
+    /// How far the content moves, in surface units. A notch comes as both an `axis_value120` and an
+    /// axis value, and only the first counts.
     fn moved(&self, direction: usize) -> f64 {
         match self.values120[direction] {
             Some(value120) => -(f64::from(value120) / NOTCH_VALUE120 * NOTCH_DP),
@@ -130,22 +121,22 @@ impl AxisFrame {
         }
     }
 
-    /// Whether the frame ends a finger's scroll. A stop beside a move in the other direction
-    /// ends that direction only.
+    /// Whether the finger's scroll ends. A stop in one direction beside a move in the other does
+    /// not end it.
     fn ends(&self) -> bool {
         let goes_on = (0..DIRECTIONS).any(|d| self.values[d] != 0.0 && !self.stopped[d]);
         self.stopped.contains(&true) && !goes_on
     }
 }
 
-/// One move of a finger's scroll, in physical pixels.
+/// In physical pixels.
 #[derive(Clone, Copy, Default)]
 struct ScrollMove {
     stamp_ms: u32,
     delta_px: [f32; DIRECTIONS],
 }
 
-/// The last moves of a finger's scroll, oldest first. No heap.
+/// The last moves of a finger, oldest first.
 #[derive(Default)]
 struct ScrollMoves {
     moves: [ScrollMove; MAX_SCROLL_MOVES],
@@ -153,7 +144,7 @@ struct ScrollMoves {
 }
 
 impl ScrollMoves {
-    /// Adds a move; the oldest goes when there is no room.
+    /// Replaces the oldest move when full.
     fn push(&mut self, next: ScrollMove) {
         if self.len == MAX_SCROLL_MOVES {
             self.moves.rotate_left(1);
@@ -163,14 +154,13 @@ impl ScrollMoves {
         self.len += 1;
     }
 
-    /// The velocity in px/s at `end_ms`: the moves of the last [`VELOCITY_WINDOW_MS`] over the
-    /// time they took. The first of them only starts the time, since how long it took is not
-    /// known. 0 when the fingers rested, when the moves took less than
-    /// [`MIN_VELOCITY_SPAN_MS`], as one alone does, and when the result is not finite.
+    /// The velocity in px/s at `end_ms`, over the last [`VELOCITY_WINDOW_MS`]. The first move only
+    /// starts the clock, because its own duration is unknown. 0 if the fingers rested or the moves
+    /// were too close together.
     fn velocity(&self, end_ms: u32) -> [f32; DIRECTIONS] {
         const STILL: [f32; DIRECTIONS] = [0.0; DIRECTIONS];
         let moves = &self.moves[..self.len];
-        // A stamp after the end wraps to a long time before it.
+        // A time after the end wraps to a large difference and is left out.
         let recent =
             |window_ms: u32| move |m: &ScrollMove| end_ms.wrapping_sub(m.stamp_ms) <= window_ms;
         let Some(last) = moves.last().filter(|last| recent(FINGER_REST_MS)(last)) else {
@@ -200,17 +190,15 @@ impl ScrollMoves {
     }
 }
 
-/// The finger's scroll that is open, if any.
 #[derive(Default)]
 pub(super) struct FingerScroll {
-    /// Where its last input was; `None` while no scroll is open.
+    /// The position of the last input. `None` while no scroll is open.
     at: Option<(f32, f32)>,
     moves: ScrollMoves,
 }
 
 impl FingerScroll {
-    /// Makes the scroll inputs of one frame, with the pointer at `at`. A distance that is not
-    /// finite in pixels moves nothing.
+    /// Emits the scroll inputs of one frame.
     pub(super) fn frame(
         &mut self,
         axes: &AxisFrame,
@@ -244,7 +232,7 @@ impl FingerScroll {
         }
     }
 
-    /// Ends an open scroll that has no release: the content stays where it is.
+    /// Ends an open scroll without a fling.
     pub(super) fn cancel(&mut self, emit: &mut impl FnMut(InputStep)) {
         self.end([0.0; DIRECTIONS], NO_TIME, emit);
     }

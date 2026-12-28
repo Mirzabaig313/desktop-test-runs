@@ -1,6 +1,3 @@
-//! The key rule alone: the table of what a key press becomes and the route while a field has the
-//! focus or composes. The exports' own tests are in `ffi/tests/keys.rs`.
-
 use framebind_core::{Key, KeyEvent, Modifiers};
 
 use super::{FieldState, KeyAction, key_action, state_for_menu};
@@ -10,7 +7,6 @@ use crate::codes::{
     MOD_COMMAND, MOD_CONTROL, MOD_OPTION, MOD_SHIFT,
 };
 
-/// Every key code the header names, in order.
 const ALL_KEYS: [i32; 15] = [
     KEY_CHARACTER,
     KEY_BACKSPACE,
@@ -54,12 +50,10 @@ fn app(key: Key, mods: Modifiers) -> Option<KeyAction> {
     Some(KeyAction::App(KeyEvent::new(key, mods)))
 }
 
-/// A hardware, non-repeat press of a key with no character.
 fn press(key: i32, modifiers: i32, field: FieldState) -> Option<KeyAction> {
     key_action(key, 0, modifiers, false, false, field)
 }
 
-/// A hardware, non-repeat press of a character key.
 fn typed(character: char, modifiers: i32, field: FieldState) -> Option<KeyAction> {
     key_action(
         KEY_CHARACTER,
@@ -272,7 +266,7 @@ fn page_keys_map_on_apple() {
             "{field:?}"
         );
     }
-    // With Command, Control or Option they are the system's, as other keys outside the table.
+    // With another modifier they are the system's.
     for modifiers in [MOD_COMMAND, MOD_CONTROL, MOD_OPTION] {
         assert_eq!(
             press(KEY_PAGE_DOWN, modifiers, FieldState::None),
@@ -570,8 +564,7 @@ fn keys_without_a_field_reach_the_app() {
 
 #[test]
 fn a_bare_field_takes_characters_itself() {
-    // A field has the focus but the text input view does not hold the keyboard: nothing would
-    // type the character through `insertText`, so the app does.
+    // Nothing else would type the character.
     assert_eq!(
         typed('a', 0, FieldState::FocusedBare),
         app(Key::Char('a'), NO_MODS)
@@ -597,7 +590,7 @@ fn a_bare_field_takes_characters_itself() {
 
 #[test]
 fn command_v_in_a_field_goes_to_uikit() {
-    // UIKit's `paste(_:)` then reads the pasteboard inside the system's paste action.
+    // UIKit's `paste(_:)` then reads the pasteboard without a prompt.
     for letter in ['v', 'V'] {
         assert_eq!(
             typed(letter, MOD_COMMAND, FieldState::Focused),
@@ -692,7 +685,6 @@ fn a_shown_menu_gets_escape_and_space() {
                 "{field:?}, key {key}: no menu shows"
             );
         }
-        // What is typed stays the text system's, and so does every key with a modifier.
         for (key, character, modifiers) in [
             (KEY_CHARACTER, u32::from('a'), 0),
             (KEY_CHARACTER, 0xA0, 0),

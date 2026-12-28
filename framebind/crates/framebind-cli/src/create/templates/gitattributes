@@ -1,5 +1,4 @@
-# The line endings Git keeps for the Gradle wrapper on every checkout: the Unix script with LF,
-# so it runs on macOS and Linux after a checkout on Windows, and the Windows script with CRLF.
+# Each Gradle wrapper script needs the line endings of its system, on every checkout.
 /android/gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary

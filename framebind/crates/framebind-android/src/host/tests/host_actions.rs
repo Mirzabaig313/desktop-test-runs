@@ -1,10 +1,9 @@
-//! The host actions as `nativeTakeRequest` hands them to Kotlin: an app's call becomes one
-//! request with its kind, its numbers and, for a link or a share, its text.
+//! An app's host action becomes one request for Kotlin.
 
 use super::*;
 use framebind_core::{Haptic, haptic, open_app_settings, open_url, share_text};
 
-/// A host whose app is one plain element, with nothing queued.
+/// A host with nothing queued.
 fn plain_host() -> Host {
     let mut host = host_with(AppConfig::new(|| |cx: &mut BuildCx| cx.element())).0;
     drop(drain(&mut host));
@@ -79,7 +78,6 @@ fn the_settings_request_carries_nothing() {
     );
 }
 
-/// In the background the app's calls queue nothing the host could hand over.
 #[test]
 fn a_background_host_takes_no_action() {
     let mut host = plain_host();

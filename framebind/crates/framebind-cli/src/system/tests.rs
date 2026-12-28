@@ -1,6 +1,3 @@
-//! The port's own types, the real port on this machine's file system and processes, and the
-//! fake's rules.
-
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -8,13 +5,12 @@ use std::time::{Duration, Instant};
 
 use super::fake::{FakeSystem, RunMode, TempFolder, non_utf8_argument, with_slashes};
 use super::{
-    Captured, ErrorTo, FirstEnd, Invocation, MAX_CAPTURE_BYTES, MAX_CHECK_RUN_MS,
+    Captured, EntryKind, ErrorTo, FirstEnd, Invocation, MAX_CAPTURE_BYTES, MAX_CHECK_RUN_MS,
     MAX_INPUT_LINE_BYTES, MAX_LINE_BYTES, MAX_READ_BYTES, Os, RealSystem, Status, System,
     read_answer, read_capped, read_lines,
 };
 
-/// Handed nothing of the tool's, a program still runs to its end and its exit code is read. The
-/// program is this test's own: Windows' `cmd.exe` gives up without an output to write to.
+/// `cmd.exe` gives up without an output, so this test binary is the program.
 #[test]
 fn a_started_server_reports_its_exit() {
     let program = std::env::current_exe().expect("this program");
@@ -126,15 +122,13 @@ fn the_real_port_writes_lists_and_marks_files() {
         [OsString::from("a.txt"), OsString::from("gradlew")]
     );
     assert_eq!(RealSystem.read(&file).expect("read"), b"#!/bin/sh\n");
-    // Windows has no executable bit: a file that exists runs there.
     assert_eq!(RealSystem.is_executable(&file), cfg!(windows));
     RealSystem.set_executable(&file).expect("mark");
     assert!(RealSystem.is_executable(&file));
     assert!(!RealSystem.is_executable(&nested));
 }
 
-/// The test binary itself is a program present on every OS: `--help` prints its usage and exits
-/// 0; an unknown option exits with an error.
+/// A program every system has: `--help` succeeds and an unknown option fails.
 fn this_test_binary() -> PathBuf {
     std::env::current_exe().expect("the test binary's path")
 }
@@ -189,7 +183,7 @@ fn a_unix_run_is_recorded_with_slashes() {
         &["--path", "/work/plugin/rust"],
         Captured::exited(0, "", ""),
     );
-    // Each path is joined as the code under test joins it, with this machine's separator.
+    // With this machine's separator, as the code joins it.
     let program = Path::new("/bin").join("cargo");
     let rust = Path::new("/work").join("plugin").join("rust");
     let run = Invocation::new(program, Path::new("/work").join("app"))
@@ -319,7 +313,6 @@ fn windows_marks_no_file_executable() {
     assert!(!fake.is_executable(Path::new("C:/a")));
 }
 
-/// A fake on Windows that answers every run of `program` with `arguments`.
 fn fake_answering(program: &str, arguments: &[&str]) -> FakeSystem {
     let mut fake = FakeSystem::new(Os::Windows);
     fake.answer(program, arguments, Captured::exited(0, "", ""));
@@ -450,9 +443,7 @@ fn the_real_port_writes_new_files_only() {
     assert_eq!(on_folder.kind(), ErrorKind::AlreadyExists);
 }
 
-/// Windows' `PermissionDenied` for a folder in the file's place becomes the port's answer, on
-/// every system the test runs on; a refusal with nothing there keeps its kind, and so does any
-/// other error.
+/// Windows answers `PermissionDenied` when a folder has the file's name.
 #[test]
 fn a_refusal_names_what_is_there() {
     let folder = TempFolder::new("refused");
@@ -467,9 +458,7 @@ fn a_refusal_names_what_is_there() {
     assert_eq!(kind(folder.path(), full), full);
 }
 
-/// A link is never followed, even one that points nowhere: the file it names is not made.
-/// Unix only, as making a link needs `std::os::unix::fs::symlink`; the rule on Windows is
-/// `CREATE_NEW`'s, which no test checks.
+/// On Windows `CREATE_NEW` has this rule, which is not tested.
 #[cfg(unix)]
 #[test]
 fn the_real_port_never_writes_through_a_link() {
@@ -514,8 +503,7 @@ fn the_real_port_replaces_a_file_whole() {
     assert_eq!(names, [OsString::from("settings.gradle.kts")]);
 }
 
-/// A file cannot be renamed over a folder that holds a file, so the rename step fails after the
-/// temporary file is written: the folder stays as it was, and no temporary file is left.
+/// The rename onto a folder fails after the temporary file was written.
 #[test]
 fn a_failed_replace_leaves_no_temporary_file() {
     let folder = TempFolder::new("replace-failed");
@@ -543,8 +531,6 @@ fn the_fake_replaces_unless_told_to_refuse() {
     assert_eq!(fake.read(Path::new("/a/two.txt")).expect("read"), b"old");
 }
 
-/// A link is followed to its target, as `std::fs::canonicalize` does. Unix only, as making a
-/// link needs `std::os::unix::fs::symlink`.
 #[cfg(unix)]
 #[test]
 fn the_real_port_resolves_a_link() {
@@ -583,7 +569,6 @@ fn the_fake_resolves_its_links() {
     assert_eq!(missing.kind(), ErrorKind::NotFound);
 }
 
-/// Unix only, as a file's mode bits are Unix's.
 #[cfg(unix)]
 #[test]
 fn a_replaced_file_keeps_its_mode() {
@@ -616,7 +601,6 @@ fn a_read_only_file_is_not_replaced() {
     assert_eq!(names, [OsString::from("settings.gradle.kts")]);
 }
 
-/// Unix only, as making a link needs `std::os::unix::fs::symlink`.
 #[cfg(unix)]
 #[test]
 fn a_linked_file_is_not_replaced() {
@@ -636,7 +620,6 @@ fn a_linked_file_is_not_replaced() {
     );
 }
 
-/// Every line `read_lines` hands over, as owned text.
 fn lines_of(mut input: &[u8]) -> Vec<String> {
     let mut found = Vec::new();
     read_lines(&mut input, &mut |line| found.push(line.to_owned())).expect("read");
@@ -731,7 +714,6 @@ fn the_real_port_removes_a_folder() {
         .expect("a folder that is not there is already removed");
 }
 
-/// Unix only, as making a link needs `std::os::unix::fs::symlink`.
 #[cfg(unix)]
 #[test]
 fn a_linked_folder_is_unlinked_not_followed() {
@@ -925,8 +907,6 @@ fn a_copy_makes_a_new_file_only() {
     }
 }
 
-/// Unix only, as making a link needs `std::os::unix::fs::symlink`; `CREATE_NEW` holds the rule on
-/// Windows.
 #[cfg(unix)]
 #[test]
 fn copy_refuses_a_link_target() {
@@ -964,7 +944,6 @@ fn the_fake_copies_past_no_link() {
     assert!(fake.has_executable_bit(Path::new("/a/copy")));
 }
 
-/// Unix only, as a file's mode bits are Unix's.
 #[cfg(unix)]
 #[test]
 fn a_copy_keeps_its_run_bit() {
@@ -1014,7 +993,6 @@ fn a_folder_with_files_is_not_renamed_over() {
     }
 }
 
-/// Unix only: Windows has no mode bits.
 #[cfg(unix)]
 #[test]
 fn a_shared_mode_is_exact_and_follows_no_link() {
@@ -1041,7 +1019,7 @@ fn a_shared_mode_is_exact_and_follows_no_link() {
     assert_eq!(mode(&file), 0o644, "the link's target is left alone");
 }
 
-/// Unix only: a named pipe is made with `mkfifo`, and opening one waits for a writer.
+/// Opening a named pipe waits for a writer.
 #[cfg(unix)]
 #[test]
 fn a_named_pipe_is_not_read() {
@@ -1059,14 +1037,14 @@ fn a_named_pipe_is_not_read() {
     assert_eq!(refused.kind(), ErrorKind::InvalidInput);
 }
 
-/// Names the part this test binary plays when a timed test starts it as the tool.
+/// Tells this test binary which part to play when a test starts it as a tool.
 const TIMED_PART: &str = "FRAMEBIND_CLI_TEST_PART";
 
-/// How long an endless part runs when nothing stops it, and the most a stopped run may take.
+/// Longer than any stopped run may take.
 const ENDLESS: Duration = Duration::from_secs(40);
 const STOPPED_WITHIN: Duration = Duration::from_secs(20);
 
-/// Checks nothing in a usual run: it is the tool the timed tests start, a program every system has.
+/// Not a test of its own: other tests start it as a tool.
 #[test]
 fn the_timed_tool_plays_its_part() {
     let started = Instant::now();
@@ -1089,7 +1067,6 @@ fn the_timed_tool_plays_its_part() {
     }
 }
 
-/// Runs this test binary as the tool that plays `part`: the result, and every line it printed.
 fn run_part(part: &str, limit_ms: u32) -> (std::io::Result<Status>, Vec<String>) {
     let folder = TempFolder::new("timed");
     let invocation = Invocation::new(this_test_binary(), folder.path())
@@ -1110,7 +1087,7 @@ fn run_part(part: &str, limit_ms: u32) -> (std::io::Result<Status>, Vec<String>)
 fn a_timed_run_hands_over_both_outputs() {
     let (result, lines) = run_part("ends", MAX_CHECK_RUN_MS);
     assert_eq!(result.expect("ended").code, Some(7));
-    // The test harness prints on the same line before the part does.
+    // The test harness prints on the same line first.
     assert!(lines.iter().any(|line| line.ends_with("to output")));
     assert!(lines.iter().any(|line| line.ends_with("to error")));
 }
@@ -1130,7 +1107,6 @@ fn a_run_past_its_deadline_is_stopped() {
     }
 }
 
-/// Unix only: a run with no limit ends with its process, and its lines come as they are printed.
 #[cfg(unix)]
 #[test]
 fn a_run_without_a_limit_ends_by_itself() {
@@ -1152,7 +1128,6 @@ fn a_run_without_a_limit_ends_by_itself() {
     );
 }
 
-/// Unix only: the shell closes both outputs and runs on.
 #[cfg(unix)]
 #[test]
 fn a_silent_run_is_stopped_too() {
@@ -1201,7 +1176,7 @@ fn a_timed_unsafe_batch_run_never_starts() {
     }
 }
 
-/// Unix only: the shell leaves a child behind that holds its output open.
+/// The shell leaves a child that holds its output open.
 #[cfg(unix)]
 #[test]
 fn a_run_ends_with_its_own_process() {
@@ -1222,14 +1197,14 @@ fn a_run_ends_with_its_own_process() {
     assert_eq!(code, Some(7));
     assert!(lines.contains(&"presented=1".to_owned()), "{lines:?}");
     assert!(lines.contains(&"late".to_owned()), "{lines:?}");
-    // The child left behind prints without end: its lines end the run no later.
+    // This child prints without end.
     let (code, lines) = run("echo first; { yes | head -n 9000000; } & exit 3");
     assert_eq!(code, Some(3));
     assert_eq!(lines[0], "first");
     assert!(lines.len() < 9_000_000);
 }
 
-/// Unix only: the tool writes its process id to a pipe, which holds it until the test has read it.
+/// The write to the pipe blocks until the test reads the process id.
 #[cfg(unix)]
 #[test]
 fn a_thread_that_cannot_start_stops_the_tool() {
@@ -1264,7 +1239,6 @@ fn a_thread_that_cannot_start_stops_the_tool() {
     assert!(!asked.success(), "the tool was left running");
 }
 
-/// Unix only, as making a link needs `std::os::unix::fs::symlink`.
 #[cfg(unix)]
 #[test]
 fn a_linked_source_is_not_read() {
@@ -1306,4 +1280,34 @@ fn a_source_that_changes_is_refused() {
     let (longer, copy) = copied(b"123456", 4);
     assert_eq!(longer, Err(ErrorKind::InvalidData));
     assert_eq!(copy, b"1234", "never more than its first length");
+}
+
+#[test]
+fn a_kind_follows_no_link() {
+    let folder = TempFolder::new("kind");
+    let file = folder.path().join("file");
+    std::fs::write(&file, b"x").expect("write");
+    let mut fake = FakeSystem::new(Os::Linux);
+    fake.file(&file, b"x");
+    let systems: [&dyn System; 2] = [&RealSystem, &fake];
+    for system in systems {
+        let kind = |path: &Path| system.kind(path).map_err(|error| error.kind());
+        assert_eq!(kind(&file), Ok(EntryKind::File));
+        assert_eq!(kind(folder.path()), Ok(EntryKind::Folder));
+        assert_eq!(kind(&folder.path().join("none")), Err(ErrorKind::NotFound));
+    }
+    fake.link(&file, folder.path());
+    assert_eq!(fake.kind(&file).expect("read"), EntryKind::Link);
+    #[cfg(unix)]
+    for target in [folder.path(), Path::new("/nowhere")] {
+        let link = folder.path().join("link");
+        std::os::unix::fs::symlink(target, &link).expect("a link");
+        assert_eq!(RealSystem.kind(&link).expect("read"), EntryKind::Link);
+        std::fs::remove_file(&link).expect("removed");
+    }
+    #[cfg(unix)]
+    assert_eq!(
+        RealSystem.kind(Path::new("/dev/null")).expect("read"),
+        EntryKind::Other
+    );
 }

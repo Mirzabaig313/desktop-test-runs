@@ -1,6 +1,3 @@
-//! The Apple half of the template: its files, the platform subsets, the keys and the names that
-//! reach the plists, and the copy of the shell.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -37,7 +34,7 @@ fn text<'a>(files: &'a [Rendered], path: &str) -> &'a str {
     std::str::from_utf8(&file.bytes).unwrap_or_else(|_| panic!("{path} is not text"))
 }
 
-/// `text` without its comment lines, which may name the other platform's parts.
+/// Without comment lines, which may name the other platform.
 fn live(text: &str) -> String {
     text.lines()
         .filter(|line| !line.trim_start().starts_with('#'))
@@ -52,12 +49,10 @@ fn paths(files: &[Rendered]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The folder `templates/` inside this crate's sources.
 fn templates() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src/create/templates")
 }
 
-/// Every file below `root`, relative to it with `/`, without a Finder file.
 fn files_below(root: &Path) -> BTreeSet<String> {
     fn walk(folder: &Path, prefix: &str, found: &mut BTreeSet<String>) {
         for entry in std::fs::read_dir(folder).expect("a readable template folder") {
@@ -139,14 +134,13 @@ fn the_shell_copy_is_written_with_its_stamp() {
     );
 }
 
-/// The lab is Framebind's own (D-API-24): no manifest of a new app turns its feature on, and no
-/// setting its Swift condition.
+/// The lab is for Framebind's own tests.
 #[test]
 fn a_new_app_has_no_lab() {
     for file in app_for("android,ios,mac") {
         let path = in_unix_form(&file.path.to_string_lossy());
         if path.starts_with("apple/FramebindHost/") {
-            // The shell's own files name the condition around their lab code.
+            // The shell's own code names the condition.
             continue;
         }
         let Ok(text) = std::str::from_utf8(&file.bytes) else {
@@ -383,7 +377,7 @@ fn the_plists_carry_the_apps_names() {
     );
 }
 
-/// Without the key an iPhone runs the frame timer at 60 Hz at most, on a 120 Hz screen too.
+/// Without the key an iPhone draws at 60 Hz at most.
 #[test]
 fn iphone_apps_may_draw_at_120_hz() {
     let files = app_for("ios,mac");
@@ -409,7 +403,6 @@ fn the_privacy_manifest_marks_the_frameworks_part() {
     assert!(manifest.contains("<key>NSPrivacyTracking</key>\n\t<false/>"));
 }
 
-/// The files `Contents.json` names, with the pixel size each must have.
 fn icon_slots(contents: &str) -> Vec<(String, u32)> {
     let value = |line: &str, key: &str| {
         line.trim()
@@ -465,7 +458,7 @@ fn the_readme_follows_the_platforms() {
     let apple = app_for("ios,mac");
     let readme = text(&apple, "README.md");
     assert!(readme.contains("Its platforms are ios,mac"));
-    // Android's row of the commands table is the bare `framebind run`.
+    // Android's row of the table is the bare `framebind run`.
     assert!(!readme.contains("`framebind run`") && !readme.contains("namespace"));
     assert!(
         !readme.contains("framebind add"),
@@ -482,7 +475,6 @@ fn app_with_id(list: &str, id: &str) -> Vec<Rendered> {
     render(&Values::new("hello-app", id, "Hello App").with_platforms(platforms)).expect("rendered")
 }
 
-/// The `CFBundleIdentifier` value of a plist.
 fn bundle_identifier(plist: &str) -> &str {
     let (_, after) = plist
         .split_once("<key>CFBundleIdentifier</key>\n\t<string>")

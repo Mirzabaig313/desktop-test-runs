@@ -2,14 +2,10 @@
 import FramebindHostFFI
 import UIKit
 
-/// The host actions the request drain (`RequestDrain.swift`) hands here, as Android's
-/// `PlatformActions` carries them out: open a link, share a text, play a haptic, open the app's
-/// settings page. Main thread only; it logs nothing, and no field keeps a link or a text: each is
-/// handed to UIKit in the call that got it. A `String` cannot be wiped, and the share sheet holds
-/// its text until the sheet goes. A link the shell refuses and a start that fails end with the
-/// refusal feedback, with no answer to the app.
+/// Opens links and the settings page, shares text and plays haptics for the app. A link that is
+/// refused or that no app opens plays the error haptic.
 extension HostView {
-    /// Carries out a host action just taken. False for any other kind.
+    /// Carries out one of these requests. False for any other kind.
     func performAction(_ request: HostRequest, _ session: HostSession) -> Bool {
         switch request.kind {
         case Int32(FRAMEBIND_REQUEST_OPEN_URL):
@@ -29,20 +25,17 @@ extension HostView {
         return true
     }
 
-    /// Whether this view's scene is the one in use. Core drops the pending actions in the
-    /// background; one drained while the scene is shown but not active (a system alert or Control
-    /// Center over it) is dropped here, and the app is not told.
+    /// A request that comes while a system alert or Control Center is over the app is dropped, and
+    /// the app is not told.
     private var isActive: Bool { window?.windowScene?.activationState == .foregroundActive }
 
-    /// Opens a link that passes the shell's own check (`LinkRule`).
     private func openLink(_ text: String) {
         guard let url = LinkRule.url(text) else { return refuse() }
         UIApplication.shared.open(url) { [weak self] opened in if !opened { self?.refuse() } }
     }
 
-    /// Shows the share sheet with `text` as plain text, from the topmost controller the window
-    /// presents; on an iPad as a popover from this view's centre. Nothing when a sheet is already
-    /// being shown or dismissed.
+    /// Shows the share sheet, on an iPad as a popover at this view's centre. Nothing happens while
+    /// another sheet is opening or closing.
     private func share(_ text: String) {
         guard !text.isEmpty, var top = window?.rootViewController else { return }
         while let shown = top.presentedViewController { top = shown }
@@ -57,15 +50,13 @@ extension HostView {
         shareSheet = sheet
     }
 
-    /// Takes the share sheet away, with what it shows of the text and anything presented over it: the
-    /// app is leaving the screen.
+    /// Closes the share sheet, and what is presented over it, before the app leaves the screen.
     func dismissShareSheet() {
         shareSheet?.presentingViewController?.dismiss(animated: false)
         shareSheet = nil
     }
 
-    /// Plays haptic `kind` (`FRAMEBIND_HAPTIC_*`); an unknown kind plays nothing. UIKit follows
-    /// the system's haptics setting, and plays nothing on a device without a Taptic Engine or on
+    /// UIKit follows the system's haptics setting, and plays nothing without a Taptic Engine or on
     /// a Mac.
     private func playHaptic(_ kind: Int64) {
         switch kind {
@@ -88,8 +79,6 @@ extension HostView {
         }
     }
 
-    /// The refusal feedback, Android's `REJECT` haptic: played for a link the shell refuses and a
-    /// start no app took.
     private func refuse() {
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }

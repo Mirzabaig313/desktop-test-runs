@@ -17,7 +17,7 @@ use crate::test_support::{font, queued_events};
 
 const SCALE: f32 = 2.0;
 
-/// An app with one button labelled "Tap", painted at [`SCALE`], and how often it was tapped.
+/// A button labelled "Tap", painted at [`SCALE`], and how often it was tapped.
 fn tapper() -> (App, Rc<Cell<u32>>) {
     let taps = Rc::new(Cell::new(0));
     let t = Rc::clone(&taps);
@@ -76,7 +76,7 @@ fn bad_values_are_rejected() {
     ] {
         assert_eq!(hover(ACTION_HOVER_MOVE, x, y), None, "hover at {x}, {y}");
     }
-    // Down, up, move, cancel and the others are touches, not hovers.
+    // Touches, not hovers.
     for bad in [0, 1, 2, 3, 8, 11, -1] {
         assert_eq!(hover(bad, 1.0, 2.0), None, "motion action {bad}");
     }
@@ -84,14 +84,13 @@ fn bad_values_are_rejected() {
         assert_eq!(hover(good, 1.0, 2.0), Some((good, 1.0, 2.0)));
     }
 
-    // Through the bridge: a rejected hover does nothing, not even start the adapter.
+    // A rejected hover does not even start the adapter.
     let (mut app, _) = tapper();
     let mut a11y = A11y::default();
     assert!(!a11y.hover(&mut app, SCALE, None, ACTION_HOVER_ENTER, f32::NAN, 10.0));
     assert!(!a11y.hover(&mut app, SCALE, None, 3, 10.0, 10.0));
     assert_eq!(a11y.trees_built(), 0, "the adapter is still inactive");
     assert!(a11y.take_events(&mut app, SCALE, None).is_empty());
-    // A rejected virtual id never reaches the adapter.
     let mut due = false;
     assert!(!a11y.act(&mut app, SCALE, &mut due, -2, false, |_, _, _| {
         panic!("a bad id reaches the adapter")
@@ -117,7 +116,6 @@ fn initial_tree_comes_from_the_app() {
     assert_eq!(initial.tree.as_ref().map(|t| t.root), Some(NodeId(0)));
     labelled(&initial, "Tap");
 
-    // A hover on the button starts the adapter, which asks for exactly that tree.
     let mut a11y = A11y::default();
     assert!(a11y.hover(&mut app, SCALE, None, ACTION_HOVER_ENTER, 40.0, 40.0));
     assert_eq!(a11y.trees_built(), 1);
@@ -143,7 +141,7 @@ fn action_handler_reaches_app_and_schedules_frame() {
     assert_eq!(taps.get(), 1);
     assert!(frame_due, "a frame shows what the click changed");
 
-    // An id the app never handed out is refused, and wants no frame.
+    // An id the app never handed out.
     let mut frame_due = false;
     let mut actions = Actions {
         app: &mut app,
@@ -158,7 +156,6 @@ fn action_handler_reaches_app_and_schedules_frame() {
 
 #[test]
 fn refusals_reach_java() {
-    // `performAction`'s answer from what the adapter returned and what the app said.
     assert!(!accepted(false, None), "the adapter did not know it");
     assert!(
         accepted(true, None),
@@ -172,20 +169,17 @@ fn refusals_reach_java() {
     let mut a11y = A11y::default();
     let mut due = false;
 
-    // Unknown to the adapter.
     assert!(!a11y.act(&mut app, SCALE, &mut due, 0, false, |_, _, _| None));
-    // Done by the adapter alone: its events are raised.
+    // Done by the adapter alone.
     assert!(a11y.act(&mut app, SCALE, &mut due, 0, false, |_, _, _| some_events()));
     assert_eq!(a11y.pending.len(), 1);
-    // Refused by the app (a stale node): false, and its events (a click's
-    // `EVENT_VIEW_CLICKED`) are dropped, never raised.
+    // Refused by the app: the click's `EVENT_VIEW_CLICKED` is dropped.
     assert!(!a11y.act(&mut app, SCALE, &mut due, 0, false, |_, h, _| {
         h.do_action(click(NodeId(1 << 40)));
         some_events()
     }));
     assert_eq!(a11y.pending.len(), 1, "nothing more to raise");
     assert!(!due);
-    // Carried out: true, a frame, and the events.
     assert!(a11y.act(&mut app, SCALE, &mut due, 0, false, |_, h, _| {
         h.do_action(click(tap));
         some_events()
@@ -197,7 +191,7 @@ fn refusals_reach_java() {
 
 #[test]
 fn optimistic_actions_are_the_selection_moves() {
-    // ACTION_SET_SELECTION and ACTION_NEXT/PREVIOUS_AT_MOVEMENT_GRANULARITY.
+    // `ACTION_SET_SELECTION` and `ACTION_NEXT/PREVIOUS_AT_MOVEMENT_GRANULARITY`.
     for code in [1 << 17, 1 << 8, 1 << 9] {
         assert!(optimistic(code), "action {code}");
     }
@@ -221,25 +215,23 @@ fn optimistic_actions_are_the_selection_moves() {
 fn refusals_rebuild_nothing() {
     let (mut app, _) = tapper();
     let mut a11y = A11y::default();
-    // As after the host's first frame: the paint's change is taken while TalkBack is off.
+    // Takes the first paint's change while TalkBack is off.
     a11y.sync(&mut app, SCALE, None);
     assert!(a11y.hover(&mut app, SCALE, None, ACTION_HOVER_ENTER, 40.0, 40.0));
     drop(a11y.take_events(&mut app, SCALE, None));
     assert_eq!(a11y.trees_built(), 1);
     let mut due = false;
 
-    // A refused selection move: undone in the adapter, with no tree built and no event.
     assert!(!a11y.act(&mut app, SCALE, &mut due, 0, true, |_, h, _| {
         h.do_action(click(NodeId(1 << 40)));
         some_events()
     }));
     assert_eq!(a11y.trees_built(), 1, "no tree for a refused selection");
     assert!(a11y.pending.is_empty(), "nothing to raise");
-    // The adapter holds the app's tree: the app's tree again changes nothing.
+    // The adapter already holds this tree.
     a11y.update(&mut app, SCALE);
     assert!(a11y.pending.is_empty(), "the adapter matches the app");
 
-    // A refused click: nothing moved in the adapter, so nothing is sent again.
     let built = a11y.trees_built();
     assert!(!a11y.act(&mut app, SCALE, &mut due, 0, false, |_, h, _| {
         h.do_action(click(NodeId(1 << 40)));
@@ -262,7 +254,6 @@ fn a_selection_move_is_undone_when_the_app_panics() {
     }));
     assert!(panicked.is_err(), "the panic goes on");
     assert_eq!(a11y.reverts, 1, "undone first");
-    // Any other action's panic has nothing to undo.
     let panicked = catch_unwind(AssertUnwindSafe(|| {
         a11y.act(&mut app, SCALE, &mut due, 0, false, |_, _, _| {
             panic!("the app's handler");
@@ -350,8 +341,7 @@ fn scroll_positions_become_px() {
 const FRAME_NS: i64 = 16_666_667;
 const INTERVAL_NS: i64 = 100_000_000;
 
-/// An app whose content moves down by `offset` dp (as a scroll or an animation moves it),
-/// with a text field in it; painted once, with the adapter started.
+/// Content that moves down by `offset` dp, with a text field in it. The adapter is started.
 struct Moving {
     app: App,
     a11y: A11y,
@@ -397,7 +387,7 @@ fn moving() -> Moving {
 }
 
 impl Moving {
-    /// Frame `n`, with the content moved to `n` dp first, and the sync after it.
+    /// Moves the content to `n` dp, then draws frame `n` and syncs.
     fn step(&mut self, n: i64) {
         self.app.update(|| self.offset.set(n as f32));
         self.app.frame(n * FRAME_NS).expect("a move paints");
@@ -424,7 +414,6 @@ fn a_steady_frame_builds_nothing() {
 #[test]
 fn motion_is_sent_once_per_interval_and_once_at_rest() {
     let mut m = moving();
-    // A second of moving frames at 60 Hz.
     for n in 1..=60 {
         m.step(n);
     }
@@ -433,18 +422,17 @@ fn motion_is_sent_once_per_interval_and_once_at_rest() {
         (9..=11).contains(&moving),
         "{moving} updates in a second of motion"
     );
-    // The last move is owed, and due one interval after the last update.
+    // The last move is due one interval after the last update.
     let deadline = m.a11y.deadline_ns(&m.app).expect("the last move is owed");
     assert!(deadline > 60 * FRAME_NS && deadline <= 60 * FRAME_NS + INTERVAL_NS);
-    // Not before then, even from a call that is no frame (an event flush).
+    // Not before then, even from an event flush.
     drop(m.a11y.take_events(&mut m.app, SCALE, Some(deadline - 1)));
     assert_eq!(m.a11y.trees_built() - 1, moving);
-    // At rest, the frame at the deadline sends it, and nothing is owed after.
     assert!(m.app.frame(deadline).is_none(), "nothing moves");
     m.a11y.sync(&mut m.app, SCALE, Some(deadline));
     assert_eq!(m.a11y.trees_built() - 1, moving + 1, "the final update");
     assert_eq!(m.a11y.deadline_ns(&m.app), None);
-    // The screen reader ends on the true state: what a fresh build gives.
+    // What a fresh build gives.
     let last = m.a11y.last_tree().expect("handed over").clone();
     assert_eq!(last, tree(&mut m.app, SCALE));
 }
@@ -454,27 +442,22 @@ fn focus_text_and_selection_go_out_at_once_mid_motion() {
     let mut m = moving();
     m.step(1);
     let built = m.a11y.trees_built();
-    // The next frame's move waits: the last update was one frame ago.
     m.step(2);
     assert_eq!(m.a11y.trees_built(), built, "a move waits");
-    // A focus move in the middle of the motion does not.
     let (env, field) = (m.env, m.field);
     m.app.update(|| env.focus.set(Some(field)));
     m.step(3);
     assert_eq!(m.a11y.trees_built(), built + 1, "the focus at once");
     assert!(!m.a11y.pending.is_empty(), "its events are queued");
-    // Nor typing, nor a selection move, frame after frame.
     let buffer = m.buffer;
     m.app.update(|| buffer.update(|b| b.insert("a")));
     m.step(4);
     assert_eq!(m.a11y.trees_built(), built + 2, "the text at once");
-    // A selection shows in the frame after its paint publishes the editor's marks: it goes
-    // in that frame, though the last update was two frames ago.
+    // A selection shows in the frame after its paint publishes the editor's marks.
     m.app.update(|| buffer.update(|b| b.select(0, 1)));
     m.step(5);
     m.step(6);
     assert_eq!(m.a11y.trees_built(), built + 3, "the selection at once");
-    // The motion alone waits again.
     m.step(7);
     assert_eq!(m.a11y.trees_built(), built + 3);
     assert!(m.a11y.deadline_ns(&m.app).is_some());
@@ -483,13 +466,13 @@ fn focus_text_and_selection_go_out_at_once_mid_motion() {
 #[test]
 fn a_hover_sees_a_held_change() {
     let mut m = moving();
-    // Sent at frame 1; frames 2 to 6 are held (the interval ends at frame 7).
+    // Sent at frame 1, held until frame 7.
     for n in 1..=6 {
         m.step(n);
     }
     let built = m.a11y.trees_built();
     assert!(m.a11y.deadline_ns(&m.app).is_some(), "the move is held");
-    // Touch exploration reads the adapter's tree: it gets the screen as it is now.
+    // Touch exploration gets the screen as it is now.
     m.a11y.hover(
         &mut m.app,
         SCALE,
@@ -502,12 +485,10 @@ fn a_hover_sees_a_held_change() {
     assert_eq!(m.a11y.deadline_ns(&m.app), None);
     let last = m.a11y.last_tree().expect("handed over").clone();
     assert_eq!(last, tree(&mut m.app, SCALE));
-    // That update starts a new interval: frame 7 (an interval after frame 1, but one frame
-    // after the hover) is held, so a hover in a scroll costs no extra update.
+    // The hover's update started a new interval, so frame 7 is held.
     m.step(7);
     assert_eq!(m.a11y.trees_built(), built + 1, "the window restarted");
     assert!(m.a11y.deadline_ns(&m.app).is_some());
-    // A rejected hover still does nothing.
     m.step(8);
     m.step(9);
     let built = m.a11y.trees_built();
@@ -527,7 +508,7 @@ fn node_queries_send_no_held_change() {
     drop(m.a11y.pending.take());
     let built = m.a11y.trees_built();
     let deadline = m.a11y.deadline_ns(&m.app).expect("the move is held");
-    // As `node_info` and `find_focus` do, with the adapter's part stood in for.
+    // As `node_info` and `find_focus` do.
     let asked = m.a11y.query(&mut m.app, SCALE, |_, _| "answered");
     assert_eq!(asked, "answered");
     assert_eq!(m.a11y.trees_built(), built, "nothing sent");
@@ -537,13 +518,12 @@ fn node_queries_send_no_held_change() {
 
 #[test]
 fn without_a_service_or_a_clock_nothing_waits() {
-    // Inactive: the change is taken, nothing is built, and nothing is owed.
     let (mut app, _) = tapper();
     let mut a11y = A11y::default();
     a11y.sync(&mut app, SCALE, Some(0));
     assert_eq!(a11y.trees_built(), 0);
     assert_eq!(a11y.deadline_ns(&app), None);
-    // No clock (no surface draws, so no frame would come to send it): at once.
+    // No surface draws, so no frame would come to send it.
     let mut m = moving();
     m.step(1);
     let built = m.a11y.trees_built();
@@ -568,7 +548,7 @@ fn the_interval_comes_from_the_platform_within_bounds() {
     }
 }
 
-/// The announcements in `update`: its live nodes' ids, texts and politeness.
+/// The ids, texts and politeness of the live nodes in `update`.
 fn announced(update: &TreeUpdate) -> Vec<(NodeId, String, accesskit::Live)> {
     update
         .nodes
@@ -586,8 +566,7 @@ fn an_announcement_is_sent_at_once_even_mid_scroll() {
     assert_eq!(m.a11y.trees_built(), built, "the move is held");
     assert!(m.a11y.deadline_ns(&m.app).is_some());
 
-    // Announced by a handler in the middle of the motion: it goes on the next frame, though
-    // the last update was two frames ago, and the move held back goes with it.
+    // It goes on the next frame and takes the held move along.
     m.app.update(|| announce("Copied", Urgency::Polite));
     assert_eq!(m.app.accessibility_urgency(), AccessibilityChange::Urgent);
     m.step(3);
@@ -600,16 +579,13 @@ fn an_announcement_is_sent_at_once_even_mid_scroll() {
         (said[0].1.as_str(), said[0].2),
         ("Copied", accesskit::Live::Polite)
     );
-    // The screen at frame 3, with the move: what a fresh build gives (which keeps the
-    // shown announcement as it is).
+    // What a fresh build gives, which keeps the shown announcement.
     assert_eq!(handed, tree(&mut m.app, SCALE));
 
-    // The motion alone waits again.
     m.step(4);
     assert_eq!(m.a11y.trees_built(), built + 1);
     assert!(m.a11y.deadline_ns(&m.app).is_some());
-    // With no frame at all (a plugin's reply, say): the flush after the call sends it,
-    // with the move held since frame 4.
+    // Without a frame, as for a plugin's reply, the flush sends it.
     m.app.update(|| announce("Failed", Urgency::Assertive));
     drop(
         m.a11y
@@ -631,8 +607,8 @@ fn an_announcement_is_sent_at_once_even_mid_scroll() {
         "the first still shown"
     );
 
-    // The motion goes on. "Copied"'s time counts from frame 4 (the first frame after its
-    // hand-over); once over, its removal is a routine change, sent within one interval.
+    // The time of "Copied" counts from frame 4. Its removal is a routine change, sent within an
+    // interval.
     let mut gone_at = None;
     for n in 5..=100 {
         m.step(n);
@@ -664,9 +640,8 @@ fn an_announcement_raises_one_platform_event() {
     assert_eq!(a11y.trees_built(), built + 1, "one update");
     assert_eq!(events.len(), 1, "one batch for the flush to raise");
     let after = a11y.last_tree().expect("handed over").clone();
-    // What the adapter diffs: one node added, under the root, and nothing else changed.
-    // Its `node_added` raises `TYPE_WINDOW_CONTENT_CHANGED` from an included node that is
-    // live and has a content description (a label's value): the live-region event, one.
+    // The adapter's diff finds one new node, live and with a label, so it raises one live-region
+    // event.
     let known = |id: &NodeId| before.nodes.iter().any(|(b, _)| b == id);
     let added: Vec<_> = after.nodes.iter().filter(|(id, _)| !known(id)).collect();
     assert_eq!(added.len(), 1, "one node added");
@@ -695,8 +670,7 @@ fn an_announcement_raises_one_platform_event() {
         }
     }
 
-    // The same text again is a new node, so it is heard again; the first, still shown, is
-    // handed over unchanged (no second event for it).
+    // The same text again is a new node, so it is heard again. The first is handed over unchanged.
     let first = node.clone();
     app.update(|| announce("Copied", Urgency::Polite));
     drop(a11y.take_events(&mut app, SCALE, None));
@@ -715,18 +689,15 @@ fn announcements_are_kept_only_while_a_service_is_active() {
     let (mut app, _) = tapper();
     let mut a11y = A11y::default();
     a11y.set_interval_ms(50);
-    // As after the host's first frame: the paint's change is taken while TalkBack is off.
+    // Takes the first paint's change while TalkBack is off.
     a11y.sync(&mut app, SCALE, None);
-    // Inactive: nothing kept, nothing built.
     app.update(|| announce("Copied", Urgency::Polite));
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::None);
     a11y.sync(&mut app, SCALE, None);
     assert_eq!(a11y.trees_built(), 0);
-    // A service asks: from then on they are kept.
     assert!(a11y.hover(&mut app, SCALE, None, ACTION_HOVER_ENTER, 40.0, 40.0));
     app.update(|| announce("Copied", Urgency::Polite));
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::Urgent);
-    // Accessibility goes off before it was sent: dropped with the adapter.
     a11y.deactivate(&mut app);
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::None);
     assert_eq!(a11y.trees_built(), 0, "a fresh adapter");
@@ -737,8 +708,7 @@ fn announcements_are_kept_only_while_a_service_is_active() {
     assert_eq!(app.accessibility_urgency(), AccessibilityChange::None);
 }
 
-/// An app with one adjustable slider labelled "Volume", 50 in 0 to 100 and read as "50%",
-/// painted at [`SCALE`], and what its handler was asked.
+/// A slider labelled "Volume" at 50 of 0 to 100, read as "50%", and what its handler was asked.
 fn slider() -> (App, Rc<RefCell<Vec<Adjust>>>) {
     let asked: Rc<RefCell<Vec<Adjust>>> = Rc::default();
     let a = Rc::clone(&asked);
@@ -771,12 +741,9 @@ fn slider() -> (App, Rc<RefCell<Vec<Adjust>>>) {
     (app, asked)
 }
 
-/// The slider's node: what the adapter reads before it sends `Increment`, `Decrement` or
-/// `SetValue`. Its `ACTION_SCROLL_FORWARD` and `ACTION_SCROLL_BACKWARD` become `Increment` and
-/// `Decrement` with no data on a node that offers them (`adapter.rs`, `perform_action`), and
-/// `ACTION_SET_PROGRESS` becomes `SetValue` with the progress as a number on a node that offers
-/// it and has a numeric value (`set_progress`). The patched adapter keeps the range beside the
-/// value (`vendor/accesskit_android/PATCHES.md`).
+/// The slider's node, after checking what the adapter reads before it sends `Increment`,
+/// `Decrement` or `SetValue`. The adapter makes these of `ACTION_SCROLL_FORWARD`,
+/// `ACTION_SCROLL_BACKWARD` and `ACTION_SET_PROGRESS`.
 fn slider_node(app: &mut App) -> NodeId {
     let update = app.accessibility_tree();
     let id = labelled(&update, "Volume");
@@ -798,7 +765,6 @@ fn slider_node(app: &mut App) -> NodeId {
     id
 }
 
-/// The request the adapter builds for `action` on `node` with `data`.
 fn adjust_request(node: NodeId, action: Action, data: Option<ActionData>) -> ActionRequest {
     ActionRequest {
         action,
@@ -808,7 +774,7 @@ fn adjust_request(node: NodeId, action: Action, data: Option<ActionData>) -> Act
     }
 }
 
-/// `ACTION_SET_PROGRESS`'s request: the adapter widens Java's `float` to the request's number.
+/// The adapter widens Java's `float`.
 fn set_progress(node: NodeId, progress: f32) -> ActionRequest {
     adjust_request(
         node,
@@ -864,7 +830,7 @@ fn the_adapter_refuses_a_nan_set_value() {
     let (mut app, asked) = slider();
     let node = slider_node(&mut app);
     let mut a11y = A11y::default();
-    // Java's `Bundle.getFloat` hands any float on: NaN and the infinities reach Rust.
+    // Java's `Bundle.getFloat` hands on any float.
     for progress in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let mut due = false;
         assert!(
@@ -883,10 +849,8 @@ fn the_adapter_refuses_a_nan_set_value() {
     assert!(asked.borrow().is_empty());
 }
 
-/// A merged card (`BuildCx::set_merge_semantics`) reaches the adapter as one `Group` node named
-/// by its texts, with no node of its own for either text. The adapter's node info for it (a
-/// plain `android.view.View`, read by that name) is pinned in the vendored adapter's
-/// `a_named_group_is_a_view_read_by_its_name`.
+/// The node info made of it is tested in the forked adapter
+/// (`a_named_group_is_a_view_read_by_its_name`).
 #[test]
 fn a_merged_card_reaches_the_adapter_as_one_node() {
     let painter = TextPainter::with_collection(FontCollection::single(font()));

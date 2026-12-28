@@ -5,12 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# The app's views. They build and test on the development machine, with no platform in them; the
-# host crates (`{{crate}}-android`, `{{crate}}-apple`, `{{crate}}-desktop`) make them the app of each platform.
+# The app's views. They hold no platform code, so they build and test on any computer.
 [dependencies]
 framebind-core.workspace = true
 framebind-widgets.workspace = true
 
 [dev-dependencies]
-# The test harness: an app with a fake clock and a font, driven through its accessibility tree.
+# Runs the app in a test, without a device.
 framebind-test.workspace = true

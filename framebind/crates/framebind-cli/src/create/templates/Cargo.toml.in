@@ -1,4 +1,4 @@
-# The app's Cargo workspace: the views crate and one host crate for each platform.
+# The crate with the app's views, and one crate for each platform.
 [workspace]
 resolver = "3"
 members = [
@@ -20,11 +20,8 @@ edition = "2024"
 rust-version = "1.101"
 publish = false
 
-# Every Framebind part at exactly one version: the Rust hosts (framebind-android, framebind-apple,
-# framebind-desktop) and the Kotlin host (dev.framebind:host in android/app/build.gradle.kts) must match, and before
-# 1.0 a minor version may change the API. To move to another Framebind version, change it here
-# and, for an Android app, in android/build.gradle.kts and in android/app/build.gradle.kts, with
-# the matching framebind tool.
+# All Framebind crates must have the same version. To move to another one, change it here
+# and in the build.gradle.kts files of an Android app, and use the framebind tool of that version.
 [workspace.dependencies]
 {{#android}}
 framebind-android = "={{version}}"
@@ -40,10 +37,7 @@ framebind-test = "={{version}}"
 framebind-widgets = "={{version}}"
 
 {{#android}}
-# The Rust library of a debug APK: the Gradle plugin builds it with `--profile android-dev`.
-# Optimised as a release is, with the debug checks kept, so a debug build on a phone runs near
-# release speed and still catches overflows. Host `cargo build` and `cargo test` stay on `dev`.
-# Profiles apply from the workspace's own manifest only, so the app keeps its own copy.
+# The Rust library of a debug APK: nearly as fast as a release, but with debug checks.
 [profile.android-dev]
 inherits = "dev"
 opt-level = 2
@@ -56,12 +50,11 @@ lto = true
 codegen-units = 1
 strip = true
 opt-level = 3
-# No path of the machine that built it, and so no user name, in a finished app.
+# Keeps paths of your machine, and so your user name, out of the finished app.
 trim-paths = "object"
 
-# Built for size: crates whose code runs mostly when a screen is made or when the system calls. The
-# framework's own workspace builds them so too; core, layout, text and render, which carry a frame,
-# stay at 3. Cargo warns about a name here that is no dependency of the app.
+# Built for size, since these crates do little work in each frame. Remove an entry when the app no
+# longer uses the crate, or Cargo warns about it.
 [profile.release.package.accesskit]
 opt-level = "s"
 

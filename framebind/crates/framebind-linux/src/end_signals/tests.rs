@@ -33,8 +33,8 @@ fn handler_of(signal: c_int) -> usize {
     action_of(signal).expect("the action is read").handler
 }
 
-/// One test, since a signal's action is the process's. Each signal is sent once, while it is
-/// handled: a second one would end the tests.
+/// One test, because a signal's action belongs to the process. Each signal is sent once: a second
+/// one would end the test process.
 #[test]
 fn a_signal_asks_once_and_wakes_the_loop() {
     let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).expect("an eventfd");
@@ -43,7 +43,7 @@ fn a_signal_asks_once_and_wakes_the_loop() {
         let mut count = [0u8; 8];
         rustix::io::read(&*wake, &mut count).map(|_| u64::from_ne_bytes(count))
     };
-    // A shell starts a background job with `SIGINT` ignored, and the host then leaves it so.
+    // The test may itself have started with `SIGINT` ignored, as a shell's background job does.
     for signal in SIGNALS {
         assert!(set_action(signal, &SigAction::of(SIG_DFL, 0)));
     }
@@ -52,7 +52,7 @@ fn a_signal_asks_once_and_wakes_the_loop() {
     for (signal, number) in [(Signal::TERM, SIGTERM), (Signal::INT, SIGINT)] {
         assert_ne!(handler_of(number), SIG_DFL, "taken over");
         kill_process(getpid(), signal).expect("sent");
-        // The kernel hands it to a thread of its choice before that thread goes on.
+        // The kernel may deliver it to another thread, later.
         while !ASKED.load(Ordering::Acquire) {
             std::thread::yield_now();
         }
@@ -65,7 +65,7 @@ fn a_signal_asks_once_and_wakes_the_loop() {
     }
     drop(signals);
 
-    // A process started with a signal ignored goes on ignoring it.
+    // A signal that was ignored at the start stays ignored.
     assert!(set_action(SIGINT, &SigAction::of(SIG_IGN, 0)));
     let signals = EndSignals::take(Arc::clone(&wake));
     assert_eq!(handler_of(SIGINT), SIG_IGN);

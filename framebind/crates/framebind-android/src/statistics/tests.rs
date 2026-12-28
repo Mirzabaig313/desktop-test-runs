@@ -27,7 +27,6 @@ fn the_vulkan_line_adds_gpu_when_given() {
 
 #[test]
 fn the_two_facts_print_apart() {
-    // `depth` and `occlusion_precise` are independent: each key follows its own fact.
     let facts = |depth, occlusion_precise| GpuFacts {
         name: "g",
         driver: 1,

@@ -1,9 +1,7 @@
-//! The widget gallery as a desktop app on Windows and Linux: `framebind-desktop` hosts it, and
-//! its `app!` line below writes this binary's `fn main`. On any other target the binary builds
-//! and exits with the unsupported code.
+//! The widget gallery as a desktop app for Windows and Linux. The `app!` line below writes `fn
+//! main`. On any other target the binary exits with the unsupported code.
 
-// A release build on Windows is linked for the `windows` subsystem, so no console window opens
-// beside the app; a debug build keeps the console for its log lines.
+// No console window beside a release build. A debug build keeps it for its log lines.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
@@ -18,28 +16,25 @@ use framebind_widgets::{SOFT, window_bar};
 #[cfg(test)]
 mod tests;
 
-/// The window's title, and the app's name in a Linux desktop's menu. `scripts/build-desktop.sh` reads
-/// this line and the next for the app's `.desktop` file, so each stays one line of this form.
+/// The window's title and the app's name in a Linux desktop's menu. `scripts/build-desktop.sh`
+/// reads this line and `APP_ID`'s, so each stays on one line in this form.
 const TITLE: &str = "Framebind Gallery";
 
-/// The app id: a Linux desktop shows the app's notifications only with `<app id>.desktop` installed.
+/// A Linux desktop shows the app's notifications only with `<app id>.desktop` installed.
 const APP_ID: &str = "dev.framebind.gallery";
 
-/// The plain gallery: it starts with the Soft look, and the Lab page's Look switch offers Glass.
-/// Neither desktop has a look package of its own.
+/// Starts with the Soft look; the Lab page's Look switch offers Glass.
 fn plain_gallery() -> impl View {
     gallery_with_overlay(SOFT, GLASS, Layout::Soft, header_bar)
 }
 
-/// The window's header bar over the gallery: it shows only where the app draws the window's
-/// frame (GNOME), and fills the top of the safe area, inside which the gallery keeps its pages.
-/// The lab roots have none: a measure run needs no window buttons.
+/// Shows only where the app draws the window's frame, as on GNOME. The lab roots have none, as a
+/// measure run needs no window buttons.
 fn header_bar() -> Box<dyn View> {
     Box::new(window_bar(TITLE))
 }
 
-/// The root for the screen the lab channel's `open` key names, with the plain gallery's looks:
-/// Soft at the start and Glass behind the Lab page's Look switch. A screen this app does not know
+/// The root for the screen that the lab channel's `open` key names. A screen this app does not know
 /// gets the plain gallery.
 fn lab_root(screen: LabScreen) -> Box<dyn View> {
     let start = match screen {
@@ -57,9 +52,8 @@ fn lab_root(screen: LabScreen) -> Box<dyn View> {
     start.root_with_looks(SOFT, GLASS, Layout::Soft)
 }
 
-/// The HTTPS plugin's half of a measure build (`lab-https` in `Cargo.toml`): it allows the
-/// gallery's measure server alone, and trusts [`LAB_CERTIFICATE`] for it. An ordinary gallery sends
-/// no request and registers none, so its requests are answered as with no half.
+/// For a measure build: allows the gallery's measure server alone and trusts [`LAB_CERTIFICATE`]
+/// for it.
 #[cfg(feature = "lab-https")]
 fn https_half() -> HttpsHalf {
     use framebind_gallery::MEASURE_HOST;
@@ -69,8 +63,8 @@ fn https_half() -> HttpsHalf {
         .with_lab_anchor(MEASURE_HOST, LAB_CERTIFICATE)
 }
 
-/// The measure server's certificate, which the half trusts for [`MEASURE_HOST`] alone. On Windows
-/// the half takes no certificate, and the system has to trust it.
+/// The measure server's certificate. On Windows the half takes none, and the system has to trust
+/// it.
 #[cfg(feature = "lab-https")]
 const LAB_CERTIFICATE: &[u8] = include_bytes!(env!(
     "FRAMEBIND_LAB_HTTPS_CA",
@@ -86,8 +80,7 @@ framebind_desktop::app!(|| {
     use framebind_plugin_notifications_desktop::NotificationsHalf;
     use framebind_plugin_secure_store_desktop::SecureStoreHalf;
 
-    // The gallery is the lab app: it reports GPU time and lets the lab channel switch renderer
-    // stages on a release build and open on a lab screen, as on Android.
+    // The lab channel can switch renderer stages and start on a lab screen on a release build too.
     let config = AppConfig::new(plain_gallery)
         .with_window_identity(WindowIdentity::new(TITLE, APP_ID))
         .with_renderer(
@@ -101,16 +94,17 @@ framebind_desktop::app!(|| {
         .platform_half(FilePickerHalf::new())
         .platform_half(LiveUpdateHalf::new())
         .platform_half(NotificationsHalf::new())
-        // The window's own id, which keeps the gallery's values apart from another app's.
+        // Keeps the gallery's values apart from another app's.
         .platform_half(SecureStoreHalf::new(APP_ID).expect("APP_ID is the window's app id"));
-    // An app that sends requests registers the HTTPS half here too, with the hosts it may reach:
+    // An app that sends requests registers the HTTPS half too, with the hosts it may reach:
+    //
     //     .platform_half(
     //         HttpsHalf::new(&["api.example.com"], DEFAULT_CONCURRENCY)
     //             .expect("each host is a name, or a name and a port"),
     //     )
-    // The hosts are constants, so `expect` stops a misspelt one at the first start. Make the half in
-    // this closure, before the app starts a thread: an old libcurl is initialised in a process with
-    // one thread only. More is in the README of `framebind-plugin-https-desktop`.
+    //
+    // Make it in this closure, before the app starts a thread: an old libcurl must be initialised
+    // while the process has one thread only.
     #[cfg(feature = "lab-https")]
     let config = config.platform_half(https_half());
     config

@@ -1,46 +1,36 @@
-//! The fallback chain an Android `fonts.xml` describes, as the list
-//! [`FontCollection::from_chain`] takes.
+//! The fallback chain of an Android `fonts.xml`, for [`FontCollection::from_chain`].
 
 use framebind_text::{ChainFont, FaceName, FontCollection, FontData, TextError};
 
 use super::fonts_xml::{self, Family, FontEntry};
 
-/// The font collection of an Android `fonts.xml` (the 12 to 15 format), in the order
-/// [`font_list`] gives.
-///
-/// `load` reads a font file by the name `fonts.xml` gives. Only the primary font is read now;
-/// fallbacks are read when text first needs them, on the calling thread unless
-/// [`FontCollection::read_in_background`] moves that to a worker.
+/// The font collection of `xml`. Only the primary font is read now; `load` reads the others by file
+/// name when text first needs them.
 ///
 /// # Errors
 /// [`TextError::BadFontList`] when the file is malformed or its default font cannot be read,
-/// [`TextError::BadFont`] when that font does not parse. The caller then falls back to
-/// [`FontCollection::single`].
+/// [`TextError::BadFont`] when that font does not parse.
 pub(crate) fn collection<D: Into<FontData>>(
     xml: &str,
     prefer_lang: Option<&str>,
     load: impl FnMut(&str) -> Option<D> + Send + 'static,
 ) -> Result<FontCollection, TextError> {
     let (primary, fallbacks) = font_list(xml, prefer_lang)?;
-    // No language: the list is in its order already, and holds each face once.
+    // No language: the list is already in order.
     FontCollection::from_chain(primary, fallbacks, None, load)
 }
 
-/// The primary font and the fallbacks of `xml`:
-/// - the primary font is the regular (400, upright) font of the family named `sans-serif` (or
-///   of the first family when none has that name);
-/// - then each unnamed family in file order, by its regular font, skipping `variant="elegant"`
-///   families (the compact ones suit UI line heights) and the serif-only `fallbackFor` fonts;
-/// - with `prefer_lang` (a BCP 47 tag such as `"ja-JP"` or `"zh-Hant-HK"`, or just a language),
-///   families whose `lang` has the same language move to the front of the fallbacks, keeping
-///   their order. For Chinese, Traditional (`zh-Hant`) families come first for a Hant script or
-///   a TW, HK or MO region, and Simplified (`zh-Hans`) ones otherwise. That puts the right CJK
-///   face first on a Japanese, Korean or Chinese phone;
-/// - of the fallbacks with the same file and face the first in that order stays, and takes no
-///   language tag of the others.
+/// The primary font and the fallbacks of `xml`.
 ///
-/// The order is made here and not by `from_chain`, which merges equal faces, tags included,
-/// before it looks at the language: a face listed twice would get another place and other tags.
+/// - The primary is the regular font of the family `sans-serif`, or of the first family.
+/// - The fallbacks are the regular fonts of the unnamed families, in file order. The `elegant`
+///   variants are left out, as the compact ones suit UI line heights.
+/// - Families in the language of `prefer_lang` come first. For Chinese the script counts too:
+///   Traditional for a Hant script or a TW, HK or MO region, else Simplified.
+/// - Of equal fallbacks the first stays.
+///
+/// `from_chain` could order the list too, but it merges equal faces and their language tags before
+/// it looks at the language, which gives another order.
 fn font_list(
     xml: &str,
     prefer_lang: Option<&str>,
@@ -63,7 +53,7 @@ fn font_list(
     Ok((primary, without_duplicates(fallbacks)))
 }
 
-/// `fonts` with each file and face once, in the place of its first entry.
+/// Keeps the first entry of each file and face.
 fn without_duplicates(fonts: Vec<ChainFont>) -> Vec<ChainFont> {
     let mut kept: Vec<ChainFont> = Vec::with_capacity(fonts.len());
     for font in fonts {
@@ -77,7 +67,6 @@ fn without_duplicates(fonts: Vec<ChainFont>) -> Vec<ChainFont> {
     kept
 }
 
-/// The regular font of `family` as a chain entry with the family's language tags.
 fn regular_of(family: &Family) -> Option<ChainFont> {
     let font = regular(&family.fonts)?;
     Some(ChainFont::new(
@@ -87,8 +76,8 @@ fn regular_of(family: &Family) -> Option<ChainFont> {
     ))
 }
 
-/// The regular face of a family: upright and closest to weight 400 (the first such), else the
-/// first font. Serif-only `fallbackFor` fonts are never picked.
+/// Upright and closest to weight 400, else the first font. `fallbackFor` fonts stand in for the
+/// serif family only and are never picked.
 fn regular(fonts: &[FontEntry]) -> Option<&FontEntry> {
     let usable = || fonts.iter().filter(|f| !f.fallback_for);
     usable()
@@ -97,22 +86,21 @@ fn regular(fonts: &[FontEntry]) -> Option<&FontEntry> {
         .or_else(|| usable().next())
 }
 
-/// The language subtag of a locale tag ("ja" from "ja-JP" or "ja_JP"); none for "und" or "".
+/// "ja" of "ja-JP" or "ja_JP". `None` for "und" and "".
 fn language(tag: &str) -> Option<&str> {
     let lang = tag.split(['-', '_']).next()?.trim();
     (!lang.is_empty() && !lang.eq_ignore_ascii_case("und")).then_some(lang)
 }
 
-/// The script subtag of a locale tag (four letters, such as "Hant").
+/// The four-letter script subtag, such as "Hant".
 fn script(tag: &str) -> Option<&str> {
     tag.split(['-', '_'])
         .skip(1)
         .find(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
-/// What the system locale asks of the fallback order: the rule `FontCollection::from_chain`
-/// orders its list by, which `framebind-text` keeps private. The test
-/// `the_order_is_from_chains` holds the two together.
+/// What the system locale asks of the fallback order. `framebind-text` keeps the same rule private;
+/// the test `the_order_is_from_chains` compares the two.
 struct LocalePref<'a> {
     lang: &'a str,
     /// For Chinese only: "Hant" or "Hans".
@@ -135,8 +123,8 @@ impl<'a> LocalePref<'a> {
         Some(LocalePref { lang, script })
     }
 
-    /// 0: the language (and, for Chinese, the script); 1: the language in another script;
-    /// 2: anything else.
+    /// 0 for the language (and, for Chinese, the script), 1 for the language in another script, 2
+    /// for anything else.
     fn rank(&self, langs: &[String]) -> u8 {
         let mut best = 2;
         for tag in langs {

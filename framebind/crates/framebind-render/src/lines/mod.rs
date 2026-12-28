@@ -1,65 +1,29 @@
-//! Which pipeline draws each line under stage 1: the clamped line, which has no clip test, or
-//! today's line, which has.
+//! Chooses the pipeline of each line when the clamped pipelines draw.
 //!
-//! The other kinds are cut to their clip in the vertex stage (`clip/mod.rs`), because their
-//! rectangles are axis-aligned. A line is a turned rectangle, so no axis-aligned clamp can
-//! express a clip on it. A line needs no clip test when none of the pixels its quad covers lies
-//! outside its clip, and that is a question about where the quad is: [`line_inside_clip`] asks
-//! it of the quad's four corners.
+//! A line is a rotated rectangle, so its clip cannot be applied by clamping vertices. A line that
+//! lies inside its clip needs no clip test at all, and any other line keeps the test. Lines are
+//! drawn in runs of one choice, in push order, since a line may lie over another.
 //!
-//! **The rule.** The quad is `line.wgsl`'s: the segment's rectangle grown by the half-width
-//! plus [`LINE_FEATHER_PAD`](crate::scene::LINE_FEATHER_PAD) on every side and turned along the
-//! segment (`cost/mod.rs`'s `line_quad`, the one place the corners are computed). Let `s` be the
-//! clip snapped to whole pixels and to the surface (`clip::snap_clip`). The line is inside when
-//! `s` holds a pixel and all four corners are finite and lie in `s` on each axis:
-//!
-//! - a side of `s` that is not on the surface's edge is closed: a corner may lie on it and no
-//!   further. A pixel centre is half a pixel from every whole-pixel edge, so a quad that stops
-//!   on the edge covers no centre outside `s`, and `s` holds the centres the clip test keeps
-//!   (`clip/mod.rs`). Closed is safe, and conservative by up to half a pixel;
-//! - a side of `s` on the surface's edge (`x == 0`, `x + w == width`, and the same on `y`) is
-//!   open: nothing past the surface's edge is written, because the scissor equals the render
-//!   area, which lies inside the swapchain's extent, so a corner may lie past it by up to
-//!   [`MAX_LINE_OVERHANG_PX`]. A full-width divider, whose quad reaches past both sides, is
-//!   inside under a full-width clip.
-//!
-//! **The precondition.** `surface` covers every area the pass can shade: `record` and the lab
-//! pass the swapchain's extent, and a smaller render area (a damage `LOAD` pass) is on the safe
-//! side of it.
-//!
-//! **What keeps the test.** A NaN or infinite corner, a corner past an open side by more than
-//! [`MAX_LINE_OVERHANG_PX`] (the bound keeps the `f32` corner arithmetic within half a pixel of
-//! the `f64` rule on the closed sides), and a clip that keeps no pixel. The pad is what the
-//! shader's quad reaches, not what its coverage reaches, so a line whose stroke fills its clip
-//! but whose quad crosses a closed side keeps the test.
-//!
-//! **Runs.** A batch of lines draws as runs of one route each, in the order the lines were
-//! pushed: a line over another line must stay over it, so the lines are never sorted by route.
-//! A batch whose lines all route one way is one run and one draw; each change of route adds a
-//! draw. [`LineRoutes`] holds the route of each line the ring kept for a frame as one bit,
-//! filled once where the frame's instances are written and read while its draws are recorded;
-//! the ring's budget bounds it, a line the ring dropped is not routed, and it reuses its words,
-//! so a frame whose lines fit what an earlier frame needed allocates nothing.
+//! `surface` must cover everything the pass can shade.
 
 use std::ops::{Range, RangeInclusive};
 
 use crate::clip::snap_clip;
 use crate::cost::line_quad;
+use crate::draw_plan::runs_by;
 use crate::geometry::{Rect, Size};
 use crate::scene::{Kind, Line, Scene};
 
-/// How one line is drawn under stage 1.
+/// How a line is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LineRoute {
-    /// With today's line shader, which tests each pixel against the clip.
+    /// With a clip test per pixel. Right for any line.
     WithClipTest,
-    /// With the clamped line shader, which does not: the line lies inside its clip.
+    /// Without one, because the line lies inside its clip.
     WithoutClipTest,
 }
 
 impl LineRoute {
-    /// The route of `line` under `clip` on `surface`: without the clip test exactly when
-    /// [`line_inside_clip`] says so.
     pub(crate) fn of(line: &Line, clip: Rect, surface: Size) -> Self {
         if line_inside_clip(line, clip, surface) {
             Self::WithoutClipTest
@@ -69,14 +33,15 @@ impl LineRoute {
     }
 }
 
-/// How far past an open side of the snapped clip (a side on the surface's edge) a line's quad
-/// may reach, in px, and still draw with no clip test. A corner farther out, in either
-/// direction, keeps the test. It also keeps the `f32` arithmetic of the corners within half a
-/// pixel of the `f64` rule that decides.
+/// How far a line may reach past the surface and still draw without a clip test, in px. Up to here
+/// the shader's `f32` corners stay within half a pixel of the `f64` ones tested here.
 pub(crate) const MAX_LINE_OVERHANG_PX: u32 = 16_384;
 
-/// Whether every pixel the line's quad covers is inside `clip` snapped to `surface`, so the line
-/// can draw with no clip test. The module doc has the rule and the precondition on `surface`.
+/// Whether every pixel of the line's quad is inside `clip`.
+///
+/// The corners must lie in the clip snapped to whole pixels. They may lie on its edge, since a
+/// pixel centre is half a pixel away from it. On the surface's own edge they may lie past it, since
+/// nothing is drawn there.
 pub(crate) fn line_inside_clip(line: &Line, clip: Rect, surface: Size) -> bool {
     let snapped = snap_clip(clip.to_array(), surface);
     if snapped.is_empty() {
@@ -84,16 +49,15 @@ pub(crate) fn line_inside_clip(line: &Line, clip: Rect, surface: Size) -> bool {
     }
     let xs = allowed_span(snapped.x, snapped.w, surface.w);
     let ys = allowed_span(snapped.y, snapped.h, surface.h);
-    // `contains` is false for a NaN and for an infinity, so such a corner keeps the test.
+    // False for NaN and infinity.
     line_quad(line)
         .points()
         .iter()
         .all(|[x, y]| xs.contains(x) && ys.contains(y))
 }
 
-/// Where a corner may lie on one axis: the snapped columns (or rows) `start..start + len` of a
-/// surface `limit` px long, closed, with a side on the surface's edge open by
-/// [`MAX_LINE_OVERHANG_PX`].
+/// Where a corner may lie on one axis, for a clip of `start..start + len` on a surface of `limit`
+/// px.
 fn allowed_span(start: u32, len: u32, limit: u32) -> RangeInclusive<f64> {
     let overhang = f64::from(MAX_LINE_OVERHANG_PX);
     let end = start.saturating_add(len);
@@ -110,7 +74,7 @@ fn allowed_span(start: u32, len: u32, limit: u32) -> RangeInclusive<f64> {
     low..=high
 }
 
-/// The route of each line of a frame, one bit per line.
+/// The route of each line of a frame.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -119,9 +83,9 @@ fn allowed_span(start: u32, len: u32, limit: u32) -> RangeInclusive<f64> {
     )
 )]
 pub(crate) struct LineRoutes {
-    /// Bit `i` is set when line `i` draws without the clip test.
+    /// Bit `i` is set when line `i` needs no clip test.
     bits: Vec<u64>,
-    /// How many lines the bits describe; a line past it is not routed.
+    /// The number of lines with a valid bit.
     len: u32,
 }
 
@@ -140,10 +104,7 @@ impl LineRoutes {
         }
     }
 
-    /// Routes the first `kept` lines of `scene` on `surface`: the ones the ring kept for the
-    /// frame (the packed count of the line array), so the ring's budget bounds the words and a
-    /// dropped line is not routed. Grows the words only for a frame with more kept lines than
-    /// any earlier one.
+    /// Routes the first `kept` lines, those the ring holds.
     pub(crate) fn fill(&mut self, scene: &Scene, surface: Size, kept: u32) {
         let count = scene.lines.len().min(kept as usize);
         self.bits.clear();
@@ -156,8 +117,7 @@ impl LineRoutes {
         }
     }
 
-    /// The route of line `i`: with the test for a line that was not filled, which is right for
-    /// any line.
+    /// A line past the end keeps the clip test, which is right for any line.
     fn route(&self, i: u32) -> LineRoute {
         if i >= self.len {
             return LineRoute::WithClipTest;
@@ -170,39 +130,16 @@ impl LineRoutes {
         }
     }
 
-    /// The runs of `range`, a batch of lines or a part of one, in order.
+    /// Splits `range` into runs of one route, in order.
     pub(crate) fn runs(&self, range: Range<u32>) -> impl Iterator<Item = (LineRoute, Range<u32>)> {
-        runs_of(range, |i| self.route(i))
+        runs_by(range, |i| self.route(i))
     }
 }
 
 const WORD_BITS: usize = u64::BITS as usize;
 
-/// The runs of `range` in which `route` gives one route, in order: each run starts where the
-/// last ended, and the runs cover `range` exactly.
-fn runs_of(
-    range: Range<u32>,
-    route: impl Fn(u32) -> LineRoute,
-) -> impl Iterator<Item = (LineRoute, Range<u32>)> {
-    let end = range.end;
-    let mut next = range.start;
-    std::iter::from_fn(move || {
-        if next >= end {
-            return None;
-        }
-        let start = next;
-        let this = route(start);
-        next += 1;
-        while next < end && route(next) == this {
-            next += 1;
-        }
-        Some((this, start..next))
-    })
-}
-
-/// How many draws the clamped routing adds to `scene`'s line batches: one for each change of
-/// route among the first `kept` lines, the ones the ring kept (a dropped line is not drawn). It
-/// allocates nothing.
+/// How many draws the routing adds to the line batches: one per change of route among the first
+/// `kept` lines.
 pub(crate) fn extra_line_draws(scene: &Scene, surface: Size, kept: u32) -> usize {
     let mut extra = 0;
     scene.for_each_batch(|batch| {
@@ -214,7 +151,7 @@ pub(crate) fn extra_line_draws(scene: &Scene, surface: Size, kept: u32) -> usize
             let c = &scene.lines[i as usize];
             LineRoute::of(&c.item, c.clip, surface)
         };
-        extra += runs_of(range, route).count().saturating_sub(1);
+        extra += runs_by(range, route).count().saturating_sub(1);
     });
     extra
 }

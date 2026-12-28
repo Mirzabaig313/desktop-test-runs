@@ -1,12 +1,8 @@
-//! The window's flip-model swap chain (learn.microsoft.com: "DXGI flip model"; "Reduce latency with
-//! DXGI 1.3 swap chains"): two `B8G8R8A8_UNORM` buffers made with `CreateSwapChainForHwnd`,
-//! `DXGI_SWAP_EFFECT_FLIP_DISCARD`, the frame latency waitable object at a maximum latency of 1, and a
-//! `B8G8R8A8_UNORM_SRGB` render target view of the back buffer, so a shader's linear output is
-//! encoded to sRGB on write, as the Vulkan and Metal targets do. A flip-model swap chain takes no sRGB
-//! format of its own, and its buffers take an sRGB view ("DXGI_SWAP_EFFECT").
+//! The window's flip-model swap chain. Its buffers may not have an sRGB format, so the render
+//! target view has it, and a shader's linear output is encoded on write.
 //!
-//! In Direct3D 11 buffer 0 is always the back buffer: each present moves the identity the one view
-//! refers to ("IDXGISwapChain::GetBuffer"), so the view is made once for each size.
+//! In Direct3D 11 buffer 0 is always the back buffer (`IDXGISwapChain::GetBuffer`), so one view
+//! serves every frame of a size.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -38,48 +34,44 @@ use super::{LATENCY_WAIT_MS, call_error, device_error, made};
 use crate::backend::RenderError;
 use crate::geometry::Size;
 
-/// The swap chain's buffer format; its view's is [`TARGET_FORMAT`].
 const BUFFER_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 
-/// The render target view's format: the buffer's, encoded to sRGB on write.
+/// The render target view's format.
 pub(crate) const TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 
-/// How many frames the CPU may queue ahead of the screen: `SetMaximumFrameLatency`'s value.
+/// How many frames the CPU may queue ahead of the screen.
 const MAX_FRAME_LATENCY: u32 = 1;
 
-/// The swap chain's flags, the same at creation and at every `ResizeBuffers`: a swap chain made with
-/// the waitable object keeps the flag ("IDXGISwapChain2::GetFrameLatencyWaitableObject").
+/// `ResizeBuffers` must be given the flags the swap chain was made with.
 const SWAP_FLAGS: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 
-/// The swap chain's frame latency waitable object, closed once when it goes.
+/// The swap chain's frame latency waitable object.
 struct Waitable(HANDLE);
 
-// SAFETY: the handle names a kernel object, which any thread of the process may wait on and close;
-// the backend that holds it is used by one thread at a time.
+// SAFETY: any thread of the process may wait on the kernel object and close it, and one thread at a
+// time uses the backend that holds it.
 unsafe impl Send for Waitable {}
 
 impl Drop for Waitable {
     fn drop(&mut self) {
-        // SAFETY: the handle came from `GetFrameLatencyWaitableObject`, whose page says the app
-        // closes it, and this drop is its one close. A failure leaves nothing to do.
+        // SAFETY: the app must close the handle of `GetFrameLatencyWaitableObject`, and only this
+        // drop does.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
 
-/// The swap chain of a window and the view of its back buffer.
 pub(crate) struct Swapchain {
-    // The view goes before the swap chain: `ResizeBuffers` needs every reference to the buffers gone.
+    // Before `chain`, so that the view is dropped before the swap chain whose buffer it holds.
     target: Option<ID3D11RenderTargetView>,
     chain: IDXGISwapChain2,
     waitable: Waitable,
-    /// The size the buffers have: the last size with an area the host asked for.
+    /// The last size with an area the host asked for.
     buffers: Size,
 }
 
 impl Swapchain {
-    /// The swap chain of the window `hwnd` at `size` (a side of 0 makes buffers of 1 px, as the
-    /// first size with an area resizes them), with DXGI's watch of the window's messages and its
-    /// Alt+Enter turned off.
+    /// The swap chain of the window `hwnd`. A side of 0 makes buffers of 1 px, which the first size
+    /// with an area replaces.
     ///
     /// # Safety
     /// `hwnd` is a live window of this process, and stays alive until the swap chain is dropped.
@@ -110,20 +102,20 @@ impl Swapchain {
             AlphaMode: DXGI_ALPHA_MODE_IGNORE,
             Flags: SWAP_FLAGS.0 as u32,
         };
-        // SAFETY: the window is live (this function's contract); the description outlives the call;
-        // no full-screen description and no output restriction are passed.
+        // SAFETY: the window is live (this function's contract), and the description outlives the
+        // call.
         let chain = unsafe { factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None) }
             .map_err(call_error)?;
-        // SAFETY: the window is live; the flags are DXGI's own.
+        // SAFETY: the window is live.
         unsafe {
             factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER)
         }
         .map_err(call_error)?;
         let chain: IDXGISwapChain2 = chain.cast().map_err(call_error)?;
-        // SAFETY: a setter on the swap chain just made, which has the waitable flag.
+        // SAFETY: the swap chain has the waitable flag, which this setter needs.
         unsafe { chain.SetMaximumFrameLatency(MAX_FRAME_LATENCY) }.map_err(call_error)?;
-        // SAFETY: the swap chain was made with the waitable flag, so the handle is valid; the
-        // `Waitable` closes it.
+        // SAFETY: the swap chain has the waitable flag, so the handle is valid. `Waitable` closes
+        // it.
         let waitable = Waitable(unsafe { chain.GetFrameLatencyWaitableObject() });
         let mut swapchain = Swapchain {
             target: None,
@@ -135,18 +127,17 @@ impl Swapchain {
         Ok(swapchain)
     }
 
-    /// Resizes the buffers to `size` when it has an area and differs from theirs: the view is let go
-    /// and unbound first, as `ResizeBuffers` needs. A size without area leaves them as they are.
+    /// Does nothing for a size without area. `ResizeBuffers` needs every reference to the buffers
+    /// gone, so the view is dropped and unbound first.
     pub(crate) fn resize(&mut self, gpu: &Gpu, size: Size) -> Result<(), RenderError> {
         if size.w == 0 || size.h == 0 || size == self.buffers {
             return Ok(());
         }
         self.target = None;
-        // SAFETY: unbinding every render target on the context the renderer alone uses; it holds the
-        // last reference to the back buffer besides the swap chain's.
+        // SAFETY: only the renderer uses the context.
         unsafe { gpu.context.OMSetRenderTargets(None, None) };
-        // SAFETY: no reference to a buffer is left (above); 0 buffers and the unknown format keep the
-        // count and the format; the flags are the creation's.
+        // SAFETY: no reference to a buffer is left. A count of 0 and the unknown format keep what
+        // the swap chain has.
         unsafe {
             self.chain
                 .ResizeBuffers(0, size.w, size.h, DXGI_FORMAT_UNKNOWN, SWAP_FLAGS)
@@ -157,9 +148,8 @@ impl Swapchain {
         Ok(())
     }
 
-    /// The `B8G8R8A8_UNORM_SRGB` view of buffer 0.
     fn make_target(&self, gpu: &Gpu) -> Result<ID3D11RenderTargetView, RenderError> {
-        // SAFETY: buffer 0 of a live swap chain, as a texture, its type.
+        // SAFETY: every swap chain has a buffer 0, which is a 2D texture.
         let buffer: ID3D11Texture2D = unsafe { self.chain.GetBuffer(0) }.map_err(call_error)?;
         let desc = D3D11_RENDER_TARGET_VIEW_DESC {
             Format: TARGET_FORMAT,
@@ -169,7 +159,7 @@ impl Swapchain {
             },
         };
         let mut view = None;
-        // SAFETY: the buffer is live; the description and the out pointer outlive the call.
+        // SAFETY: the buffer is live, and the description and the out pointer outlive the call.
         unsafe {
             gpu.device
                 .CreateRenderTargetView(&buffer, Some(&desc), Some(&mut view))
@@ -179,24 +169,22 @@ impl Swapchain {
     }
 }
 
-/// The factory that made the adapter of `gpu`'s device: a swap chain is made by that one.
+/// The factory that made the device's adapter, which must also make the swap chain.
 fn factory_of(gpu: &Gpu) -> Result<IDXGIFactory2, RenderError> {
     let dxgi: IDXGIDevice = gpu.device.cast().map_err(call_error)?;
-    // SAFETY: getters on live COM objects; each returns a new reference we own.
+    // SAFETY: a getter on a live COM object.
     let adapter = unsafe { dxgi.GetAdapter() }.map_err(call_error)?;
     // SAFETY: as above.
     unsafe { adapter.GetParent() }.map_err(call_error)
 }
 
-/// What a wait on the waitable object returned: signalled, timed out, or failed with the thread's
-/// last error.
 fn wait_result(event: WAIT_EVENT) -> Result<bool, RenderError> {
     if event == WAIT_OBJECT_0 {
         Ok(true)
     } else if event == WAIT_TIMEOUT {
         Ok(false)
     } else {
-        // SAFETY: a read of this thread's last error, set by the failed wait just before.
+        // SAFETY: reads this thread's last error, set by the wait just before.
         let error = unsafe { GetLastError() };
         Err(device_error(HRESULT::from_win32(error.0).0))
     }
@@ -204,8 +192,7 @@ fn wait_result(event: WAIT_EVENT) -> Result<bool, RenderError> {
 
 impl Output for Swapchain {
     fn wait(&mut self) -> Result<bool, RenderError> {
-        // SAFETY: the handle is the swap chain's waitable object, open until `self` drops; the wait
-        // is not alertable, so no callback runs inside it.
+        // SAFETY: the handle is open until `self` drops.
         let event = unsafe { WaitForSingleObjectEx(self.waitable.0, LATENCY_WAIT_MS, false) };
         wait_result(event)
     }
@@ -218,11 +205,9 @@ impl Output for Swapchain {
         self.buffers
     }
 
-    /// Presents with sync interval 1. A failed present is `Device` with its `HRESULT`,
-    /// `DXGI_ERROR_DEVICE_REMOVED` and `DXGI_ERROR_DEVICE_RESET` among them; a success code
-    /// (`DXGI_STATUS_OCCLUDED`) presented.
+    /// A success code such as `DXGI_STATUS_OCCLUDED` counts as presented.
     fn finish(&mut self, _gpu: &Gpu) -> Result<(), RenderError> {
-        // SAFETY: a present of the live swap chain from the thread that renders with it.
+        // SAFETY: the swap chain is live, and one thread at a time uses it.
         let result = unsafe { self.chain.Present(1, DXGI_PRESENT(0)) };
         if result.is_err() {
             return Err(device_error(result.0));

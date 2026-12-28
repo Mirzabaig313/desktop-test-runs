@@ -1,7 +1,3 @@
-//! `doctor` and the app's platforms: an app without `ios` and `mac` reads the Apple rows as
-//! not applicable and `--fix` installs no Apple target; an app without `android` reads the
-//! Android rows so; outside an app and with no key nothing changes for an Android app.
-
 use std::path::Path;
 
 use super::{Machine, TARGET_LIST};
@@ -47,14 +43,11 @@ fn ran(machine: &Machine, name: &str) -> bool {
         .any(|run| run.program().file_name().is_some_and(|file| file == name))
 }
 
-/// The Apple part of a platforms list (`ios`, `mac`, `ios,mac`); none for an Android list.
 fn apple_part(list: &str) -> Option<String> {
     let part = Platforms::parse(list).expect("a list").apple_list();
     (!part.is_empty()).then_some(part)
 }
 
-/// A Mac with an Android app whose platforms are `platforms` (none: no Apple file), whose Xcode
-/// is not installed: `xcode-select -p` fails.
 fn mac_without_xcode(platforms: Option<&str>) -> Machine {
     let mut machine = Machine::healthy(Os::MacOs);
     machine.enter_app();
@@ -72,7 +65,6 @@ fn mac_without_xcode(platforms: Option<&str>) -> Machine {
     machine
 }
 
-/// A Mac in an app with no Android half: `platforms` is its list.
 fn apple_only_app(platforms: &str) -> Machine {
     let mut machine = Machine::healthy(Os::MacOs);
     let app = Path::new("/work/hello");
@@ -155,7 +147,7 @@ fn a_malformed_apple_file_fails_its_own_row() {
         Some("Edit framebind-apple.properties as the line above says")
     );
     assert_eq!(report.row(Check::AppManifest).level, Level::Ok);
-    // The Apple rows still run, since the file says an Apple half is there.
+    // The file shows that there is an Apple half.
     assert_ne!(report.row(Check::Xcode).level, Level::NotApplicable);
 }
 
@@ -227,7 +219,6 @@ fn apple_targets_follow_the_platforms() {
 fn fix_adds_no_apple_target_for_android() {
     let mut machine = mac_without_xcode(Some("android"));
     let rustup = machine.rustup();
-    // Nothing Apple is installed; the Android targets are.
     machine.answer(&rustup, &TARGET_LIST, 0, &ANDROID_TARGETS.join("\n"), "");
     machine.fake.input("n");
     let mut printed = String::new();
@@ -311,7 +302,7 @@ fn a_new_toolchain_gets_platform_targets_only() {
 fn apple_only_apps_skip_the_android_rows() {
     for platforms in ["ios", "mac", "ios,mac"] {
         let mut machine = apple_only_app(platforms);
-        // Neither a JDK nor an SDK on this Mac: an Android app would fail on both.
+        // An app for Android would fail on both.
         let java = machine.tool(&machine.tools_bin.clone(), "java");
         machine.fake.remove(&java);
         let sdk = machine.sdk.clone();
@@ -425,7 +416,6 @@ fn off_a_mac_a_toolchain_adds_no_target() {
     assert!(!printed.contains("rustup target add"), "{printed}");
 }
 
-/// A Mac with Xcode, in an Android app whose platforms are `list`.
 fn app_with_platforms(list: &str) -> Machine {
     let mut machine = Machine::healthy(Os::MacOs);
     machine.enter_app();
@@ -435,7 +425,6 @@ fn app_with_platforms(list: &str) -> Machine {
     machine
 }
 
-/// The SDK names the run asked `xcrun --sdk` for.
 fn queried_sdks(machine: &Machine) -> Vec<String> {
     machine
         .fake

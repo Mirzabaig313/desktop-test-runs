@@ -1,6 +1,5 @@
-//! A build without the `glass` feature draws each glass surface on Metal as its fallback quad: the
-//! frame of the reference that does not run the pass. The crate's unit tests build the pass always, so
-//! this test is of the library as an app without glass links it.
+//! A build without the `glass` feature draws each glass surface as its fallback quad. The crate's
+//! unit tests always have the pass, so this one tests the library as such an app links it.
 #![cfg(all(target_vendor = "apple", not(feature = "glass")))]
 
 use framebind_render::color::Rgba;

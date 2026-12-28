@@ -6,7 +6,6 @@ fn display_timing_off_never_chains() {
         for set in [false, true] {
             let plan = plan_present_time(false, desired, set, 7);
             assert!(plan.time.is_none());
-            // The state is as it was: nothing was sent.
             assert_eq!(plan.window_timestamp_set, set);
             assert_eq!(plan.next_present_id, 7);
         }
@@ -49,14 +48,12 @@ fn no_time_with_the_flag_clear_chains_nothing() {
 
 #[test]
 fn the_automatic_time_casts_to_the_window_constant() {
-    // `NATIVE_WINDOW_TIMESTAMP_AUTO` in `system/window.h`, the value libvulkan's cast gives.
+    // `NATIVE_WINDOW_TIMESTAMP_AUTO` of `system/window.h`.
     assert_eq!(AUTO_PRESENT_TIME_NS as i64, i64::MIN);
 }
 
 #[test]
 fn a_timed_present_then_an_untimed_one_then_another_chains_nothing() {
-    // The sequence of a frame and its redraws: the time, then the automatic reset once, then
-    // nothing while the window stays automatic.
     let timed = plan_present_time(true, Some(1_000), false, 0);
     let reset = plan_present_time(
         true,
@@ -86,7 +83,6 @@ fn the_present_id_wraps() {
 
 #[test]
 fn the_backend_does_not_judge_the_hosts_time() {
-    // The backend only refuses to pass none as a time.
     let plan = plan_present_time(true, Some(u64::MAX), false, 0);
     assert_eq!(plan.time.expect("a time").desired_present_time, u64::MAX);
 }
@@ -105,7 +101,6 @@ fn chaining_follows_the_plan() {
     let present = chain_present_time(vk::PresentInfoKHR::default(), &mut times_info, &none);
     assert!(present.p_next.is_null());
 
-    // The automatic present is chained too.
     let mut times_info = vk::PresentTimesInfoGOOGLE::default().times(&times);
     let expected = (&raw const times_info).cast::<std::ffi::c_void>();
     let auto = plan_present_time(true, None, true, 0);
@@ -118,14 +113,12 @@ fn the_state_follows_each_present() {
     let mut state = PresentTimeState::default();
     let timed = state.next(true, Some(1_000));
     assert_eq!(timed.time.map(|t| t.present_id), Some(0));
-    // The next present without a time resets the window once, then chains nothing.
     let reset = state.next(true, None);
     assert_eq!(
         reset.time.map(|t| (t.present_id, t.desired_present_time)),
         Some((1, AUTO_PRESENT_TIME_NS))
     );
     assert!(state.next(true, None).time.is_none());
-    // A device without the extension leaves the state as it was.
     assert!(state.next(false, Some(5)).time.is_none());
     let timed = state.next(true, Some(7));
     assert_eq!(timed.time.map(|t| t.present_id), Some(2));
@@ -138,9 +131,7 @@ fn the_state_follows_each_present() {
 
 #[test]
 fn the_present_chains_what_the_plan_returns() {
-    // The present path (`Draw::present`) is the one `vkQueuePresentKHR` call of the Vulkan
-    // backend, and it needs a device; this guards its two lines: the plan comes from the
-    // backend's state, and the chain follows the plan.
+    // `Draw::present` needs a device, so this checks its source.
     let frame = include_str!("../frame.rs");
     assert!(frame.contains(".next_present_time(self.desired_present_ns)"));
     assert!(frame.contains("chain_present_time(present, &mut times_info, &plan)"));

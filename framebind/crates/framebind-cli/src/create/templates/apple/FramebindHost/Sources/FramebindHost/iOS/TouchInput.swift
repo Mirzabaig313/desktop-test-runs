@@ -3,9 +3,8 @@ import FramebindHostFFI
 import Foundation
 import UIKit
 
-/// The number each touch that is down has: the lowest of 0 to 31 that no other touch holds,
-/// kept from its began to its ended or cancelled, so a touch keeps one number and two touches
-/// never share one. The host takes ids up to 31 only; a 33rd touch gets none and is not sent.
+/// Gives each touch that is down the lowest free number. The host takes 32 touches, and a 33rd is
+/// not sent.
 struct TouchIds {
     static let count = 32
 
@@ -13,7 +12,6 @@ struct TouchIds {
 
     var isEmpty: Bool { held.isEmpty }
 
-    /// The touch's number, new for a touch that is not down yet; nil when all 32 are taken.
     mutating func assign(to touch: UITouch) -> Int32? {
         let key = ObjectIdentifier(touch)
         if let id = held[key] { return id }
@@ -31,10 +29,7 @@ struct TouchIds {
 }
 
 extension HostView {
-    /// Every touch that lands on the view: a began
-    /// while no other touch is down is the first of a gesture, a moved sends each coalesced
-    /// sample oldest first with its own time, and a cancel ends every gesture. Predicted touches
-    /// are not used.
+    /// The first touch of a gesture is marked as such.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         var first = touchIds.isEmpty
         for touch in touches {
@@ -66,7 +61,7 @@ extension HostView {
         cancelAllTouches(at: touches.first?.timestamp ?? ProcessInfo.processInfo.systemUptime)
     }
 
-    /// Ends every gesture: the system took the touches, or the window stopped being active.
+    /// The system took the touches, or the scene stopped being active.
     func cancelAllTouches(at seconds: TimeInterval) {
         touchIds.releaseAll()
         onCancelTouches?(Self.nanoseconds(ofSeconds: seconds) ?? 0)
@@ -83,8 +78,6 @@ extension HostView {
                 timeNanoseconds: nanoseconds, first: first))
     }
 
-    /// A finger and anything else direct is a touch, the pencil a pen, and a mouse or trackpad
-    /// click a mouse.
     private static func kind(of touch: UITouch) -> Int32 {
         switch touch.type {
         case .pencil: Int32(FRAMEBIND_POINTER_PEN)
@@ -93,9 +86,8 @@ extension HostView {
         }
     }
 
-    /// A time in seconds as whole nanoseconds, or nil for one that is not a time the host takes.
-    /// A touch with no time is still sent, with 0: the host reads 0 as no time and keeps its last
-    /// one (`touch_time`), so a began, a moved, an ended or a cancel is never dropped for its time.
+    /// Nil for a time the host does not take. A touch is then sent with 0, which the host reads as
+    /// no time.
     static func nanoseconds(ofSeconds seconds: TimeInterval) -> Int64? {
         let value = seconds * 1_000_000_000
         guard value.isFinite, value >= 0, value < Double(Int64.max) else { return nil }

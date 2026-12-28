@@ -21,8 +21,6 @@ fn a_first_warning_is_reported_at_once() {
     assert!(log.take().is_empty(), "taken");
 }
 
-/// A warning reported once per backend would leave a ring overflow minutes later
-/// silent.
 #[test]
 fn a_warning_long_after_the_last_report_is_reported_again() {
     let mut log = WarningLog::default();
@@ -38,19 +36,15 @@ fn repeats_are_counted_and_reported_once_per_interval() {
     let mut log = WarningLog::default();
     log.note(RING);
     log.take();
-    // Every frame until the interval is over: counted, not reported.
     for _ in 1..REPORT_EVERY_FRAMES {
         log.next_frame();
         log.note(RING);
         log.note(RING);
     }
     assert!(log.take().is_empty());
-    // The interval ends: reported with every occurrence since the last report, even
-    // without a new one.
     log.next_frame();
     let count = 2 * (REPORT_EVERY_FRAMES - 1) as u32;
     assert_eq!(log.take(), [w(RING, count)]);
-    // Counting starts over.
     log.note(RING);
     frames(&mut log, REPORT_EVERY_FRAMES);
     assert_eq!(log.take(), [w(RING, 1)]);
@@ -82,11 +76,9 @@ fn untaken_reports_of_a_kind_merge() {
     frames(&mut log, REPORT_EVERY_FRAMES);
     log.note(RING);
     frames(&mut log, REPORT_EVERY_FRAMES);
-    // Nobody took the reports in between: one entry, every occurrence.
     assert_eq!(log.take(), [w(RING, 3)]);
 }
 
-/// When the backend goes away, what was counted but not yet due is reported too.
 #[test]
 fn flush_reports_every_count_at_once() {
     let mut log = WarningLog::default();
@@ -97,7 +89,6 @@ fn flush_reports_every_count_at_once() {
     log.note(FENCE);
     log.next_frame();
     log.note(FENCE);
-    // The fence's first report was not taken yet, so the second merges into it.
     assert_eq!(log.flush(), [w(FENCE, 2), w(RING, 2)]);
     assert!(log.flush().is_empty(), "nothing left");
 }

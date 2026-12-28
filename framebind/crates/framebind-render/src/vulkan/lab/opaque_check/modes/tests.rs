@@ -23,7 +23,7 @@ fn opaque(scene: &mut Scene, x: f32, y: f32, side: f32) {
     });
 }
 
-/// Two opaque cards, a glyph over the first, and a card over the glyph.
+/// Two opaque cards, a glyph on the first, and a card over the glyph.
 fn cards_over_text() -> Scene {
     let mut scene = Scene::default();
     opaque(&mut scene, 0.0, 0.0, 120.0);
@@ -45,7 +45,7 @@ fn quads(count: u32) -> Scene {
     scene
 }
 
-/// What one packing step did: the writes it made and the warnings it raised.
+/// What the packer wrote and warned of.
 #[derive(Default)]
 struct Trace {
     writes: Vec<(u64, usize)>,
@@ -70,8 +70,7 @@ fn run(scene: &Scene, free: Range<u64>, depth: bool, runs: &mut RunStore) -> (Pa
     (packings, trace)
 }
 
-/// Every byte a packing step wrote lies in `free` and below `packings.end`, the range the caller
-/// wipes, so a packing that was refused after it wrote is wiped too.
+/// The caller wipes up to `packings.end`, which must include a packing that was refused.
 fn assert_writes_are_wiped(packings: &Packings, trace: &Trace, free: &Range<u64>) {
     for &(offset, len) in &trace.writes {
         assert!(
@@ -108,7 +107,6 @@ fn each_mode_has_its_own_plan_row() {
     for mode in [Mode::StageOne, Mode::Depth, Mode::Runs] {
         assert_eq!(mode.plan().set, PipelineSet::Clamped, "{mode:?}");
     }
-    // Stage 1 and runs draw in the colour-only pass; only depth has a depth attachment.
     assert_eq!(stage_one.pass(), RenderPassUse::ColourOnly);
     assert_eq!(runs.pass(), RenderPassUse::ColourOnly);
     assert_eq!(depth.pass(), RenderPassUse::ColourDepth);
@@ -131,8 +129,7 @@ fn each_mode_asks_for_its_own_packing() {
         packing(Mode::Runs, false),
         Packing::Split(FrameOrdering::Runs)
     );
-    // The trap `is_meant` closes: a depth ask for a frame depth cannot order is answered with
-    // runs, and so never reaches a comparison as depth.
+    // The packer answers with runs when a frame has too many instances for depth.
     assert_eq!(
         packing(Mode::Depth, false),
         Packing::Split(FrameOrdering::Runs)
@@ -159,9 +156,8 @@ fn depth_mode_gives_two_comparisons_and_runs_one() {
 #[test]
 fn the_depth_comparison_needs_both_depths() {
     assert!(depth_comparison(true, true));
-    // Runs mode, or `depth=0`: no lab depth pass.
     assert!(!depth_comparison(false, true));
-    // The mode fell back to runs after the lab was made.
+    // The backend fell back to runs after the lab was made.
     assert!(!depth_comparison(true, false));
     assert!(!depth_comparison(false, false));
 }
@@ -178,7 +174,6 @@ fn a_depth_target_still_draws_colour_modes() {
         framebuffer: vk::Framebuffer::from_raw(4),
         with_depth: true,
     };
-    // The target has a depth half, and stage 1 and runs still begin the colour-only pass.
     assert_eq!(
         pass_for(RenderPassUse::ColourOnly, colour, Some(depth)),
         Some(colour)
@@ -187,7 +182,6 @@ fn a_depth_target_still_draws_colour_modes() {
         pass_for(RenderPassUse::ColourDepth, colour, Some(depth)),
         Some(depth)
     );
-    // Depth needs the half.
     assert_eq!(pass_for(RenderPassUse::ColourDepth, colour, None), None);
     assert_eq!(
         pass_for(RenderPassUse::ColourOnly, colour, None),
@@ -205,7 +199,6 @@ fn packings_follow_each_other_in_free_bytes() {
         [Mode::StageOne, Mode::Depth, Mode::Runs]
     );
     assert!(!packings.missing && trace.warnings.is_empty());
-    // Every write is inside the free bytes.
     assert!(!trace.writes.is_empty());
     for &(offset, len) in &trace.writes {
         assert!(
@@ -213,7 +206,6 @@ fn packings_follow_each_other_in_free_bytes() {
             "{offset} {len}"
         );
     }
-    // Each packing starts where the one before ended, and none overlaps another.
     let mut end = free.start;
     for placed in packings.to_draw() {
         let arrays = &placed.packed.arrays;
@@ -243,7 +235,6 @@ fn each_mode_gets_the_layout_it_means() {
         );
         assert!(is_meant(placed.mode, &placed.packed));
     }
-    // The depth comparison is never fed the runs packing: only depth is numbered.
     assert!(placed(&packings, Mode::Depth).packed.sequenced);
     assert!(!placed(&packings, Mode::Runs).packed.sequenced);
     assert!(placed(&packings, Mode::Runs).packed.split);
@@ -268,12 +259,10 @@ fn a_packing_is_meant_for_one_mode() {
     ] {
         assert!(is_meant(mode, &packed), "{mode:?}");
     }
-    // Depth fed the runs packing, or the unsplit one, is not a depth verdict.
     assert!(!is_meant(Mode::Depth, &runs));
     assert!(!is_meant(Mode::Depth, &stage_one));
     assert!(!is_meant(Mode::Runs, &depth));
     assert!(!is_meant(Mode::StageOne, &depth));
-    // A packing that lost instances is another image than the mode's.
     let ring = Ring::new(64, 1);
     let dropped = pack_instances(&ring, 0, &scene, GlassForm::Fallback, |_, _| {});
     assert!(dropped.dropped);
@@ -285,8 +274,6 @@ fn an_overflow_frame_gives_no_depth_verdict() {
     let scene = quads(MAX_DEPTH_SEQUENCE + 1);
     assert_eq!(frame_ordering(&scene), FrameOrdering::Runs);
     let (packings, trace) = run(&scene, 0..BIG, true, &mut RunStore::default());
-    // Stage 1 and runs compare; depth, which cannot order the frame, is left out and counted
-    // once as unavailable, never as the app frame's own `DepthSequenceFull`.
     assert_eq!(modes_of(&packings), [Mode::StageOne, Mode::Runs]);
     assert!(packings.missing);
     assert_eq!(trace.warnings, [WARN_IDENTITY_UNAVAILABLE]);
@@ -301,8 +288,6 @@ fn overflow_runs_follow_stage_one_directly() {
     let stage_one_end = packed_end(&placed(&packings, Mode::StageOne).packed.arrays);
     let runs = placed(&packings, Mode::Runs).packed.arrays;
     let runs_start = runs.iter().map(|&(start, _)| start).min().unwrap();
-    // Depth is not packed at all, so the runs packing starts where stage 1 ended, and no write
-    // falls in between.
     assert_eq!(runs_start, stage_one_end);
     assert!(!trace.writes.is_empty());
     for &(offset, _) in &trace.writes {
@@ -315,7 +300,7 @@ fn a_mode_without_room_gets_no_verdict() {
     let scene = cards_over_text();
     let (all, _) = run(&scene, 0..BIG, true, &mut RunStore::default());
     let end_of = |mode: Mode| packed_end(&placed(&all, mode).packed.arrays);
-    // Room for stage 1 and depth, not for runs: runs is left out and counted.
+    // Room for the first two modes only.
     let free = 0..end_of(Mode::Depth);
     let (packings, trace) = run(&scene, free.clone(), true, &mut RunStore::default());
     assert_eq!(modes_of(&packings), [Mode::StageOne, Mode::Depth]);
@@ -323,7 +308,7 @@ fn a_mode_without_room_gets_no_verdict() {
     assert_eq!(trace.warnings, [WARN_IDENTITY_UNAVAILABLE]);
     assert_writes_are_wiped(&packings, &trace, &free);
     assert!(packings.end >= end_of(Mode::Depth));
-    // Room for stage 1 only: nothing is compared, so nothing is drawn.
+    // Room for the first mode only.
     let free = 0..end_of(Mode::StageOne);
     let (alone, trace) = run(&scene, free.clone(), true, &mut RunStore::default());
     assert!(alone.missing);
@@ -339,8 +324,8 @@ fn a_refused_packing_is_inside_the_wiped_range() {
     let end_of = |mode: Mode| packed_end(&placed(&all, mode).packed.arrays);
     let (depth_end, runs_end) = (end_of(Mode::Depth), end_of(Mode::Runs));
     let mut written_then_refused = 0;
-    // Room for stage 1 and depth and some of runs, in every size short of all of it: the runs
-    // packing falls back and drops instances, and what it wrote stays in the ring.
+    // Every size between two and three modes. The runs packing drops instances, but its bytes stay
+    // in the ring.
     for room_end in (depth_end..runs_end).step_by(16) {
         let free = 0..room_end;
         let (packings, trace) = run(&scene, free.clone(), true, &mut RunStore::default());
@@ -363,7 +348,6 @@ fn no_room_for_stage_one_stops_the_check() {
     let (packings, trace) = run(&scene, 0..0, true, &mut RunStore::default());
     assert!(packings.missing);
     assert_eq!(packings.to_draw().count(), 0);
-    // Counted once, and nothing else was packed after the mode that is the reference.
     assert_eq!(trace.warnings, [WARN_IDENTITY_UNAVAILABLE]);
     assert!(trace.writes.is_empty());
 }
@@ -386,7 +370,6 @@ fn the_two_split_packings_keep_their_own_runs() {
     assert!(!runs.of(Mode::Depth).is_empty());
     assert!(!runs.of(Mode::Runs).is_empty());
     assert!(runs.of(Mode::StageOne).is_empty());
-    // A later frame reuses them: a smaller scene replaces what a larger one left.
     let mut small = Scene::default();
     opaque(&mut small, 0.0, 0.0, 120.0);
     let _ = run(&small, 0..BIG, true, &mut runs);

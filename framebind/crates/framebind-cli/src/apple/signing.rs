@@ -1,13 +1,11 @@
-//! Signing a bundle with `codesign`, and checking the signature.
+//! Signs a bundle with `codesign` and checks the signature.
 //!
-//! Ad hoc is the default. `--sign` names an identity, which is one argument to `codesign` and is
-//! never printed: not in the command line `-v` shows (the name is replaced there), not in a
-//! message, and not in a log, since `codesign` repeats the name when it fails, so its output is
-//! dropped. The tool never reads a key or a certificate and never touches the Keychain:
-//! `codesign` finds the key. An iPhone build with an identity also takes a provisioning profile:
-//! the file is copied into the bundle as `embedded.mobileprovision`, and its entitlements, read
-//! with `security cms -D` and `plutil` (see `profile`), go to `codesign --entitlements`. Every
-//! signature is checked with `codesign --verify --deep --strict`.
+//! Ad hoc is the default. The name of an identity is passed to `codesign` and never printed: `-v`
+//! shows a placeholder, and since `codesign` repeats the name when it fails, its output is dropped.
+//! The tool never reads a key or a certificate.
+//!
+//! An iPhone build with an identity also needs a provisioning profile, which is copied into the
+//! bundle. Its entitlements go to `codesign`.
 
 use std::path::{Path, PathBuf};
 
@@ -17,17 +15,16 @@ use crate::arguments::{BuildOptions, Platform};
 use crate::exit::Failure;
 use crate::system::{Invocation, System};
 
-/// The name `codesign` takes for an ad-hoc signature.
+/// The identity of an ad-hoc signature.
 const AD_HOC: &str = "-";
 
-/// What stands in for the identity in the command line `-v` prints.
+/// Printed in place of the identity.
 const IDENTITY_PLACEHOLDER: &str = "<identity>";
 
-/// The name of a provisioning profile inside an iPhone bundle.
+/// The profile's name in an iPhone bundle.
 const PROFILE_NAME: &str = "embedded.mobileprovision";
 
-/// What a named signature's failure tells the developer to do. `--sign=-` is for a Mac build:
-/// an iPhone build takes `--sign` only with `--profile`, and refuses `-`.
+/// An iPhone build does not take `--sign=-`.
 fn named_fix(platform: Platform) -> &'static str {
     if platform == Platform::Mac {
         "framebind doctor counts your signing identities, and --sign=- signs ad hoc"
@@ -36,8 +33,7 @@ fn named_fix(platform: Platform) -> &'static str {
     }
 }
 
-/// A provisioning profile file, read once: where it is (`security` decodes it from there) and
-/// its bytes (the bundle gets a copy).
+/// A provisioning profile. `security` reads the file, the bundle gets the bytes.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Profile {
     pub(super) path: PathBuf,
@@ -45,9 +41,8 @@ pub(super) struct Profile {
 }
 
 impl Profile {
-    /// Reads the file `--profile` names: the path is made absolute against the folder the tool
-    /// was started in, and anything but a regular file (a folder, a pipe) or a file over what the
-    /// port reads is exit 2. Nothing read from it is printed.
+    /// Reads the file `--profile` names. The path is relative to the folder the tool was started
+    /// in.
     pub(super) fn read(system: &dyn System, path: &Path) -> Result<Self, Failure> {
         let refused = || {
             Failure::setup(
@@ -71,12 +66,11 @@ impl Profile {
     }
 }
 
-/// How the bundle is signed. `Debug` prints no identity name and no profile bytes.
+/// How to sign. `Debug` leaves out the identity and the profile's content.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Signing {
-    /// `codesign --sign -`.
     AdHoc,
-    /// An identity's name, which only `codesign` reads, and for an iPhone its profile.
+    /// `profile` is for an iPhone build.
     Identity {
         name: String,
         profile: Option<Profile>,
@@ -97,7 +91,7 @@ impl std::fmt::Debug for Signing {
 }
 
 impl Signing {
-    /// The signing the options ask for, with the profile read once.
+    /// Reads the profile, if there is one.
     pub(super) fn from_options(
         system: &dyn System,
         options: &BuildOptions,
@@ -116,7 +110,7 @@ impl Signing {
         })
     }
 
-    /// Whether `codesign` needs a named identity's key (and so a profile's tools).
+    /// The provisioning profile, if there is one.
     pub(super) fn profile(&self) -> Option<&Profile> {
         match self {
             Self::Identity { profile, .. } => profile.as_ref(),
@@ -125,9 +119,7 @@ impl Signing {
     }
 }
 
-/// Refuses a bad profile before the build starts: it is decoded and its application identifier
-/// checked against `apple_id`, and its team against `team` when that is not empty. Nothing without
-/// a profile is checked.
+/// Refuses a bad profile before the build starts.
 pub(super) fn check_profile(
     build: &Build<'_>,
     signing: &Signing,
@@ -140,9 +132,8 @@ pub(super) fn check_profile(
     }
 }
 
-/// Signs `bundle` and checks the signature, then prints `ok codesign`. `platform` decides the
-/// form: a Mac signed with an identity gets the hardened runtime, which notarisation needs (no
-/// secure timestamp is added); an iPhone with a profile gets its entitlements.
+/// Signs the bundle and checks it. A Mac app signed with an identity gets the hardened runtime,
+/// which notarisation needs. No secure timestamp is added.
 pub(super) fn sign_and_check(
     build: &Build<'_>,
     bundle: &Path,
@@ -182,7 +173,7 @@ fn sign(
     }
     let hardened = platform == Platform::Mac;
     if name == AD_HOC {
-        // Ad hoc under the hardened runtime: nothing in the output names an identity.
+        // `--sign=-`: ad hoc, with the hardened runtime on a Mac.
         return run_codesign(build, bundle, AD_HOC, hardened);
     }
     let files = PrivateFiles::new(build.system);
@@ -231,8 +222,7 @@ fn run_codesign(
     build.run_tool("codesign", invocation).map(drop)
 }
 
-/// Signs with a named identity: the command line printed for `-v` holds a placeholder, the run's
-/// output is dropped, and the failure names no log.
+/// Drops the output and prints a placeholder, since both would name the identity.
 fn sign_named(
     build: &Build<'_>,
     bundle: &Path,
@@ -269,14 +259,14 @@ fn verify_invocation(build: &Build<'_>, bundle: &Path) -> Invocation {
         .arg(bundle)
 }
 
-/// `codesign --verify --deep --strict` of an ad-hoc signature; a failure keeps its output.
+/// Checks an ad-hoc signature.
 fn verify(build: &Build<'_>, bundle: &Path) -> Result<(), Failure> {
     build
         .run_tool("codesign-verify", verify_invocation(build, bundle))
         .map(drop)
 }
 
-/// The same check of a named identity's signature, with its output dropped.
+/// As [`verify`], with the output dropped.
 fn verify_named(build: &Build<'_>, bundle: &Path, platform: Platform) -> Result<(), Failure> {
     let invocation = verify_invocation(build, bundle);
     build.announce(&invocation);

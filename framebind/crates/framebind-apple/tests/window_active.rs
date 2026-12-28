@@ -1,9 +1,5 @@
-//! The native Mac tells the app whether its window looks active: `HostWindow.looksActive`, the key
-//! or the main window, as AppKit's own materials follow it, and whether it is the key window, as
-//! AppKit's controls follow it. Both are sent once the window is ordered front and on each change of
-//! either state, and the iPhone shell never sends them. The Swift files
-//! are read as text, so this builds and runs on any host. What the call does is tested through the
-//! export (`src/ffi/tests/display.rs`).
+//! The Mac's Swift shell, read as text, tells the app whether its window is active (key or main, as
+//! AppKit's materials have it) and whether it is the key window (as AppKit's controls have it).
 
 use std::fs;
 use std::path::Path;
@@ -39,7 +35,7 @@ fn every_change_of_the_window_is_sent() {
     }
     let sends = body_of(&app, "private func syncWindowActive(");
     assert!(sends.contains("let activeChanged = session.setWindowActive(window.looksActive)"));
-    // The call first: a `||` whose left side is true would skip it.
+    // The call comes first: `||` would skip it.
     let focused = "afterCall(session.setWindowFocused(window.isKeyWindow) || activeChanged)";
     assert!(sends.contains(focused));
     for call in ["setWindowActive(", "setWindowFocused("] {
@@ -49,7 +45,7 @@ fn every_change_of_the_window_is_sent() {
 
 #[test]
 fn the_first_value_is_sent_once_the_window_is_in_front() {
-    // Before the order a window is neither key nor main, and every window would open inactive.
+    // Before it is ordered front, a window is neither key nor main.
     let app = code_of("macOS/HostApp.swift");
     let front = body_of(&app, "func applicationDidFinishLaunching(")
         .split("window.center()")

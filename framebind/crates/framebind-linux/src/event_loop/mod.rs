@@ -1,12 +1,5 @@
-//! The Linux event loop's descriptors (D-DESKTOP-06): one `poll` on
-//! `rustix` over the display's descriptor, the wake `eventfd`, one deadline `timerfd`, one for
-//! the repeat of a held key and one for the clear of a sensitive clip, on `CLOCK_BOOTTIME`. No
-//! periodic timer: at rest the loop sleeps in `poll` until the compositor, the wake hook or a
-//! timer has something. The clipboard's transfers have threads of their own
-//! (`wayland::clipboard`), which wake the loop when a paste's read ends.
-//!
-//! The timer's setting for each [`NextWake`] is a pure step ([`TimerSetting::of`]), tested on
-//! any machine; the descriptors themselves are Linux-only.
+//! The event loop's descriptors: one `poll` over the display, a wake `eventfd` and one-shot timers.
+//! No timer is periodic, so the loop sleeps until there is something to do.
 
 use std::io::ErrorKind;
 
@@ -19,20 +12,18 @@ const NS_PER_MS: i64 = 1_000_000;
 const MS_PER_S: u32 = 1_000;
 const NS_PER_S: i64 = 1_000_000_000;
 
-/// What a flush or a read of the display's socket did.
+/// The result of a flush or a read on the display's socket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SocketStep {
-    /// It went through.
     Done,
-    /// The socket had no room or nothing to read. After a flush, requests still wait to be
-    /// sent, so the loop also waits for the display to be writable.
+    /// The socket was full or had nothing to read. After a full flush the loop also waits for room.
     WouldBlock,
     /// The connection is lost.
     Failed,
 }
 
 impl SocketStep {
-    /// The step of `result`, whose error is `None` when it is no I/O error (a protocol error).
+    /// The error is `None` for a protocol error.
     pub(crate) fn of(result: Result<(), Option<ErrorKind>>) -> SocketStep {
         match result {
             Ok(()) => SocketStep::Done,
@@ -42,25 +33,20 @@ impl SocketStep {
     }
 }
 
-/// What the deadline timer, or the one of a held key, does after a call into the driver.
+/// What to do with a timer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TimerSetting {
-    /// It stays as it is.
     Keep,
-    /// It is cancelled.
     Cancel,
-    /// It fires once after `secs` and `nanos`, which are never both 0: a zero `timerfd` value
-    /// disarms it.
+    /// Fires once after `secs` and `nanos`. They are never both 0, which would disarm a `timerfd`.
     Fire {
-        /// Whole seconds.
         secs: i64,
-        /// Nanoseconds within the second.
         nanos: i64,
     },
 }
 
 impl TimerSetting {
-    /// It fires once `delay_ns` from now, and at once for a delay of 0 or less.
+    /// Fires once `delay_ns` from now. A delay of 0 or less fires at once.
     pub(crate) const fn after_ns(delay_ns: i64) -> TimerSetting {
         let delay_ns = if delay_ns < 1 { 1 } else { delay_ns };
         TimerSetting::Fire {
@@ -69,8 +55,7 @@ impl TimerSetting {
         }
     }
 
-    /// The timer for `next`: a tick asked for or nothing wanted cancels it, and a deadline sets
-    /// it, a deadline already passed to 1 ns so it fires at once.
+    /// The deadline timer's setting for `next`. A frame that was asked for replaces the timer.
     pub(crate) fn of(next: NextWake) -> TimerSetting {
         match next {
             NextWake::Unchanged => TimerSetting::Keep,
@@ -84,17 +69,14 @@ impl TimerSetting {
     }
 }
 
-/// What the deadline timer was last told, so it is not cancelled again and again: a hover wants
-/// no timer, and a mouse sends a thousand of them a second.
+/// Avoids cancelling a timer that is not set. A mouse can move a thousand times a second, and each
+/// move would otherwise cost a system call.
 #[derive(Default)]
 pub(crate) struct DeadlineTimer {
-    /// It was set and has not fired or been cancelled.
     set: bool,
 }
 
 impl DeadlineTimer {
-    /// The timer for `next`, as [`TimerSetting::of`]: a cancel of a timer that is not set keeps
-    /// it.
     pub(crate) fn follow(&mut self, next: NextWake) -> TimerSetting {
         let setting = TimerSetting::of(next);
         match setting {
@@ -106,7 +88,6 @@ impl DeadlineTimer {
         setting
     }
 
-    /// It fired.
     pub(crate) fn fired(&mut self) {
         self.set = false;
     }

@@ -1,15 +1,9 @@
-//! The clamped routing of stage 1: the clip is applied to the rectangle a primitive covers,
-//! not to each pixel.
+//! The clamped routing: the clip cuts the rectangle a primitive covers, and no pixel is tested.
 //!
-//! The clamped shaders' vertex stage clamps each corner of a quad, shadow or glyph to the clip
-//! snapped to whole pixels (`clip::snap_clip`), and their fragment stage has no clip test. On
-//! the CPU that is the pixels the rectangle covers, limited to the snapped clip's columns and
-//! rows. The coordinates are the position ones (stage 1 needs stage 0b), so a pixel's value
-//! does not depend on where the quad was cut.
-//!
-//! A line is not clamped, because its quad is turned. A line whose drawn extent lies inside its
-//! clip (`lines::line_inside_clip`) draws with no clip test, as `line_clamped.wgsl` does; one
-//! that crosses its clip keeps `outside_clip`, as `line.wgsl` does.
+//! The vertex stage of the clamped shaders holds each corner inside the clip snapped to whole
+//! pixels. The coordinates come from the pixel centre, so a pixel's value does not depend on where
+//! the quad was cut. A line's quad is rotated, so it cannot be cut this way. It is drawn without a
+//! test only when it lies inside its clip.
 
 use super::pictures;
 use super::raster::for_each_covered_within;
@@ -29,9 +23,7 @@ use crate::lines::line_inside_clip;
 use crate::scene::{Kind, Scene};
 use crate::testing::InstanceData;
 
-/// Draws instance `i` of `kind` (`at` is the kind and the index) with no per-pixel clip test,
-/// except for a line that crosses its clip. `scene` holds the lines the router reads, the glass
-/// surfaces, each drawn as its fallback quad, and the slot of each picture.
+/// Draws instance `i` of `kind` (`at`), a glass surface as its fallback quad.
 pub(super) fn draw_instance(
     target: &mut Target,
     scene: &Scene,
@@ -51,8 +43,6 @@ pub(super) fn draw_instance(
     }
 }
 
-/// Draws line `i` of `scene`, whose instance is `line`: with no clip test when it lies inside
-/// its clip, with the test when it crosses it.
 fn draw_routed_line(target: &mut Target, scene: &Scene, i: usize, line: &LineInstance) {
     let c = &scene.lines[i];
     if line_inside_clip(&c.item, c.clip, target.size()) {
@@ -62,8 +52,7 @@ fn draw_routed_line(target: &mut Target, scene: &Scene, i: usize, line: &LineIns
     }
 }
 
-/// Draws `line` with no clip test: `fs_main` of `line_clamped.wgsl`. Right only for a line that
-/// lies inside its clip.
+/// Right only for a line that lies inside its clip.
 pub(super) fn draw_line_without_test(target: &mut Target, line: &LineInstance) {
     draw_line_shaded(target, line, |l, centre| Some(line_shade(l, centre)));
 }
@@ -91,7 +80,7 @@ pub(super) fn draw_quad(target: &mut Target, quad: &QuadInstance) {
     });
 }
 
-/// Draws nothing while the atlas has no texture, as the backend skips glyph batches then.
+/// Draws nothing while the atlas has no texture, as a backend does.
 fn draw_glyph(target: &mut Target, glyph: &GlyphInstance, atlases: &ReferenceAtlases) {
     let Some(side) = atlases.grey.side() else {
         return;
@@ -109,7 +98,6 @@ fn draw_glyph(target: &mut Target, glyph: &GlyphInstance, atlases: &ReferenceAtl
     );
 }
 
-/// Draws nothing while the colour atlas has no texture.
 fn draw_color_glyph(target: &mut Target, glyph: &ColorGlyphInstance, atlases: &ReferenceAtlases) {
     let Some(side) = atlases.color.side() else {
         return;

@@ -1,6 +1,4 @@
-//! Entries for the fuzz targets in `fuzz/`: thin functions that take what Kotlin hands over, or
-//! the bytes of a system file, and call the private decoders. The module exists only when cargo-fuzz builds with
-//! `--cfg fuzzing`, so the public-API list and the stable build never see it.
+//! Entries for the fuzz targets in `fuzz/`, built only with `--cfg fuzzing`.
 
 use framebind_core::ImeEdit;
 use framebind_core::image::{
@@ -17,14 +15,10 @@ use crate::ime::{
 };
 use crate::system_fonts::{chain, fonts_xml};
 
-/// The language preferences the `fonts_xml` entry tries on every file that parses.
 const LANGS: [Option<&str>; 4] = [None, Some("ja-JP"), Some("zh-Hant-HK"), Some("und")];
 
-/// Parses `bytes` as an Android `fonts.xml`. A file that parses holds at most the documented
-/// number of families and fonts per family, and no font entry has an empty or oversized file name.
-/// Then it goes through `chain::collection` as the host calls it, with a loader that has no file:
-/// family selection and the `lang` ordering run, and the result is always the "bad font list"
-/// error because the primary font cannot be read.
+/// Parses `bytes` as an Android `fonts.xml`, checks the limits on what it gives, and builds a font
+/// collection with a loader that finds no file, which must always fail.
 pub fn fonts_xml(bytes: &[u8]) {
     let Ok(xml) = std::str::from_utf8(bytes) else {
         return;
@@ -45,13 +39,9 @@ pub fn fonts_xml(bytes: &[u8]) {
     }
 }
 
-/// One `nativeImeEdit` call, checked against the contract of `ime::ime_edit`:
-/// - an op that is not one of the twelve gives `None`;
-/// - an op that takes counts (`a` and `b`) gives `None` when either is negative (a commit's or
-///   compose's `a`, the cursor, may be);
-/// - an op that takes no text gives the same answer whether text came with it or not (values an
-///   op does not use are not looked at), and a text op without text is refused;
-/// - a commit or compose has the text `decode_utf16` gives and the cursor `a`.
+/// One `nativeImeEdit` call. An unknown op and a negative count are refused, an op that takes no
+/// text ignores one, and a commit or compose has the decoded text and the cursor `a`, which may be
+/// negative.
 pub fn ime_edit(op: i32, text: Option<&[u16]>, a: i32, b: i32) {
     let edit = ime::ime_edit(op, text, a, b);
     if !(OP_COMMIT..=OP_RESET).contains(&op) {
@@ -82,8 +72,8 @@ pub fn ime_edit(op: i32, text: Option<&[u16]>, a: i32, b: i32) {
     }
 }
 
-/// One string from Kotlin. A string that decodes encodes back to the same units, and one that
-/// does not is too long or holds an unpaired surrogate.
+/// A string that decodes encodes back to the same units. One that does not is too long or holds an
+/// unpaired surrogate.
 pub fn decode_utf16(units: &[u16]) {
     match utf16::decode_utf16(units) {
         Some(text) => {
@@ -97,18 +87,9 @@ pub fn decode_utf16(units: &[u16]) {
     }
 }
 
-/// One picture's numbers, as a hostile file could make the platform answer them: the header's
-/// sides, the ask, the sampled size, the smallest row stride and a result code.
-/// - A header that passes has each side from 1 to `MAX_SOURCE_SIDE_PX` and at most
-///   `MAX_SOURCE_PIXELS`.
-/// - The target, and a sampled size that passes, are within the ask, the source and
-///   `MAX_DECODED_IMAGE_BYTES`.
-/// - Rows exist only for a stride of 4 bytes a pixel, and make a buffer of `width * height * 4`
-///   bytes.
-/// - The target stands in for itself, and a sampled size that passes stands in for it exactly
-///   when no side is short of the target's by a whole `IMAGE_SIZE_STEP_PX` or by more than an
-///   eighth of it.
-/// - Only the code 0 is a success.
+/// One picture's numbers as a hostile file could make the platform answer them: the header's sides,
+/// the ask, the sampled size, the smallest row stride and a result code. No accepted size passes
+/// the ask, the source or a cap, and only a stride of 4 bytes a pixel gives rows.
 pub fn image_plan(
     source: (i32, i32),
     ask: (u32, u32),
@@ -135,9 +116,7 @@ pub fn image_plan(
     }
 }
 
-/// Each side of `sampled` plus the shortfall the target allows reaches the target's side: at
-/// most one px less than `IMAGE_SIZE_STEP_PX`, and at most an eighth of the side (the
-/// divisor of `Plan`, 8). Worked out by addition, apart from `Plan::is_close`'s subtraction.
+/// The rule of `Plan::is_close`, worked out by addition instead of subtraction.
 fn within_shortfall(sampled: Sides, target: Sides) -> bool {
     let reaches = |side: u32, target: u32| {
         let allowed = (IMAGE_SIZE_STEP_PX - 1).min(target / 8);
@@ -147,7 +126,6 @@ fn within_shortfall(sampled: Sides, target: Sides) -> bool {
         && reaches(sampled.height_px(), target.height_px())
 }
 
-/// `sides` are within every bound of an output, and `stride` makes rows only when it fits them.
 fn check_output(sides: Sides, source: ImageHeader, ask: DecodeAsk, stride: usize) {
     let (width, height) = (sides.width_px(), sides.height_px());
     assert!(width >= 1 && width <= source.width_px() && width <= ask.max_width_px());

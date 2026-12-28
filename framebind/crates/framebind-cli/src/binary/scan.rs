@@ -1,10 +1,9 @@
-//! The search of a whole file for bytes, in pieces that overlap.
-
 use super::{BinaryError, ByteSource, MAX_PIECE_BYTES};
 
-/// Whether `found` answers true for a piece of `source`. It gets bytes of the file and how many of
-/// them it was given before: each piece starts with the last `overlap` bytes read, so what is no longer
-/// than that is whole in one of them.
+/// Whether `found` is true for a piece of `source`.
+///
+/// It gets some bytes, and how many of them it has seen before. Each piece starts with the last
+/// `overlap` bytes of the one before, so anything up to that length is whole in one of them.
 pub(crate) fn any_piece<S: ByteSource + ?Sized>(
     source: &S,
     overlap: usize,

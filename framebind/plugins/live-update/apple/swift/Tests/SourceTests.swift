@@ -1,12 +1,11 @@
 import Foundation
 import XCTest
 
-/// Rules that the compiler does not keep, read from the sources.
+/// Rules that the compiler does not check, read from the sources.
 final class SourceTests: XCTestCase {
     private static let folder = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    /// The code of every shipped Swift file, by its name, with no comment.
     private func sources() throws -> [(name: String, code: String)] {
         try ["swift", "extension"].flatMap { part in
             let folder = Self.folder.appendingPathComponent(part)
@@ -21,7 +20,7 @@ final class SourceTests: XCTestCase {
         }
     }
 
-    /// A text goes to ActivityKit and nowhere else, and no line stops the app with one in its message.
+    /// Texts go to ActivityKit only. A line that can stop the app could show one in its message.
     func testNoTextIsLoggedOrStored() throws {
         let sources = try sources()
         XCTAssertGreaterThanOrEqual(sources.count, 10)
@@ -35,8 +34,8 @@ final class SourceTests: XCTestCase {
         }
     }
 
-    /// What no test on the Mac runs: with another policy the text stays on the Lock Screen for hours,
-    /// and with another reading of a state an end is done too early.
+    /// No test on the Mac runs the shim. Another dismissal policy would leave the text on the Lock
+    /// Screen for hours, and another reading of a state would finish an end too early.
     func testTheShimEndsAtOnceAndReadsDismissedAlone() throws {
         let shim = try XCTUnwrap(sources().first { $0.name == "LiveActivityShim.swift" }).code
         let count = { (text: String) in shim.components(separatedBy: text).count - 1 }
@@ -47,7 +46,7 @@ final class SourceTests: XCTestCase {
         XCTAssertEqual(count("case .dismissed: self = .dismissed"), 1)
     }
 
-    /// `@_cdecl` compiles a function whose signature is not the header's.
+    /// `@_cdecl` compiles a function whose signature differs from the header's.
     func testTheCompilerComparesEachFunction() throws {
         let shim = try XCTUnwrap(sources().first { $0.name == "LiveActivityShim.swift" }).code
         XCTAssertFalse(shim.contains("_cdecl"))

@@ -53,21 +53,18 @@ use crate::testing::instances;
 use crate::testing::reference::shaders::shadow_vs_main;
 use crate::testing::reference::{Image, ReferenceAtlases, render};
 
-/// `made` when it is `Ok`; `None` when there is no Metal device and `value` asks to skip; a
-/// panic holding the error otherwise, so a machine without a device fails every device test.
+/// Panics on every error but a missing device that `value` allows to skip.
 fn device_or_skip<T>(value: Option<&str>, made: Result<T, RenderError>) -> Option<T> {
     skip_missing_device(value, made).unwrap_or_else(|error| panic!("{error:?}"))
 }
 
-/// What `make` builds on this machine, or `None` when [`SKIP_VARIABLE`] is `skip` and there is no
-/// Metal device. A device test starts with it and returns on `None`.
+/// `None` when there is no Metal device and [`SKIP_VARIABLE`] allows to skip. A device test then
+/// returns.
 pub(super) fn metal_or_skip<T>(make: impl FnOnce() -> Result<T, RenderError>) -> Option<T> {
     device_or_skip(std::env::var(SKIP_VARIABLE).ok().as_deref(), make())
 }
 
-/// Runs `test` with a Metal device, which is made and dropped inside an autorelease pool as the
-/// renderer's own calls are, or returns at once when [`SKIP_VARIABLE`] skips a machine without a
-/// device. For tests that call Metal without a renderer.
+/// Runs `test` with a Metal device inside an autorelease pool, for tests that need no renderer.
 pub(super) fn with_gpu(test: impl FnOnce(&Gpu)) {
     autoreleasepool(|_| {
         let Some(gpu) = metal_or_skip(Gpu::new) else {
@@ -81,14 +78,12 @@ thread_local! {
     static SHORTENED_WAIT_MS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
-/// The wait a test shortened on this thread, if one is running under [`with_short_waits`].
 pub(super) fn shortened_wait_ms() -> Option<u64> {
     SHORTENED_WAIT_MS.with(std::cell::Cell::get)
 }
 
-/// Runs `f` with every slot wait on this thread ending after 20 ms instead of
-/// [`WAIT_TIMEOUT_MS`], for a test that waits on a slot made late by hand. Frames the GPU does
-/// finish are not waited on under it, since 20 ms is not a bound a real frame keeps.
+/// Runs `f` with every slot wait on this thread cut to 20 ms, for a test that makes a slot late by
+/// hand. No real frame may be waited for in it.
 pub(crate) fn with_short_waits<T>(f: impl FnOnce() -> T) -> T {
     SHORTENED_WAIT_MS.with(|wait| wait.set(Some(20)));
     let result = f();
@@ -100,13 +95,12 @@ thread_local! {
     static TOLD_STATE: std::cell::Cell<Option<BufferState>> = const { std::cell::Cell::new(None) };
 }
 
-/// What a test under [`with_told_state`] has every command buffer's status read as.
 pub(super) fn told_state() -> Option<BufferState> {
     TOLD_STATE.with(std::cell::Cell::get)
 }
 
-/// Runs `f` with the status of every command buffer read as `state` on this thread: a failure, or an
-/// end that does not come, which a healthy GPU does not give. The buffers themselves run.
+/// Runs `f` with every command buffer's status on this thread read as `state`, for a failure or a
+/// hang that a healthy GPU does not give. The buffers still run.
 pub(super) fn with_told_state<T>(state: BufferState, f: impl FnOnce() -> T) -> T {
     TOLD_STATE.with(|told| told.set(Some(state)));
     let result = f();
@@ -146,7 +140,6 @@ fn another_error_never_skips() {
     assert!(refused.is_err());
 }
 
-/// One frame drawn and read back.
 pub(super) fn draw_image(
     renderer: &mut Renderer,
     scene: &Scene,
@@ -159,17 +152,12 @@ pub(super) fn draw_image(
     renderer.read_image().expect("the frame reads back")
 }
 
-/// The largest channel difference, in levels, that Metal may show against the CPU reference on
-/// any pixel; any number of pixels may differ by 1 to this. It was set on 2026-12-06
-/// after measuring 10,000 seeds per darkening. It is
-/// not the device bound of `identity/mod.rs` (`MAX_DEVICE_CHANNEL_DELTA` and the pixel count of
-/// `meets_coordinates_bound`), which compares one GPU against itself and stays as it is. Its
-/// twin is `MAX_METAL_CHANNEL_DELTA` in `framebind-gallery`'s `src/tests/scene_set/metal.rs`;
-/// the two change together (rule 90).
+/// The largest channel difference to the CPU reference that Metal may show, on any number of
+/// pixels. `MAX_DEVICE_CHANNEL_DELTA` in `identity/mod.rs` compares one GPU with itself and is
+/// another bound. `MAX_METAL_CHANNEL_DELTA` in `framebind-gallery` must have the same value.
 pub(crate) const MAX_METAL_CHANNEL_DELTA: u8 = 4;
 
-/// How many pixels of `image` differ from `reference` by more than [`MAX_METAL_CHANNEL_DELTA`]
-/// in a channel, and the largest channel difference of all.
+/// How many pixels are beyond the bound, and the largest channel difference.
 fn metal_excess(reference: &Image, image: &Image) -> (u64, u8) {
     assert_eq!(
         (reference.width, reference.height),
@@ -180,9 +168,8 @@ fn metal_excess(reference: &Image, image: &Image) -> (u64, u8) {
     (counts.above_bound, counts.largest)
 }
 
-/// Draws `scene` on a fresh renderer of `surface`, renders the reference from the same
-/// `uploads`, and panics when a pixel differs by more than [`MAX_METAL_CHANNEL_DELTA`]. The
-/// message holds `name` and two counts, never a pixel or a position (rule 7).
+/// Panics when `scene` on a fresh renderer is beyond the bound. The message has counts only, never
+/// a pixel.
 pub(crate) fn assert_within_metal_bound(
     name: &str,
     scene: &Scene,
@@ -209,7 +196,6 @@ fn the_metal_bound_counts_pixels_above_it() {
     let reference = Image::filled(surface(4), [100, 100, 100, 100]);
     let mut image = reference.clone();
     assert_eq!(metal_excess(&reference, &image), (0, 0));
-    // A difference of exactly the bound is within it, in any channel, on any number of pixels.
     for (x, channel) in [(0, 0), (1, 1), (2, 2), (3, 3)] {
         image.pixel_mut(x, 0)[channel] += MAX_METAL_CHANNEL_DELTA;
     }
@@ -217,7 +203,6 @@ fn the_metal_bound_counts_pixels_above_it() {
         metal_excess(&reference, &image),
         (0, MAX_METAL_CHANNEL_DELTA)
     );
-    // One level more on two pixels, one up and one down.
     image.pixel_mut(0, 1)[0] += MAX_METAL_CHANNEL_DELTA + 1;
     image.pixel_mut(1, 1)[2] -= MAX_METAL_CHANNEL_DELTA + 3;
     assert_eq!(
@@ -236,14 +221,12 @@ fn unequal_images_are_refused_not_compared_in_part() {
     }
     // A length that is not whole pixels would leave bytes out of the comparison.
     assert!(std::panic::catch_unwind(|| level_counts(&long[..6], &long[..6])).is_err());
-    // The same pixel count in another shape is another image.
     let square = Image::filled(surface(4), [0; 4]);
     let wide = Image::filled(Size { w: 8, h: 2 }, [0; 4]);
     assert!(std::panic::catch_unwind(|| metal_excess(&square, &wide)).is_err());
 }
 
-// The Vulkan backend is not built for iOS, so Mac Catalyst has no value to compare with; the
-// macOS build holds both and fails when they differ.
+// The Vulkan backend is not built for iOS and Mac Catalyst, so only macOS can compare the two.
 #[cfg(not(target_os = "ios"))]
 #[test]
 fn the_metal_timeout_equals_the_vulkan_timeout() {
@@ -281,7 +264,6 @@ pub(crate) fn surface(side: u32) -> Size {
     Size { w: side, h: side }
 }
 
-/// A square-cornered quad with no border.
 pub(crate) fn quad(x: f32, y: f32, w: f32, h: f32, fill: Rgba) -> Quad {
     Quad {
         bounds: Rect { x, y, w, h },
@@ -342,8 +324,7 @@ fn a_dropped_renderer_wipes_its_buffers() {
     assert_eq!(wiped as u64, RING_BYTES + 4 * 16 * 16);
 }
 
-/// The cost of `scene` on a surface of `size`, with the surfaces the glass plan places priced as glass:
-/// what Metal draws.
+/// The cost of `scene` as Metal draws it, with the surfaces the glass plan places priced as glass.
 pub(super) fn cost_with_glass(scene: &Scene, size: Size) -> FrameCost {
     let facts = FrameFacts {
         surface: size,
@@ -367,7 +348,6 @@ fn quad_is_non_finite(quad: &QuadInstance) -> bool {
         .any(|value| !value.is_finite())
 }
 
-/// A quad with no radius and no border.
 fn plain_quad(bounds: Rect, fill: Rgba) -> Quad {
     Quad {
         bounds,
@@ -378,19 +358,16 @@ fn plain_quad(bounds: Rect, fill: Rgba) -> Quad {
     }
 }
 
-/// Pixels of one scene by the size of their largest channel difference.
 #[derive(Clone, Copy, Default)]
 struct LevelCounts {
     at_least_1: u64,
     at_least_2: u64,
-    /// Pixels with a channel difference above `MAX_METAL_CHANNEL_DELTA`.
+    /// Pixels beyond `MAX_METAL_CHANNEL_DELTA`.
     above_bound: u64,
-    /// The largest channel difference of any pixel.
     largest: u8,
 }
 
-/// The counts of two images' pixel bytes. Both must be whole pixels of the same length: a short
-/// image would be compared in part, and the rest of the other left out.
+/// Both images must be whole pixels of the same length.
 fn level_counts(reference: &[u8], image: &[u8]) -> LevelCounts {
     assert_eq!(
         reference.len(),
@@ -416,17 +393,14 @@ fn near_centre_line(value: f32) -> bool {
     offset.abs() <= 1.0 / 256.0
 }
 
-/// Whether an edge of the quad `[x, y, w, h]` that the rasteriser draws is near a centre line.
+/// Whether an edge of `[x, y, w, h]` is near a centre line.
 fn rect_has_tie([x, y, w, h]: [f32; 4]) -> bool {
     [x, x + w, y, y + h].into_iter().any(near_centre_line)
 }
 
-/// Whether a quad, shadow, glyph or colour glyph of `scene` has a drawn edge within 1/256 px of a
-/// pixel-centre line, where the rasteriser's coverage steps. The drawn quad is what each vertex
-/// stage emits: a quad's, a glyph's and a colour glyph's bounds as they are, a shadow's bounds
-/// grown by 3 sigma on each side (`shadow_vs_main`), since the edges of a blurred shadow's own
-/// rectangle are a smooth ramp with no coverage step. Lines are not tested, so the rows with
-/// lines are a lower bound.
+/// Whether a drawn edge of `scene` lies within 1/256 px of a pixel-centre line, where the coverage
+/// steps. A shadow is drawn 3 sigma larger on each side, and only that edge counts, as its own
+/// rectangle is a smooth ramp. Lines are not checked.
 fn has_edge_tie(scene: &Scene) -> bool {
     let data = instances(scene);
     let shadow_tie = |shadow: &ShadowInstance| {
@@ -439,7 +413,6 @@ fn has_edge_tie(scene: &Scene) -> bool {
         || data.color_glyphs.iter().any(|i| rect_has_tie(i.bounds))
 }
 
-/// Whether an instance of any kind in `scene` holds a NaN or an infinite value.
 fn has_non_finite(scene: &Scene) -> bool {
     let data = instances(scene);
     let bad = |values: &[f32]| values.iter().any(|v| !v.is_finite());
@@ -462,7 +435,7 @@ fn has_non_finite(scene: &Scene) -> bool {
             .any(|g| bad(&g.bounds) || bad(&g.uv) || bad(&g.clip) || bad(&[g.opacity]))
 }
 
-/// Every opaque colour of the bias check: all 256 greys, then every channel at steps of 17.
+/// All 256 greys, then every channel at steps of 17.
 fn bias_colours() -> (Vec<Rgba>, Vec<Rgba>) {
     let greys = (0..=255u8).map(|g| Rgba(g, g, g, 255)).collect();
     let levels: Vec<u8> = (0..=255u8).step_by(17).collect();
@@ -489,7 +462,7 @@ fn whole_pixel_quad(fill: Rgba) -> Scene {
     scene
 }
 
-/// A quad that covers no pixel: a frame with a draw and no fragment.
+/// A frame with a draw and no fragment.
 fn quad_off_surface() -> Scene {
     let mut scene = Scene::default();
     let bounds = Rect {
@@ -503,31 +476,25 @@ fn quad_off_surface() -> Scene {
 }
 
 impl<O: Output> Renderer<O> {
-    /// Drops the renderer as if the wait for the GPU had failed: nothing is wiped, and every
-    /// buffer and texture goes to `owed.rs`. By value, so nothing uses the renderer afterwards.
+    /// Drops the renderer as if the wait for the GPU had failed.
     pub(crate) fn drop_after_failed_wait(mut self) {
-        // SAFETY: `idle` is false, so release drops nothing, and `self` is not used afterwards.
+        // SAFETY: nothing is said to be idle or cleared, and `self` is not used afterwards.
         unsafe { self.release(false, false) };
     }
 
-    /// Drops the renderer as if the texture clear had not run to an end while the GPU is idle:
-    /// the buffers are wiped and dropped, the textures go to `owed.rs`. By value, so nothing uses the
-    /// renderer afterwards.
+    /// Drops the renderer as if the clear of its textures had failed on an idle GPU.
     pub(crate) fn drop_after_failed_clear(mut self) {
         let idle = self.core.gpu_is_idle();
-        // SAFETY: `idle` comes from the waits on every slot that keeps a command buffer, and
-        // `self` is not used afterwards.
+        // SAFETY: `idle` comes from the waits on every slot, and `self` is not used afterwards.
         unsafe { self.release(idle, false) };
     }
 }
 
 impl Renderer {
-    /// The target texture, for tests that read it back.
     pub(crate) fn target_texture(&self) -> Retained<ProtocolObject<dyn MTLTexture>> {
         self.output.texture_handle()
     }
 
-    /// The texture of `atlas`, for tests that read it back.
     pub(crate) fn atlas_texture(
         &self,
         atlas: Atlas,
@@ -535,8 +502,7 @@ impl Renderer {
         self.core.atlases.texture(atlas)
     }
 
-    /// The bytes of `texture`, rows top first with no padding: a blit into a temporary shared
-    /// buffer, a wait, a copy. The buffer is dropped and so wiped.
+    /// The bytes of `texture`, top row first, with no padding.
     pub(crate) fn read_texture(
         &mut self,
         texture: &ProtocolObject<dyn MTLTexture>,
@@ -564,9 +530,8 @@ impl Renderer {
             let blit = command_buffer
                 .blitCommandEncoder()
                 .ok_or(RenderError::Device(METAL_ALLOCATION_FAILED))?;
-            // SAFETY: the source is the whole of `texture` (level 0, slice 0) and the buffer holds
-            // `width * height * texel` bytes with the strides of exactly that, so no byte past the
-            // buffer is written; both outlive the command buffer, which retains them.
+            // SAFETY: the region is the whole texture, and the buffer holds `width * height *
+            // texel` bytes with these strides. The command buffer retains both.
             unsafe {
                 blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
                     texture,
@@ -592,7 +557,7 @@ impl Renderer {
             })
         })?;
         if !wait_for_slot(&self.core.gpu, &copied, Until::Signalled)? {
-            // The copy may still write the buffer: leave it alive and unwiped.
+            // The copy may still write the buffer.
             buffer.leak();
             return Err(RenderError::Device(METAL_WAIT_TIMED_OUT));
         }

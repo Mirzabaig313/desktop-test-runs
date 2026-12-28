@@ -1,5 +1,3 @@
-//! Pictures in the cost model: a class of their own, and one draw for each run of one slot.
-
 use super::*;
 use crate::backend::TextureSlot;
 use crate::instances::PictureInstance;

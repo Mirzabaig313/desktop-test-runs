@@ -1,5 +1,3 @@
-//! The platform blocks of a template text.
-
 use crate::create::render::{Values, fill};
 use crate::exit::Outcome;
 use crate::project::platforms::Platforms;

@@ -1,14 +1,11 @@
-//! The placeholder icon: a PNG the tool writes (and an ICO that holds such PNGs), checked by reading its chunks back and
-//! inflating its fixed-Huffman stream with a decoder of the test's own.
+//! Reads the icons back with a PNG and deflate decoder of its own.
 
 use crate::create::icon::{adler32, crc32, placeholder_ico, placeholder_png, zeros_block};
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
-/// The icon's colour, as the PNG holds it.
 const COLOUR: [u8; 3] = [0x3d, 0x5a, 0x80];
 
-/// A chunk of a PNG: its type and data, after its length and CRC were checked.
 fn chunks(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     assert_eq!(png[..8], SIGNATURE);
     let mut found = Vec::new();
@@ -34,7 +31,6 @@ fn chunks(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     found
 }
 
-/// Reads bits of a deflate stream, least significant first.
 struct Bits<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -48,12 +44,12 @@ impl Bits<'_> {
         u32::from(bit)
     }
 
-    /// `count` bits as a number, the first read the lowest (extra bits, headers).
+    /// Reads a number, lowest bit first.
     fn number(&mut self, count: u32) -> u32 {
         (0..count).fold(0, |value, shift| value | (self.bit() << shift))
     }
 
-    /// `count` bits of a Huffman code, the first read the highest.
+    /// Reads a Huffman code, highest bit first.
     fn code(&mut self, count: u32) -> u32 {
         (0..count).fold(0, |value, _| (value << 1) | self.bit())
     }
@@ -67,7 +63,7 @@ const LENGTH_EXTRA: [u32; 29] = [
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
 ];
 
-/// The next symbol of a block with the fixed literal and length code (RFC 1951, 3.2.6).
+/// RFC 1951, 3.2.6.
 fn fixed_symbol(bits: &mut Bits<'_>) -> u32 {
     let seven = bits.code(7);
     if seven <= 0b001_0111 {
@@ -84,9 +80,7 @@ fn fixed_symbol(bits: &mut Bits<'_>) -> u32 {
     }
 }
 
-/// The bytes inside a zlib stream of one fixed-Huffman block whose matches are all at distance
-/// 1, its Adler-32 checked. A distance other than 1, another block type or a header that is not
-/// zlib's fails.
+/// Takes only what the writer makes: one fixed block with matches at distance 1.
 fn inflate(zlib: &[u8]) -> Vec<u8> {
     assert_eq!(zlib[..2], [0x78, 0x01]);
     assert_eq!(
@@ -100,7 +94,6 @@ fn inflate(zlib: &[u8]) -> Vec<u8> {
     raw
 }
 
-/// The bytes of one fixed-Huffman block whose matches are all at distance 1.
 fn inflate_block(body: &[u8]) -> Vec<u8> {
     let mut bits = Bits { bytes: body, at: 0 };
     assert_eq!(bits.number(1), 1, "the one block is the last");
@@ -124,8 +117,7 @@ fn inflate_block(body: &[u8]) -> Vec<u8> {
     raw
 }
 
-/// The pixels of an 8-bit RGB image as `size` rows of `size` pixels, after the PNG filters
-/// None, Sub and Up are undone.
+/// Undoes the filters None, Sub and Up.
 fn pixels(raw: &[u8], size: usize) -> Vec<Vec<[u8; 3]>> {
     let row = 1 + 3 * size;
     assert_eq!(raw.len(), row * size, "rows");
@@ -160,7 +152,7 @@ fn the_checksums_match_their_known_vectors() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
     assert_eq!(adler32(b""), 1);
-    // A run long enough for the second sum to wrap at 65521: 70,000 zeros.
+    // Long enough for the second sum to wrap at 65521.
     assert_eq!(adler32(&[0; 70_000]), (4479 << 16) | 1);
 }
 
@@ -230,12 +222,11 @@ fn zero_runs_of_every_short_length_round_trip() {
 
 #[test]
 fn a_long_run_uses_the_longest_copies() {
-    // A literal, five copies of 258 and two literals: 3 header bits, 8 + 5 * 13 + 2 * 8 bits
-    // and the 7-bit end of the block make 99 bits, which is 13 bytes.
+    // 3 header bits, a literal of 8, five matches of 13, two literals of 8 and the end of 7 make 99
+    // bits.
     assert_eq!(zeros_block(1 + 258 * 5 + 2).len(), 13);
 }
 
-/// A little-endian number of `bytes`, at most four of them.
 fn little(bytes: &[u8]) -> usize {
     bytes
         .iter()
@@ -243,8 +234,7 @@ fn little(bytes: &[u8]) -> usize {
         .fold(0, |value, byte| (value << 8) | usize::from(*byte))
 }
 
-/// The pictures of an ICO file: the width and height its directory gives, and the picture's
-/// bytes. The directory's fixed fields are checked, and that the pictures follow it with no gap.
+/// Also checks the fixed fields, and that there is no gap between the pictures.
 fn pictures(ico: &[u8]) -> Vec<(usize, usize, &[u8])> {
     assert_eq!(ico[..4], [0, 0, 1, 0], "an icon file");
     let count = little(&ico[4..6]);
@@ -252,7 +242,6 @@ fn pictures(ico: &[u8]) -> Vec<(usize, usize, &[u8])> {
     let found = (0..count)
         .map(|at| {
             let entry = &ico[6 + 16 * at..22 + 16 * at];
-            // 0 stands for 256.
             let side = |byte: u8| if byte == 0 { 256 } else { usize::from(byte) };
             assert_eq!(entry[2..8], [0, 0, 1, 0, 32, 0], "one plane, 32 bits");
             let (length, offset) = (little(&entry[8..12]), little(&entry[12..16]));
@@ -272,7 +261,6 @@ fn the_ico_holds_each_size_once() {
     assert_eq!(sizes, [16, 24, 32, 48, 64, 128, 256]);
 }
 
-/// Windows documents a PNG inside an icon as 32 bits a pixel with an alpha channel.
 #[test]
 fn each_ico_picture_is_opaque_and_coloured() {
     let ico = placeholder_ico();
@@ -287,7 +275,6 @@ fn each_ico_picture_is_opaque_and_coloured() {
         let raw = inflate(&parts[1].1);
         let row = 1 + 4 * width;
         assert_eq!(raw.len(), row * width, "{width}: rows");
-        // Sub of one pixel then zeros repeats it along the row; Up of zeros repeats the row.
         let [red, green, blue] = COLOUR;
         assert_eq!(raw[..5], [1, red, green, blue, 255], "{width}: first pixel");
         assert!(raw[5..row].iter().all(|byte| *byte == 0), "{width}: row 0");

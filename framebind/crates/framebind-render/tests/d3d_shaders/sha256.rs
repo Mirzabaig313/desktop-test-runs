@@ -1,8 +1,6 @@
-//! SHA-256 (FIPS 180-4), for the manifest of `shaders/d3d/`: the hash of each checked-in file, which
-//! `sha256sum` on any machine gives too. Test code only; it guards no secret.
+//! SHA-256 (FIPS 180-4) for the manifest of `shaders/d3d/`. Test code only, it guards no secret.
 
-/// The first 32 bits of the fractional parts of the cube roots of the first 64 primes (FIPS 180-4,
-/// 4.2.2).
+/// FIPS 180-4, 4.2.2.
 const K: [u32; 64] = [
     0x428a_2f98,
     0x7137_4491,
@@ -70,7 +68,7 @@ const K: [u32; 64] = [
     0xc671_78f2,
 ];
 
-/// The initial hash value (FIPS 180-4, 5.3.3).
+/// FIPS 180-4, 5.3.3.
 const H0: [u32; 8] = [
     0x6a09_e667,
     0xbb67_ae85,
@@ -90,7 +88,6 @@ pub(super) fn sha256_hex(data: &[u8]) -> String {
         .collect()
 }
 
-/// The SHA-256 of `data`.
 fn sha256(data: &[u8]) -> [u8; 32] {
     let bits = (data.len() as u64).wrapping_mul(8);
     let mut message = data.to_vec();
@@ -112,7 +109,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-/// One 64-byte block into `hash` (FIPS 180-4, 6.2.2).
+/// FIPS 180-4, 6.2.2.
 fn compress(hash: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
     let (words, _) = block.as_chunks::<4>();
@@ -146,8 +143,7 @@ fn compress(hash: &mut [u32; 8], block: &[u8; 64]) {
     }
 }
 
-/// The test vectors of FIPS 180-4's examples (NIST, "SHA256.pdf"): one block, the empty message and
-/// two blocks.
+/// The examples of NIST's "SHA256.pdf": one block, the empty message and two blocks.
 #[test]
 fn the_digests_match_the_nist_examples() {
     assert_eq!(

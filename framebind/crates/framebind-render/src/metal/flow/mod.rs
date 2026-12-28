@@ -1,7 +1,6 @@
-//! How a frame goes through the Metal queue: which slot it uses, what a late slot or a late
-//! drawable means, when the frame on screen is stale, and what an error means for the frames
-//! after it. Pure: the Metal calls sit behind [`MetalOps`], so every path is tested without a
-//! device (the twin of `vulkan/flow/mod.rs`).
+//! How a frame goes through the Metal queue: which slot it uses, what a late slot or drawable
+//! means, when the screen is stale and what an error does to later frames. The Metal calls sit
+//! behind [`MetalOps`], so every path is tested without a device. The twin of `vulkan/flow/mod.rs`.
 
 use super::MAX_TEXTURE_SIDE_PX;
 use super::backend::MAX_DRAWABLES;
@@ -12,53 +11,43 @@ use crate::frame::FRAMES_IN_FLIGHT;
 use crate::geometry::Size;
 use crate::upload_plan::queue_uploads;
 
-/// The `NSError` code of `MTLCommandBufferError::NotPermitted`: what a command buffer reports
-/// when the system refuses GPU work to the app (an iOS app in the background). A test pins it to
-/// the binding's value.
+/// `MTLCommandBufferError::NotPermitted`: the system refuses GPU work to the app, as iOS does in
+/// the background.
 pub(crate) const NOT_PERMITTED: i32 = 7;
 
-/// The Metal side of a frame, called by [`MetalLoop`] in the order the queue requires.
+/// The Metal side of a frame, called by [`MetalLoop`] in this order.
 pub(crate) trait MetalOps {
-    /// Waits for slot `slot`'s last frame to finish, at most `WAIT_TIMEOUT_MS`. `Ok(false)` is a
-    /// timeout; a slot that never held a frame is ready at once.
+    /// Waits for `slot`'s last frame. `Ok(false)` is a timeout.
     fn wait_slot(&mut self, slot: usize) -> Result<bool, RenderError>;
-    /// Takes the texture this frame draws into, after the slot's wait. `Ok(None)` is "late": the
-    /// layer gave no drawable in time, so the frame is skipped.
+    /// Takes the texture this frame draws into. `Ok(None)` when the layer has no drawable in time.
     fn begin(&mut self) -> Result<Option<Begun>, RenderError>;
-    /// Encodes the frame into slot `slot` with `uploads` and commits it.
     fn encode_and_commit(
         &mut self,
         slot: usize,
         uploads: &[TextureUpload],
     ) -> Result<FrameStats, RenderError>;
-    /// Notes a non-fatal condition.
     fn warn(&mut self, kind: &'static str);
 }
 
-/// What `begin` knows of the texture it took.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Begun {
-    /// The texture's size is not the size the host asked for last: the frame still draws and is
-    /// presented, and the loop marks the screen stale.
+    /// The texture does not have the size the host asked for. The frame is still presented, and the
+    /// screen is stale after it.
     pub(crate) size_differs: bool,
 }
 
-/// What a slot's last command buffer reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BufferState {
     /// Committed or running: it has not ended.
     Pending,
-    /// Ended without an error.
     Completed,
-    /// Ended with an error whose `NSError` code is held.
+    /// Holds the `NSError` code.
     Failed(i32),
 }
 
-/// Whether a slot may be used again, from its event wait and its last command buffer. A failed
-/// buffer is an error whether or not the event signalled: an encoded signal may or may not run
-/// after an earlier command failed, so the buffer's own status decides. [`NOT_PERMITTED`] is
-/// `SurfaceLost` (the host drops the backend and waits for a new surface), any other code a
-/// `Device` error. A buffer that completed is ready whether or not the wait saw its signal.
+/// Whether a slot may be used again. The buffer's status decides before the event: a signal may or
+/// may not run after an earlier command failed. [`NOT_PERMITTED`] is `SurfaceLost`, after which the
+/// host drops the backend and waits for a new surface.
 pub(crate) fn slot_ready(signalled: bool, state: BufferState) -> Result<bool, RenderError> {
     match state {
         BufferState::Failed(NOT_PERMITTED) => Err(RenderError::SurfaceLost),
@@ -68,40 +57,36 @@ pub(crate) fn slot_ready(signalled: bool, state: BufferState) -> Result<bool, Re
     }
 }
 
-/// [`slot_ready`] for a wait whose end frees or trusts memory a command buffer cleared: an open buffer is
-/// not ready whatever the event says, since it can still end in an error.
+/// [`slot_ready`] for a wait after which cleared memory is freed. A buffer that has not ended can
+/// still fail, whatever the event says.
 pub(crate) fn slot_ended(state: BufferState) -> Result<bool, RenderError> {
     slot_ready(false, state)
 }
 
-/// Whether the GPU is done with a slot, from `ready`, the result of [`slot_ready`]: ready and
-/// failed slots are both done (a failed buffer has ended), only a slot still running is not.
+/// Whether the GPU is done with a slot, given what [`slot_ready`] returned. A failed buffer has
+/// ended.
 pub(crate) fn slot_idle(ready: &Result<bool, RenderError>) -> bool {
     !matches!(ready, Ok(false))
 }
 
-/// What carries over from one frame to the next.
 #[derive(Default)]
 pub(crate) struct MetalLoop {
-    /// The slot to use next.
     slot: usize,
-    /// Atlas uploads no frame has encoded; a skipped frame keeps them for the next one.
+    /// Uploads no frame has encoded.
     pending: Vec<TextureUpload>,
-    /// The error after which no frame may run: the slot's command buffer or its event may be in
-    /// a state no later frame can rely on.
+    /// No frame runs after this error.
     poisoned: Option<RenderError>,
-    /// Frames committed so far; each one carries its present, so this is the presented count.
+    /// Frames committed, each with its present.
     committed: u64,
-    /// The size the host asked for has no area: no drawable is asked for.
+    /// The size the host asked for has no area.
     no_area: bool,
-    /// The last frame was skipped (its slot or its drawable did not come in time), so the screen
-    /// does not show it.
+    /// The last frame was skipped, so the screen does not show it.
     skipped: bool,
-    /// The last committed frame went to a drawable of another size than the one asked for.
+    /// The last committed frame went to a drawable of another size than the host asked for.
     mismatched: bool,
 }
 
-/// A second value of the same error: `RenderError` is not `Clone`.
+/// `RenderError` is not `Clone`.
 fn copy_of(error: &RenderError) -> RenderError {
     match error {
         RenderError::Unsupported(what) => RenderError::Unsupported(what),
@@ -112,12 +97,10 @@ fn copy_of(error: &RenderError) -> RenderError {
 }
 
 impl MetalLoop {
-    /// Draws one frame. A frame whose slot or drawable is late is skipped: it returns default
-    /// stats, and its uploads wait for the next frame. A size without area skips the frame
-    /// before the wait, with no warning.
+    /// Draws one frame. A frame whose slot or drawable is late is skipped with default stats, and
+    /// its uploads wait for the next one. A size without area skips the frame with no warning.
     ///
-    /// An error from the wait, from `begin` or from encoding poisons the loop: every later draw
-    /// fails at once with the same error and calls nothing, and the caller drops the renderer.
+    /// After an error every later draw returns the same error, and the caller drops the renderer.
     pub(crate) fn draw(
         &mut self,
         ops: &mut impl MetalOps,
@@ -154,9 +137,7 @@ impl MetalLoop {
         }
     }
 
-    /// Draws the last scene again when the frame on screen is stale ([`MetalLoop::stale`]) and
-    /// `has_scene` says one is kept; otherwise nothing, since drawing it again would show the
-    /// same thing. The frame carries no uploads: the ones that wait go with it.
+    /// Draws the last scene again when the frame on screen is stale, with the uploads that wait.
     pub(crate) fn redraw(
         &mut self,
         ops: &mut impl MetalOps,
@@ -171,39 +152,33 @@ impl MetalLoop {
         self.draw(ops, Vec::new())
     }
 
-    /// Whether the last frame may not be on screen as drawn: it was skipped while the size has
-    /// an area, or it went to a drawable of another size than the one asked for. An app that
-    /// draws only on change sends no further frame, so the caller redraws.
+    /// Whether the screen may not show the last frame as drawn. An app that draws only on change
+    /// sends no further frame, so the caller redraws.
     pub(crate) fn stale(&self) -> bool {
         !self.no_area && (self.skipped || self.mismatched)
     }
 
-    /// Records the size the host asks for: a size without area asks for no drawable.
     pub(crate) fn set_size(&mut self, size: Size) {
         self.no_area = size.w == 0 || size.h == 0;
     }
 
-    /// How many images a purge counts: `MAX_DRAWABLES` (the drawables a layer keeps), or 0 while
-    /// the size has no area, when no drawable is asked for.
+    /// 0 while the size has no area, when no drawable is asked for.
     pub(crate) fn purge_image_count(&self) -> u32 {
         if self.no_area { 0 } else { MAX_DRAWABLES }
     }
 
-    /// Whether a frame was committed since the committed count was `before`. A frame skipped for
-    /// a late slot or drawable commits nothing, so it did not reach the screen.
+    /// Whether a frame was committed since the count was `before`. A skipped frame is not.
     pub(crate) fn committed_since(&self, before: u64) -> bool {
         self.committed > before
     }
 
-    /// Queues `uploads` after the ones no frame has encoded, their picture steps unchecked; whether
-    /// any waits now.
+    /// Queues `uploads` without checking their picture steps. Returns whether any upload waits.
     pub(crate) fn queue(&mut self, uploads: Vec<TextureUpload>) -> bool {
         queue_uploads(&mut self.pending, uploads, MAX_TEXTURE_SIDE_PX);
         !self.pending.is_empty()
     }
 
-    /// The uploads no frame has encoded, for the renderer to queue through the picture plan
-    /// (`RenderCore::queue_uploads`) and for a purge to take the releases out it carried out.
+    /// The uploads no frame has encoded.
     pub(crate) fn pending_mut(&mut self) -> &mut Vec<TextureUpload> {
         &mut self.pending
     }
@@ -214,7 +189,6 @@ impl MetalLoop {
         FrameStats::default()
     }
 
-    /// How many frames were committed.
     pub(crate) fn committed(&self) -> u64 {
         self.committed
     }

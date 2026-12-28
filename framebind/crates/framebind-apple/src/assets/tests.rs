@@ -1,5 +1,3 @@
-//! The bundle's asset reader over a temporary folder standing in for the bundle's `assets/`.
-
 use std::fs;
 
 use framebind_core::image::{AssetPath, AssetReader, ImageError};
@@ -8,8 +6,7 @@ use framebind_core::plugin::CancelToken;
 use super::AppleAssets;
 use crate::test_support::TempDir;
 
-/// A bundle stand-in: `root/assets/` with `images/photo.png` (100 bytes), and `root/outside.png`
-/// beside the assets folder.
+/// A folder with `assets/images/photo.png`, 100 bytes, and `outside.png` beside `assets`.
 fn bundle() -> (TempDir, AppleAssets) {
     let dir = TempDir::new();
     let assets = dir.0.join("assets");
@@ -42,7 +39,7 @@ fn a_missing_asset_is_not_found() {
 
 #[test]
 fn a_root_that_is_not_a_folder_has_no_assets() {
-    // A file where the assets folder belongs: every read is not found, as with no folder.
+    // A file in the place of the assets folder.
     let (dir, _) = bundle();
     let reader = AppleAssets::in_folder(&dir.0.join("outside.png"));
     let path = AssetPath::new("images/photo.png").expect("a path");
@@ -66,8 +63,8 @@ fn a_cancelled_read_is_refused() {
 
 #[test]
 fn the_main_bundle_has_a_resources_folder() {
-    // A test binary is not in an app bundle; Core Foundation answers its folder, and the reader
-    // finds no `assets/` there, so every read is not found.
+    // A test binary is in no app bundle. Core Foundation answers its folder, which has no
+    // `assets/`.
     let reader = AppleAssets::from_main_bundle();
     let path = AssetPath::new("images/photo.png").expect("a path");
     assert_eq!(

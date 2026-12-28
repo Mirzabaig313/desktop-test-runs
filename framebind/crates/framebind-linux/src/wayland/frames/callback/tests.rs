@@ -1,5 +1,5 @@
-//! The frame callback over a socket pair: the test plays the compositor's side by hand, so it
-//! needs `libwayland-client` and no display.
+//! Frame callbacks over a socket pair. The test plays the compositor, so it needs
+//! `libwayland-client` but no display.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -13,12 +13,12 @@ use super::*;
 
 /// The id `libwayland-client` gives the display.
 const DISPLAY_ID: u32 = 1;
-/// `wl_display.delete_id` and `wl_callback.done`, as the wire numbers them.
+/// Event opcodes of `wl_display.delete_id` and `wl_callback.done`.
 const DELETE_ID: u32 = 1;
 const DONE: u32 = 0;
-/// An event with one argument: the object's id, the size and opcode, the argument.
+/// The object's id, size and opcode, and one argument.
 const EVENT_BYTES: u32 = 12;
-/// Callbacks before the count, so the tables inside the libraries have their room.
+/// Callbacks before the count starts, so the libraries' tables have grown.
 const WARM_UP: u32 = 16;
 
 struct NoEvents;
@@ -27,7 +27,7 @@ delegate_noop!(NoEvents: ignore WlRegistry);
 delegate_noop!(NoEvents: ignore WlCompositor);
 delegate_noop!(NoEvents: ignore WlSurface);
 
-/// The window's side of the connection, and the compositor's end of the socket.
+/// The host's connection and the compositor's end of the socket.
 struct Wire {
     conn: Connection,
     _queue: EventQueue<NoEvents>,
@@ -68,16 +68,16 @@ fn received(compositor: &mut UnixStream) -> Vec<u32> {
 }
 
 impl Wire {
-    /// Asks for one tick and commits, and returns the new callback's id from the wire.
+    /// Requests a tick, commits, and returns the new callback's id.
     fn request(&mut self) -> u32 {
         self.frames.request_frame();
         self.frames.commit();
         self.frames.flush();
-        // `wl_surface.frame` is first: the surface's id, the size and opcode, the new id.
+        // `wl_surface.frame` comes first: the surface's id, size and opcode, the new id.
         received(&mut self.compositor)[2]
     }
 
-    /// The compositor's answer: the callback's `done`, then its id is free again.
+    /// Answers `callback` with `done` and frees its id.
     fn answer(&mut self, callback: u32) {
         let event = |object: u32, opcode: u32, argument: u32| {
             [object, EVENT_BYTES << 16 | opcode, argument]
@@ -115,7 +115,7 @@ fn a_done_callback_is_one_tick() {
     assert!(!wire.ticks.take(), "and only once");
 }
 
-/// The frame a present waits for: every callback counts, and only a tick is one.
+/// Every callback counts, but only a tick is one for the app.
 #[test]
 fn a_commit_counts_as_shown_once_it_is() {
     let mut wire = wire();
@@ -137,8 +137,8 @@ fn a_commit_counts_as_shown_once_it_is() {
     assert!(!wire.ticks.take(), "no tick for the app");
 }
 
-/// A caret that blinks asks for a tick with no present. A window hidden since never gets it, and its
-/// masked frame must go out all the same: no present waits for that tick.
+/// A blinking caret asks for a tick without a present. A hidden window never gets it, and its
+/// masked frame must still go out.
 #[test]
 fn a_tick_asked_alone_does_not_hold_back_a_present() {
     let mut wire = wire();
@@ -154,8 +154,7 @@ fn a_tick_asked_alone_does_not_hold_back_a_present() {
     assert!(wire.frames.is_shown());
 }
 
-/// The exact count of rule 11's exception candidate: what one tick costs on Rust's heap inside
-/// `wayland-backend`, on each side of it (module docs).
+/// What one tick allocates in `wayland-backend`.
 #[test]
 fn a_frame_callback_costs_four_heap_operations() {
     let mut wire = wire();
@@ -185,13 +184,13 @@ fn the_close_waits_for_the_compositor_to_read() {
     received(&mut wire.compositor);
     let conn = wire.conn.clone();
     let waits = std::thread::spawn(move || wait_for_compositor(&conn, 10_000));
-    // `wl_display.sync`: the display's id, the size and opcode, the new callback's id.
+    // `wl_display.sync`: the display's id, size and opcode, the new callback's id.
     let sync = received(&mut wire.compositor)[2];
     wire.answer(sync);
     assert!(waits.join().expect("no panic"));
 }
 
-/// A compositor that hangs, and one that is gone, end the wait.
+/// One compositor hangs, the other is gone.
 #[test]
 fn the_close_waits_no_longer_than_its_bound() {
     let wire = wire();

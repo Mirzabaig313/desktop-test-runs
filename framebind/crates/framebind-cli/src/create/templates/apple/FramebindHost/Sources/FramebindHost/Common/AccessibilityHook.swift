@@ -1,10 +1,8 @@
 import FramebindHostFFI
 import Foundation
 
-/// What Rust's accessibility hook reaches: it holds the step to run and has an address to hand
-/// over as the hook's context. Rust calls `call` from inside an element's method or a call into
-/// the host, so the step runs in the main queue's next turn, which also comes while a menu is
-/// open or a window is resized. Its owner keeps it until the host has ended.
+/// The context of Rust's accessibility hook. `call` runs the step in the main queue's next turn,
+/// since Rust calls it from inside a call into the host. Keep the object until the host has ended.
 final class AccessibilityHook {
     private let run: () -> Void
 

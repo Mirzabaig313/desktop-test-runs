@@ -1,22 +1,13 @@
-//! `framebind run`: builds the app for the chosen device, installs it, starts it and follows its
-//! log, through `adb`. It never taps, swipes or changes a setting of the device.
+//! `framebind run` on an Android device: builds the app, installs it, starts it and follows its
+//! log.
 //!
-//! The device is `--device`, else `ANDROID_SERIAL`, else the one device `adb devices` lists as
-//! ready ([`device::pick`]); every later `adb` call names it with `-s`. `adb shell` hands its
-//! words to the device's shell, so nothing the device printed is passed on unchecked: the launcher
-//! component comes from [`launcher_component`], which accepts only the app's own package and a
-//! class name of letters, digits and `_` (no `$`, no blank, no `;`), and the process id is one
-//! number the tool parsed and prints back from the number. The output forms of `cmd package
-//! resolve-activity`, `am start`, `pidof` and `ps -A -o PID,NAME` are not checked against a
-//! device on every API level, so each reader refuses what it does not recognise, with a fixed
-//! sentence that quotes nothing. A host `adb` too old for shell protocol v2 (API 24 and later
-//! devices have it, current platform-tools speak it) exits 0 for every `adb shell` call, which
-//! the pid reader then calls unreadable.
+//! `adb shell` passes its words to the device's shell. Of what the device prints, only a checked
+//! component name ([`launcher_component`]) and a parsed process id go back to it. A form of output
+//! that is not recognised is refused.
 //!
-//! The log ends on Ctrl-C only: `adb logcat --pid` does not end when the app's process does, so
-//! after the app exits or crashes the run waits and shows nothing more. The backlog of the tag
-//! is read from the start of the buffer (no `-T`, which would drop the app's first lines), so a
-//! line of an earlier process that once had the same pid can show first.
+//! The log ends with Ctrl-C only, since `adb logcat --pid` does not end when the app's process
+//! does. It is read from the start of the buffer, so it can begin with lines of an older process
+//! that had the same id.
 
 #[cfg(test)]
 mod tests;
@@ -29,38 +20,33 @@ use crate::arguments::{Abi, BuildOptions, RunOptions};
 use crate::device::{self, Refusal};
 use crate::exit::Failure;
 use crate::output;
+use crate::project::is_class_name;
 use crate::system::{Captured, Invocation, System, announce};
 use crate::tools;
 
-/// The most tries to find the app's process after `am start`, which can return before the
-/// process exists. After the last try the run ends with exit 1 and a fixed sentence.
+/// `am start` can return before the process exists. With [`PID_PAUSE`] the tries take about 5
+/// seconds.
 const PID_ATTEMPTS: usize = 20;
 
-/// The wait between two tries: none before the first, so the tries span about 5 seconds with the
-/// adb round trips.
 const PID_PAUSE: Duration = Duration::from_millis(250);
 
-/// The most characters of a launcher's class name the tool passes to `am start`.
+/// The longest class name passed to `am start`.
 const MAX_CLASS_CHARS: usize = 200;
 
-/// The line printed before `adb install`, which a phone may hold until its owner confirms.
+/// `adb install` can wait for a confirmation on the phone.
 const INSTALL_NOTICE: &str = "Confirm the install on the phone if it asks.\n";
 
-/// The line printed before the log starts.
 const FOLLOWING_NOTICE: &str = "Following the log of the app (tag Framebind); Ctrl-C ends it.\n";
 
-/// The log tag the framework uses.
 const LOG_TAG: &str = "Framebind";
 
-/// The category `resolve-activity` looks for.
 const LAUNCHER_CATEGORY: &str = "android.intent.category.LAUNCHER";
 
-/// Builds, installs, starts and follows the app on one device.
 pub(crate) fn run(options: &RunOptions, verbose: bool, system: &dyn System) -> Result<(), Failure> {
     launch(options, verbose, system, &mut output::write_out)
 }
 
-/// [`run`] with the writer of its own lines given, so a test sees when each line is said.
+/// [`run`] with the writer of its own lines, for tests.
 fn launch(
     options: &RunOptions,
     verbose: bool,
@@ -80,7 +66,7 @@ fn launch(
     let abi = apk::abi_of_device(system, verbose, &adb, folder, &serial)?;
     let build = BuildOptions {
         profile: options.profile,
-        // `assemble` takes the ABIs from its last argument, the chosen device's, not from here.
+        // Not used: `assemble` takes the ABIs from its last argument.
         abi: Abi::Device,
         allow_screenshots: false,
         gradle_arguments: Vec::new(),
@@ -104,8 +90,8 @@ fn launch(
     target.follow(pid)
 }
 
-/// The serial the developer named: `--device` (a bad one is exit 64), else `ANDROID_SERIAL` (a
-/// bad one is exit 2; an empty one is no choice, as adb reads it). Neither value is printed.
+/// `--device`, else `ANDROID_SERIAL`. An empty variable is no choice, as in adb. A bad value is
+/// refused and not printed.
 fn requested_serial(options: &RunOptions, system: &dyn System) -> Result<Option<String>, Failure> {
     if let Some(serial) = &options.device {
         return if device::is_serial(serial) {
@@ -130,8 +116,7 @@ fn requested_serial(options: &RunOptions, system: &dyn System) -> Result<Option<
     }
 }
 
-/// Lists the devices and picks the one to use; each refusal is exit 2, a failed `adb devices`
-/// is exit 1.
+/// The serial of the device to use.
 fn choose_device(
     system: &dyn System,
     verbose: bool,
@@ -170,7 +155,7 @@ fn refusal_sentence(refusal: Refusal) -> &'static str {
     }
 }
 
-/// One device, reached with `adb -s <serial>` from the app's folder.
+/// One device, reached with `adb -s <serial>`.
 struct Target<'a> {
     system: &'a dyn System,
     verbose: bool,
@@ -191,8 +176,7 @@ impl Target<'_> {
             .map_err(|_| Failure::step_failed("adb cannot be run"))
     }
 
-    /// `adb install -r <apk>`, streamed: the phone's confirmation and adb's own message reach
-    /// the terminal as they happen.
+    /// Runs on the terminal, for adb's own messages and the wait for a confirmation.
     fn install(&self, apk: &Path) -> Result<(), Failure> {
         let invocation = self.adb().args(["install", "-r"]).arg(apk);
         announce(&invocation, self.verbose);
@@ -208,7 +192,7 @@ impl Target<'_> {
         ))
     }
 
-    /// The app's launcher component, as `cmd package resolve-activity` names it.
+    /// The app's launcher activity, as `<package>/<class>`.
     fn launcher(&self, id: &str) -> Result<String, Failure> {
         let invocation = self
             .adb()
@@ -231,8 +215,7 @@ impl Target<'_> {
         launcher_component(&captured.output_lines(), id).ok_or_else(unexpected)
     }
 
-    /// `am start -n <component>`; `component` is [`launcher_component`]'s, the one text from
-    /// the device that reaches a shell command line.
+    /// `component` comes from [`launcher_component`], so it is safe in a shell command.
     fn start(&self, component: &str) -> Result<(), Failure> {
         let invocation = self.adb().args(["shell", "am", "start", "-n", component]);
         let captured = self.capture(&invocation)?;
@@ -242,9 +225,7 @@ impl Target<'_> {
         Ok(())
     }
 
-    /// The app's process id: `pidof`, and `ps -A -o PID,NAME` where `pidof` does not exist,
-    /// tried up to [`PID_ATTEMPTS`] times, [`PID_PAUSE`] apart, while the process is not there
-    /// yet or an earlier one of the app is still stopping.
+    /// Waits for the app's process. Uses `ps` on a device without `pidof`.
     fn process_id(&self, id: &str) -> Result<u32, Failure> {
         let mut use_ps = false;
         let mut last = PidAnswer::NotRunning;
@@ -290,8 +271,7 @@ impl Target<'_> {
         Ok(read_process_list(&self.capture(&invocation)?, id))
     }
 
-    /// `adb logcat --pid=<pid> -s Framebind`, streamed until Ctrl-C: logcat does not end when
-    /// the app's process does. The log is read, never cleared.
+    /// Runs until Ctrl-C.
     fn follow(&self, pid: u32) -> Result<(), Failure> {
         let invocation = self
             .adb()
@@ -308,22 +288,20 @@ impl Target<'_> {
     }
 }
 
-/// What the device said about the app's process.
+/// What the device says about the app's process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PidAnswer {
     Found(u32),
-    /// The command ran and the app has no process (yet).
+    /// The app has no process, or not yet.
     NotRunning,
-    /// The command does not exist or could not run on the device.
+    /// The command does not exist on the device.
     Unavailable,
-    /// More than one process has the app's name (another user, a work profile, or one still
-    /// stopping): tried again within the bound.
+    /// More than one process has the app's name: another user's, or one that is still stopping.
     Several,
-    /// The answer is not in the form the tool reads.
+    /// The answer has another form.
     Unreadable,
 }
 
-/// A process id of 1 to 10 ASCII digits that is more than 0 and fits `u32`.
 fn parse_pid(text: &str) -> Option<u32> {
     if text.is_empty() || text.len() > 10 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -335,9 +313,7 @@ fn has_text(lines: &[String]) -> bool {
     lines.iter().any(|line| !line.trim().is_empty())
 }
 
-/// `pidof <id>`: exit 0 with one process id, or with several (all of them process ids); exit 1
-/// with no text is "not running"; any other exit (127 where `pidof` is missing) or text on
-/// standard error is unavailable.
+/// `pidof` exits with 1 and prints nothing when there is no such process.
 fn read_pidof(captured: &Captured) -> PidAnswer {
     let output = captured.output_lines();
     match captured.status.code {
@@ -360,9 +336,7 @@ fn read_pidof(captured: &Captured) -> PidAnswer {
     }
 }
 
-/// `ps -A -o PID,NAME`: a header line whose words are `PID` and one more, then one
-/// `<pid> <name>` line per process; the app is the line whose name is exactly `id`. Any other
-/// line is unreadable, and more than one match is [`PidAnswer::Several`].
+/// Reads the output of `ps -A -o PID,NAME`: a header, then one `<pid> <name>` per line.
 fn read_process_list(captured: &Captured, id: &str) -> PidAnswer {
     if !captured.status.succeeded() {
         return PidAnswer::Unreadable;
@@ -398,8 +372,7 @@ fn read_process_list(captured: &Captured, id: &str) -> PidAnswer {
     }
 }
 
-/// Whether `am start` failed: a non-zero exit, or a line that starts with `Error`, which older
-/// Android versions print with exit 0.
+/// Older Android versions print `Error` and exit with 0.
 fn start_failed(captured: &Captured) -> bool {
     !captured.status.succeeded()
         || captured
@@ -409,12 +382,10 @@ fn start_failed(captured: &Captured) -> bool {
             .any(|line| line.trim_start().starts_with("Error"))
 }
 
-/// The launcher component in the lines of `resolve-activity --brief`: exactly one line holds a
-/// `/`, it is the last non-blank line (the one before it, `priority=...`, holds none), and it
-/// is `<id>/<class>` with the app's own id and a class of 1 to [`MAX_CLASS_CHARS`] characters:
-/// optionally a leading `.`, then names of ASCII letters, digits and `_` (not starting with a
-/// digit) joined by single dots. The text is trimmed of blanks at its ends and holds no `$`,
-/// quote, blank or shell character, so the device's shell reads it as one word.
+/// The component in the output of `resolve-activity --brief`.
+///
+/// It is the last line and the only one with a `/`. The package must be the app's, and the class
+/// may hold only letters, digits, `_` and dots, so the device's shell reads it as one word.
 fn launcher_component(lines: &[String], id: &str) -> Option<String> {
     let rows: Vec<&str> = lines
         .iter()
@@ -427,17 +398,7 @@ fn launcher_component(lines: &[String], id: &str) -> Option<String> {
         return None;
     }
     let (package, class) = component.split_once('/')?;
-    (package == id && is_class_name(class)).then(|| component.to_owned())
-}
-
-fn is_class_name(class: &str) -> bool {
-    let names = class.strip_prefix('.').unwrap_or(class);
-    class.len() <= MAX_CLASS_CHARS
-        && names.split('.').all(|name| {
-            let mut characters = name.chars();
-            characters
-                .next()
-                .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-                && characters.all(|rest| rest.is_ascii_alphanumeric() || rest == '_')
-        })
+    let name = class.strip_prefix('.').unwrap_or(class);
+    let is_safe = class.len() <= MAX_CLASS_CHARS && is_class_name(name);
+    (package == id && is_safe).then(|| component.to_owned())
 }

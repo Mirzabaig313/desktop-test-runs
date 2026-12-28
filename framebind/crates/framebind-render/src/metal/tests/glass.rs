@@ -1,7 +1,5 @@
-//! The glass blur on Metal against the CPU reference: three fixtures, each blurred to every rung of the
-//! ladder, held to the Metal bound and to the blur's own tighter bound; the first level as the GPU stores it; and the sizes the
-//! targets refuse. The fixture is one place of a target whose sides are larger, so the taps' clamp to
-//! the place is tested too. The whole pass is in `glass_pass.rs`.
+//! The glass blur on Metal against the CPU reference: three fixtures, each blurred to every rung. A
+//! fixture is one place of a larger target, so the taps' clamp to the place is tested too.
 
 use std::time::Instant;
 
@@ -24,13 +22,10 @@ use crate::test_support::painted;
 use crate::testing::reference::Image;
 use crate::testing::reference::glass::{blur, first_level};
 
-/// The bytes of one pixel of an `RGBA8Unorm_sRGB` texture.
 const BYTES_PER_PIXEL: usize = 4;
 
-/// The three fixtures, each of an odd, non-square size: a 2 px checker of two saturated
-/// colours, a 1 px line grid on a dark ground, and a photo-like picture (smooth ramps with a
-/// ripple and a few hard edges) with no mirror or transpose symmetry, so a flipped or shifted
-/// pass cannot match.
+/// Each has an odd, non-square size, and the photo has no symmetry, so a flipped or shifted pass
+/// cannot match.
 fn fixtures() -> [(&'static str, Image); 3] {
     let checker = painted(Size { w: 317, h: 229 }, |x, y| {
         if (x / 2 + y / 2) % 2 == 0 {
@@ -64,33 +59,26 @@ fn fixtures() -> [(&'static str, Image); 3] {
     [("checker", checker), ("grid", grid), ("photo", photo)]
 }
 
-/// The most levels a channel of the blur may differ from the reference on this Mac: the
-/// largest measured on 2026-12-14 was 1 (checker, grid) and 2 (photo). It is tighter than
-/// `MAX_METAL_CHANNEL_DELTA`, the bound of every scene, because each pass's rounding is about
-/// half a level and the blur averages it: a tap in the wrong place or a wrong weight shows as a
-/// larger difference that the scene bound of 4 can still let through. It has no headroom over the
-/// photo's 2: it is calibrated on this Mac's GPU (Apple9), and a GPU that rounds the sRGB encode
-/// or the bilinear weights differently may read 3. Raise it to 3 only with that GPU's measured
-/// lines; at 3 the photo still fails a half-texel offset error (6 to 35).
+/// Tighter than `MAX_METAL_CHANNEL_DELTA`: the blur averages the rounding of its passes, so a tap
+/// in the wrong place can stay below the bound of a scene. Calibrated on an Apple9 GPU, whose
+/// largest difference is 2. Another GPU may need 3, at which a half-texel error (6 or more) still
+/// fails.
 const MAX_BLUR_CHANNEL_DELTA: u8 = 2;
 
-/// The GPU's half of a blur: the passes and the sampler they read with.
 struct MetalBlur<'a> {
     gpu: &'a Gpu,
     pipelines: GlassPipelines,
     sampler: &'a ProtocolObject<dyn MTLSamplerState>,
 }
 
-/// What a run of the blur reads back.
 #[derive(Clone, Copy)]
 enum Read {
-    /// A rung of the ladder.
     Rung(u8),
-    /// The first level down, before a pass up writes a rung over it.
+    /// The first level down, before a pass up writes over it.
     FirstLevel,
 }
 
-/// `image` blurred on the GPU in `target` as far as `read` needs, and that read back.
+/// Blurs `image` in `target` as far as `read` needs, and reads that back.
 fn blur_on_metal(metal: &MetalBlur<'_>, target: &LayerTarget, image: &Image, read: Read) -> Image {
     let gpu = metal.gpu;
     let size = size_of_image(image);
@@ -140,7 +128,7 @@ fn blur_on_metal(metal: &MetalBlur<'_>, target: &LayerTarget, image: &Image, rea
     }
 }
 
-/// A target for a place of `size`, rung 1's texture included.
+/// With rung 1's texture.
 fn target_for(gpu: &Gpu, size: Size) -> LayerTarget {
     let now = Instant::now();
     let mut target = LayerTarget::new(&gpu.device, size, None, now).expect("the target");
@@ -154,7 +142,6 @@ fn image_bytes(size: Size) -> usize {
     BYTES_PER_PIXEL * size.w as usize * size.h as usize
 }
 
-/// The blur's passes and the renderer's linear sampler on `gpu`, handed to `test`.
 fn with_metal_blur(gpu: &Gpu, test: impl FnOnce(&MetalBlur<'_>)) {
     let pipelines = Pipelines::new(&gpu.device, MTLPixelFormat::RGBA8Unorm_sRGB)
         .expect("the renderer's pipelines and samplers");
@@ -190,9 +177,8 @@ fn copy_buffer_to_texture(
 ) {
     let blit = command_buffer.blitCommandEncoder().expect("a blit encoder");
     let row_bytes = BYTES_PER_PIXEL * size.w as usize;
-    // SAFETY: the buffer holds `row_bytes * h` bytes (made from the image of `size`), and the
-    // texture is at least `size` (the targets were made for it); both outlive the command buffer,
-    // which the test waits on.
+    // SAFETY: the buffer holds `row_bytes * h` bytes, and the texture is at least `size`. The
+    // command buffer retains both.
     unsafe {
         blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
             buffer.buffer(),
@@ -217,8 +203,7 @@ fn copy_texture_to_buffer(
 ) {
     let blit = command_buffer.blitCommandEncoder().expect("a blit encoder");
     let row_bytes = BYTES_PER_PIXEL * size.w as usize;
-    // SAFETY: as `copy_buffer_to_texture`, the other way: the region lies inside the texture and
-    // the buffer holds every byte written.
+    // SAFETY: the region lies inside the texture, and the buffer holds every byte written.
     unsafe {
         blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
             texture,
@@ -235,8 +220,7 @@ fn copy_texture_to_buffer(
     blit.endEncoding();
 }
 
-/// One fixture blurred to every rung: the lines it prints, and those of them past the Metal bound and
-/// past the blur's own bound.
+/// The lines to print, and those of them past the Metal bound and past the blur's own.
 fn compare_fixture(metal: &MetalBlur<'_>, name: &str, image: &Image) -> (Vec<String>, Vec<String>) {
     let size = size_of_image(image);
     let target = target_for(metal.gpu, size);

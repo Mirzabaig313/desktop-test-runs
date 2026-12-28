@@ -4,22 +4,16 @@ import Foundation
 import QuartzCore
 import UIKit
 
-/// Where a trackpad scroll is: whether its begin has been sent. Updates and an end follow a begin
-/// only, so a scroll that never moved sends nothing.
+/// Whether the begin of the trackpad scroll was sent. A scroll that never moved sends nothing.
 struct ScrollGesture {
     var begun = false
 }
 
 extension HostView {
-    /// Two pan recognizers that take scroll events and no touches (`allowedTouchTypes` is empty,
-    /// so a click and drag stays a touch, `TouchInput.swift`): one for a mouse wheel
-    /// (`.discrete`), one for a two-finger trackpad scroll (`.continuous`). One recognizer for
-    /// both would not tell a wheel notch from a trackpad scroll, and a notch is applied at once
-    /// where a trackpad scroll is a drag that flings.
+    /// One recognizer for wheels and one for trackpads, since the host applies a wheel notch at
+    /// once and lets a trackpad scroll fling. Neither takes touches.
     ///
-    /// `translation(in:)` and `velocity(in:)` are sent unchanged, in points times the layer's
-    /// scale: nothing here or in the framework inverts them, so the direction is the one UIKit
-    /// reports for the user's scroll direction setting.
+    /// The deltas already follow the user's scroll direction setting, so their signs stay.
     func installScrollRecognizers() {
         for (types, action) in [
             (UIScrollTypeMask.discrete, #selector(wheelScrolled(_:))),
@@ -33,8 +27,6 @@ extension HostView {
         }
     }
 
-    /// A wheel: whatever the recognizer moved since the last call is one step, in whichever
-    /// state it arrives.
     @objc private func wheelScrolled(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began, .changed, .ended:
@@ -47,12 +39,8 @@ extension HostView {
         }
     }
 
-    /// A trackpad scroll: `.began` is a begin and its first move, `.changed` a move, `.ended` the
-    /// last move and an end with the release velocity, `.cancelled` and `.failed` a cancel (which
-    /// the host takes as an end with no velocity, and as a cancelled Back swipe). Momentum events
-    /// after the fingers lift are not used: the framework flings from the end's velocity. The host
-    /// decides whether the gesture is a scroll or a Back swipe (`framebind_host_trackpad_back`);
-    /// this sends the same calls for both.
+    /// The host flings from the velocity of the end, and decides whether the gesture is a scroll or
+    /// a Back swipe.
     @objc private func trackpadScrolled(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began:
@@ -70,8 +58,7 @@ extension HostView {
         }
     }
 
-    /// Sends what the recognizer moved since the last call: the begin first, with that move (it
-    /// picks the axis and is not applied), then the update.
+    /// The begin does not move the content, so its delta is sent again as the first update.
     private func move(_ recognizer: UIPanGestureRecognizer) {
         let delta = takeTranslation(of: recognizer)
         guard delta != .zero else { return }
@@ -90,7 +77,7 @@ extension HostView {
         send(phase, recognizer, delta: .zero, velocity: velocity)
     }
 
-    /// The translation since the last call: it is read, then set back to zero.
+    /// The move since the last call.
     private func takeTranslation(of recognizer: UIPanGestureRecognizer) -> CGPoint {
         let translation = recognizer.translation(in: self)
         recognizer.setTranslation(.zero, in: self)
@@ -113,7 +100,6 @@ extension HostView {
     }
 }
 
-/// The codes of `framebind_host_scroll`'s phase, as Swift values.
 enum ScrollInputPhase {
     static let step = Int32(FRAMEBIND_SCROLL_STEP)
     static let begin = Int32(FRAMEBIND_SCROLL_BEGIN)

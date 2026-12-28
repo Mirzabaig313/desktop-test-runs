@@ -1,9 +1,4 @@
-//! The real binary's Apple build and `run` end to end on shell stubs of the Mac's tools, on a
-//! `PATH` the test controls: what it prints on standard output and error, the exit codes, and
-//! that a signing
-//! identity reaches `codesign` as one argument and no output, and that what a provisioning
-//! profile holds is in no output and no file left behind. Mac only: on any other system the
-//! build refuses before it runs a tool, which the unit tests cover through the fake.
+//! The real binary's Apple build and run, with shell stubs in place of the Mac's tools.
 #![cfg(target_os = "macos")]
 
 use std::fs;
@@ -18,7 +13,7 @@ use std::time::Duration;
 mod support;
 mod version;
 
-/// The tool's own rule of what may be signalled.
+/// So that no test signals a wrong process.
 #[path = "../src/system/follow/process_id.rs"]
 mod process_id;
 
@@ -26,10 +21,10 @@ use process_id::ProcessId;
 use support::TempFolder;
 use version::pin;
 
-/// An identity name with a team id in it; nothing the tool prints may hold it.
+/// Must appear in no output and no file.
 const MARKER: &str = "ZZ Marker: Jane Doe (TEAMMARK42)";
 
-/// What a decoded profile holds besides the team id: the person and a device.
+/// The person in the decoded profile. Must not leak either.
 const PERSON: &str = "Jane Doe";
 const DEVICE: &str = "DEVICEMARK-0001";
 const TEAM: &str = "TEAMMARK42";
@@ -44,9 +39,8 @@ fn stub(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("the stub runs");
 }
 
-/// A machine of stubs in `bin` and an app in `app`: the Mac route's tools, answering as a build
-/// does. `codesign` keeps its arguments in `codesign.log` and prints the marker on standard
-/// output and standard error, as the real one does with an identity, on success and on failure.
+/// The stubs of a Mac build and an app. `codesign` logs its arguments and prints the marker, as the
+/// real one does.
 fn machine(root: &Path) -> (PathBuf, PathBuf) {
     let bin = root.join("bin");
     let app = root.join("hello");
@@ -143,10 +137,8 @@ echo "{MARKER}: stub codesign was here" >&2"#,
     (bin, app)
 }
 
-/// The same machine for an iPhone build: the app has an iOS part, and the tools answer for its
-/// checks. `security` and `plutil` print what a profile holds (the person, a device, the team id)
-/// the way the real tools do, on both streams where they may; `plutil` notes the mode of the
-/// decoded file it is given.
+/// The stubs of an iPhone build. `security` and `plutil` print what a profile holds, and `plutil`
+/// logs the mode of its file.
 fn ios_machine(root: &Path) -> (PathBuf, PathBuf) {
     let (bin, app) = machine(root);
     let archive = root.join("target/aarch64-apple-ios/debug/libhello_apple.a");
@@ -221,7 +213,6 @@ esac"#,
     (bin, app)
 }
 
-/// Every file under `folder`, with its text; the names too are part of what must not leak.
 fn files_under(folder: &Path) -> Vec<(PathBuf, String)> {
     let mut found = Vec::new();
     let mut pending = vec![folder.to_path_buf()];
@@ -241,8 +232,6 @@ fn files_under(folder: &Path) -> Vec<(PathBuf, String)> {
     found
 }
 
-/// The marker, the person, the team id and a device are in no stream and no file or file name
-/// under `target/` of the app.
 fn assert_nothing_leaked(app: &Path, output: &Output) {
     for stream in [text(&output.stdout), text(&output.stderr)] {
         for marker in [MARKER, PERSON, TEAM, DEVICE] {
@@ -291,7 +280,7 @@ fn a_mac_build_prints_steps_and_path() {
     let (bin, app) = machine(&folder.path);
     let output = framebind(&bin, &app, &["build", "mac"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    // The tool reports the folder the system says it runs in, a link resolved (`/private/var`).
+    // The tool prints the folder with its links resolved, such as `/private/var`.
     let app_path = app
         .canonicalize()
         .expect("the app folder")
@@ -306,8 +295,7 @@ fn a_mac_build_prints_steps_and_path() {
     assert_eq!(text(&output.stderr), "");
 }
 
-/// `swiftc`'s stand-in writes the app's folder into the program, as a compiler with no neutral names
-/// does.
+/// The stub writes the app's path, as `swiftc` does without a prefix map.
 #[test]
 fn a_release_that_holds_the_apps_folder_is_refused() {
     let folder = TempFolder::new("apple-paths");
@@ -474,8 +462,7 @@ fn an_iphone_build_with_a_profile_signs_with_private_entitlements() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_nothing_leaked(&app, &output);
     assert!(text(&output.stderr).contains("codesign --force --sign <identity> --entitlements "));
-    // codesign was given the entitlements file, which held them, for its owner alone, and which
-    // is gone; the decoded profile was private too.
+    // The file is gone. The stub logged its content and its mode.
     let log = fs::read_to_string(folder.path.join("codesign.log")).expect("codesign ran");
     let lines: Vec<&str> = log.lines().collect();
     let at = lines
@@ -489,8 +476,7 @@ fn an_iphone_build_with_a_profile_signs_with_private_entitlements() {
         let mode = fs::read_to_string(folder.path.join(note)).expect("a mode");
         assert_eq!(mode.trim(), "600", "{note}");
     }
-    // The profile went into the bundle as it is. `security` ran twice, only to decode it: to
-    // check the profile before the build and again at signing.
+    // The profile is decoded before the build and again at signing.
     let embedded = app.join("target/apple/ios/Payload/hello.app/embedded.mobileprovision");
     assert_eq!(
         fs::read_to_string(embedded).expect("copied"),
@@ -507,7 +493,6 @@ fn a_failing_step_with_a_profile_leaves_no_temporary_file() {
     let profile = profile_folder.path.join("dev.mobileprovision");
     let sign = format!("--sign={MARKER}");
     let given = format!("--profile={}", profile.display());
-    // `codesign` fails, printing the marker on both streams.
     stub(
         &bin.join("codesign"),
         &format!("echo \"{MARKER}\"\necho \"{MARKER}\" >&2\nexit 1"),
@@ -515,7 +500,6 @@ fn a_failing_step_with_a_profile_leaves_no_temporary_file() {
     let output = framebind(&bin, &app, &["-v", "build", "ios", &sign, &given]);
     assert_eq!(output.status.code(), Some(1));
     assert_nothing_leaked(&app, &output);
-    // `security` fails: exit 2 with the fixed sentence.
     let second = TempFolder::new("apple-profile-fail-security");
     let (bin, app) = ios_machine(&second.path);
     let given = format!(
@@ -532,19 +516,15 @@ fn a_failing_step_with_a_profile_leaves_no_temporary_file() {
     assert_nothing_leaked(&app, &output);
 }
 
-// ---- run ----
-
-/// The most a test waits for an event of the stubs; a run that needs it has failed.
+/// Only a test that has failed waits this long.
 const HANG_GUARD: Duration = Duration::from_secs(60);
 
 const SIGINT: i32 = 2;
 
-/// The app stub, which `swiftc` stands in for: it tells the test it started, waits, and on
-/// SIGTERM tells the test it was stopped. With an exit code it ends at once with it instead.
+/// Reports its start and its SIGTERM. With an exit code it ends at once instead.
 fn app_stub(root: &Path, exit_code: Option<i32>) -> String {
     let events = root.join("events");
-    // An app that ends by itself first reads its standard input, which is the end of file when
-    // the tool gave it none, and blocks when the tool's own pipe reached it.
+    // Reads its standard input first, which would block if the tool passed its own on.
     let ending = exit_code.map_or_else(
         || "wait $sleeper".to_owned(),
         |code| {
@@ -569,8 +549,7 @@ echo app-started > "{events}"
     )
 }
 
-/// The `log` stub: it prints one line, tells the test it started, waits, and on SIGTERM tells the
-/// test it was stopped. With an exit code it ends at once with it.
+/// As [`app_stub`], and prints one line.
 fn log_stub(root: &Path, exit_code: Option<i32>) -> String {
     let events = root.join("events");
     let ending = exit_code.map_or_else(
@@ -592,8 +571,7 @@ echo log-started > "{events}"
     )
 }
 
-/// The Mac machine with a `swiftc` that writes the app stub, a `log` stub and the `events` pipe
-/// the stubs report to. Off the pipe's reader the stubs block, so a test opens it first.
+/// The stubs block on the pipe `events` until the test opens it.
 fn run_machine(root: &Path, app_exit: Option<i32>, log_exit: Option<i32>) -> (PathBuf, PathBuf) {
     let (bin, app) = machine(root);
     write(&root.join("app-stub.sh"), &app_stub(root, app_exit));
@@ -628,8 +606,7 @@ esac"#,
     (bin, app)
 }
 
-/// The events the stubs report, read from the pipe on a thread of its own; the test holds the
-/// pipe open for writing too, so it never reads an end of file.
+/// Holds the pipe open for writing too, so the reader never sees its end.
 fn events(root: &Path) -> mpsc::Receiver<String> {
     let pipe = fs::OpenOptions::new()
         .read(true)
@@ -648,7 +625,6 @@ fn events(root: &Path) -> mpsc::Receiver<String> {
     receiver
 }
 
-/// The next `count` events, in any order, or a failure after [`HANG_GUARD`].
 fn next_events(receiver: &mpsc::Receiver<String>, count: usize) -> Vec<String> {
     let mut found: Vec<String> = (0..count)
         .map(|_| {
@@ -661,7 +637,7 @@ fn next_events(receiver: &mpsc::Receiver<String>, count: usize) -> Vec<String> {
     found
 }
 
-/// Ends what a failed test left running: the stubs and their `sleep`s, by the ids they wrote.
+/// Kills what a failed test left running.
 struct Leftovers(PathBuf);
 
 impl Drop for Leftovers {
@@ -680,11 +656,9 @@ impl Drop for Leftovers {
     }
 }
 
-/// Starts the real binary with its output in files, so its stubs' `sleep` children never hold a
-/// pipe the test reads. It runs in a process group of its own (so a signal to the group reaches
-/// the tool and what it started in the group, as a terminal's Ctrl-C does, and no test's group
-/// but this one), through `perl`, which gives it SIGINT's default action: a test run from a
-/// background shell inherits SIGINT as ignored, and the tool would then ignore it too.
+/// Starts the tool in a process group of its own, with its output in files.
+///
+/// `perl` restores the default action of SIGINT, which a background shell sets to ignore.
 fn start(bin: &Path, app: &Path, root: &Path, arguments: &[&str]) -> std::process::Child {
     let out = fs::File::create(root.join("stdout")).expect("a file");
     let err = fs::File::create(root.join("stderr")).expect("a file");
@@ -704,8 +678,7 @@ fn start(bin: &Path, app: &Path, root: &Path, arguments: &[&str]) -> std::proces
         .expect("the framebind binary runs")
 }
 
-/// Waits for the tool to end, within [`HANG_GUARD`], holding its standard input pipe open (and
-/// unwritten) meanwhile, so a tool that passed the pipe on to the app leaves the app blocked.
+/// Keeps the tool's standard input open, so an app that got it would block.
 fn finish(tool: &mut std::process::Child) -> std::process::ExitStatus {
     let held = tool.stdin.take();
     let id = process_id(tool);
@@ -739,7 +712,6 @@ fn is_running(id: ProcessId) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Starts `run mac` on the stubs and waits until both are running.
 fn started_run(root: &Path) -> (std::process::Child, mpsc::Receiver<String>) {
     let (bin, app) = run_machine(root, None, None);
     let reports = events(root);
@@ -752,7 +724,6 @@ fn started_run(root: &Path) -> (std::process::Child, mpsc::Receiver<String>) {
     (tool, reports)
 }
 
-/// Sends `signal` to `target`, which [`ProcessId`] wrote.
 fn send(signal: &str, target: &str) {
     let sent = Command::new("/bin/kill")
         .args([signal, "--", target])
@@ -766,7 +737,7 @@ fn a_sigint_to_the_tool_alone_stops_both() {
     let folder = TempFolder::new("apple-run-signal");
     let _leftovers = Leftovers(folder.path.clone());
     let (mut tool, reports) = started_run(&folder.path);
-    // The signal goes to the tool's process only, as an editor's stop button sends it.
+    // To the tool alone, as an editor's stop button does.
     send("-INT", &process_id(&tool).process());
     assert_eq!(finish(&mut tool).signal(), Some(SIGINT));
     assert_eq!(
@@ -783,16 +754,14 @@ fn a_ctrl_c_at_the_terminal_stops_both() {
     let folder = TempFolder::new("apple-run-group");
     let _leftovers = Leftovers(folder.path.clone());
     let (mut tool, reports) = started_run(&folder.path);
-    // A terminal sends SIGINT to the foreground group, here the tool's own: the guard is in a
-    // group of its own, which the signal does not reach, so it can still stop the tools.
+    // To the tool's group, as Ctrl-C in a terminal does. The guard is in another group.
     send("-INT", &process_id(&tool).group());
     assert_eq!(finish(&mut tool).signal(), Some(SIGINT));
     assert_eq!(next_events(&reports, 2), ["app-stopped", "log-stopped"]);
 }
 
-/// A stub that wrote its process id is not running: the tool waits for both tools before it
-/// ends, so once it has ended a tool it stopped is gone. A stub stopped before it wrote its id
-/// has none to check.
+/// The tool waits for its processes, so nothing is left once it has ended. A stub that was stopped
+/// early wrote no id.
 fn assert_gone(root: &Path, name: &str) {
     if let Ok(id) = fs::read_to_string(root.join(format!("{name}.pid"))) {
         let id = ProcessId::parse(&id).expect("a process id");

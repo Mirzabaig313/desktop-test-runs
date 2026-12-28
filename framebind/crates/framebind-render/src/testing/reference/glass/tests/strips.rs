@@ -1,4 +1,4 @@
-//! A page cut into strips gives the glass the pixels a page in one piece does.
+//! A page cut into strips gives the pixels of a page in one piece.
 
 use super::super::pass::{render_glass, render_on_whole_pages};
 use crate::backend::{Atlas, TextureUpload};
@@ -23,8 +23,8 @@ fn quad(bounds: Rect, fill: Rgba) -> Quad {
     }
 }
 
-/// A page of rows of many colours down `size`, with a line, a glyph, a shadow and a card that each lie
-/// across many of them, so across every place a page is cut at.
+/// Rows of many colours, and a line, a glyph, a shadow and a card that cross every place a page is
+/// cut at.
 fn content(size: Size) -> Scene {
     let (w, h) = (size.w as f32, size.h as f32);
     let mut scene = Scene::default();
@@ -63,8 +63,8 @@ fn atlases() -> ReferenceAtlases {
     atlases
 }
 
-/// Glass on `bounds` over [`content`], with a bar across the top when `bar` says so: the frame, the same
-/// frame with every page drawn whole, and how many strips the surface's page has and how many lie in a row.
+/// Glass on `bounds`, with a bar across the top if `bar`. Returns the frame, the same with every
+/// page drawn whole, and how many strips the page has and how many lie in a row.
 fn drawn(size: Size, bounds: Rect, bar: bool) -> ([Image; 2], [usize; 2]) {
     let glass = |bounds: Rect| Glass {
         blur_px: 6.0,
@@ -102,9 +102,9 @@ fn drawn(size: Size, bounds: Rect, bar: bool) -> ([Image; 2], [usize; 2]) {
 
 #[test]
 fn a_page_in_strips_shows_no_seam() {
-    // The strips side by side, under a bar that makes the target wider, and one after another, on a page
-    // of more than 1,024 rows alone. Odd places, so that the reach starts and ends inside a half-size
-    // texel. What the page held before is magenta, which no pixel here is.
+    // The strips lie side by side under a bar that makes the target wider, else one after another.
+    // The odd places let the reach start and end inside a half-size texel. What the page held
+    // before is magenta, which no pixel here is.
     for (h, bar, cut) in [
         (601, false, [1, 1]),
         (601, true, [3, 3]),

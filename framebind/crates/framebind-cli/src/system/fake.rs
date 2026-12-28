@@ -1,18 +1,8 @@
-//! The fake system every unit test runs on, the crate's one copy: an in-memory file tree, a
-//! table of tool answers keyed by program and arguments, recorded invocations with the way each
-//! ran, variables and queued standard input, all under an [`Os`] the test picks. It refuses an
-//! unsafe batch-file run as the real port does.
+//! The machine of the unit tests: files in memory, prepared answers for each run of a tool, and a
+//! record of every run.
 //!
-//! The files are keyed by `PathBuf`, so a Windows path (`C:\Users\me`) is a key on any machine
-//! as long as the test builds it with the same `Path::join` as the code under test. Parents are
-//! the `Path::parent` of each key, so a test that walks up folders uses Unix forms.
-//!
-//! `Path::join` writes the separator of the machine the tests run on, so on Windows a run of a
-//! fake Mac would hold `/work\hello`. The fake matches and records each run of a fake Mac or
-//! Linux machine with that machine's `/` in its program, arguments and folder
-//! ([`FakeSystem::on_this_machine`]), so one expected text holds on every machine. Nothing else
-//! is rewritten: a run's variables and the bytes of every written file are kept as the code under
-//! test made them.
+//! An invocation of a fake Mac or Linux machine is recorded with `/`, also when the tests run on
+//! Windows, where `Path::join` writes `\`. Nothing else is rewritten.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -23,38 +13,29 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::{
-    Captured, ErrorTo, FirstEnd, Followed, Invocation, MAX_READ_BYTES, Os, SharedMode, Status,
-    System, check_read_length, read_answer, refuse_unsafe_batch, too_large,
+    Captured, EntryKind, ErrorTo, FirstEnd, Followed, Invocation, MAX_READ_BYTES, Os, SharedMode,
+    Status, System, check_read_length, read_answer, refuse_unsafe_batch, too_large,
 };
 
 use super::real::work_folder_name;
 
-/// The most links [`System::resolve`] follows in the fake before it gives up.
+/// How many links [`System::resolve`] follows before it gives up.
 const MAX_FAKE_LINK_STEPS: usize = 40;
 
-/// How a recorded invocation ran: which method of the port started it.
+/// The method of [`System`] that started a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunMode {
-    /// [`System::run`]: both outputs captured.
     Captured,
-    /// [`System::capture_output`]: standard output captured, standard error on the terminal.
     OutputCaptured,
-    /// [`System::start_server`]: nothing captured, and nothing of the tool's handed over.
     Server,
-    /// [`System::stream`]: both on the terminal.
     Streamed,
-    /// [`System::run_lines`]: standard output read line by line.
     Lines,
-    /// [`System::run_lines_within`]: both outputs read line by line, for at most this many
-    /// milliseconds, or with no limit.
+    /// With the limit in milliseconds.
     LinesWithin(Option<u32>),
-    /// [`System::follow`]: run beside another tool until one of the two ends.
     Followed,
-    /// [`System::supervise`]: one tool on the terminal under the guard.
     Supervised,
 }
 
-/// A run's program and arguments, the key of the answer table.
 type AnswerKey = (PathBuf, Vec<OsString>);
 
 #[derive(Debug, Clone)]
@@ -63,12 +44,10 @@ struct FakeFile {
     executable: bool,
 }
 
-/// A watched file as an invocation started: its bytes and whether it was private; none when it
-/// was not there.
+/// What a watched file held, and whether it was private. `None` when it was not there.
 pub(crate) type Noted = Option<(Vec<u8>, bool)>;
 
-/// The fake system. Setters take `&mut self` and return it for chaining; the port's methods
-/// take `&self` and keep their changes behind `RefCell`s.
+/// The fake machine. The setters return `&mut Self` for chaining.
 #[derive(Debug)]
 pub(crate) struct FakeSystem {
     os: Os,
@@ -78,51 +57,54 @@ pub(crate) struct FakeSystem {
     folders: RefCell<BTreeSet<PathBuf>>,
     answers: RefCell<HashMap<AnswerKey, VecDeque<Captured>>>,
     invocations: RefCell<Vec<(RunMode, Invocation)>>,
-    /// The number of files at the start of each recorded invocation, in the same order.
+    /// The number of files when each recorded run started.
     files_at_runs: RefCell<Vec<usize>>,
-    /// Folders whose listing fails, as a folder the user cannot read.
+    /// Folders whose listing fails.
     unlistable: BTreeSet<PathBuf>,
-    /// Entries that do not exist to [`System::exists`] but block a folder or file made there,
-    /// as a link that points nowhere does.
+    /// Links that point nowhere. [`System::exists`] does not see them, but nothing can be made
+    /// there.
     dangling: BTreeSet<PathBuf>,
     input: RefCell<VecDeque<u8>>,
-    /// Links, from the path where each sits to its target, which [`System::resolve`] follows.
+    /// From the path of each link to its target.
     links: BTreeMap<PathBuf, PathBuf>,
-    /// Whether [`System::current_dir`] fails, as a folder removed after the tool started.
+    /// Makes [`System::current_dir`] fail.
     current_folder_unreadable: bool,
-    /// Files whose [`System::replace`] fails, as a file the user cannot write.
+    /// Files whose [`System::replace`] fails.
     unreplaceable: BTreeSet<PathBuf>,
-    /// The durations asked of [`System::pause`], in order.
+    /// The durations asked of [`System::pause`].
     pauses: RefCell<Vec<Duration>>,
-    /// Files a tool leaves when it runs with exactly these arguments, as `actool` leaves
-    /// `Assets.car`: written each time the run is answered.
+    /// Files a tool writes when it runs with exactly these arguments.
     effects: HashMap<AnswerKey, Vec<(PathBuf, Vec<u8>)>>,
-    /// The files made with [`System::write_private`].
+    /// Files made with [`System::write_private`].
     private: RefCell<BTreeSet<PathBuf>>,
-    /// Every path [`System::read`] was asked for, in order.
+    /// Every path [`System::read`] was asked for.
     reads: RefCell<Vec<PathBuf>>,
-    /// Files whose bytes and privacy are noted as each invocation starts.
+    /// Files that are noted as each run starts.
     watched: Vec<PathBuf>,
     snapshots: RefCell<Vec<Vec<Noted>>>,
-    /// Runs that never end by themselves, which [`System::run_lines_within`] stops.
+    /// Runs that end only at their limit.
     endless: BTreeSet<AnswerKey>,
-    /// Files of other runs, each with the folder whose moving away makes it appear.
+    /// Files of other runs, each with the folder whose rename makes it appear.
     rivals: RefCell<VecDeque<(PathBuf, PathBuf)>>,
     /// The modes given with [`System::set_mode`].
     modes: RefCell<BTreeMap<PathBuf, SharedMode>>,
-    /// Files and folders in use, each with how often a rename of it is still refused, and Windows'
-    /// number of the refusal; none for `PermissionDenied`.
+    /// Paths in use, with how many renames are still refused and the Windows error number, or
+    /// `None` for `PermissionDenied`.
     busy: RefCell<BTreeMap<PathBuf, (u32, Option<i32>)>>,
-    /// Folders that stay when they are removed, as one with a program that runs.
+    /// Folders whose removal fails.
     undeletable: BTreeSet<PathBuf>,
-    /// Whether a rename to a folder that is there is `PermissionDenied`, as on Windows.
+    /// A rename onto a folder is `PermissionDenied`, as on Windows, instead of `DirectoryNotEmpty`.
     denies_taken_places: bool,
-    /// Every rename that was done, in order.
+    /// Paths that are neither a file nor a folder.
+    special: BTreeSet<PathBuf>,
+    /// Folders that [`System::create_dir_all`] does not make and reports as made.
+    merged: BTreeSet<PathBuf>,
+    /// Every rename that was done.
     renames: RefCell<Vec<(PathBuf, PathBuf)>>,
 }
 
 impl FakeSystem {
-    /// An empty machine on `os`, in its root folder, with no variables, files or tools.
+    /// An empty machine, in its root folder.
     pub(crate) fn new(os: Os) -> Self {
         let root = if os == Os::Windows { r"C:\" } else { "/" };
         Self {
@@ -152,37 +134,33 @@ impl FakeSystem {
             busy: RefCell::default(),
             undeletable: BTreeSet::new(),
             denies_taken_places: false,
+            special: BTreeSet::new(),
+            merged: BTreeSet::new(),
             renames: RefCell::default(),
         }
     }
 
-    /// Sets environment variable `name`.
     pub(crate) fn variable(&mut self, name: &str, value: &str) -> &mut Self {
         self.variables.insert(name.to_owned(), value.into());
         self
     }
 
-    /// Sets the folder the tool was started in.
     pub(crate) fn current_folder(&mut self, path: &str) -> &mut Self {
         self.current_folder = PathBuf::from(path);
         self
     }
 
-    /// Writes a file that does not run, with its parent folders.
     pub(crate) fn file(&mut self, path: &Path, bytes: &[u8]) -> &mut Self {
         self.put(path, bytes.to_vec(), false);
         self
     }
 
-    /// Writes an empty file with the executable bit, with its parent folders.
     pub(crate) fn executable(&mut self, path: &Path) -> &mut Self {
         self.put(path, Vec::new(), true);
         self
     }
 
-    /// Whether file `path` has the executable bit itself, which [`System::set_executable`] sets
-    /// on macOS and Linux and leaves alone on Windows. [`System::is_executable`] cannot tell:
-    /// on Windows it answers true for every file.
+    /// [`System::is_executable`] cannot tell on Windows, where it is true for every file.
     pub(crate) fn has_executable_bit(&self, path: &Path) -> bool {
         self.files
             .borrow()
@@ -190,16 +168,13 @@ impl FakeSystem {
             .is_some_and(|file| file.executable)
     }
 
-    /// Creates a folder and its parents.
     pub(crate) fn folder(&mut self, path: &Path) -> &mut Self {
         self.add_folders(path);
         self
     }
 
-    /// Queues `captured` as an answer to a run of `program` with exactly `arguments`; a stream
-    /// of it ends with `captured`'s status. Runs take the queued answers in order, and the last
-    /// one answers every later run, so a check run twice (after `doctor --fix`) can see a
-    /// second answer.
+    /// Queues an answer to a run of `program` with exactly `arguments`. The last one answers every
+    /// later run too.
     pub(crate) fn answer(
         &mut self,
         program: &str,
@@ -215,8 +190,7 @@ impl FakeSystem {
         self
     }
 
-    /// Makes every run of `program` with exactly `arguments` leave the file `path` holding
-    /// `bytes`, as a tool that writes its output does.
+    /// Makes a run of `program` with exactly `arguments` write a file.
     pub(crate) fn effect(
         &mut self,
         program: &str,
@@ -232,16 +206,14 @@ impl FakeSystem {
         self
     }
 
-    /// Makes every run of `program` with exactly `arguments` run on after its answer's lines, so
-    /// [`System::run_lines_within`] stops it at its limit; no time passes.
+    /// Makes a run of `program` with exactly `arguments` go on until its limit. No time passes.
     pub(crate) fn endless(&mut self, program: &str, arguments: &[&str]) -> &mut Self {
         let key = self.answer_key(program, arguments);
         self.endless.insert(key);
         self
     }
 
-    /// Drops every answer queued for `program` with exactly `arguments`, then queues
-    /// `captured`, so a test changes one answer of a shared fixture.
+    /// Like [`Self::answer`], but drops the answers queued before.
     pub(crate) fn replace_answer(
         &mut self,
         program: &str,
@@ -253,21 +225,19 @@ impl FakeSystem {
         self.answer(program, arguments, captured)
     }
 
-    /// Makes the listing of folder `path` fail, as a folder the user cannot read.
+    /// Makes the listing of `path` fail.
     pub(crate) fn unlistable(&mut self, path: &Path) -> &mut Self {
         self.unlistable.insert(path.to_path_buf());
         self
     }
 
-    /// Puts a link that points nowhere at `path`: it does not exist, and making a folder or a
-    /// new file there fails.
+    /// Puts a link that points nowhere at `path`.
     pub(crate) fn dangling(&mut self, path: &Path) -> &mut Self {
         self.dangling.insert(path.to_path_buf());
         self
     }
 
-    /// Removes the file at `path`, or the folder at `path` with everything in it, so a test
-    /// takes one part away from a shared fixture.
+    /// Removes a file, or a folder with everything in it.
     pub(crate) fn remove(&mut self, path: &Path) -> &mut Self {
         self.files
             .get_mut()
@@ -278,16 +248,15 @@ impl FakeSystem {
         self
     }
 
-    /// Puts a link at `path` to `target`, which [`System::resolve`] follows. The other methods do
-    /// not follow it: a test puts the files it reads at the paths the code reads.
-    /// [`System::copy_file`] refuses one at either end, and the ranged reads refuse one too.
+    /// Puts a link at `path`, which only [`System::resolve`] follows. Methods that refuse links
+    /// refuse it.
     pub(crate) fn link(&mut self, path: &Path, target: &Path) -> &mut Self {
         self.links.insert(path.to_path_buf(), target.to_path_buf());
         self
     }
 
-    /// Makes `file` appear the next time `folder` is renamed away, as another run's folder put in the
-    /// same place in between. Several come one after the other.
+    /// Makes `file` appear when `folder` is next renamed, as if another run had made it. Several
+    /// are used in order.
     pub(crate) fn rival(&mut self, folder: &Path, file: &Path) -> &mut Self {
         let rival = (folder.to_path_buf(), file.to_path_buf());
         self.rivals.get_mut().push_back(rival);
@@ -301,50 +270,59 @@ impl FakeSystem {
         self
     }
 
-    /// Refuses the next `times` renames of `path` with Windows' error `number`, which the standard
-    /// library may have no kind for.
+    /// Like [`Self::busy`], with the Windows error `number`.
     pub(crate) fn locked(&mut self, path: &Path, times: u32, number: i32) -> &mut Self {
         let refusal = (times, Some(number));
         self.busy.get_mut().insert(path.to_path_buf(), refusal);
         self
     }
 
-    /// Makes [`System::remove_dir_all`] of `folder` fail and leave it as it is.
+    /// Makes the removal of `folder` fail.
     pub(crate) fn undeletable(&mut self, folder: &Path) -> &mut Self {
         self.undeletable.insert(folder.to_path_buf());
         self
     }
 
-    /// Makes a rename to a folder that is there `PermissionDenied`, as on Windows.
+    /// Makes a rename onto a folder `PermissionDenied`, as on Windows.
     pub(crate) fn denies_taken_places(&mut self) -> &mut Self {
         self.denies_taken_places = true;
         self
     }
 
-    /// Every rename done so far, in order.
+    /// Puts something at `path` that is neither a file nor a folder.
+    pub(crate) fn special(&mut self, path: &Path) -> &mut Self {
+        self.special.insert(path.to_path_buf());
+        self.file(path, b"")
+    }
+
+    /// Takes the name of the folder `path` for that of another one that is there, as a disk can
+    /// with two spellings of a letter.
+    pub(crate) fn merges(&mut self, path: &Path) -> &mut Self {
+        self.merged.insert(path.to_path_buf());
+        self
+    }
+
     pub(crate) fn renames(&self) -> Vec<(PathBuf, PathBuf)> {
         self.renames.borrow().clone()
     }
 
-    /// Takes away the link at `path`.
     pub(crate) fn unlink(&mut self, path: &Path) -> &mut Self {
         self.links.remove(path);
         self
     }
 
-    /// Makes [`System::current_dir`] fail.
     pub(crate) fn current_folder_unreadable(&mut self) -> &mut Self {
         self.current_folder_unreadable = true;
         self
     }
 
-    /// Makes [`System::replace`] of `path` fail and leave the file as it is.
+    /// Makes [`System::replace`] of `path` fail.
     pub(crate) fn refuse_replace(&mut self, path: &Path) -> &mut Self {
         self.unreplaceable.insert(path.to_path_buf());
         self
     }
 
-    /// Adds `line` and a line feed to standard input, for [`System::read_line`].
+    /// Adds a line to standard input.
     pub(crate) fn input(&mut self, line: &str) -> &mut Self {
         let input = self.input.get_mut();
         input.extend(line.as_bytes());
@@ -352,7 +330,7 @@ impl FakeSystem {
         self
     }
 
-    /// Every invocation that started so far, in order.
+    /// Every run so far, in order.
     pub(crate) fn invocations(&self) -> Vec<Invocation> {
         self.recorded()
             .into_iter()
@@ -360,64 +338,55 @@ impl FakeSystem {
             .collect()
     }
 
-    /// Every invocation that started so far, in order, with the way it ran.
+    /// Every run so far, with the method that started it.
     pub(crate) fn recorded(&self) -> Vec<(RunMode, Invocation)> {
         self.invocations.borrow().clone()
     }
 
-    /// How many files the machine held as each recorded invocation started, in order, so a
-    /// test sees what a command wrote before it ran a tool.
+    /// How many files there were when each run started.
     pub(crate) fn files_at_runs(&self) -> Vec<usize> {
         self.files_at_runs.borrow().clone()
     }
 
-    /// Whether the file at `path` was made with [`System::write_private`].
+    /// Whether [`System::write_private`] made the file.
     pub(crate) fn is_private(&self, path: &Path) -> bool {
         self.private.borrow().contains(path)
     }
 
-    /// The mode [`System::set_mode`] gave `path`, if it did.
     pub(crate) fn mode(&self, path: &Path) -> Option<SharedMode> {
         self.modes.borrow().get(path).copied()
     }
 
-    /// Notes the bytes of `path` and whether it is private as each invocation starts, so a test
-    /// sees a file a tool is given before the command that made it goes away.
+    /// Notes `path` as each run starts, for files that are gone when the command ends.
     pub(crate) fn watch(&mut self, path: &Path) -> &mut Self {
         self.watched.push(path.to_path_buf());
         self
     }
 
-    /// For each invocation so far, in order, what each watched file held when it started: its
-    /// bytes and whether it was private, or none when it was not there.
+    /// What each watched file held when each run started.
     pub(crate) fn watched_at_runs(&self) -> Vec<Vec<Noted>> {
         self.snapshots.borrow().clone()
     }
 
-    /// Every path [`System::read`] was asked for so far, in order.
     pub(crate) fn reads(&self) -> Vec<PathBuf> {
         self.reads.borrow().clone()
     }
 
-    /// Every pause asked for so far, in order; none of them waited.
     pub(crate) fn pauses(&self) -> Vec<Duration> {
         self.pauses.borrow().clone()
     }
 
-    /// The path of every file, sorted.
     pub(crate) fn file_paths(&self) -> Vec<PathBuf> {
         self.files.borrow().keys().cloned().collect()
     }
 
-    /// The key of a run of `program` with `arguments` as a test names them.
+    /// The key of a run whose paths a test writes with `/`.
     fn answer_key(&self, program: &str, arguments: &[&str]) -> AnswerKey {
         let run = self.on_this_machine(&Invocation::new(program, "").args(arguments));
         (run.program, run.arguments)
     }
 
-    /// `invocation` with the separators of the fake machine: its program, arguments and folder
-    /// written with `/` when the machine is a Mac or Linux and the tests run on Windows, and
-    /// `invocation` itself otherwise.
+    /// With `/` as the separator when the fake machine is not Windows.
     fn on_this_machine(&self, invocation: &Invocation) -> Invocation {
         let mut run = invocation.clone();
         if self.os != Os::Windows {
@@ -430,7 +399,7 @@ impl FakeSystem {
         run
     }
 
-    /// The file at `path`; a folder or a link there is `InvalidInput`, and nothing is `NotFound`.
+    /// A folder or a link is `InvalidInput`.
     fn file_at(&self, path: &Path) -> io::Result<FakeFile> {
         let is_link = self.links.contains_key(path) || self.dangling.contains(path);
         if is_link || self.folders.borrow().contains(path) {
@@ -459,8 +428,7 @@ impl FakeSystem {
         }
     }
 
-    /// The answer to `invocation`, recorded with `mode`; a refused batch-file run is not
-    /// recorded, as it never starts.
+    /// Records the run and returns its answer.
     fn answer_for(&self, invocation: &Invocation, mode: RunMode) -> io::Result<Captured> {
         refuse_unsafe_batch(invocation)?;
         let run = self.on_this_machine(invocation);
@@ -493,14 +461,12 @@ impl FakeSystem {
     }
 }
 
-/// `text` with the separators `Path::join` writes on the machine the tests run on written as
-/// `/`, for a test that compares a printed or listed path with one text on every machine. The
-/// bytes of a written file are never read through it: they are compared as they are.
+/// Writes this machine's separators as `/`, to compare a printed path with one expected text.
 pub(crate) fn in_unix_form(text: &str) -> String {
     text.replace(MAIN_SEPARATOR, "/")
 }
 
-/// `text` with each `separator` written as `/`; a text that is not UTF-8 is kept as it is.
+/// A text that is not UTF-8 stays as it is.
 pub(super) fn with_slashes(text: &OsStr, separator: char) -> OsString {
     text.to_str().map_or_else(
         || text.to_owned(),
@@ -513,7 +479,7 @@ impl System for FakeSystem {
         self.os
     }
 
-    /// Windows reads variable names without regard to case, as its environment does.
+    /// Windows ignores the case of a variable's name.
     fn var(&self, name: &str) -> Option<OsString> {
         if self.os == Os::Windows {
             return self
@@ -532,8 +498,6 @@ impl System for FakeSystem {
         Ok(self.current_folder.clone())
     }
 
-    /// Follows the links whose path starts `path`, at most [`MAX_FAKE_LINK_STEPS`] times, as a
-    /// real system refuses a loop; the result must exist.
     fn resolve(&self, path: &Path) -> io::Result<PathBuf> {
         let mut resolved = path.to_path_buf();
         for _ in 0..MAX_FAKE_LINK_STEPS {
@@ -550,11 +514,10 @@ impl System for FakeSystem {
                 .to_path_buf();
             resolved = to.join(rest);
         }
-        // `join` of an empty rest leaves a trailing separator; the components drop it.
+        // Joining an empty path leaves a trailing separator, which `components` drops.
         let mut resolved: PathBuf = resolved.components().collect();
         if self.os != Os::Windows && cfg!(windows) {
-            // Tests of the Mac's and Linux's paths run on Windows too, which joins with its own
-            // separator.
+            // `join` writes `\` here, also for the paths of a fake Mac.
             resolved = PathBuf::from(resolved.to_string_lossy().replace('\\', "/"));
         }
         if self.exists(&resolved) {
@@ -582,6 +545,20 @@ impl System for FakeSystem {
 
     fn is_file(&self, path: &Path) -> bool {
         self.files.borrow().contains_key(path)
+    }
+
+    fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        if self.links.contains_key(path) || self.dangling.contains(path) {
+            Ok(EntryKind::Link)
+        } else if self.special.contains(path) {
+            Ok(EntryKind::Other)
+        } else if self.is_file(path) {
+            Ok(EntryKind::File)
+        } else if self.exists(path) {
+            Ok(EntryKind::Folder)
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
     }
 
     fn is_executable(&self, path: &Path) -> bool {
@@ -613,16 +590,12 @@ impl System for FakeSystem {
         self.answer_for(invocation, RunMode::Captured)
     }
 
-    /// The answer's standard error is dropped: on a real terminal the developer sees it, and a
-    /// test prints nothing.
     fn capture_output(&self, invocation: &Invocation) -> io::Result<Captured> {
         let mut captured = self.answer_for(invocation, RunMode::OutputCaptured)?;
         captured.error.clear();
         Ok(captured)
     }
 
-    /// The answer's standard output goes line by line to `each`; its standard error is kept or
-    /// dropped as the real port does.
     fn run_lines(
         &self,
         invocation: &Invocation,
@@ -640,7 +613,6 @@ impl System for FakeSystem {
         Ok(captured)
     }
 
-    /// The answer's standard output goes line by line to `each`, then its standard error.
     fn run_lines_within(
         &self,
         invocation: &Invocation,
@@ -677,7 +649,6 @@ impl System for FakeSystem {
             .ok_or_else(|| io::ErrorKind::UnexpectedEof.into())
     }
 
-    /// The folder of `to` must exist, as on a real machine.
     fn copy_file(&self, from: &Path, to: &Path) -> io::Result<()> {
         let file = self.file_at(from)?;
         if self.exists(to) || self.dangling.contains(to) || self.links.contains_key(to) {
@@ -690,7 +661,7 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    /// A server with no answer prepared starts.
+    /// Starts also when no answer was prepared.
     fn start_server(&self, invocation: &Invocation) -> io::Result<Status> {
         let run = self.on_this_machine(invocation);
         self.answers
@@ -704,11 +675,7 @@ impl System for FakeSystem {
         Ok(self.answer_for(invocation, RunMode::Streamed)?.status)
     }
 
-    /// Records the log, then the app, as [`RunMode::Followed`] and answers each with its
-    /// queued answer's status. The app ends first unless the log's answer is a failure, which
-    /// stands for a log that stopped before the app did; the tool that did not end first has
-    /// its status as answered (a real one was stopped by a signal, which the answer cannot
-    /// tell).
+    /// The app ends first, unless the log's answer is a failure.
     fn follow(&self, app: &Invocation, log: &Invocation) -> io::Result<Followed> {
         let log_status = self.answer_for(log, RunMode::Followed)?.status;
         let app_status = self.answer_for(app, RunMode::Followed)?.status;
@@ -755,7 +722,7 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    /// The first run's folder of process 1.
+    /// As process 1, on its first try.
     fn make_work_folder(&self, path: &Path) -> io::Result<PathBuf> {
         let folder = work_folder_name(path, 1, 0)?;
         if self.exists(&folder) {
@@ -792,7 +759,7 @@ impl System for FakeSystem {
         self.renames.borrow_mut().push(done);
         let moved = |path: &Path| {
             let rest = path.strip_prefix(from).ok()?;
-            // `join` of an empty rest leaves a trailing separator; the components drop it.
+            // `components` drops the separator that joining an empty path leaves.
             Some(to.join(rest).components().collect::<PathBuf>())
         };
         let take = |path: PathBuf| moved(&path).unwrap_or(path);
@@ -826,6 +793,9 @@ impl System for FakeSystem {
         {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
         }
+        if self.merged.contains(path) {
+            return Ok(());
+        }
         self.add_folders(path);
         Ok(())
     }
@@ -856,6 +826,9 @@ impl System for FakeSystem {
     }
 
     fn set_mode(&self, path: &Path, mode: SharedMode) -> io::Result<()> {
+        if self.merged.contains(path) {
+            return Ok(());
+        }
         if self.links.contains_key(path) || !self.exists(path) {
             return Err(io::Error::from(io::ErrorKind::NotFound));
         }
@@ -876,7 +849,7 @@ impl System for FakeSystem {
 }
 
 impl Captured {
-    /// A run that exited with `code` after printing `output` and `error`.
+    /// A run that printed `output` and `error` and exited with `code`.
     pub(crate) fn exited(code: i32, output: &str, error: &str) -> Self {
         Self {
             status: Status { code: Some(code) },
@@ -886,8 +859,7 @@ impl Captured {
     }
 }
 
-/// A folder of its own under the system's temporary folder, removed with everything in it when
-/// the guard drops, for the tests of the real port.
+/// A temporary folder for the tests of the real port, removed on drop.
 #[derive(Debug)]
 pub(crate) struct TempFolder {
     path: PathBuf,
@@ -919,7 +891,7 @@ impl Drop for TempFolder {
     }
 }
 
-/// An argument that is not UTF-8, built the one way each OS allows.
+/// An argument that is not UTF-8.
 pub(crate) fn non_utf8_argument() -> OsString {
     #[cfg(unix)]
     {

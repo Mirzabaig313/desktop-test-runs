@@ -1,5 +1,4 @@
-//! Pictures behind glass: what the glass shows of them, when a kept backdrop is drawn again for one, and what
-//! no image of the pass may hold of what they hide.
+//! Pictures behind glass.
 
 use super::*;
 use crate::alloc_count::heap_ops;
@@ -23,16 +22,14 @@ use crate::vulkan::headless::Headless;
 
 const WHOLE: Rect = rect(0.0, 0.0, 400.0, 400.0);
 
-/// A config whose lab has `stage` on.
 fn staged(stage: RendererStage) -> RendererConfig {
     RendererConfig::new()
         .with_lab_override(true)
         .with_stage(stage, StageChoice::On)
 }
 
-/// A backend for each way a frame with pictures is drawn: as an app makes it, with depth, and with partial
-/// redraw. One after another: a test that held some while it waits for the next could wait for ever, as the
-/// harness gives out a few at a time.
+/// A backend for each way of drawing a frame, one after another. The harness allows only a few
+/// devices, so a test that kept one while it waits for the next could wait for ever.
 fn each_way(size: Size) -> impl Iterator<Item = (&'static str, Headless)> {
     ["as it is", "depth", "partial"]
         .into_iter()
@@ -86,7 +83,7 @@ fn photos_under_glass_match_the_reference() {
     }
 }
 
-/// The slots' textures decode their texels themselves: the backdrop is drawn in the form the screen is.
+/// The textures of this form decode their texels themselves.
 #[test]
 fn photos_of_the_other_form_match_the_screen() {
     let config = staged(RendererStage::PictureSrgbTexture);
@@ -117,7 +114,6 @@ fn a_photo_across_strips_matches() {
 
 #[test]
 fn a_backdrop_follows_its_slot() {
-    // Partial redraw is told of a new picture by the scene's generation, which says nothing here.
     for depth in [false, true] {
         let config = RendererConfig::new();
         let made = match depth {
@@ -142,8 +138,7 @@ fn a_backdrop_follows_its_slot() {
     }
 }
 
-/// A create the device refuses: the screen draws nothing for the picture, and neither does the glass. The
-/// next create into the slot is another picture, though the scene says the same of it.
+/// Neither the screen nor the glass draws anything for it.
 #[test]
 fn a_refused_photo_is_not_under_the_glass() {
     let Some(mut gpu) = page_gpu() else {
@@ -165,10 +160,9 @@ fn a_refused_photo_is_not_under_the_glass() {
     assert_eq!(leaks(&shown.pixel(200, 200)), 0, "the green photo");
 }
 
-/// Each frame frees most of the photos the frame before it blurs, with nothing waited for between them, and
-/// one in five is read; more are freed than the deferred list holds. It does not show a texture freed under a
-/// frame in flight: neither the pixels nor the validation layer told in a run with that fault. The tests of the
-/// picture slots do (`a_release_clears_then_frees_after_the_fence`).
+/// Each frame frees most of the pictures that the last one blurs, more than the list of waiting
+/// textures holds. This does not detect a texture that is freed too early.
+/// `a_release_clears_then_frees_after_the_fence` does.
 #[test]
 fn photos_go_while_frames_blur_them() {
     let size = square(220);
@@ -189,8 +183,7 @@ fn photos_go_while_frames_blur_them() {
     }
 }
 
-/// The picture's own mark and the paint walk's, each without the other: the same solid surface, and no image
-/// in use left of the glass that showed the photo before.
+/// The picture's own mark and that of the paint walk, each without the other.
 #[test]
 fn either_mark_turns_glass_over_a_photo_solid() {
     for (name, mut gpu) in each_way(square(SIDE)) {
@@ -234,8 +227,6 @@ fn a_secret_photo_turns_its_own_bar_alone() {
     }
 }
 
-/// Photos hide boxes no one marked: no image of the pass and no pixel of the frame has their colour, and glass
-/// over a photo has the photo's own.
 #[test]
 fn glass_shows_photos_and_nothing_they_hide() {
     let (mut shown, mut boxes, mut read, mut surfaces, mut partial) = (0, 0, 0, 0, 0);
@@ -248,7 +239,7 @@ fn glass_shows_photos_and_nothing_they_hide() {
         for (name, mut gpu) in each_way(size) {
             let mut atlases = ReferenceAtlases::new();
             let mut frames = HiddenBoxes::new(seed, size);
-            // Most frames change too much for a part to be redrawn.
+            // Most frames change too much for a partial redraw.
             let frames_of_it = if name == "partial" { 100 } else { 40 };
             for frame in 0..frames_of_it {
                 let next = frames.next();
@@ -292,7 +283,6 @@ fn glass_shows_photos_and_nothing_they_hide() {
 #[test]
 fn a_steady_frame_of_photos_under_glass_allocates_nothing() {
     let size = Size { w: 600, h: 400 };
-    // The heap operations of each frame of a scrolling grid, with the pass on and off.
     let count = |on: bool| {
         let mut gpu = Headless::new(size, &RendererConfig::new())?;
         if !on {
@@ -310,11 +300,11 @@ fn a_steady_frame_of_photos_under_glass_allocates_nothing() {
         });
         Some(frames.collect::<Vec<u64>>())
     };
-    // What is left in both is the driver's.
+    // What is left in both comes from the driver.
     assert_eq!(count(true), count(false), "as with the pass off");
 }
 
-/// What a bar over a photo grid that scrolls costs on this device, beside the same bar over plain boxes.
+/// The cost of a bar over a scrolling photo grid, and over plain boxes.
 #[test]
 #[ignore = "a measurement, run by hand"]
 fn photo_grid_gpu_time() {

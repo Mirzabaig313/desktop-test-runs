@@ -1,9 +1,10 @@
-//! A frame that keeps a glass layer's backdrop shows what a frame drawn from nothing shows.
+//! A frame that keeps a layer's backdrop shows what a frame drawn from nothing shows.
 
 use super::super::pass::{render_after, render_glass};
+use super::quad;
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
-use crate::scene::{Glass, Quad, Scene, glass_read_px};
+use crate::scene::{Glass, Scene, glass_read_px};
 use crate::test_support::{glass_at, lens_of, rect};
 use crate::testing::reference::fuzz::SplitMix64;
 use crate::testing::reference::{Image, ReferenceAtlases};
@@ -13,11 +14,9 @@ const CLEAR: Rgba = Rgba(0, 0, 0, 255);
 /// How many pairs of frames the random check draws.
 const PAIRS: u64 = 120;
 
-/// Random numbers of one pair of frames.
 struct Numbers(SplitMix64);
 
 impl Numbers {
-    /// A whole number from `low` up to `high`.
     fn whole(&mut self, low: u32, high: u32) -> f32 {
         (low + (self.0.next_u64() % u64::from(high - low + 1)) as u32) as f32
     }
@@ -32,8 +31,7 @@ impl Numbers {
     }
 }
 
-/// Glass with the identity tone and nothing drawn at its edge, so a level of its backdrop is a level of
-/// the picture.
+/// The identity tone and nothing drawn at the edge, so the glass shows its backdrop's levels.
 fn plain(bounds: Rect, blur_px: f32, sharp_px: f32, mix: f32) -> Glass {
     let mut glass = Glass {
         radii: [0.0; 4],
@@ -50,19 +48,9 @@ fn plain(bounds: Rect, blur_px: f32, sharp_px: f32, mix: f32) -> Glass {
     glass
 }
 
-fn quad(bounds: Rect, fill: Rgba) -> Quad {
-    Quad {
-        bounds,
-        radii: [0.0; 4],
-        fill,
-        border_width: 0.0,
-        border: fill,
-    }
-}
-
-/// A surface, and the same one a little moved, resized or with another length: the changes that can keep
-/// its half-size region while its reach moves by a pixel. The reach starts on an even pixel and has an odd
-/// length on both axes, so a move or a growth by one pixel stays inside the same half-size texels.
+/// A surface, and the same one a little moved, resized or with another length. The reach starts on
+/// an even pixel and has an odd length, so growing or moving by one pixel keeps the half-size
+/// region.
 fn before_and_after(numbers: &mut Numbers, size: Size) -> [Glass; 2] {
     let blur_px = numbers.one_of(&[1.0, 2.5, 3.0, 3.5, 4.0, 5.0, 8.0, 14.0]);
     let sharp_px = numbers.one_of(&[1.0, 2.5, 4.0]);
@@ -87,7 +75,6 @@ fn before_and_after(numbers: &mut Numbers, size: Size) -> [Glass; 2] {
     [first, second]
 }
 
-/// The largest difference between two images, in levels of any channel.
 fn levels_apart(a: &Image, b: &Image) -> u8 {
     let pairs = a.pixels.iter().zip(&b.pixels);
     pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0)
@@ -104,7 +91,7 @@ fn a_kept_layer_is_the_fresh_one() {
             h: numbers.whole(60, 120) as u32,
         };
         let glasses = before_and_after(&mut numbers, size);
-        // Columns and rows a pixel wide of any colour, so a pixel more or less in the reach shows.
+        // A pixel wide each, so a pixel more or less in the reach shows.
         let (w, h) = (size.w as f32, size.h as f32);
         let mut under = Vec::new();
         for x in 0..size.w {

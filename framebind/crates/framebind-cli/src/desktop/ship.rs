@@ -1,6 +1,5 @@
-//! What every desktop build does with the program cargo made: fills the folder that ships, checks the
-//! program in it, packs a release, puts both in place and says what was made. What one system does in
-//! its own way is its [`Parts`].
+//! Takes the program cargo built to the folder that ships: copies it, checks it, packs a release
+//! and puts both in place. [`Parts`] holds what differs between the systems.
 
 use std::path::{Path, PathBuf};
 
@@ -11,35 +10,32 @@ use crate::exit::Failure;
 use crate::machine_paths;
 use crate::system::{Invocation, announce};
 
-/// One system's own part of a build.
 pub(super) trait Parts {
-    /// Checks the program at `program`, in the folder that ships. The line it answers, if any, tells
-    /// where a release runs.
+    /// Checks the program in the folder that ships. The line it returns says where a release runs.
     fn check(&self, program: &Path) -> Result<Option<String>, Failure>;
 
-    /// Puts what ships beside the program into the folder.
+    /// Adds what ships beside the program.
     fn fill(&self, _out: &OutFolder<'_>) -> Result<(), Failure> {
         Ok(())
     }
 
-    /// Makes the archive's file `file` in the run's own folder, holding the folder that ships under the
-    /// name `name`.
+    /// Packs the folder as `file` in the work folder. Inside the archive it is called `name`.
     fn pack(&self, tar: &Path, out: &OutFolder<'_>, name: &str, file: &str) -> Result<(), Failure>;
 
-    /// What a developer has to know to use what was made, after its path.
+    /// What the developer has to know to use the result.
     fn advice(&self) -> Option<String> {
         None
     }
 }
 
-/// The archive of a release: the tar that makes it, and its name without and with its ending.
+/// The archive of a release. `file` is `name` with the extension.
 pub(super) struct Archive {
     pub(super) tar: PathBuf,
     pub(super) name: String,
     pub(super) file: String,
 }
 
-/// One build once cargo made the program.
+/// One build, after cargo made the program.
 pub(super) struct Shipment<'a> {
     pub(super) request: &'a Request<'a>,
     pub(super) app: &'a DesktopApp,
@@ -48,18 +44,17 @@ pub(super) struct Shipment<'a> {
     pub(super) name: &'a str,
     /// The folder that ships.
     pub(super) place: PathBuf,
-    /// That folder as a message names it, relative to the app.
+    /// That folder as messages name it, relative to the app.
     pub(super) shown: String,
     pub(super) archive: Option<Archive>,
 }
 
 impl Shipment<'_> {
-    /// Does all of it and returns where the program is.
+    /// Runs every step and returns the program's path.
     pub(super) fn ship(self, parts: &dyn Parts) -> Result<PathBuf, Failure> {
         let system = self.request.system;
         let archive_place = self.archive_place();
-        // One of the same name goes away now, so a build that fails leaves no older archive that looks
-        // like its own.
+        // Removed first, so a build that fails does not leave an older archive beside it.
         if let Some(place) = &archive_place {
             system
                 .remove_file(place)
@@ -78,7 +73,6 @@ impl Shipment<'_> {
         Ok(self.place.join(self.name))
     }
 
-    /// The archive's place, beside the folder.
     fn archive_place(&self) -> Option<PathBuf> {
         let archive = self.archive.as_ref()?;
         Some(self.place.with_file_name(&archive.file))
@@ -100,6 +94,10 @@ impl Shipment<'_> {
             warn_of_machine_paths(request, self.app, &program)?;
         }
         parts.fill(out)?;
+        if let Some(assets) = &self.app.assets {
+            assets.copy_into(system, &out.path, &self.shown)?;
+            request.say("ok assets")?;
+        }
         let size = system
             .file_size(&program)
             .map_err(|_| Failure::step_failed("the program's size cannot be read"))?;
@@ -137,12 +135,12 @@ fn cannot_replace_archive() -> Failure {
     Failure::step_failed("the archive of an earlier build cannot be replaced")
 }
 
-/// Whether this build makes an archive: a release that is handed on.
+/// Whether this build makes an archive.
 pub(super) fn packs(request: &Request<'_>) -> bool {
     request.is_release() && request.purpose == Purpose::Ship
 }
 
-/// Runs the tar `invocation` on the terminal; whether it packed.
+/// Returns whether tar succeeded.
 pub(super) fn run_tar(request: &Request<'_>, invocation: &Invocation) -> bool {
     announce(invocation, request.verbose);
     request
@@ -151,8 +149,8 @@ pub(super) fn run_tar(request: &Request<'_>, invocation: &Invocation) -> bool {
         .is_ok_and(|status| status.succeeded())
 }
 
-/// A release program should not name the folders of the machine that built it. A warning, since C
-/// code of a dependency can write its own path where no setting of the app reaches it.
+/// Warns when a release names folders of this machine. No error, since C code of a dependency can
+/// write its own path where no setting of the app reaches it.
 fn warn_of_machine_paths(
     request: &Request<'_>,
     app: &DesktopApp,
@@ -172,7 +170,7 @@ fn warn_of_machine_paths(
     Ok(())
 }
 
-/// The refusal of a program the reader could not read.
+/// The error for a program that could not be read.
 pub(super) fn unread(error: crate::binary::BinaryError) -> Failure {
     Failure::step_failed(format!("the program cannot be checked: {error}"))
 }

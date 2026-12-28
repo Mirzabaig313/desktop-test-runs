@@ -1,5 +1,4 @@
-//! Reads the part of Android's `fonts.xml` that the fallback chain needs; [`super::chain`] makes
-//! the chain of it.
+//! Reads what the fallback chain needs of Android's `fonts.xml`.
 
 /// One `<font>` of a family.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,37 +19,32 @@ pub(crate) struct Family {
     pub fonts: Vec<FontEntry>,
 }
 
-/// The file is not well-formed XML (in the subset read here), or not a `<familyset>`.
+/// Not well-formed XML in the subset read here, or not a `<familyset>`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct XmlError;
 
-/// Larger than any real `fonts.xml` (Android 15's is about 90 KB) by far.
+/// Android 15's file is about 90 KB.
 const MAX_XML: usize = 4 << 20;
 pub(crate) const MAX_FAMILIES: usize = 2048;
 pub(crate) const MAX_FONTS_PER_FAMILY: usize = 64;
 pub(crate) const MAX_FILE_NAME: usize = 255;
 
-/// Parses `fonts.xml` as Android 12 to 15 write it: a `<familyset>` root holding `<family>`
-/// elements (`name`, `lang`, `variant`) whose `<font>` children (`weight`, `style`, `index`,
-/// `fallbackFor`) hold the file name as text, before any `<axis>` children. Aliases, axes,
-/// unknown elements and unknown attributes are skipped.
+/// Parses `fonts.xml` as Android 12 to 15 write it. Aliases, axes, unknown elements and unknown
+/// attributes are skipped.
 ///
-/// The XML subset: elements, attributes in `'` or `"`, comments, processing instructions (the
-/// XML declaration) and the five predefined entities. Anything else (a DTD, CDATA, numeric
-/// character references, a tag left open) is an error, so a damaged file is refused as a whole
-/// and the caller falls back to its one font.
+/// The XML subset is elements, attributes, comments, processing instructions and the five
+/// predefined entities. Anything else is an error, so a damaged file is refused as a whole.
 pub(crate) fn parse(xml: &str) -> Result<Vec<Family>, XmlError> {
     if xml.len() > MAX_XML {
         return Err(XmlError);
     }
-    // A UTF-8 byte order mark may come first.
     let xml = xml.strip_prefix('\u{FEFF}').unwrap_or(xml);
     let mut lexer = Lexer { s: xml, i: 0 };
     let mut stack: Vec<&str> = Vec::new();
     let mut seen_root = false;
     let mut families = Vec::new();
     let mut family: Option<Family> = None;
-    // The font being read and its text so far; `None` inside a font whose attributes are unusable.
+    // The font being read and its text so far. `None` inside when its attributes are unusable.
     let mut font: Option<(Option<FontEntry>, String)> = None;
     while let Some(token) = lexer.next()? {
         match token {
@@ -113,7 +107,7 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Family>, XmlError> {
     Ok(families)
 }
 
-/// Finishes `name`, whose parent is `parent`.
+/// Finishes the element `name` inside `parent`.
 fn end_element(
     parent: Option<&str>,
     name: &str,
@@ -164,7 +158,7 @@ fn family_from(attrs: &[(&str, String)]) -> Family {
     }
 }
 
-/// `None` when the face index is not a number: that font cannot be opened.
+/// `None` when the face index is not a number.
 fn font_from(attrs: &[(&str, String)]) -> Option<FontEntry> {
     let index = match attr(attrs, "index") {
         Some(i) => i.trim().parse().ok()?,
@@ -191,8 +185,7 @@ enum Token<'a> {
     Text(String),
 }
 
-/// Splits the input into tags and text. Indices only ever stop on ASCII delimiters, so every
-/// slice is on a char boundary.
+/// Indices only ever stop on ASCII delimiters, so every slice is on a char boundary.
 struct Lexer<'a> {
     s: &'a str,
     i: usize,
@@ -220,7 +213,7 @@ impl<'a> Lexer<'a> {
                 continue;
             }
             if rest.starts_with("<!") {
-                // A DTD or CDATA section: not part of the subset.
+                // A DTD or a CDATA section.
                 return Err(XmlError);
             }
             if rest.starts_with("</") {
@@ -285,7 +278,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// An ASCII name: a letter, `_` or `:`, then letters, digits, `_`, `:`, `-` or `.`.
+    /// An ASCII name.
     fn name(&mut self) -> Result<&'a str, XmlError> {
         let rest = self.rest();
         let len = rest
@@ -302,7 +295,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Skips XML white space; returns whether there was any.
+    /// Returns whether there was any.
     fn skip_space(&mut self) -> bool {
         let rest = self.rest();
         let len = rest
@@ -323,7 +316,7 @@ impl<'a> Lexer<'a> {
     }
 }
 
-/// Replaces the five predefined entities; any other `&` is an error.
+/// Replaces the five predefined entities. Any other `&` is an error.
 fn decode(raw: &str) -> Result<String, XmlError> {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;

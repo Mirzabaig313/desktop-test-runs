@@ -1,6 +1,4 @@
-//! The UIKit port behind the exports, as far as it goes off the main thread, where a harness test
-//! runs: the attach takes a `UIView` and nothing else, and a question answers nothing. What the
-//! elements answer is the Catalyst element test's, on the main thread.
+//! The UIKit port as far as it goes off the main thread.
 
 use objc2::ClassType;
 use objc2::ffi::class_createInstance;
@@ -9,13 +7,10 @@ use objc2_ui_kit::UIView;
 
 use super::*;
 
-/// A `UIView` by its class alone: allocated, never initialised, and never freed, since its
-/// `dealloc` would run on state no initialiser set up. The attach asks an object its class and
-/// keeps its address, and off the main thread nothing else reaches it.
+/// Allocated, but never initialised or freed. The attach asks only for its class.
 fn bare_view() -> *mut c_void {
     let class: *const AnyClass = UIView::class();
-    // SAFETY: a registered class and no extra bytes; the object is only asked `isKindOfClass:`,
-    // which reads its class.
+    // SAFETY: a registered class and no extra bytes. The object is only asked for its class.
     unsafe { class_createInstance(class, 0) }.cast()
 }
 

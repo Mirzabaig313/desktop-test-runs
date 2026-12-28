@@ -1,6 +1,4 @@
-//! The input layouts against the shared instance layouts and against the HLSL's vertex inputs: each
-//! element reads the attribute at its location, in its format, from its offset, and the shader declares
-//! that location with the matching type.
+//! The input layouts against the shared instance layouts and the HLSL's vertex inputs.
 
 use super::super::layout::{
     FORMAT_F32, FORMAT_F32X4, FORMAT_U16X4, FORMAT_U32, InputElement, SEMANTIC, input_elements,
@@ -11,8 +9,7 @@ use super::checked_in_hlsl;
 use crate::scene::Kind;
 use crate::vertex_format::VertexFormat;
 
-/// The DXGI format and the HLSL type of each attribute format: written out here, so a change to the
-/// mapping fails.
+/// Written out here, so a change to the mapping fails.
 fn expected(format: VertexFormat) -> (u32, &'static str) {
     match format {
         VertexFormat::F32x4 => (FORMAT_F32X4, "float4"),
@@ -22,8 +19,7 @@ fn expected(format: VertexFormat) -> (u32, &'static str) {
     }
 }
 
-/// The `(type, location)` of each member of the HLSL struct `name` that has a `LOC` semantic, in
-/// declaration order.
+/// The `(type, location)` of each member of struct `name` that has a `LOC` semantic.
 fn located_members(hlsl: &str, name: &str) -> Vec<(String, u32)> {
     let start = hlsl
         .find(&format!("struct {name} {{"))
@@ -42,8 +38,7 @@ fn located_members(hlsl: &str, name: &str) -> Vec<(String, u32)> {
         .collect()
 }
 
-/// The name of the struct `vs_main` takes its instance in: the type of its one parameter with no
-/// system-value semantic (the vertex index is `uint vertex_index : SV_VertexID`).
+/// The type of `vs_main`'s one parameter with no system-value semantic.
 fn vertex_input(hlsl: &str) -> String {
     let start = hlsl.find(" vs_main(").expect("the HLSL has vs_main") + " vs_main(".len();
     let end = start + hlsl[start..].find(')').expect("the parameters end");

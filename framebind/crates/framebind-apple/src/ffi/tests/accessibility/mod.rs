@@ -1,6 +1,4 @@
-//! The accessibility exports: what every build refuses (here), the glue behind them with the
-//! tests' element port (`fake_port.rs`, on the Mac host), and the UIKit port's check of the view
-//! (`uikit.rs`, on the Catalyst target). The AppKit port behind them is the `mac_elements` test's.
+//! The accessibility exports. AppKit's elements are in the test `mac_elements`.
 
 #[cfg(not(target_os = "ios"))]
 mod fake_port;
@@ -11,18 +9,15 @@ use std::ptr::null_mut;
 
 use super::*;
 
-/// The context the tests hand over with their hook: a number the hook gives back, never read
-/// through.
+/// The hook's context, a number that is never read through.
 const CONTEXT: usize = 0x5150;
 
 thread_local! {
-    /// The calls of [`count_hook`] on this thread that came with [`CONTEXT`].
     static HOOK_CALLS: Cell<u32> = const { Cell::new(0) };
-    /// What [`count_hook`] does besides, as a shell's hook that broke its rule would.
+    /// What the hook does besides, as one that breaks its rule would.
     static ON_HOOK: Cell<Option<fn()>> = const { Cell::new(None) };
 }
 
-/// The shell's hook: it counts, and runs what the test asked for.
 extern "C" fn count_hook(context: *mut c_void) {
     if context.addr() == CONTEXT {
         HOOK_CALLS.set(HOOK_CALLS.get() + 1);
@@ -36,22 +31,19 @@ fn hook_calls() -> u32 {
     HOOK_CALLS.get()
 }
 
-/// Calls the attach export with `view`, `hook` and the tests' context.
 fn attach(host: i64, view: *mut c_void, hook: Option<AccessibilityHookFn>) -> bool {
     let context = std::ptr::without_provenance_mut(CONTEXT);
-    // SAFETY: every view the tests pass is null or a live Objective-C object they keep past the
-    // host, and `count_hook` reads nothing through its context.
+    // SAFETY: every view is null or a live object that the test keeps past the host, and the hook
+    // reads nothing through its context.
     unsafe { framebind_host_accessibility_attach(host, view, hook, context) }
 }
 
-/// The `trees=<n> assistive=<0|1>` lines the report export logs for `assistive`.
 fn reported(host: i64, assistive: bool) -> Vec<String> {
     take_lines();
     framebind_host_accessibility_report(host, assistive);
     lines_of(LOG_INFO)
 }
 
-/// A host's answers to a handle that names no host, for the two zero-handle tests.
 pub(super) fn refuses_a_handle_that_names_no_host(host: i64) {
     let object = NSObject::new();
     assert!(!attach(host, as_ptr(&object), Some(count_hook)));

@@ -1,18 +1,13 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 // Derived from the Flutter engine. Copyright 2013 The Flutter Authors. All rights reserved. BSD-style licence; see THIRD-PARTY.md.
 
-//! The AppKit side of the adapter, on the native Mac: [`AppKitPort`], the element port that makes
-//! the accessibility elements AppKit asks for, the element classes (`Element`, `CustomAction`), and
-//! the posting of notifications.
+//! The accessibility elements of the native Mac. Three things differ from UIKit. A container, such
+//! as a list or a dialog, is an element that holds others. The controls inside a leaf, such as a
+//! password field's eye, are elements after it, so that the keyboard focus can be on one. And a
+//! control's new value is told.
 //!
-//! It differs from UIKit's in three things. A container (a group, a list, a dialog) is an element
-//! that holds others. The controls inside a leaf, such as a password field's eye, are elements
-//! right after it and not custom actions, as AppKit's own fields have them, so the keyboard focus
-//! can be on one. And a control's new value is told.
-//!
-//! Main thread only: every method an element answers checks `MainThreadMarker::new()` and
-//! answers nothing off it. No borrow of the shared state is held while an Objective-C message
-//! is sent.
+//! Main thread only: an element answers nothing on another thread. No borrow of the shared state is
+//! held while an Objective-C message is sent.
 
 mod actions;
 mod container;
@@ -35,20 +30,17 @@ use super::{ElementPort, NestedControls, Posting, Target};
 use container::AppKitShared;
 use element::Element;
 
-/// The element port of the native Mac: it makes an element for a node when AppKit first asks for
-/// it, keeps it in the shared map by node id, and posts the notifications.
+/// Makes an element when AppKit first asks for its node and keeps it in the shared map.
 ///
-/// What its answers hand the export: `elements` an autoreleased `NSArray` (+0, valid until the
-/// current autorelease pool drains; null with no tree), `element` an autoreleased element (+0) or
-/// the host view itself (not retained), or null. All are null off the main thread and once the
-/// glue is gone.
+/// `elements` answers an autoreleased `NSArray` (+0) and `element` an autoreleased element (+0) or
+/// the host view, which is not retained. Both are null off the main thread and once the glue is
+/// gone.
 #[derive(Default)]
 pub(crate) struct AppKitPort {
     shared: Weak<AppKitShared>,
 }
 
 impl AppKitPort {
-    /// The shared state and the main thread's marker, or `None`.
     fn reach(&self) -> Option<(MainThreadMarker, Rc<AppKitShared>)> {
         Some((MainThreadMarker::new()?, self.shared.upgrade()?))
     }
@@ -64,7 +56,7 @@ impl ElementPort for AppKitPort {
     const TELLS_FOCUS_AFTER_DROP: bool = true;
 
     unsafe fn is_view(address: NonNull<c_void>) -> bool {
-        // SAFETY: the caller's duty, passed on.
+        // SAFETY: the caller's duty.
         unsafe { container::is_view(address) }
     }
 
@@ -84,7 +76,6 @@ impl ElementPort for AppKitPort {
         })
     }
 
-    /// The port keeps nothing besides the map, which the glue drops.
     fn forget(&mut self) {}
 
     fn retire(gone: impl Iterator<Item = Retained<Element>>) {

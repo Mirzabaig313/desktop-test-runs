@@ -1,4 +1,4 @@
-//! Which pixels a primitive's rectangle covers: those whose centre lies inside it.
+//! Which pixels a rectangle covers: those whose centre lies inside it.
 
 use std::ops::Range;
 
@@ -7,16 +7,13 @@ use crate::clip::PixelRect;
 use crate::geometry::{Rect, Size};
 use crate::scene::Bounds;
 
-/// The pixel columns and rows whose centre `(n + 0.5, m + 0.5)` lies in `r`, left and top
-/// edges included, right and bottom excluded, within `surface`. A negative size covers
-/// leftwards or upwards, as the rasteriser covers the mirrored quad; a NaN edge covers
-/// nothing.
+/// The columns and rows whose centre lies in `r`, left and top edges included, right and bottom
+/// excluded. A negative size covers leftwards or upwards, and a NaN edge covers nothing.
 pub(crate) fn covered_pixels(r: Rect, surface: Size) -> (Range<u32>, Range<u32>) {
     covered_in_pass(r, surface, SurfacePx::MainPass)
 }
 
-/// The pixel columns and rows of a target of `size` whose centre, on the surface as `pass` maps it,
-/// lies in `r`, with the edges of [`covered_pixels`].
+/// [`covered_pixels`] on a target that `pass` maps to the surface.
 fn covered_in_pass(r: Rect, size: Size, pass: SurfacePx) -> (Range<u32>, Range<u32>) {
     let b = Bounds::covered(r);
     if b.is_empty() {
@@ -29,9 +26,8 @@ fn covered_in_pass(r: Rect, size: Size, pass: SurfacePx) -> (Range<u32>, Range<u
     )
 }
 
-/// The `n` in `0..limit` with `lo <= origin + n + 0.5 < hi`: from `ceil(lo - origin - 0.5)` to the same
-/// of `hi`, end exclusive. Exact for the main pass and for a page's whole origin (an f32 less 0.5 is
-/// exact in f64).
+/// The `n` in `0..limit` with `lo <= origin + n + 0.5 < hi`. Exact for a whole `origin`, since an
+/// `f32` less 0.5 is exact in `f64`.
 fn centres_in(lo: f32, hi: f32, limit: u32, origin: f64) -> Range<u32> {
     let clamp = |v: f32| {
         let centre = f64::from(v) - origin;
@@ -41,15 +37,14 @@ fn centres_in(lo: f32, hi: f32, limit: u32, origin: f64) -> Range<u32> {
     start..end.max(start)
 }
 
-/// Calls `f(x, y, centre)` for each pixel `covered_pixels` gives, row by row.
+/// Calls `f(x, y, centre)` for each covered pixel, row by row.
 pub(crate) fn for_each_covered(r: Rect, surface: Size, f: impl FnMut(u32, u32, [f32; 2])) {
     let (columns, rows) = covered_pixels(r, surface);
     for_each_pixel(columns, rows, f);
 }
 
-/// Calls `f(x, y, position)` for each fragment of `r` on a target of `size` drawn in `pass`, row by
-/// row: the pixels [`covered_in_pass`] gives, each with the position on the surface that the
-/// shaders of `pass` read through `surface_px`.
+/// As [`for_each_covered`], but `f` gets the position on the surface that the shaders of `pass`
+/// read.
 pub(crate) fn for_each_fragment(
     r: Rect,
     size: Size,
@@ -60,9 +55,7 @@ pub(crate) fn for_each_fragment(
     for_each_pixel(columns, rows, |x, y, centre| f(x, y, pass.of(centre)));
 }
 
-/// Calls `f(x, y, centre)` for each pixel `covered_pixels` gives that `clip` holds, row by
-/// row: the pixels of `r` the clip test keeps, with no test per pixel. `clip` is the
-/// primitive's clip snapped to the surface (`snap_clip`), so each range is one bound taken.
+/// As [`for_each_covered`] for the pixels inside `clip`, the primitive's snapped clip.
 pub(crate) fn for_each_covered_within(
     r: Rect,
     surface: Size,
@@ -77,7 +70,6 @@ pub(crate) fn for_each_covered_within(
     );
 }
 
-/// The numbers in both ranges; empty when they share none.
 pub(super) fn intersect(a: Range<u32>, b: Range<u32>) -> Range<u32> {
     a.start.max(b.start)..a.end.min(b.end)
 }

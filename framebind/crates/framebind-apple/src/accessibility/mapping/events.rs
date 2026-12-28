@@ -1,9 +1,7 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 
-//! What a change of the tree asks the platform to be told: a layout change (with the element the
-//! app moved its focus to, when the platform's focus is elsewhere), the elements that left, the
-//! controls with a new value (AppKit only), and the texts to speak. The plan is made while the
-//! consumer applies an update and is posted later, after every borrow is gone.
+//! The notifications for a change of the tree. The plan is made while the consumer applies the
+//! update and is posted later, with no borrow held.
 
 use std::fmt;
 
@@ -13,16 +11,13 @@ use accesskit_consumer::{FilterResult, NodeRef, TreeChangeHandler, common_filter
 use super::filter::{ElementRule, is_announcement};
 use super::label;
 
-/// How an announcement is queued by the screen reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Priority {
-    /// A polite live region: spoken after what is being said.
+    /// Spoken after what is being said.
     Low,
-    /// An assertive live region.
     High,
 }
 
-/// A text to speak.
 pub(crate) struct Announcement {
     text: String,
     priority: Priority,
@@ -47,18 +42,16 @@ impl fmt::Debug for Announcement {
     }
 }
 
-/// The layout notification a change asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum LayoutChange {
     #[default]
     None,
-    /// The layout changed: UIKit reads the screen again and keeps its focus.
+    /// UIKit reads the screen again and keeps its focus.
     Layout,
-    /// The layout changed and the app's focus is on this node, which UIKit's focus is not.
+    /// The app's focus is on this node, and the platform's is not.
     Focus(NodeId),
 }
 
-/// The notifications for one tree update.
 #[derive(Default)]
 pub(crate) struct NotificationPlan {
     layout: LayoutChange,
@@ -73,14 +66,13 @@ impl NotificationPlan {
         self.layout
     }
 
-    /// Whether an element came, went or changed its place, which a focus move alone does not say.
+    /// Whether an element came, went or changed its place. A focus move alone does not count.
     #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn elements_moved(&self) -> bool {
         self.moved
     }
 
-    /// The elements whose value changed, for a platform that is told of them
-    /// ([`PlanBuilder::new`]).
+    /// The elements with a new value, for a platform that is told of them.
     #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn values(&self) -> &[NodeId] {
         &self.values
@@ -90,7 +82,6 @@ impl NotificationPlan {
         &self.announcements
     }
 
-    /// The elements that left the tree, for the glue to drop.
     pub(crate) fn removed(&self) -> &[NodeId] {
         &self.removed
     }
@@ -114,18 +105,16 @@ impl fmt::Debug for NotificationPlan {
     }
 }
 
-/// Collects a [`NotificationPlan`] from the changes the consumer reports.
 pub(crate) struct PlanBuilder {
-    /// The element UIKit's own focus is on: the app's focus moving there needs no notice.
     platform_focus: Option<NodeId>,
     tells_values: bool,
     plan: NotificationPlan,
 }
 
 impl PlanBuilder {
-    /// A builder for a platform whose own focus is on `platform_focus`, and which is told of a
-    /// control's new value when `tells_values`: AppKit, whose screen reader says a switch's new
-    /// state on that notification. UIKit has no such notification and reads the value again.
+    /// With `tells_values` the plan lists new values: VoiceOver on the Mac says a switch's new
+    /// state on AppKit's notification for one. UIKit has no such notification and reads the value
+    /// again.
     pub(crate) fn new(platform_focus: Option<NodeId>, tells_values: bool) -> PlanBuilder {
         PlanBuilder {
             platform_focus,
@@ -184,11 +173,9 @@ impl PlanBuilder {
     }
 }
 
-/// Whether the node's place in what UIKit reads changed. A value or label alone does not count:
-/// a notification would interrupt the screen reader while it echoes typing. The children that
-/// make a node a container count, except text runs, which change whenever a line wraps, and
-/// announcement nodes, which come and go under the root with no element behind them: both are
-/// skipped.
+/// Whether the node's place in what the platform reads changed. A new value or label does not
+/// count: the notification would interrupt the echo of typing. Text runs, which change when a line
+/// wraps, and announcement nodes are no elements and do not count either.
 fn layout_differs(old_node: &NodeRef, new_node: &NodeRef) -> bool {
     fn children<'a>(
         node: &NodeRef<'a>,
@@ -212,9 +199,8 @@ fn layout_differs(old_node: &NodeRef, new_node: &NodeRef) -> bool {
         || !children(old_node).eq(children(new_node))
 }
 
-/// Whether a control's value is another: its on or off, its number, its text or whether it is the
-/// chosen one. A text on the page is no control, and its change is not told: a person who reads
-/// something else is not interrupted.
+/// Whether a control has a new value. A text on the page is no control: telling its change would
+/// interrupt a person who reads something else.
 fn value_differs(old_node: &NodeRef, new_node: &NodeRef) -> bool {
     let (old, new) = (old_node.data(), new_node.data());
     new_node.role() != Role::Label
@@ -229,7 +215,7 @@ impl TreeChangeHandler for PlanBuilder {
         if common_filter(node) != FilterResult::Include {
             return;
         }
-        // An announcement node is spoken but is no element: it moves nothing.
+        // An announcement node is spoken but is no element.
         if ElementRule::of(node) != ElementRule::Hidden {
             self.layout_changed();
         }

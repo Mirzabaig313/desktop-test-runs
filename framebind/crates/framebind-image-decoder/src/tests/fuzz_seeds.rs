@@ -1,5 +1,5 @@
-//! The seeds of the fuzz target `image_decode`: a small file of each kind, whole and hostile, each
-//! behind the byte that names its format and an ask.
+//! The seeds of the fuzz target `image_decode`. Each starts with the byte that picks its format and
+//! the size asked for.
 
 use super::files::{
     ADOBE_PLAIN, Coefficients, GifFrame, Jpeg, RandomLossless, Scans, WebPKind, anmf, costly_lossy,
@@ -10,7 +10,7 @@ use super::refusals::whole_files;
 use super::{color, decode, whole};
 use framebind_core::image::ImageError;
 
-/// The formats in the order the target numbers them.
+/// The formats in the target's order.
 const FORMATS: [&str; 4] = ["png", "jpeg", "webp", "gif"];
 
 fn small_pngs() -> Vec<(&'static str, Vec<u8>)> {
@@ -166,8 +166,8 @@ fn small_gifs() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// Each seed is answered as a file from outside is. With `IMAGE_DECODE_FUZZ_SEEDS` set, the seeds
-/// are written into that folder, in a folder for each format.
+/// Also writes the seeds, in a folder for each format, when `IMAGE_DECODE_FUZZ_SEEDS` names a
+/// folder.
 #[test]
 fn decode_fuzz_seeds_are_answered_and_written() {
     let folder = std::env::var_os("IMAGE_DECODE_FUZZ_SEEDS").map(std::path::PathBuf::from);

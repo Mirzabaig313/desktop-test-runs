@@ -1,6 +1,5 @@
-//! How long a decode can run between two looks at its budget, where neither a cancel nor the time
-//! stops it: the largest files the limits allow, of the costliest kinds. The times are this
-//! machine's, so nothing is held to them. By hand, from `framebind/`:
+//! Prints the longest time between two budget checks for the costliest files the limits allow. The
+//! times are this machine's, so nothing is asserted about them. To run it:
 //!
 //! `cargo test --release -p framebind-image-decoder --lib time -- --ignored --nocapture`
 
@@ -22,7 +21,7 @@ thread_local! {
     static LONGEST: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
 
-/// The system's clock, which keeps the longest time between two looks.
+/// The system clock, which records the longest time between two looks.
 fn noting_clock() -> Instant {
     let now = Instant::now();
     if let Some(last) = LAST.replace(Some(now)) {
@@ -31,8 +30,8 @@ fn noting_clock() -> Instant {
     now
 }
 
-/// Lossless data of `sides` with no pixel written, only one colour named: a predictor of this mode,
-/// a colour factor and green taken from the others, each worked out for every pixel at the end.
+/// Lossless data of one colour with no pixel data: a predictor of this mode, a colour factor and
+/// subtract green, all applied to every pixel at the end.
 fn flat_lossless(sides: (u32, u32), mode: u32) -> Vec<u8> {
     let mut bits = lossless_head(sides, true);
     let put_small = |bits: &mut LowBits, greens: (u32, u32)| {
@@ -116,7 +115,7 @@ fn costly_files() -> Vec<(String, Vec<u8>)> {
             file,
         ));
     }
-    // An alpha channel of one level behind the lossy picture.
+    // With an alpha channel of one level.
     let sides = (4_096, 4_000);
     let lossy = webp_chunk(&costly_lossy(sides, Coefficients::Zero), b"VP8 ");
     let alpha = [&[1][..], &flat_lossless(sides, 11)[5..]].concat();

@@ -1,29 +1,22 @@
-//! Test helpers shared by the crate's test modules (rule 94: one definition per crate).
-
 use crate::backend::{PictureUpload, TextureSlot, TextureUpload};
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
 use crate::scene::{Glass, GlassLens, GlassRim, Line, Picture, Quad, Scene, Shadow};
 use crate::testing::reference::Image;
 
-/// `common.wgsl`, which every shader is prepended with.
 pub(crate) const COMMON_WGSL: &str = include_str!("../shaders/common.wgsl");
 
-/// `line.wgsl`, which the line tests read.
 pub(crate) const LINE_WGSL: &str = include_str!("../shaders/line.wgsl");
 
-/// `line_clamped.wgsl`, the line shader without the clip test.
 pub(crate) const LINE_CLAMPED_WGSL: &str = include_str!("../shaders/line_clamped.wgsl");
 
-/// A colour whose four channels all differ, for tests where the colour does not matter.
+/// For tests in which the colour does not matter.
 pub(crate) const DISTINCT_CHANNELS: Rgba = Rgba(1, 2, 3, 4);
 
-/// A rectangle from its origin and size.
 pub(crate) const fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// An image of `size` whose pixel `(x, y)` holds the bytes `paint(x, y)`.
 pub(crate) fn painted(size: Size, paint: impl Fn(u32, u32) -> [u8; 4]) -> Image {
     let mut image = Image::filled(size, [0; 4]);
     for y in 0..size.h {
@@ -34,9 +27,8 @@ pub(crate) fn painted(size: Size, paint: impl Fn(u32, u32) -> [u8; 4]) -> Image 
     image
 }
 
-/// The same map as the paint walk applies to a scaled subtree, not its arithmetic: a point `q`
-/// is drawn at `pivot + k * (q - pivot)`, and every length (a size, a radius, a border or a
-/// blur) is multiplied by `k`. At exactly 1 nothing changes, as in the walk.
+/// The scale of a subtree as the paint walk applies it: a point `q` goes to `pivot + k * (q -
+/// pivot)` and a length is multiplied by `k`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Zoom {
     pub(crate) k: f32,
@@ -44,18 +36,15 @@ pub(crate) struct Zoom {
 }
 
 impl Zoom {
-    /// The scale of 1.
     pub(crate) const NONE: Self = Self {
         k: 1.0,
         pivot: [0.0; 2],
     };
 
-    /// A scale of `k` about `pivot`.
     pub(crate) const fn about(k: f32, pivot: [f32; 2]) -> Self {
         Self { k, pivot }
     }
 
-    /// `point` as drawn.
     pub(crate) fn point(self, point: [f32; 2]) -> [f32; 2] {
         if self.k == 1.0 {
             return point;
@@ -64,7 +53,6 @@ impl Zoom {
         [px + self.k * (point[0] - px), py + self.k * (point[1] - py)]
     }
 
-    /// A length as drawn.
     pub(crate) fn length(self, length: f32) -> f32 {
         if self.k == 1.0 {
             length
@@ -73,19 +61,16 @@ impl Zoom {
         }
     }
 
-    /// `r` as drawn.
     pub(crate) fn rect(self, r: Rect) -> Rect {
         let [x, y] = self.point([r.x, r.y]);
         rect(x, y, self.length(r.w), self.length(r.h))
     }
 
-    /// Four corner radii as drawn.
     pub(crate) fn radii(self, radii: [f32; 4]) -> [f32; 4] {
         radii.map(|radius| self.length(radius))
     }
 }
 
-/// A line of `width` from `from` to `to`, in [`DISTINCT_CHANNELS`].
 pub(crate) fn line(from: [f32; 2], to: [f32; 2], width: f32) -> Line {
     Line {
         from,
@@ -95,7 +80,7 @@ pub(crate) fn line(from: [f32; 2], to: [f32; 2], width: f32) -> Line {
     }
 }
 
-/// A lens of a curve of `px` and a band of twice that, which bends both reads.
+/// The band is twice as wide as the curve.
 pub(crate) const fn lens_of(px: f32) -> GlassLens {
     GlassLens {
         band_px: 2.0 * px,
@@ -104,7 +89,6 @@ pub(crate) const fn lens_of(px: f32) -> GlassLens {
     }
 }
 
-/// A create of a picture of `width` by `height` texels in slot `slot`, each as `texel` gives it.
 pub(crate) fn create_picture(
     slot: u32,
     [width, height]: [u32; 2],
@@ -121,7 +105,6 @@ pub(crate) fn create_picture(
     })
 }
 
-/// A create of one colour.
 pub(crate) fn flat_picture(slot: u32, color: Rgba) -> TextureUpload {
     create_picture(slot, [2, 2], true, |_, _| [color.0, color.1, color.2, 255])
 }
@@ -132,7 +115,6 @@ pub(crate) fn release_picture(slot: u32) -> TextureUpload {
     })
 }
 
-/// Slot 0's picture, all 2 x 2 texels of it, over `bounds`.
 pub(crate) fn picture_at(bounds: Rect) -> Picture {
     Picture {
         bounds,
@@ -146,9 +128,8 @@ pub(crate) fn picture_at(bounds: Rect) -> Picture {
     }
 }
 
-/// A bar like the Glass look's: a blur of 24 px (between rungs 3 and 4 of the ladder, reaching 60 px),
-/// a sharp read of 4 px (between rungs 0 and 1), a lens of 6 px (a band of 12), and a tone, a mix and a
-/// rim near dark Regular's.
+/// Glass like the default look's: a 24 px blur that reaches 60 px, a 4 px sharp read and a lens
+/// with a 12 px band.
 pub(crate) fn glass_at(bounds: Rect) -> Glass {
     Glass {
         bounds,
@@ -174,7 +155,7 @@ pub(crate) fn glass_at(bounds: Rect) -> Glass {
     }
 }
 
-/// The quad `g` is drawn as where no glass pass runs: its fallback fill and its border.
+/// The quad drawn for `g` without the glass pass.
 pub(crate) fn fallback_quad(g: &Glass) -> Quad {
     Quad {
         bounds: g.bounds,
@@ -185,7 +166,7 @@ pub(crate) fn fallback_quad(g: &Glass) -> Quad {
     }
 }
 
-/// Pushes `g`, or with `as_glass` false its fallback quad in its place.
+/// With `as_glass` false, pushes the fallback quad.
 pub(crate) fn push_glass_or_quad(scene: &mut Scene, g: Glass, as_glass: bool) {
     if as_glass {
         scene.push_glass(g);
@@ -194,10 +175,9 @@ pub(crate) fn push_glass_or_quad(scene: &mut Scene, g: Glass, as_glass: bool) {
     }
 }
 
-/// Four glass surfaces between other primitives on a 96 by 96 px surface, or with `as_glass`
-/// false the same scene with each one's fallback quad pushed in its place: an opaque bar over the
-/// page, half under a shadow and a card that has an interior; a translucent one under a clip and
-/// a darken with a surface over it in the same batch; and a fallback-only one under a scrim.
+/// Four glass surfaces between other primitives, for a surface of 96 by 96 px. One lies over
+/// another in the same batch, one is translucent under a clip and a darken, and one draws its
+/// fallback only. With `as_glass` false, fallback quads take their place.
 pub(crate) fn glass_page(as_glass: bool) -> Scene {
     let plain = |bounds, fill| Quad {
         bounds,
@@ -240,8 +220,8 @@ pub(crate) fn glass_page(as_glass: bool) -> Scene {
     s
 }
 
-/// Five lines in one batch under one clip, on a 64 by 64 surface: inside, crossing, inside,
-/// inside, crossing.
+/// Five lines in one batch on a 64 by 64 surface: inside the clip, crossing, inside, inside,
+/// crossing.
 pub(crate) fn mixed_batch() -> Scene {
     let mut s = Scene::default();
     s.push_clip(rect(10.0, 10.0, 40.0, 40.0));
@@ -253,15 +233,14 @@ pub(crate) fn mixed_batch() -> Scene {
     s
 }
 
-/// The text of WGSL function `name` in `source`, from its attribute line (`@vertex`,
-/// `@fragment`), if it has one, to its closing brace at the start of a line, with `//`
-/// comments removed and whitespace collapsed.
+/// The text of WGSL function `name`, with its attribute line, without comments and with whitespace
+/// collapsed.
 pub(crate) fn wgsl_function(source: &str, name: &str) -> String {
     let fn_start = source
         .find(&format!("\nfn {name}("))
         .unwrap_or_else(|| panic!("no fn {name}"))
         + 1;
-    // The line before `fn`, when it is an attribute such as `@vertex`.
+    // The line before, when it is an attribute such as `@vertex`.
     let line_start = source[..fn_start - 1].rfind('\n').map_or(0, |i| i + 1);
     let start = if source[line_start..fn_start].trim_start().starts_with('@') {
         line_start
@@ -274,7 +253,7 @@ pub(crate) fn wgsl_function(source: &str, name: &str) -> String {
     normalise(&source[start..start + len + 2])
 }
 
-/// `text` with `//` comments removed and whitespace collapsed to single spaces.
+/// Removes `//` comments and collapses whitespace.
 pub(crate) fn normalise(text: &str) -> String {
     let code: Vec<&str> = text
         .lines()

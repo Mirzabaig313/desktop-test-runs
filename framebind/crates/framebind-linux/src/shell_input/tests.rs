@@ -1,11 +1,8 @@
-//! What the shell's one pass over the app's requests lets go of.
-
 use framebind_core::PlatformRequest;
 use framebind_host::driver::drop_request;
 use framebind_test::free_spy;
 
-/// A copy can be a revealed password, and a link or a share can carry a token: each text is wiped
-/// before its memory is given back, also in an app whose allocator zeroes nothing.
+/// A copy can be a revealed password and a link can carry a token.
 #[test]
 fn a_request_let_go_leaves_no_text() {
     const MARKER: &str = "token-of-a-request-nobody-takes";

@@ -1,6 +1,3 @@
-//! `build linux` on a fake machine: the refusals, the calls in their order, the checks of the program
-//! and what the folder and the archive hold.
-
 use std::path::Path;
 
 use super::super::linux::TARGETS;
@@ -22,11 +19,12 @@ const RELEASE: &str = "target/desktop/linux/release";
 const ARCHIVE_NAME: &str = "hello-0.2.0-linux-x86_64";
 const C: &str = "libc.so.6";
 
-fn tar_arguments() -> [String; 8] {
+fn tar_arguments() -> [String; 9] {
     [
         "--create".to_owned(),
         "--gzip".to_owned(),
         format!("--file={ARCHIVE_NAME}.tar.gz"),
+        "--sort=name".to_owned(),
         "--owner=0".to_owned(),
         "--group=0".to_owned(),
         "--numeric-owner".to_owned(),
@@ -35,7 +33,6 @@ fn tar_arguments() -> [String; 8] {
     ]
 }
 
-/// A machine whose tar ends with `code`, leaving a file as the archive.
 fn with_tar(mut machine: Machine, code: i32) -> Machine {
     let arguments = tar_arguments();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -49,7 +46,6 @@ fn with_tar(mut machine: Machine, code: i32) -> Machine {
     machine
 }
 
-/// The failure of a debug build whose program is `bytes`; its folder must be gone.
 fn failure_of(bytes: &[u8]) -> String {
     let mut machine = Machine::new();
     machine.makes(bytes);
@@ -266,7 +262,6 @@ fn a_failed_cargo_step_ends_the_build() {
     }
 }
 
-/// A failed build leaves the last good folder whole, and no archive that looks like its own.
 #[test]
 fn a_failed_build_leaves_the_last_folder_and_no_archive() {
     let mut machine = with_tar(Machine::new(), 0);
@@ -293,7 +288,7 @@ fn another_runs_work_is_left_alone() {
     assert!(files.contains(&".debug.7-0.framebind-tmp/debug/hello".to_owned()));
 }
 
-/// Two other builds put their folder in the place just after this one emptied it.
+/// Two other builds put their folder there in between.
 #[test]
 fn a_folder_put_there_in_between_is_replaced() {
     let mut machine = Machine::new();
@@ -462,7 +457,7 @@ fn a_path_with_an_equal_sign_or_a_percent_is_refused() {
         assert!(failure.to_string().contains("--exec <path>"), "{failure}");
         assert!(machine.ran().is_empty(), "{folder}");
         machine.builds(&installed_at(Profile::Debug, "/usr/bin/hello"));
-        // A release writes no path, so its folder may have any name.
+        // A release writes no path into its entry.
         with_tar(machine, 0).builds(&options(Profile::Release));
     }
 }
@@ -503,7 +498,7 @@ fn a_release_names_the_oldest_glibc() {
     );
 }
 
-/// What nixpkgs' linker writes: the store's loader and a RUNPATH.
+/// What the linker of nixpkgs writes.
 #[test]
 fn a_nix_program_runs_here_and_ships_nowhere() {
     const NIX_LOADER: &str = "/nix/store/0c7c-glibc-2.42/lib/ld-linux-x86-64.so.2";
@@ -524,7 +519,6 @@ fn a_nix_program_runs_here_and_ships_nowhere() {
             "{failure}"
         );
     }
-    // The other checks still hold for it, and no other folder's loader passes.
     for program in [
         linux_program(&[C, "libssl.so.3"], &[29], Some(NIX_LOADER)),
         linux_program(&[C], &[], Some("/nix/store/x/lib/other.so")),
@@ -624,7 +618,6 @@ fn a_home_path_in_the_binary_warns() {
             warns
         );
         assert!(!warning.contains("/home/dev"), "{warning}");
-        // A debug build keeps its paths for the debugger.
         assert_eq!(machine.builds(&options(Profile::Debug)).err(), "");
     }
 }
@@ -654,4 +647,107 @@ fn no_line_prints_a_setting_or_a_variable() {
     let printed = console.out() + &console.err();
     assert!(!printed.contains("SECRET"), "{printed}");
     assert!(!printed.contains("com.example"), "{printed}");
+}
+
+#[test]
+fn the_assets_ship_beside_the_program() {
+    let mut machine = with_tar(Machine::new(), 0);
+    let source = Path::new("/work/hello/assets");
+    machine
+        .fake
+        .file(&source.join("images/beach.jpg"), b"a beach");
+    let packed = "target/desktop/linux/.release.1-0.framebind-tmp/release/assets/images/beach.jpg";
+    machine.fake.watch(&Path::new("/work/hello").join(packed));
+    for (profile, purpose, out) in [
+        (Profile::Debug, Purpose::Ship, DEBUG),
+        (Profile::Debug, Purpose::Run, DEBUG),
+        (Profile::Release, Purpose::Ship, RELEASE),
+    ] {
+        let (outcome, console) = machine.build_for(&options(profile), purpose);
+        assert!(outcome.is_ok());
+        assert!(console.out().contains("\nok share\nok assets\n"));
+        let asset = format!("{out}/assets/images/beach.jpg");
+        assert_eq!(machine.text(&asset), "a beach");
+    }
+    let at_tar = machine.fake.watched_at_runs().pop().expect("tar ran");
+    assert!(at_tar[0].is_some(), "the archive has them");
+
+    machine.fake.remove(source);
+    let console = machine.builds(&options(Profile::Release));
+    assert!(!console.out().contains("ok assets"));
+    assert!(!machine.has_folder(&format!("{RELEASE}/assets")));
+}
+
+#[test]
+fn a_refused_asset_stops_before_any_tool() {
+    let mut machine = Machine::new();
+    let assets = Path::new("/work/hello/assets");
+    machine
+        .fake
+        .file(&assets.join("a.png"), b"")
+        .file(&assets.join("A.png"), b"");
+    let failure = machine.refuses(&options(Profile::Debug));
+    assert_eq!(failure.outcome(), Outcome::Setup);
+    let named = "assets/A.png and assets/a.png differ only in case";
+    assert!(failure.to_string().starts_with(named), "{failure}");
+    assert!(machine.ran().is_empty());
+}
+
+fn with_notifications(mut machine: Machine) -> Machine {
+    for profile in [Profile::Debug, Profile::Release] {
+        let library = machine
+            .report("framebind_plugin_notifications_desktop", profile)
+            .replace("\"bin\"", "\"lib\"");
+        let report = library + &machine.report("hello", profile);
+        machine.fake.replace_answer(
+            CARGO,
+            &cargo_build(profile),
+            Captured::exited(0, &report, ""),
+        );
+    }
+    machine
+}
+
+const SERVICE: &str = "share/dbus-1/services/com.example.hello_app.service";
+const NO_SERVICE: &str = "The D-Bus service file for taps on notifications is not written";
+
+#[test]
+fn an_app_with_notifications_gets_the_service_file() {
+    let machine = with_notifications(with_tar(Machine::new(), 0));
+    let service =
+        |exec: &str| format!("[D-BUS Service]\nName=com.example.hello_app\nExec={exec}\n");
+    let console = machine.builds(&options(Profile::Debug));
+    assert!(!console.out().contains(NO_SERVICE));
+    let debug = format!("{DEBUG}/{SERVICE}");
+    let built = format!("/work/hello/{DEBUG}/hello");
+    assert_eq!(machine.text(&debug), service(&built));
+    let entry = format!("{DEBUG}/share/applications/com.example.hello_app.desktop");
+    assert!(!machine.text(&entry).contains("DBusActivatable"));
+    let folder = Path::new("/work/hello").join(DEBUG);
+    for (path, mode) in [
+        ("share/dbus-1", SharedMode::Runs),
+        ("share/dbus-1/services", SharedMode::Runs),
+        (SERVICE, SharedMode::Reads),
+    ] {
+        assert_eq!(machine.fake.mode(&folder.join(path)), Some(mode), "{path}");
+    }
+    machine.builds(&installed_at(Profile::Release, "/usr/bin/hello"));
+    let release = format!("{RELEASE}/{SERVICE}");
+    assert_eq!(machine.text(&release), service("/usr/bin/hello"));
+}
+
+#[test]
+fn a_service_file_that_starts_nothing_is_not_written() {
+    let machine = with_notifications(with_tar(Machine::new(), 0));
+    for given in [
+        options(Profile::Release),
+        installed_at(Profile::Release, "/opt/a$b/hello"),
+    ] {
+        let printed = machine.builds(&given).out();
+        let lines = printed.lines().filter(|line| line.contains(NO_SERVICE));
+        assert_eq!(lines.count(), 1, "{printed}");
+        assert!(!machine.has_folder(&format!("{RELEASE}/share/dbus-1")));
+    }
+    let console = with_tar(Machine::new(), 0).builds(&options(Profile::Release));
+    assert!(!console.out().contains(NO_SERVICE), "no plugin, no line");
 }

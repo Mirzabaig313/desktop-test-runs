@@ -1,4 +1,4 @@
-//! The line replica: the capsule's quad and coverage, and its source snapshot.
+//! The replica of the line shader.
 
 use super::*;
 use crate::color::Rgba;
@@ -25,20 +25,20 @@ fn close(a: f32, b: f32) -> bool {
 
 #[test]
 fn line_coverage_is_a_capsule_with_a_one_pixel_edge() {
-    // Horizontal, 4 px wide, from (10, 10) to (30, 10).
+    // Horizontal, 4 px wide.
     let l = line_instance([10.0, 10.0], [30.0, 10.0], 4.0);
     let cases = [
-        // On the segment, and well inside the stroke.
+        // Inside the stroke.
         ([20.0, 10.0], 1.0),
         ([20.0, 11.5], 1.0),
-        // On the stroke's edge: half covered, as quad.wgsl's edges are.
+        // On the stroke's edge: half covered, as a quad's edge is.
         ([20.0, 12.0], 0.5),
         ([20.0, 8.0], 0.5),
         ([20.0, 11.75], 0.75),
-        // Half a pixel out: nothing.
+        // Half a pixel out.
         ([20.0, 12.5], 0.0),
         ([20.0, 40.0], 0.0),
-        // Round caps: the edge is 2 px from each endpoint in every direction.
+        // Round caps, 2 px from each endpoint.
         ([8.0, 10.0], 0.5),
         ([32.0, 10.0], 0.5),
         ([7.5, 10.0], 0.0),
@@ -50,7 +50,7 @@ fn line_coverage_is_a_capsule_with_a_one_pixel_edge() {
         assert!(close(got, want), "at {p:?}: {got}, want {want}");
     }
 
-    // Diagonal: the distance is measured across the slanted stroke.
+    // The distance is measured across the slanted stroke.
     let l = line_instance([0.0, 0.0], [10.0, 10.0], 2.0);
     let n = std::f32::consts::FRAC_1_SQRT_2;
     assert!(close(line_coverage(&l, [5.0, 5.0]), 1.0));
@@ -60,31 +60,29 @@ fn line_coverage_is_a_capsule_with_a_one_pixel_edge() {
         0.0
     ));
 
-    // Zero length: a dot of diameter `width`.
+    // Zero length gives a dot of diameter `width`.
     let dot = line_instance([5.0, 5.0], [5.0, 5.0], 3.0);
     assert!(close(line_coverage(&dot, [5.0, 5.0]), 1.0));
     assert!(close(line_coverage(&dot, [6.5, 5.0]), 0.5));
     assert!(close(line_coverage(&dot, [5.0, 3.5]), 0.5));
     assert!(close(line_coverage(&dot, [5.0, 7.0]), 0.0));
 
-    // A hairline thinner than a pixel is drawn 1 px wide with its colour scaled by its
-    // width (see `thin_lines_keep_their_total_coverage_wherever_they_sit`).
+    // A line thinner than a pixel is drawn 1 px wide with its colour scaled by its width.
     let hair = line_instance([0.0, 0.0], [10.0, 0.0], 0.5);
     assert_eq!(hair.half_width, 0.5);
     assert!(close(line_coverage(&hair, [5.0, 0.0]), 1.0));
     assert!(close(hair.color[3], 0.5));
 }
 
-/// The colour alpha `fs_main` writes at `p`: coverage times the instance's alpha.
+/// Coverage times the instance's alpha.
 fn line_alpha(l: &LineInstance, p: [f32; 2]) -> f32 {
     line_coverage(l, p) * l.color[3]
 }
 
 #[test]
 fn thin_lines_keep_their_total_coverage_wherever_they_sit() {
-    // A horizontal line crossing one column of pixels: the alpha summed down the column
-    // is what the eye sees. A thin line must not brighten and dim as it moves between a
-    // pixel centre and a pixel boundary.
+    // The alpha summed down a column is what the eye sees. It must not change as a thin line moves
+    // across pixels.
     let column_total =
         |l: &LineInstance| -> f32 { (0..40).map(|y| line_alpha(l, [20.5, y as f32 + 0.5])).sum() };
     for width in [0.1_f32, 0.25, 0.5, 0.75, 1.0, 1.5, 3.0] {
@@ -98,22 +96,20 @@ fn thin_lines_keep_their_total_coverage_wherever_they_sit() {
                 "width {width}: totals {totals:?} differ by position"
             );
         }
-        // And the total is the line's width: its area per pixel of length.
+        // The total is the line's area per pixel of length.
         assert!(
             (totals[0] - width).abs() < 1e-3,
             "width {width}: total {}",
             totals[0]
         );
     }
-    // The two cases the shimmer showed in: a 0.25 px line on a pixel centre and on a
-    // pixel boundary.
+    // On a pixel centre and on a pixel boundary.
     let centre = column_total(&line_instance([0.0, 10.5], [40.0, 10.5], 0.25));
     let boundary = column_total(&line_instance([0.0, 10.0], [40.0, 10.0], 0.25));
     assert!((centre - boundary).abs() < 1e-3, "{centre} vs {boundary}");
 }
 
-/// The shader functions the CPU replica in `src/testing/reference/shaders.rs` copies, as they were
-/// when it was last brought in line with them.
+/// The functions the line replica copies.
 const REPLICATED_WGSL: [(&str, &str, &str); 6] = [
     (
         "common.wgsl",
@@ -209,8 +205,7 @@ fn the_cpu_replica_matches_the_shader_source() {
     }
 }
 
-/// True when `p` is inside (or on) the quad drawn from the strip's four vertices. The
-/// strip's vertex order around the quad is 0, 1, 3, 2.
+/// The strip's vertex order around the quad is 0, 1, 3, 2.
 fn inside_strip_quad(l: &LineInstance, p: [f32; 2]) -> bool {
     let v = [0, 1, 3, 2].map(|i| line_vertex(l, i));
     let side =
@@ -230,7 +225,7 @@ fn the_line_quad_covers_the_capsule_and_its_feather() {
     ];
     for l in &lines {
         let mut covered = 0;
-        // Pixel centres, and quarter steps between them, over the whole area.
+        // Pixel centres, and quarter steps between them.
         for yi in 0..200 {
             for xi in 0..200 {
                 let p = [xi as f32 * 0.25, yi as f32 * 0.25];
@@ -247,8 +242,7 @@ fn the_line_quad_covers_the_capsule_and_its_feather() {
     }
 }
 
-/// The coverage of the pixel centre `(x + 0.5, y + 0.5)` by the capsule from `a` to `b` of
-/// half width `half`, in f64 and from the distance formula: what the replica is drawn against.
+/// In `f64` from the distance formula.
 fn capsule_coverage(x: u32, y: u32, a: [f64; 2], b: [f64; 2], half: f64) -> f64 {
     let p = [f64::from(x) + 0.5, f64::from(y) + 0.5];
     let (pa, ba) = ([p[0] - a[0], p[1] - a[1]], [b[0] - a[0], b[1] - a[1]]);
@@ -259,9 +253,7 @@ fn capsule_coverage(x: u32, y: u32, a: [f64; 2], b: [f64; 2], half: f64) -> f64 
 
 #[test]
 fn a_line_blends_its_coverage_over_the_image() {
-    // A diagonal 1.5 px line over black: each pixel is white at the capsule's coverage, as a
-    // premultiplied write blended in linear light. The rounding of the f32 maths against the
-    // f64 formula may move a byte by one level.
+    // Rounding may move a byte by one level.
     let (a, b) = ([0.5, 0.5], [9.5, 6.5]);
     let image = draw(Size { w: 10, h: 8 }, BLACK, |s| {
         s.push_line(Line {
@@ -303,20 +295,19 @@ fn a_line_is_cut_by_its_clip() {
             color: WHITE,
         });
     });
-    // The 3 px line covers all three rows. The clip keeps the centres 2.5, 3.5 and 4.5.
+    // The clip keeps the centres 2.5, 3.5 and 4.5.
     for y in 0..3 {
         assert_eq!(row(&image, y, 0), [0, 0, 255, 255, 255, 0, 0, 0], "row {y}");
     }
 }
 
-/// True when the pixel centre `p` lies at least `margin` outside the line's rotated quad.
+/// Whether `p` lies at least `margin` outside the line's rotated quad.
 fn outside_strip_quad(l: &LineInstance, p: [f32; 2], margin: f32) -> bool {
     let v = [0, 1, 3, 2].map(|i| line_vertex(l, i));
     (0..4).any(|i| {
         let (a, b) = (v[i], v[(i + 1) % 4]);
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        // The quad's corners run the same way round, so its inside is the side where the
-        // cross product has the sign of `area`.
+        // The inside is the side where the cross product has the sign of `area`.
         let cross = dx * (p[1] - a[1]) - dy * (p[0] - a[0]);
         let toward = dx * (v[(i + 2) % 4][1] - a[1]) - dy * (v[(i + 2) % 4][0] - a[0]);
         cross * toward.signum() < -margin * dx.hypot(dy)
@@ -325,11 +316,8 @@ fn outside_strip_quad(l: &LineInstance, p: [f32; 2], margin: f32) -> bool {
 
 #[test]
 fn a_line_leaves_pixels_outside_its_quad_unchanged() {
-    // The reference writes a line only at the pixel centres inside its quad (so does a
-    // rasteriser; `a_line_hides_only_pixels_inside_its_quad` holds that). A pixel of the
-    // quad's bounding box outside the quad has coverage 0, and a write there would change no
-    // byte, whatever the destination holds: translucent, and different from pixel to pixel.
-    // This test holds that equivalence: the image outside the quad is the backdrop's.
+    // The backdrop is translucent and differs from pixel to pixel, so any write outside the line's
+    // quad would show.
     let surface = Size { w: 16, h: 12 };
     let backdrop = |s: &mut Scene| {
         s.push_quad(quad(rect(0.0, 0.0, 8.0, 12.0), Rgba(200, 40, 40, 128)));
@@ -379,7 +367,7 @@ fn a_line_leaves_pixels_outside_its_quad_unchanged() {
 
 #[test]
 fn a_steep_line_is_drawn_along_its_whole_length() {
-    // Taller than wide: the quad's rows reach further than its columns.
+    // Taller than wide.
     let image = draw(Size { w: 8, h: 12 }, BLACK, |s| {
         s.push_line(Line {
             from: [2.5, 0.5],
@@ -389,7 +377,7 @@ fn a_steep_line_is_drawn_along_its_whole_length() {
         });
     });
     for y in [1, 5, 10] {
-        // The segment's x at the row's centre, to within the half pixel full coverage allows.
+        // To within the half pixel that full coverage allows.
         let x = (2.5 + 2.0 * y as f32 / 11.0) as u32;
         assert_eq!(image.pixel(x, y)[0], 255, "({x}, {y})");
     }

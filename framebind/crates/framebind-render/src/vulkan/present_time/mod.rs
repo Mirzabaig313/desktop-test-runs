@@ -1,50 +1,31 @@
-//! The wanted present time of a frame (`VK_GOOGLE_display_timing`).
+//! The time at which a frame should be shown (`VK_GOOGLE_display_timing`).
 //!
-//! A present that carries a `VkPresentTimesInfoGOOGLE` tells the compositor when its frame is
-//! meant to be shown, so it holds the buffer until that refresh instead of showing it at the
-//! first composition after the buffer is ready. The host sends the time with the frame
-//! ([`Backend::draw_at`](crate::backend::Backend::draw_at)); this module decides whether a
-//! present carries it. The decision is a pure function, tested without a device.
-//!
-//! A timestamp sticks to the window. Once one present has carried a time, Android's `Surface`
-//! gives every later buffer of that window the same timestamp, as a time and not as "automatic",
-//! until a present sets it again. So a present without a time of its own, after one that had
-//! one, must say "automatic" ([`AUTO_PRESENT_TIME_NS`]); [`plan_present_time`] decides that.
+//! The compositor holds such a frame until that refresh. A time sticks to the window: Android's
+//! `Surface` gives it to every later buffer until a present sets another. So a present without a
+//! time, after one that had one, must reset it with [`AUTO_PRESENT_TIME_NS`].
 
 use ash::vk;
 
 use super::VulkanBackend;
 
-/// The wanted time that puts the window's buffer timestamp back to automatic.
-///
-/// libvulkan (`SetSwapchainFrameTimestamp`) passes a non-zero `desiredPresentTime` to
-/// `native_window_set_buffers_timestamp` after `static_cast<int64_t>`, and `system/window.h`
-/// defines `NATIVE_WINDOW_TIMESTAMP_AUTO` as `(-9223372036854775807LL-1)`, which is `i64::MIN`:
-/// the cast of `1 << 63`. `Surface` treats only that value as automatic. A driver that does not
-/// cast it still shows the frame at once: SurfaceFlinger ignores a wanted time more than 1 s
-/// ahead (`transactionReadyTimelineCheck`), and `1 << 63` ns is far beyond that.
+/// Resets the window's time to automatic. Android casts the value to `i64`, and `i64::MIN` is
+/// `NATIVE_WINDOW_TIMESTAMP_AUTO`. Without the cast it is a time far in the future, which
+/// SurfaceFlinger ignores.
 pub(super) const AUTO_PRESENT_TIME_NS: u64 = 1 << 63;
 
-/// What one present chains, and the state it leaves ([`plan_present_time`]).
+/// What one present chains, and the state after it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PresentTimePlan {
-    /// The entry of the present's `VkPresentTimesInfoGOOGLE`; `None` chains nothing.
+    /// `None` chains nothing.
     pub(super) time: Option<vk::PresentTimeGOOGLE>,
-    /// Whether the window's buffer timestamp is set once this present has been queued.
+    /// Whether the window has a time after this present.
     pub(super) window_timestamp_set: bool,
-    /// The number the next present that chains an entry gives it.
+    /// The number for the next present that chains a time.
     pub(super) next_present_id: u32,
 }
 
-/// What a present chains. `display_timing` is whether the device was made with the extension;
-/// `desired_ns` the frame's wanted time (a time of 0 means none, as in the extension);
-/// `window_timestamp_set` whether an earlier present left a time on the window; `present_id` the
-/// application's number for the present (counted, never read back).
-///
-/// - Extension off: nothing, whatever the frame asks, and the state is as it was.
-/// - A time: it is chained and the window's timestamp is set.
-/// - No time, window timestamp set: [`AUTO_PRESENT_TIME_NS`] is chained and the flag clears.
-/// - No time, window timestamp clear: nothing, as a present without the extension.
+/// Decides what a present chains. `display_timing` is whether the device has the extension, and a
+/// `desired_ns` of 0 means none. `present_id` is counted but never read back.
 pub(super) fn plan_present_time(
     display_timing: bool,
     desired_ns: Option<u64>,
@@ -82,8 +63,7 @@ pub(super) fn plan_present_time(
     }
 }
 
-/// Chains `plan`'s entry, when it has one, to `present` through `times_info` (whose list holds
-/// that entry).
+/// Chains the time of `plan`, which `times_info` holds.
 pub(super) fn chain_present_time<'a>(
     present: vk::PresentInfoKHR<'a>,
     times_info: &'a mut vk::PresentTimesInfoGOOGLE<'_>,
@@ -96,9 +76,7 @@ pub(super) fn chain_present_time<'a>(
     }
 }
 
-/// What the backend keeps between presents: the number of the next present that chains an entry
-/// (counted, never read back) and whether an earlier present left a wanted time on the window.
-/// The window is the backend's, so a resize that makes a new swapchain keeps this.
+/// What is kept between presents. It belongs to the window, so it outlives a swapchain.
 #[derive(Debug, Default)]
 pub(super) struct PresentTimeState {
     present_id: u32,
@@ -106,8 +84,7 @@ pub(super) struct PresentTimeState {
 }
 
 impl PresentTimeState {
-    /// What the next present chains ([`plan_present_time`]); the state moves on to what the
-    /// present leaves.
+    /// What the next present chains.
     pub(super) fn next(
         &mut self,
         display_timing: bool,
@@ -126,8 +103,6 @@ impl PresentTimeState {
 }
 
 impl VulkanBackend {
-    /// What the present of the frame being drawn chains (`desired_ns`, from
-    /// [`Draw::desired_present_ns`](super::frame::Draw::desired_present_ns)).
     pub(super) fn next_present_time(&mut self, desired_ns: Option<u64>) -> PresentTimePlan {
         self.present_times.next(self.gpu.display_timing, desired_ns)
     }

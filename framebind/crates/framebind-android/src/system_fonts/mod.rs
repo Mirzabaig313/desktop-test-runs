@@ -1,13 +1,7 @@
-//! The system fonts: Android's `/system/etc/fonts.xml` and the font files it names, which
-//! live in `/system/fonts` (the APK carries no font files).
+//! The system fonts: `/system/etc/fonts.xml` and the files it names in `/system/fonts`.
 //!
-//! `fonts.xml` is parsed here ([`fonts_xml`]) and made into a list of fonts ([`chain`]), which goes
-//! to `framebind-text` with a loader that only opens plain file names inside the fonts directory:
-//! a name from the file can never reach another directory.
-//!
-//! Font files on the read-only system partitions are mapped, not read: their bytes stay pages
-//! of the file (see [`framebind_host::mapped_file`]). Any other file, and one that cannot be mapped, is
-//! read into memory, within the same size cap.
+//! A name from `fonts.xml` can never reach another directory. Files on the read-only system
+//! partitions are mapped (see [`framebind_host::mapped_file`]). Any other file is read into memory.
 
 use std::path::{Path, PathBuf};
 
@@ -24,27 +18,22 @@ pub const FONTS_DIR: &str = "/system/fonts";
 
 /// Android 15's `fonts.xml` is about 90 KB.
 const MAX_XML_BYTES: u64 = 1 << 20;
-/// The longest font file name `fonts.xml` may give, the usual file-system limit; a longer
-/// name is refused and its font is not loaded.
+/// The usual file-system limit.
 const MAX_FONT_FILE_NAME_BYTES: usize = 255;
 
-/// Whether the system locale's tag from Java is used to order the fallback fonts: a tag
-/// [`Locale::parse`] takes (the rule `Env::locale` follows, so the two agree), other than the
-/// undetermined `und`. An empty, non-ASCII or malformed tag (`en_GB`, `en--GB`) is not, nor
-/// one longer than [`MAX_LOCALE_TAG_BYTES`](framebind_core::MAX_LOCALE_TAG_BYTES).
+/// Whether a locale tag may order the fallback fonts. The rule is [`Locale::parse`]'s, which
+/// `Env::locale` follows too, without the undetermined `und`.
 pub(crate) fn is_usable_locale_tag(tag: &str) -> bool {
     Locale::parse(tag).is_some_and(|locale| locale != Locale::UNDETERMINED)
 }
 
-/// Where the fonts came from, for the log.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FontSource {
-    /// The fallback chain from `fonts.xml`.
     System,
-    /// The primary font of `fonts.xml` only: its fallbacks were to be read on a worker
-    /// thread, which could not be started.
+    /// The primary font of `fonts.xml` only, as the worker thread for its fallbacks could not
+    /// start.
     NoWorker,
-    /// Only the font Kotlin named, because `fonts.xml` could not be used.
+    /// Only the font Kotlin named, as `fonts.xml` could not be used.
     Single(FontsXmlProblem),
 }
 
@@ -52,7 +41,7 @@ pub enum FontSource {
 pub enum FontsXmlProblem {
     /// Missing, unreadable, too large or not UTF-8.
     Unreadable,
-    /// Read, but refused (malformed, or its default font would not load).
+    /// Malformed, or its default font would not load.
     Refused,
 }
 
@@ -67,10 +56,8 @@ impl FontSource {
     }
 }
 
-/// The font chain from `xml_path`, with font files from `dir`, else `single()` alone.
-/// `prefer_lang` is the system locale's language, when known (see
-/// [`chain::collection`]). Fallback files are read on the UI thread when text
-/// first needs them; [`load_in_background`] reads them on a worker instead.
+/// The font chain of `xml_path` with files from `dir`, else `single()` alone. Fallback files are
+/// read on the calling thread when text first needs them.
 ///
 /// # Errors
 /// Only when `fonts.xml` is unusable and `single()` fails too.
@@ -84,15 +71,15 @@ pub fn load(
     load_with(xml_path, dir, prefer_lang, single, None)
 }
 
-/// [`load`], with fallback font files read on a worker thread (see
-/// [`FontCollection::read_in_background`]), so the first Japanese character or emoji never
-/// waits on a 32 MB file. `notify` runs on that thread after each answer. The host must then,
-/// on the UI thread, call [`framebind_text::TextPainter::poll_fonts`] and lay every text out again
-/// when it is true; until then such text shows the primary font's `.notdef`. A worker that
-/// cannot be started leaves only the primary font ([`FontSource::NoWorker`]).
+/// The font chain of `xml_path` with files from `dir`, else `single()` alone. `prefer_lang` is the
+/// system locale's tag.
+///
+/// Fallback files are read on a worker thread, and `notify` runs there after each answer. The host
+/// then has to call [`framebind_text::TextPainter::poll_fonts`] on the UI thread and lay every text
+/// out again when it returns true.
 ///
 /// # Errors
-/// As [`load`].
+/// Only when `fonts.xml` is unusable and `single()` fails too.
 pub fn load_in_background(
     xml_path: &Path,
     dir: &Path,
@@ -133,7 +120,6 @@ fn load_with(
     ))
 }
 
-/// Reads `dir/name` when `name` is a plain font file name.
 fn read_font(dir: &Path, name: &str) -> Option<FontData> {
     if !is_plain_file_name(name) {
         return None;
@@ -142,8 +128,7 @@ fn read_font(dir: &Path, name: &str) -> Option<FontData> {
     read_font_file(&path, MAX_FONT_BYTES)
 }
 
-/// The font file Kotlin named, used alone when `fonts.xml` cannot be: mapped when it is on a
-/// system partition, else read whole as [`Font::load_file`] reads it.
+/// The font file Kotlin named, for when `fonts.xml` cannot be used.
 ///
 /// # Errors
 /// As [`Font::load_file`].
@@ -154,14 +139,12 @@ pub fn load_font_file(path: &Path) -> Result<Font, TextError> {
     }
 }
 
-/// The bytes of a font file of at most `max` bytes: mapped when it is on a read-only system
-/// partition, else read (and also when mapping fails, so a font never goes missing for it).
+/// Mapped where possible, else read, so a font never goes missing because it cannot be mapped.
 fn read_font_file(path: &Path, max: u64) -> Option<FontData> {
     map_font(path, max).or_else(|| read_capped(path, max).map(FontData::from))
 }
 
-/// A single path component made of letters, digits, `-`, `_`, `+` and `.`, not starting with
-/// a dot: no separators, no `..`, no absolute paths, no hidden files.
+/// No separators, no `..`, no absolute paths and no hidden files.
 fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_FONT_FILE_NAME_BYTES
@@ -171,8 +154,7 @@ fn is_plain_file_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+' | b'.'))
 }
 
-/// The whole file, `fonts.xml` or a font, as [`framebind_host::mapped_file::read_font`] reads one:
-/// `None` when it cannot be read, is not a regular file or is larger than `max` bytes.
+/// `None` when the file cannot be read, is not a regular file or is larger than `max` bytes.
 fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
     framebind_host::mapped_file::read_font(path, max)
 }

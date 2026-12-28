@@ -1,52 +1,39 @@
-//! The PE reader: a Windows executable's processor, subsystem, imported and delay-imported DLLs,
-//! the load flags of its load configuration, whether it carries a version resource and whether its
-//! debug record names a folder, every address read through the section table.
+//! The PE reader: processor, subsystem, imported DLLs, load flags, resources and the PDB path.
+//! Addresses are resolved through the section table.
 //!
-//! Only PE32+ files (64-bit, optional header magic `0x20B`) are read. The source of the layout is
-//! Microsoft's "PE Format" page
-//! (<https://learn.microsoft.com/en-us/windows/win32/debug/pe-format>). The headers, the data
-//! directories, the section table, the import and delay import descriptors, the debug directory's
-//! entry, the resource directory and the place of `DependentLoadFlags` were compared with it.
-//! One name differs: the page calls the load configuration's first four bytes `Characteristics`,
-//! and this reader takes them as the structure's size, which `winnt.h` calls `Size`. The resource
-//! types are those of Microsoft's "Resource Types" page, and `LOAD_LIBRARY_SEARCH_SYSTEM32` is
-//! the value on its `LoadLibraryExW` page. The `RSDS` record is on none of these pages. The
-//! readings are also checked against `llvm-readobj` of real PE32+ files on a Mac.
+//! Takes PE32+ (64-bit) files only. Layout: Microsoft's "PE Format",
+//! <https://learn.microsoft.com/en-us/windows/win32/debug/pe-format>. The `RSDS` record is not
+//! documented there.
 //!
-//! The alignment rules are this reader's own bounds. The page gives `FileAlignment` 512 to 64 KiB,
-//! `PointerToRawData` a multiple of it and `SectionAlignment` no smaller than it. It allows a
-//! `SectionAlignment` under the page size, by other rules; this reader refuses one.
+//! A section alignment below the page size, which the format allows, is refused.
 
 use super::{
     BinaryError, ByteSource, add, multiply, name_at, piece, to_u64, to_usize, u16_at, u32_at,
 };
 
-/// The most DLLs read from the import directory, and from the delay import directory; each
-/// directory's all-zero end must come within them.
+/// For the import and the delay import directory each.
 pub(crate) const MAX_IMPORTED_DLLS: usize = 256;
 
-/// The most sections read: Windows' loader takes no more (Microsoft's "PE Format" page). A linker
-/// writes about a dozen.
+/// Windows loads no file with more. A linker writes about a dozen.
 pub(crate) const MAX_SECTIONS: u16 = 96;
 
-/// The most entries read from the root of the resource directory (one per resource type).
+/// Entries in the root of the resource directory, one per type.
 pub(crate) const MAX_RESOURCE_TYPES: usize = 1_024;
 
-/// The most entries read from the debug directory; a linker writes about five.
+/// A linker writes about five.
 pub(crate) const MAX_DEBUG_ENTRIES: usize = 64;
 
-/// The subsystem of an exe that opens no console (`IMAGE_SUBSYSTEM_WINDOWS_GUI`).
+/// `IMAGE_SUBSYSTEM_WINDOWS_GUI`: opens no console.
 pub(crate) const SUBSYSTEM_WINDOWS: u16 = 2;
 
-/// The subsystem of an exe that runs in a console (`IMAGE_SUBSYSTEM_WINDOWS_CUI`).
+/// `IMAGE_SUBSYSTEM_WINDOWS_CUI`.
 #[cfg(test)]
 pub(crate) const SUBSYSTEM_CONSOLE: u16 = 3;
 
-/// `LOAD_LIBRARY_SEARCH_SYSTEM32`: the exe's imports load from System32 only.
+/// Imports load from `System32` only. Documented at `LoadLibraryExW`.
 pub(crate) const LOAD_LIBRARY_SEARCH_SYSTEM32: u16 = 0x0800;
 
-/// The smallest `SectionAlignment` read: a page. A smaller one makes the loader map the file
-/// as it lies, by other rules than the section table's.
+/// A page. With a smaller alignment the loader maps the file without the section table.
 pub(crate) const MIN_SECTION_ALIGNMENT_BYTES: u32 = 0x1000;
 
 /// The unit of `PointerToRawData`, and the smallest `FileAlignment`.
@@ -56,13 +43,13 @@ pub(crate) const RAW_DATA_ALIGNMENT_BYTES: u32 = 0x200;
 pub(crate) const MAX_FILE_ALIGNMENT_BYTES: u32 = 0x1_0000;
 
 const DOS_HEADER_BYTES: usize = 64;
-/// Where the DOS header keeps `e_lfanew`, the PE signature's offset.
+/// `e_lfanew`, the offset of the PE signature.
 const PE_OFFSET_AT: usize = 0x3C;
-/// The `PE\0\0` signature and the COFF file header.
+/// The signature and the COFF file header.
 const PE_HEADER_BYTES: usize = 24;
-/// The optional header up to its data directories.
+/// Without the data directories.
 const OPTIONAL_FIXED_BYTES: usize = 112;
-/// The optional header with its 16 data directories.
+/// With all 16 data directories.
 const OPTIONAL_HEADER_BYTES: usize = 240;
 const DIRECTORY_BYTES: usize = 8;
 const DIRECTORIES: u32 = 16;
@@ -83,16 +70,16 @@ const DEBUG_DIRECTORY: u32 = 6;
 const LOAD_CONFIG_DIRECTORY: u32 = 10;
 const DELAY_IMPORT_DIRECTORY: u32 = 13;
 
-/// How one kind of import directory lays out its descriptors.
+/// The layout of an import directory.
 struct ImportKind {
     descriptor_bytes: usize,
-    /// Where a descriptor keeps its DLL name's address.
+    /// Where a descriptor holds the address of the DLL's name.
     name_at: usize,
     field: &'static str,
     name_field: &'static str,
 }
 
-/// The import directory: `IMAGE_IMPORT_DESCRIPTOR`s of 20 bytes, the name's address at 12.
+/// `IMAGE_IMPORT_DESCRIPTOR`.
 const IMPORTS: ImportKind = ImportKind {
     descriptor_bytes: 20,
     name_at: 12,
@@ -100,9 +87,8 @@ const IMPORTS: ImportKind = ImportKind {
     name_field: "imported DLL name",
 };
 
-/// The delay import directory: `IMAGE_DELAYLOAD_DESCRIPTOR`s of 32 bytes, the name's address at
-/// 4. An old descriptor whose attributes say it holds addresses, not offsets from the image base,
-/// names no address a section holds and is refused.
+/// `IMAGE_DELAYLOAD_DESCRIPTOR`. An old descriptor holds absolute addresses, which are in no
+/// section and are refused.
 const DELAY_IMPORTS: ImportKind = ImportKind {
     descriptor_bytes: 32,
     name_at: 4,
@@ -110,33 +96,31 @@ const DELAY_IMPORTS: ImportKind = ImportKind {
     name_field: "delay-imported DLL name",
 };
 
-/// The resource types of a version resource and of a manifest (`RT_VERSION`, `RT_MANIFEST`).
+/// `RT_MANIFEST` and `RT_VERSION`.
 const MANIFEST_RESOURCE: u32 = 24;
 const VERSION_RESOURCE: u32 = 16;
 
-/// Where the 64-bit load configuration keeps `DependentLoadFlags`, a `u16`.
+/// `DependentLoadFlags` in the 64-bit load configuration.
 const LOAD_FLAGS_AT: usize = 0x4E;
-/// The load configuration bytes read: up to the end of `DependentLoadFlags`.
+/// Up to the end of `DependentLoadFlags`.
 const LOAD_CONFIG_READ_BYTES: usize = 0x50;
 
-/// An entry of the debug directory, and where it keeps its kind, its data's length and the data's
-/// place in the file.
+/// `IMAGE_DEBUG_DIRECTORY`: its size, and its type, data length and data offset.
 const DEBUG_ENTRY_BYTES: usize = 28;
 const DEBUG_KIND_AT: usize = 12;
 const DEBUG_LENGTH_AT: usize = 16;
 const DEBUG_OFFSET_AT: usize = 24;
 /// `IMAGE_DEBUG_TYPE_CODEVIEW`: the record that names the PDB file.
 const CODEVIEW: u32 = 2;
-/// How such a record starts, and its bytes before the PDB's path: the start, an id and an age.
+/// The start of that record, and the bytes before the path: the start, an id and an age.
 const PDB_RECORD_START: [u8; 4] = *b"RSDS";
 const PDB_RECORD_HEADER_BYTES: usize = 24;
 
-/// The processors a Windows build targets, by their COFF machine value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PeMachine {
-    /// `IMAGE_FILE_MACHINE_AMD64`, `0x8664`.
+    /// `IMAGE_FILE_MACHINE_AMD64`.
     X86_64,
-    /// `IMAGE_FILE_MACHINE_ARM64`, `0xAA64`.
+    /// `IMAGE_FILE_MACHINE_ARM64`.
     Aarch64,
 }
 
@@ -149,28 +133,23 @@ impl PeMachine {
     }
 }
 
-/// What the build checks read from a Windows exe.
+/// What the build checks need of an exe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PeImage {
-    /// The optional header's subsystem: [`SUBSYSTEM_WINDOWS`], 3 for a console, or another.
+    /// [`SUBSYSTEM_WINDOWS`] or another value.
     pub(crate) subsystem: u16,
-    /// The import directory's DLL names, lower-cased, in its order.
+    /// In lowercase, in the file's order.
     pub(crate) imports: Vec<String>,
-    /// The delay import directory's DLL names, lower-cased, in its order.
+    /// In lowercase, in the file's order.
     pub(crate) delay_imports: Vec<String>,
-    /// The load configuration's `DependentLoadFlags`; none when the exe has no load
-    /// configuration or one too short to hold the field.
+    /// `None` when the load configuration is missing or too short.
     pub(crate) dependent_load_flags: Option<u16>,
-    /// Whether the resource directory holds a version resource.
     pub(crate) has_version_resource: bool,
-    /// Whether it holds a manifest.
     pub(crate) has_manifest: bool,
-    /// Whether the debug record names its PDB file with a folder, which is one of the machine that
-    /// built the exe, and not by its name alone.
+    /// Whether the PDB file is named with a folder, which is one of the building machine.
     pub(crate) names_pdb_folder: bool,
 }
 
-/// One section's place in memory and in the file.
 #[derive(Debug, Clone, Copy)]
 struct Section {
     address: u32,
@@ -179,7 +158,7 @@ struct Section {
     offset: u32,
 }
 
-/// The headers' parts the directories are read through.
+/// The parts of the headers that the directories need.
 struct Layout {
     subsystem: u16,
     directories: Vec<(u32, u32)>,
@@ -187,14 +166,13 @@ struct Layout {
 }
 
 impl Layout {
-    /// The address of data directory `index`; none when the header has fewer directories or the
-    /// directory's address is zero.
+    /// `None` when the directory is missing or its address is zero.
     fn directory(&self, index: u32) -> Option<u32> {
         let (address, _) = *self.directories.get(usize::try_from(index).ok()?)?;
         (address != 0).then_some(address)
     }
 
-    /// The length in bytes that the header gives data directory `index`.
+    /// The size of data directory `index`.
     fn directory_bytes(&self, index: u32) -> u32 {
         usize::try_from(index)
             .ok()
@@ -202,8 +180,7 @@ impl Layout {
             .map_or(0, |(_, bytes)| *bytes)
     }
 
-    /// The file offset of memory address `address`, and the bytes from it to the end of its
-    /// section's data in the file. An address no section's file data holds is refused.
+    /// The file offset of `address`, and how many bytes follow it in its section.
     fn locate(&self, address: u64, field: &'static str) -> Result<(u64, u64), BinaryError> {
         for section in &self.sections {
             let start = u64::from(section.address);
@@ -225,7 +202,7 @@ impl Layout {
         Err(BinaryError::Malformed { field })
     }
 
-    /// The `length` bytes at memory address `address`, all inside one section's file data.
+    /// Reads `length` bytes at memory `address`, all in one section.
     fn read<S: ByteSource + ?Sized>(
         &self,
         source: &S,
@@ -241,7 +218,7 @@ impl Layout {
     }
 }
 
-/// What the build checks read from the exe in `source`, built for `machine`.
+/// Reads an exe that was built for `machine`.
 pub(crate) fn read<S: ByteSource + ?Sized>(
     source: &S,
     machine: PeMachine,
@@ -278,8 +255,7 @@ pub(crate) fn read<S: ByteSource + ?Sized>(
     })
 }
 
-/// The DOS header, the PE signature, the COFF header, the optional header and the section
-/// table, with their checks.
+/// Reads the headers and the section table.
 fn read_layout<S: ByteSource + ?Sized>(
     source: &S,
     machine: PeMachine,
@@ -319,11 +295,8 @@ fn read_layout<S: ByteSource + ?Sized>(
     })
 }
 
-/// The optional header's subsystem and data directories. The header must be PE32+, hold its
-/// fixed part, align sections to at least [`MIN_SECTION_ALIGNMENT_BYTES`] and the file to a power
-/// of two from [`RAW_DATA_ALIGNMENT_BYTES`] to [`MAX_FILE_ALIGNMENT_BYTES`], and hold every
-/// directory its count names; a count under 16 leaves the rest absent, and directories past the
-/// 16th are not read.
+/// Reads the subsystem and the data directories. A file may have fewer than 16. Any after the 16th
+/// are ignored.
 fn read_optional<S: ByteSource + ?Sized>(
     source: &S,
     offset: u64,
@@ -381,8 +354,8 @@ fn read_optional<S: ByteSource + ?Sized>(
     Ok((u16_at(&header, SUBSYSTEM_AT, FIELD)?, directories))
 }
 
-/// The section table's `count` entries at `offset`; each one's data must start at a multiple of
-/// [`RAW_DATA_ALIGNMENT_BYTES`], the place the loader reads it from.
+/// The loader rounds an offset that is no multiple of [`RAW_DATA_ALIGNMENT_BYTES`], so one is
+/// refused.
 fn read_sections<S: ByteSource + ?Sized>(
     source: &S,
     offset: u64,
@@ -415,10 +388,8 @@ fn read_sections<S: ByteSource + ?Sized>(
         .collect()
 }
 
-/// The DLL names of `kind`'s descriptors from `address` to the all-zero descriptor, which must
-/// come within [`MAX_IMPORTED_DLLS`] descriptors. The directory's own size is not read: the walk
-/// stops only at the all-zero descriptor, so it reads every name a loader that stops sooner
-/// reads, and may read more, or refuses.
+/// Reads the DLL names up to the all-zero descriptor. The directory's size is ignored: a loader
+/// that stops there would read fewer names, never others.
 fn read_imports<S: ByteSource + ?Sized>(
     source: &S,
     layout: &Layout,
@@ -451,7 +422,7 @@ fn read_imports<S: ByteSource + ?Sized>(
     })
 }
 
-/// The load configuration's `DependentLoadFlags`, when the structure's own size covers it.
+/// `None` when the structure's own size does not reach the field.
 fn read_load_flags<S: ByteSource + ?Sized>(
     source: &S,
     layout: &Layout,
@@ -467,9 +438,8 @@ fn read_load_flags<S: ByteSource + ?Sized>(
     u16_at(&config, LOAD_FLAGS_AT, FIELD).map(Some)
 }
 
-/// Whether the root of the resource directory at `address` holds an entry with the id
-/// `RT_VERSION`, and one with `RT_MANIFEST`. Named entries come first and are skipped; the root holds at most
-/// [`MAX_RESOURCE_TYPES`] entries.
+/// Whether there is a version resource, and whether there is a manifest. Named entries come before
+/// the ids and are skipped.
 fn resource_types<S: ByteSource + ?Sized>(
     source: &S,
     layout: &Layout,
@@ -504,7 +474,7 @@ fn resource_types<S: ByteSource + ?Sized>(
         .iter()
         .skip(named)
     {
-        // An id entry's name is the id itself; a named entry's has its top bit set.
+        // The name field of an id entry is the id. That of a named entry has the top bit set.
         match u32_at(entry, 0, FIELD)? {
             VERSION_RESOURCE => found.0 = true,
             MANIFEST_RESOURCE => found.1 = true,
@@ -514,8 +484,7 @@ fn resource_types<S: ByteSource + ?Sized>(
     Ok(found)
 }
 
-/// Whether a debug record of the directory at `address` names a PDB file with a folder: a `\` or a
-/// `/` in its path.
+/// Whether a debug record names the PDB file with a folder.
 fn names_pdb_folder<S: ByteSource + ?Sized>(
     source: &S,
     layout: &Layout,

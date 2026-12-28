@@ -1,5 +1,3 @@
-//! Finding the app, its four keys and the Android SDK, through the fake system.
-
 mod apple;
 mod bundle;
 mod desktop;
@@ -16,14 +14,12 @@ use crate::exit::Outcome;
 use crate::system::Os;
 use crate::system::fake::FakeSystem;
 
-/// A manifest with the four keys the tool reads, as the template writes it.
 const MANIFEST: &str = "app.android.id = com.example.hello\n\
                         app.android.project = android\n\
                         app.android.module = :app\n\
                         app.rust.workspace = .\n\
                         app.rust.crate = hello-android\n";
 
-/// A fake in `/work/hello/crates/app` on macOS, with `text` as `/work/hello`'s manifest.
 fn fake_app(text: &str) -> FakeSystem {
     let mut fake = FakeSystem::new(Os::MacOs);
     fake.current_folder("/work/hello/crates/app").file(

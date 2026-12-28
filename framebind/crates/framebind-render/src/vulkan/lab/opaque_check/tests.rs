@@ -23,10 +23,8 @@ fn a_stranded_tail_is_taken_once_per_slot() {
     let mut state = OpaqueState::default();
     assert_eq!(state.take_stranded_tail(0), None);
     state.strand_tail(1, 4096..9000);
-    // Another slot's fence says nothing about this tail: it stays.
     assert_eq!(state.take_stranded_tail(0), None);
     assert_eq!(state.take_stranded_tail(1), Some(4096..9000));
-    // Taken: a later wait on the same slot has nothing to wipe.
     assert_eq!(state.take_stranded_tail(1), None);
 }
 

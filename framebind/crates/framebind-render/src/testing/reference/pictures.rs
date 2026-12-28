@@ -1,11 +1,5 @@
-//! A CPU texture for each picture slot, fed by the upload stream the backend gets and checked by
-//! the backend's own picture plan, so a step the plan refuses is refused here too; and the glue
-//! that draws a picture from its slot in each routing. The fragment maths is in `shaders.rs`.
-//!
-//! The upload stream is lent, not given: [`ReferencePictures::apply`] copies each picture step
-//! (a create's pixels once), queues the copies through the plan, and moves the pixels of each
-//! kept create into its slot's texture, so the texture is the one copy it holds. A refused or
-//! cancelled create's copy is wiped as it drops, like the caller's own steps.
+//! A CPU texture for each picture slot, fed with the backend's uploads through the backend's own
+//! picture plan, and the drawing of a picture in each routing.
 
 use std::mem;
 
@@ -26,9 +20,8 @@ use crate::scene::Scene;
 /// for form S.
 pub(crate) use crate::shaders::PictureForm;
 
-/// One slot's texels: rows of premultiplied, sRGB-encoded RGBA, as the create carried them. A
-/// picture is the user's content, so the texels are wiped when the texture is released,
-/// replaced or dropped.
+/// One slot's texels: premultiplied, sRGB-encoded RGBA. A picture is the user's content, so they
+/// are wiped when they go.
 pub(crate) struct PictureTexture {
     width: u32,
     height: u32,
@@ -36,16 +29,13 @@ pub(crate) struct PictureTexture {
 }
 
 impl PictureTexture {
-    /// The texture's width and height in texels, as the push constant `atlas_size` carries them.
     pub(crate) fn size(&self) -> [f32; 2] {
         [self.width as f32, self.height as f32]
     }
 
-    /// The four bytes (R, G, B, A) of texel `(x, y)`.
-    ///
     /// # Panics
     ///
-    /// When `(x, y)` is outside the texture: the sampler clamps to the size first.
+    /// When `(x, y)` is outside the texture.
     pub(crate) fn texel(&self, x: u32, y: u32) -> [u8; 4] {
         assert!(
             x < self.width && y < self.height,
@@ -62,11 +52,10 @@ impl Drop for PictureTexture {
     }
 }
 
-/// The picture slots on the CPU, [`MAX_PICTURE_TEXTURES`] of them, each with a texture or none,
-/// and the plan that checks their steps across frames.
+/// The picture slots, with the plan that checks their steps across frames.
 pub(crate) struct ReferencePictures {
     plan: PicturePlan,
-    /// One entry for each slot, made once.
+    /// One entry for each slot.
     textures: Vec<Option<PictureTexture>>,
     stamps: StampBook,
     form: PictureForm,
@@ -84,16 +73,15 @@ impl Default for ReferencePictures {
 }
 
 impl ReferencePictures {
-    /// Applies the picture steps of `uploads`, one frame's list, as a backend applies the steps
-    /// its plan keeps: in order, a create giving its slot a texture and a release wiping and
-    /// freeing it. The atlases' steps are left to the atlases.
+    /// Applies the picture steps of one frame's uploads. They are borrowed, so each is copied once,
+    /// and the pixels of a copy move into the slot.
     pub(crate) fn apply(&mut self, uploads: &[TextureUpload]) {
         let steps: Vec<TextureUpload> = uploads.iter().filter_map(picture_step_copy).collect();
         if steps.is_empty() {
             return;
         }
         let mut kept = Vec::new();
-        // The reference keeps no warning log: the plan's tests hold its warnings.
+        // The plan's own tests hold its warnings.
         self.plan.queue(&mut kept, steps, &mut |_| {});
         for step in &mut kept {
             if let TextureUpload::Picture(step) = step {
@@ -102,8 +90,6 @@ impl ReferencePictures {
         }
     }
 
-    /// One step the plan kept. A create's pixels move into the texture, leaving the step an
-    /// empty buffer to drop.
     fn apply_step(&mut self, step: &mut PictureUpload) {
         match step {
             PictureUpload::Create {
@@ -127,23 +113,19 @@ impl ReferencePictures {
         }
     }
 
-    /// The texture of `slot`, or `None` while it has none.
     pub(crate) fn texture(&self, slot: TextureSlot) -> Option<&PictureTexture> {
         self.textures.get(slot.index() as usize)?.as_ref()
     }
 
-    /// The number of the picture in each slot.
     #[cfg(any(test, feature = "glass"))]
     pub(crate) fn stamps(&self) -> &PictureStamps {
         self.stamps.now()
     }
 
-    /// How many slots hold a texture.
     pub(crate) fn count(&self) -> usize {
         self.textures.iter().filter(|t| t.is_some()).count()
     }
 
-    /// The colour form the pictures are drawn in.
     pub(crate) fn form(&self) -> PictureForm {
         self.form
     }
@@ -155,7 +137,7 @@ impl ReferencePictures {
     }
 }
 
-/// An owned copy of `step` when it is a picture step, the pixels of a create copied once.
+/// `None` for an atlas step.
 fn picture_step_copy(step: &TextureUpload) -> Option<TextureUpload> {
     let TextureUpload::Picture(step) = step else {
         return None;
@@ -178,9 +160,7 @@ fn picture_step_copy(step: &TextureUpload) -> Option<TextureUpload> {
     }))
 }
 
-/// Picture `i` of `scene`, whose instance is `picture`: its varying and its slot's texture, or
-/// `None` while the slot has no texture, which draws nothing, as a backend draws nothing for a
-/// slot with no texture.
+/// `None` while the picture's slot has no texture. It then draws nothing, as in a backend.
 fn shading<'a>(
     scene: &Scene,
     (i, picture): (usize, &PictureInstance),
@@ -194,11 +174,7 @@ fn shading<'a>(
     ))
 }
 
-/// Picture `i` of `scene` (`at` is the index and its instance) drawn with the clip tested per
-/// pixel and its coordinates as `coordinates` says. The position routing draws through the
-/// target's pass, as every kind's position variant does: in a glass backdrop it is the main pass's
-/// maths at the surface position each target pixel maps to, which is what the picture shader's
-/// backdrop variant computes.
+/// Draws picture `i` of `scene` (`at`) with the clip tested per pixel.
 pub(super) fn draw(
     target: &mut Target,
     scene: &Scene,
@@ -222,8 +198,7 @@ pub(super) fn draw(
     });
 }
 
-/// Picture `i` of `scene` (`at` is the index and its instance) drawn by the clamped routing:
-/// the pixels it covers inside its snapped clip, with no clip test.
+/// Draws picture `i` of `scene` (`at`) cut to its snapped clip, with no clip test.
 pub(super) fn draw_clamped(
     target: &mut Target,
     scene: &Scene,

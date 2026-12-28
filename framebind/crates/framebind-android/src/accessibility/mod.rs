@@ -1,14 +1,11 @@
-//! The accessibility bridge: AccessKit's low-level Android adapter, fed with the app's tree,
-//! and TalkBack's actions carried back to the app.
+//! The accessibility bridge: AccessKit's Android adapter fed with the app's tree, and TalkBack's
+//! actions carried back to the app.
 //!
-//! Java's values are checked here first ([`virtual_id`], [`focus_type`], [`hover`]); the JNI
-//! layer in `lib.rs` relies on the same checks. Events the adapter queues are kept, not sent:
-//! [`A11y::take_events`] hands them to `nativeA11yFlush`, which raises them once the host borrow
-//! has ended, as raising one can call back into the view's node provider.
+//! Java's values are checked here. Events are queued, not raised: raising one can call back into
+//! the view's node provider, so `nativeA11yFlush` does it after the host borrow has ended.
 //!
-//! The app's tree is in dp under a root that scales it to px, which covers bounds and hit
-//! testing. Scroll positions have no transform: Android documents `TYPE_VIEW_SCROLLED`'s
-//! values in px, so they are scaled here ([`scale_scroll`]).
+//! The app's tree is in dp under a root that scales it to px. That covers bounds and hit testing
+//! but not scroll positions, which [`scale_scroll`] converts.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
@@ -23,22 +20,18 @@ use framebind_text::unwind::drop_panic_payload;
 use framebind_host::accessibility_pacing::{Pacing, PendingEvents};
 use framebind_host::host::AccessibilitySync;
 
-/// `AccessibilityNodeProvider.HOST_VIEW_ID`: the view itself, the tree's root.
+/// `AccessibilityNodeProvider.HOST_VIEW_ID`, the tree's root.
 pub const HOST_VIEW_ID: i32 = -1;
-/// `AccessibilityNodeInfo.FOCUS_INPUT`: the node with the input focus.
+/// `AccessibilityNodeInfo.FOCUS_INPUT`.
 pub const FOCUS_INPUT: i32 = 1;
-/// `AccessibilityNodeInfo.FOCUS_ACCESSIBILITY`: the node TalkBack's cursor is on.
+/// `AccessibilityNodeInfo.FOCUS_ACCESSIBILITY`, TalkBack's cursor.
 pub const FOCUS_ACCESSIBILITY: i32 = 2;
-/// `MotionEvent.ACTION_HOVER_MOVE`. The three hover actions are the only ones the adapter
-/// takes: touch exploration sends a finger on the screen as hovers.
+/// `MotionEvent` hover actions. Touch exploration sends a finger on the screen as hovers.
 pub const ACTION_HOVER_MOVE: i32 = 7;
-/// `MotionEvent.ACTION_HOVER_ENTER`: the finger came onto the view.
 pub const ACTION_HOVER_ENTER: i32 = 9;
-/// `MotionEvent.ACTION_HOVER_EXIT`: the finger left the view.
 pub const ACTION_HOVER_EXIT: i32 = 10;
 
-/// `id` as a virtual view id: the host view (-1) or a node (0 and up). The adapter hands out
-/// ids from 0 and never frees them; anything below -1 is no id of ours.
+/// The host view (-1) or a node (0 and up).
 pub fn virtual_id(id: i32) -> Option<i32> {
     (id >= HOST_VIEW_ID).then_some(id)
 }
@@ -48,7 +41,7 @@ pub fn focus_type(focus_type: i32) -> Option<i32> {
     matches!(focus_type, FOCUS_INPUT | FOCUS_ACCESSIBILITY).then_some(focus_type)
 }
 
-/// A hover event's values when they are a hover action at a finite point (view px).
+/// A hover action at a finite point.
 pub fn hover(action: i32, x: f32, y: f32) -> Option<(i32, f32, f32)> {
     let known = matches!(
         action,
@@ -57,23 +50,20 @@ pub fn hover(action: i32, x: f32, y: f32) -> Option<(i32, f32, f32)> {
     (known && x.is_finite() && y.is_finite()).then_some((action, x, y))
 }
 
-/// What Java's `performAction` answers: whether the adapter took the action (`queued`) and,
-/// when it passed it on, whether the app carried it out (`ran`). The adapter handles
-/// accessibility focus alone (`ran` is `None`); a click the app refused (a node that just
-/// went, a scroll at its end) answers false, so TalkBack plays its "nothing happened" cue.
+/// What Java's `performAction` answers. `queued` says whether the adapter took the action, `ran`
+/// whether the app carried it out, `None` when the adapter did not ask it. False makes TalkBack
+/// play its "nothing happened" cue.
 pub fn accepted(queued: bool, ran: Option<bool>) -> bool {
     queued && ran.unwrap_or(true)
 }
 
-/// `AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY`,
-/// `ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY` and `ACTION_SET_SELECTION`.
+/// `AccessibilityNodeInfo` action codes.
 const ACTION_NEXT_AT_MOVEMENT_GRANULARITY: i32 = 1 << 8;
 const ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY: i32 = 1 << 9;
 const ACTION_SET_SELECTION: i32 = 1 << 17;
 
-/// Whether the adapter carries `action` out in its own tree before asking the app: the text
-/// selection moves (TalkBack wants them to show at once). Only these need undoing when the
-/// app refuses.
+/// Whether the adapter shows `action` in its own tree before it asks the app. Only the text
+/// selection moves do, and they have to be undone when the app refuses.
 pub fn optimistic(action: i32) -> bool {
     matches!(
         action,
@@ -83,7 +73,6 @@ pub fn optimistic(action: i32) -> bool {
     )
 }
 
-/// The scroll properties, in dp in the app's tree.
 type ScrollProp = (fn(&Node) -> Option<f64>, fn(&mut Node, f64));
 const SCROLL_PROPS: [ScrollProp; 6] = [
     (Node::scroll_x, Node::set_scroll_x),
@@ -94,9 +83,8 @@ const SCROLL_PROPS: [ScrollProp; 6] = [
     (Node::scroll_y_max, Node::set_scroll_y_max),
 ];
 
-/// Puts every node's scroll position and range in physical px. The adapter hands them to
-/// `TYPE_VIEW_SCROLLED` events and `setScrollX`-style fields as they are, and Android reads
-/// those as px; the root's transform scales only bounds.
+/// Converts scroll positions and ranges to physical px, which Android expects in
+/// `TYPE_VIEW_SCROLLED` events. The root's transform scales only bounds.
 pub fn scale_scroll(update: &mut TreeUpdate, px_per_dp: f32) {
     let scale = f64::from(px_per_dp);
     for (_, node) in &mut update.nodes {
@@ -108,20 +96,17 @@ pub fn scale_scroll(update: &mut TreeUpdate, px_per_dp: f32) {
     }
 }
 
-/// The app's tree as the adapter takes it: built in full from the last paint, scroll
-/// positions in px.
+/// The app's whole tree, built from the last paint, as the adapter takes it.
 pub fn tree(app: &mut App, px_per_dp: f32) -> TreeUpdate {
     let mut update = app.accessibility_tree();
     scale_scroll(&mut update, px_per_dp);
     update
 }
 
-/// Hands the adapter the app's tree when TalkBack first asks for a node.
 struct Activation<'a> {
     app: &'a mut App,
     px_per_dp: f32,
     pacing: &'a mut Pacing,
-    /// The last tree built (tests read what the adapter was handed).
     #[cfg(test)]
     last: &'a mut Option<TreeUpdate>,
 }
@@ -129,7 +114,7 @@ struct Activation<'a> {
 impl Activation<'_> {
     fn build(&mut self) -> TreeUpdate {
         self.pacing.tree_built();
-        // A service is listening from now on: announcements are kept for the trees it gets.
+        // A service listens from now on, so the app keeps its announcements.
         self.app.set_accessibility_active(true);
         let update = tree(self.app, self.px_per_dp);
         #[cfg(test)]
@@ -142,18 +127,17 @@ impl Activation<'_> {
 
 impl ActivationHandler for Activation<'_> {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        // Never `None`: the adapter would then stand in a placeholder root, on which every
-        // action fails until the next update.
+        // Never `None`: the adapter would put up a placeholder root, on which every action fails
+        // until the next update.
         Some(self.build())
     }
 }
 
-/// Carries the adapter's action requests out on the app, and remembers the answer.
 pub(crate) struct Actions<'a> {
     app: &'a mut App,
-    /// Set when the app did something: a frame shows it.
+    /// Set when the app did something.
     frame_due: &'a mut bool,
-    /// `None` until the adapter passes a request on; then whether the app carried it out.
+    /// Whether the app carried the request out, or `None` when it was not asked.
     ran: Option<bool>,
 }
 
@@ -165,40 +149,28 @@ impl ActionHandler for Actions<'_> {
     }
 }
 
-/// The adapter and the events it queued for `nativeA11yFlush`. UI thread only, as the app.
+/// The adapter and the events it queued. UI thread only.
 ///
-/// Changes reach the adapter as Android's views send theirs. A
-/// [routine](framebind_core::AccessibilityChange::Routine) change (a scroll, an animation, a list
-/// filling in) goes out at once when the last update is an interval old, and otherwise waits
-/// until it is ([`A11y::deadline_ns`]): while things move, the tree is built, diffed and
-/// announced (`TYPE_WINDOW_CONTENT_CHANGED`) once per interval, not on every frame, and the
-/// update at the deadline leaves the screen reader on the final state. An
-/// [urgent](framebind_core::AccessibilityChange::Urgent) one (the focus, typing, a selection move, a
-/// live region, an [announcement](framebind_core::announce), an action's result) never waits, and
-/// takes any routine change held back along with it.
-///
-/// A hover (touch exploration) first sends any change held back, and the interval starts
-/// again from it. Node queries (`node_info`, `find_focus`) answer from the adapter's tree as
-/// it is, at most an interval old while things move (see `A11y::query`).
+/// A [routine](framebind_core::AccessibilityChange::Routine) change, such as a scroll or an
+/// animation, goes out at most once per interval, as building and diffing the tree on every frame
+/// would be wasted. The last one goes out at [`A11y::deadline_ns`]. An
+/// [urgent](framebind_core::AccessibilityChange::Urgent) change, such as the focus, typing or an
+/// announcement, never waits and takes a held one along.
 pub struct A11y {
     adapter: Adapter,
-    /// Oldest first; raised by `nativeA11yFlush` outside any host borrow.
+    /// Oldest first.
     pending: PendingEvents<QueuedEvents>,
     pacing: Pacing,
-    /// The tree last handed to the adapter (tests read it).
     #[cfg(test)]
     last: Option<TreeUpdate>,
-    /// Selection moves undone (tests count them).
     #[cfg(test)]
     reverts: u32,
 }
 
-/// A new adapter with no tree, which marks what it hands out data-sensitive.
 fn fresh_adapter() -> Adapter {
     let mut adapter = Adapter::default();
-    // The view is `ACCESSIBILITY_DATA_SENSITIVE_YES` (API 34+), but the adapter sends its
-    // events through the view's parent, which the view's flag may not reach: the adapter
-    // marks its node infos and events itself, so only real accessibility tools get them.
+    // The view is marked data-sensitive too (API 34 and later), but the adapter sends its events
+    // through the view's parent, which that flag may not reach.
     adapter.set_data_sensitive(true);
     adapter
 }
@@ -218,17 +190,14 @@ impl Default for A11y {
 }
 
 impl A11y {
-    /// Sets the interval routine changes wait for (see [`Pacing::set_interval_ms`]: 100 ms until
-    /// set, one outside 0..=1 s is taken as 100 ms, 0 sends every change at once).
+    /// Sets how long routine changes wait. 0 sends every change at once.
     pub fn set_interval_ms(&mut self, ms: i64) {
         self.pacing.set_interval_ms(ms);
     }
 
-    /// Accessibility was turned off (`AccessibilityManager`'s state): the adapter, with its
-    /// copy of everything on screen (a shown password, an open note), its id map and its
-    /// unraised events, is dropped for a fresh one, data-sensitive as ever, with the same
-    /// interval. The app keeps no announcement from then on and drops (wipes) those waiting
-    /// or shown. No tree is built until a service asks for a node again.
+    /// Accessibility was turned off. Replaces the adapter, which has a copy of everything on
+    /// screen, with a fresh one, and drops the queued events and the app's announcements. No tree
+    /// is built until a service asks for a node again.
     pub fn deactivate(&mut self, app: &mut App) {
         let interval_ms = self.pacing.interval_ns() / 1_000_000;
         *self = A11y::default();
@@ -236,30 +205,24 @@ impl A11y {
         app.set_accessibility_active(false);
     }
 
-    /// A wipe (the move to the background, a lock): the adapter, with its copy of everything
-    /// on screen and its id map, is dropped for a fresh one, data-sensitive as ever, which
-    /// builds no tree until a service asks for a node again and then gets the whole tree as it
-    /// is. Unlike [`A11y::deactivate`], accessibility stays on (the app keeps its
-    /// announcements), and the events already queued stay for `nativeA11yFlush`: the masked
-    /// tree's events of the move to the background are among them.
+    /// Replaces the adapter, with its copy of the screen, for a wipe. Unlike [`A11y::deactivate`]
+    /// this keeps accessibility on, and keeps the queued events: those of the masked tree are among
+    /// them.
     pub fn forget_tree(&mut self) {
         self.adapter = fresh_adapter();
         self.pacing.forget_tree();
     }
 
-    /// The interval routine changes wait for, in ns.
     #[cfg(test)]
     pub fn interval_ns(&self) -> i64 {
         self.pacing.interval_ns()
     }
 
-    /// Hands the adapter the app's tree when it changed since the last one, as the type says
-    /// (see [`A11y`]): a routine change waits until an interval after the last update. Call
-    /// after every call that reached the app: a change of semantics alone shows without a
-    /// frame. `now_ns` is the time on the frame clock, or `None` when no frame will come to
-    /// send a change that waits (no surface draws): then every change goes at once. Builds
-    /// nothing while the adapter is inactive (TalkBack has asked for no node yet), and holds
-    /// nothing back then either.
+    /// Hands the adapter the app's tree when it changed, or holds a routine change back. Call it
+    /// after every call that reached the app, as a change of semantics alone draws no frame.
+    ///
+    /// `now_ns` is the time on the frame clock. `None` when no frame will come to send a held
+    /// change, and every change then goes at once. An inactive adapter gets nothing.
     pub fn sync(&mut self, app: &mut App, px_per_dp: f32, now_ns: Option<i64>) {
         let send = self.pacing.should_send(app.accessibility_urgency(), now_ns);
         if send && app.take_accessibility_change() {
@@ -267,15 +230,13 @@ impl A11y {
         }
     }
 
-    /// When a routine change held back (see [`A11y::sync`]) is due, on the frame clock, or
-    /// `None` when none is. The host draws a frame then, whose sync sends it. A time already
-    /// past means "now".
+    /// When a held change is due on the frame clock, or `None`. The host draws a frame then. A past
+    /// time means "now".
     pub fn deadline_ns(&self, app: &App) -> Option<i64> {
         self.pacing.deadline_ns(app.accessibility_urgency())
     }
 
-    /// Hands the adapter the app's tree now, changed or not (when the adapter is active). For a
-    /// change that must reach TalkBack before the next paint, if there is one.
+    /// Hands an active adapter the app's tree now, changed or not.
     pub fn update(&mut self, app: &mut App, px_per_dp: f32) {
         let mut activation = Activation {
             app,
@@ -288,9 +249,7 @@ impl A11y {
         self.queue(events);
     }
 
-    /// `createAccessibilityNodeInfo(virtual_id)` for `view` (the host view), or null for an
-    /// id that is bad or unknown. Answers from the adapter's tree without sending a change
-    /// held back (see `A11y::query`).
+    /// `createAccessibilityNodeInfo` for the host view, or null for a bad or unknown id.
     pub fn node_info<'l>(
         &mut self,
         app: &mut App,
@@ -307,8 +266,7 @@ impl A11y {
         })
     }
 
-    /// `findFocus(focus_type)` for `view`, or null for an unknown type or no such node. Focus
-    /// moves are never held back, so the answer is current (see `A11y::query`).
+    /// `findFocus` for the host view, or null for an unknown type or no such node.
     pub fn find_focus<'l>(
         &mut self,
         app: &mut App,
@@ -325,12 +283,11 @@ impl A11y {
         })
     }
 
-    /// A service's node query (`node_info`, `find_focus`), with the adapter's part as `ask`
-    /// (tests stand in for it: the real one needs Java). It answers from the adapter's tree as
-    /// it is, so from one at most an interval old while things move, as the events the service
-    /// has had describe. It sends no held change first: a service that walks the nodes after
-    /// every event would otherwise bring back an update per frame. A focus move is never held
-    /// (it is urgent), so a focus query is always current.
+    /// A service's query, with the adapter's part as `ask`.
+    ///
+    /// It answers from the adapter's tree as it is and sends no held change first. A service that
+    /// walks the nodes after every event would otherwise cause an update per frame. Focus moves are
+    /// never held, so a focus query is current.
     pub(crate) fn query<R>(
         &mut self,
         app: &mut App,
@@ -347,9 +304,8 @@ impl A11y {
         ask(&mut self.adapter, &mut activation)
     }
 
-    /// `performAction(virtual_id, action)`: Java's answer (see [`accepted`]). Sets
-    /// `frame_due` when the app did something. `optimistic` is [`optimistic`] of the action's
-    /// code.
+    /// `performAction`: Java's answer. Sets `frame_due` when the app did something. `optimistic` is
+    /// [`optimistic`] of the action's code.
     pub fn action(
         &mut self,
         app: &mut App,
@@ -369,8 +325,8 @@ impl A11y {
         )
     }
 
-    /// [`A11y::action`] with the adapter's part as `perform` (tests stand in for it: a
-    /// `PlatformAction` comes only from Java).
+    /// [`A11y::action`] with the adapter's part as `perform`, as only Java can make a
+    /// `PlatformAction`.
     pub(crate) fn act(
         &mut self,
         app: &mut App,
@@ -393,9 +349,8 @@ impl A11y {
         let queued = match performed {
             Ok(queued) => queued,
             Err(panic) => {
-                // The app's part panicked after a selection move showed in the adapter's
-                // tree: it is undone as for a refusal, then the panic goes on. If the undo panics
-                // too, its payload is dropped, and the app's panic still goes on.
+                // Undone as for a refusal, then the app's panic goes on, even if the undo panics
+                // too.
                 if optimistic {
                     let reverted = catch_unwind(AssertUnwindSafe(|| self.revert_text_selection()));
                     if let Err(later) = reverted {
@@ -410,24 +365,19 @@ impl A11y {
         if accepted {
             self.queue(queued);
         } else {
-            // Dropped, never raised: a refused click must not say it clicked.
+            // A refused click must not say that it clicked.
             drop(queued);
             if optimistic && ran == Some(false) {
-                // A selection move shows in the adapter's tree before the app is asked
-                // (TalkBack wants it at once). The app refused, so it is undone there, raising
-                // nothing: TalkBack never heard of it. Other actions change nothing in the
-                // adapter, so there is nothing to undo.
+                // Raises nothing, as TalkBack never heard of the move.
                 self.revert_text_selection();
             }
         }
-        // What the action did goes at once (`now_ns` `None`): a service waits on its answer.
+        // At once, as a service waits for the answer.
         self.sync(app, px_per_dp, None);
         accepted
     }
 
-    /// A hover event (touch exploration): true when the adapter took it. A change held back
-    /// goes first (see `A11y::catch_up`), so the finger finds what is on screen; `now_ns`
-    /// is the time on the frame clock, as for [`A11y::sync`].
+    /// A hover event from touch exploration. True when the adapter took it.
     pub fn hover(
         &mut self,
         app: &mut App,
@@ -441,40 +391,30 @@ impl A11y {
             return false;
         };
         self.catch_up(app, px_per_dp, now_ns);
-        let mut activation = Activation {
-            app,
-            px_per_dp,
-            pacing: &mut self.pacing,
-            #[cfg(test)]
-            last: &mut self.last,
-        };
-        let events = self.adapter.on_hover_event(&mut activation, action, x, y);
+        let events = self.query(app, px_per_dp, |adapter, activation| {
+            adapter.on_hover_event(activation, action, x, y)
+        });
         let handled = events.is_some();
         self.queue(events);
         handled
     }
 
-    /// Hands the adapter any change held back (see [`A11y::sync`]) before touch exploration
-    /// reads its tree, whether or not its interval is over, so the finger finds what is on
-    /// screen, not what was up to an interval ago. Nothing is built when nothing changed. The
-    /// update counts as one sent at `now_ns` (the frame clock), so the next interval starts
-    /// from it: a hover in the middle of a scroll costs one update, not two. Only hovers do
-    /// this (see `A11y::query` for why node queries do not).
+    /// Hands the adapter any held change before touch exploration reads its tree, so the finger
+    /// finds what is on the screen. This starts a new interval, so a hover during a scroll costs no
+    /// extra update.
     fn catch_up(&mut self, app: &mut App, px_per_dp: f32, now_ns: Option<i64>) {
         if app.take_accessibility_change() {
             self.send(app, px_per_dp, now_ns);
         }
     }
 
-    /// Hands the adapter the change just taken, and notes when (see [`A11y::sync`]).
     fn send(&mut self, app: &mut App, px_per_dp: f32, now_ns: Option<i64>) {
         self.update(app, px_per_dp);
         self.pacing.sent(now_ns);
     }
 
-    /// The events to raise, oldest first, after handing the adapter any change the last call
-    /// made ([`A11y::sync`] at `now_ns`). The caller raises them once its borrow of the host
-    /// has ended.
+    /// The events to raise, oldest first, with those of any change the last call made. Raise them
+    /// after the borrow of the host has ended.
     pub fn take_events(
         &mut self,
         app: &mut App,
@@ -485,7 +425,6 @@ impl A11y {
         self.pending.take()
     }
 
-    /// Undoes the adapter's last optimistic selection move (see [`A11y::act`]).
     fn revert_text_selection(&mut self) {
         #[cfg(test)]
         {
@@ -494,18 +433,16 @@ impl A11y {
         self.adapter.revert_text_selection();
     }
 
-    /// Whether the adapter marks its node infos and events data-sensitive.
     #[cfg(test)]
     pub(crate) fn adapter_data_sensitive(&self) -> bool {
         self.adapter.data_sensitive()
     }
 
-    /// Trees built for the adapter so far (wrapping).
+    /// Wraps on overflow.
     pub(crate) fn trees_built(&self) -> u32 {
         self.pacing.trees_built()
     }
 
-    /// The tree last handed to the adapter.
     #[cfg(test)]
     pub fn last_tree(&self) -> Option<&TreeUpdate> {
         self.last.as_ref()
@@ -519,7 +456,6 @@ impl A11y {
     }
 }
 
-/// The core's calls into the adapter are the adapter's own methods.
 impl AccessibilitySync for A11y {
     fn sync(&mut self, app: &mut App, density: f32, now_ns: Option<i64>) {
         A11y::sync(self, app, density, now_ns);

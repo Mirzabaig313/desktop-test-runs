@@ -2,15 +2,10 @@
 import FramebindHostFFI
 import UIKit
 
-/// The platform requests the app queued, carried out. The scene delegate runs the drain at the
-/// front of the after-call step: after every call into the host and every frame. A request is
-/// never taken by two drains at once; an edit the drain sends (the reset of a new connection, a
-/// paste, a copy's confirmation) does not start a second drain, and the loop takes whatever it
-/// queued. Copy, clear and paste go to the pasteboard (`Clipboard.swift`), the host actions to
-/// `PlatformActions.swift`.
+/// Carries out the platform requests of the app: the keyboard, the pasteboard (`Clipboard.swift`)
+/// and the host actions (`PlatformActions.swift`).
 extension HostView {
-    /// Takes every waiting request and carries it out. The frames the edits it sends want are
-    /// asked for through the text input view's `afterCall`.
+    /// Runs after every call into the host and every frame, and takes requests until none waits.
     func drainRequests(_ session: HostSession) {
         guard !isDraining else { return }
         isDraining = true
@@ -33,25 +28,22 @@ extension HostView {
         case Int32(FRAMEBIND_REQUEST_SELECTION_CHANGED):
             if !keyInputView.isInSystemCall { keyInputView.selectionChangedInApp() }
         case Int32(FRAMEBIND_REQUEST_COPY):
-            // Its text is fetched now: the next take wipes Rust's copy.
+            // The next `takeRequest` wipes the text in Rust.
             keyInputView.afterCall?(clipboard.copy(request, session: session))
         case Int32(FRAMEBIND_REQUEST_CLEAR_CLIPBOARD):
             clipboard.clear(serial: request.serial)
         case Int32(FRAMEBIND_REQUEST_PASTE):
-            // A paste from Command-V or the Edit menu comes through `KeyInputView.paste(_:)`, so
-            // the pasteboard is read within the system's paste action (to verify on a device).
+            // Command-V and the Edit menu get here from `KeyInputView.paste(_:)`, within the
+            // system's paste action.
             keyInputView.afterCall?(clipboard.paste(session: session))
         default:
-            // A link, a share, a haptic or the settings page (`PlatformActions.swift`); Rust
-            // queues no other kind for this host (Android's flings never come).
             _ = performAction(request, session)
         }
     }
 
-    /// A field has the focus. When the text input view is not first responder it becomes it (an
-    /// iPhone shows its keyboard); when it is, the focus moved from one field to another and the
-    /// traits of the last one would stay, so the keyboard is reloaded for every move: a password
-    /// is never typed with the previous field's suggestions on.
+    /// A field has the focus. When it moved from another field, the keyboard is reloaded, or the
+    /// new field would be typed with the last one's traits: a password with suggestions on, for
+    /// example.
     private func startInput() {
         keyInputView.applyTraits()
         if keyInputView.isFirstResponder {
@@ -61,15 +53,14 @@ extension HostView {
         }
     }
 
-    /// The field that had the focus changed its config or its text. The traits are read again;
-    /// the keyboard is reloaded only when Rust says they changed, so a reveal reloads nothing.
+    /// The focused field changed its settings or its text. The keyboard is reloaded only when its
+    /// traits changed.
     private func restartInput(reloadKeyboard: Bool) {
         keyInputView.applyTraits()
         if keyInputView.isFirstResponder { keyInputView.restartInput(reloadKeyboard: reloadKeyboard) }
     }
 
-    /// The focus left the text inputs: the text input view gives the keyboard up and this view
-    /// takes it, so keys reach the app.
+    /// No field has the focus: the keyboard goes, and hardware keys reach the app again.
     private func resignTextInput() {
         guard keyInputView.isFirstResponder else { return }
         keyInputView.resigningForHost = true

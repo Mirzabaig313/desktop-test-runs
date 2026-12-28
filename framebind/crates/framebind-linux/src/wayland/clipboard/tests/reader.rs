@@ -1,4 +1,4 @@
-//! The paste's read over scripted pipes and a fake clock, and the checks of its text.
+//! The paste's read over scripted pipes and a fake clock.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -14,17 +14,16 @@ use framebind_test::free_spy::watch;
 
 use super::HANG_GUARD;
 
-/// What a scripted pipe does at its next read.
 enum Step {
     Bytes(Vec<u8>),
-    /// That many bytes of the letter `a`, without a script entry for each chunk.
+    /// This many letters `a`.
     Letters(usize),
     Fail(ErrorKind),
     Panic,
 }
 
-/// A pipe that is always ready and reads its script, then its end; with `stalls`, every wait
-/// times out after the whole time it was given, on `clock`.
+/// A pipe that is always ready and reads its script to the end. With `stalls` every wait times out
+/// on `clock`.
 struct Scripted {
     steps: VecDeque<Step>,
     stalls: bool,
@@ -77,7 +76,7 @@ impl PasteSource for Scripted {
     }
 }
 
-/// `source` read with the production bound on its own clock.
+/// Reads `source` with the production limit on its own clock.
 fn read(mut source: Scripted) -> Pasted {
     let clock = Rc::clone(&source.clock);
     read_paste(&mut source, MAX_PASTE_READ_MS, move || clock.get())
@@ -152,7 +151,7 @@ fn text_units_count_a_surrogate_pair_twice() {
     assert_eq!(&units[..], &[0x61, 0xD83D, 0xDE00]);
 }
 
-/// A scripted pipe that can cross to the reader thread: it holds no clock of its own.
+/// A scripted pipe that can move to the reader thread.
 struct Sendable(Vec<u8>, bool);
 
 impl PasteSource for Sendable {
@@ -187,16 +186,16 @@ fn a_reader_panic_refuses_that_paste_only() {
 
 #[test]
 fn read_paste_leaves_a_panic_to_its_thread() {
-    // `read_paste` itself does not catch: the thread does (`spawn_reader`).
+    // Only `spawn_reader` catches a panic.
     let caught = std::panic::catch_unwind(|| read(Scripted::new(vec![Step::Panic])));
     assert!(caught.is_err());
 }
 
-/// The marker a pasted text holds in the wipe tests. The test keeps no heap copy of it: the
-/// source writes it from this literal.
+/// The text of the wipe tests. The source writes it from this literal, so the test has no copy on
+/// the heap.
 const MARKER: &str = "clip-reader-marker";
 
-/// A pipe that reads `left` bytes of [`MARKER`] over and over, `per_read` at a time, then its end.
+/// A pipe that reads `left` bytes of [`MARKER`] over and over, `per_read` at a time.
 struct Markers {
     left: usize,
     per_read: usize,
@@ -219,12 +218,12 @@ impl PasteSource for Markers {
 
 #[test]
 fn a_grown_paste_frees_only_wiped_blocks() {
-    // Reads of one marker each make the buffer grow many times before the end.
+    // Reads of one marker each make the buffer grow many times.
     let mut source = Markers {
         left: MARKER.len() * 200,
         per_read: MARKER.len(),
     };
-    // The text is dropped inside the watch, as the paste is done with it.
+    // The text is dropped inside the watch.
     let (read, freed) = watch(MARKER, || {
         read_paste(&mut source, MAX_PASTE_READ_MS, || 0).map(|bytes| bytes.len())
     });

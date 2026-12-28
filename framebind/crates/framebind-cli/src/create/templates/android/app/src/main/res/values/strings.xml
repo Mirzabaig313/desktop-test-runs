@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- formatted="false": a label may hold more than one percent sign, which aapt2 would read as
-         format specifiers. -->
+    <!-- formatted="false" allows percent signs in the name. -->
     <string name="app_name" formatted="false">{{label}}</string>
 </resources>

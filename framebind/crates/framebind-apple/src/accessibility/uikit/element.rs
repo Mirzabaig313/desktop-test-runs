@@ -1,16 +1,12 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 // Derived from the Flutter engine. Copyright 2013 The Flutter Authors. All rights reserved. BSD-style licence; see THIRD-PARTY.md.
 
-//! `Element`: one node of the app's tree as UIKit's accessibility element.
+//! One node of the app's tree as UIKit's accessibility element. It keeps the node's id and a weak
+//! reference, never text of the app, and reads the node each time UIKit asks.
 //!
-//! An element keeps only its node's id and a weak reference to the shared state; it reads the
-//! node through the mapping each time UIKit asks, so it keeps no text of the app. Every method:
-//! - answers nothing (nil, 0, false, an empty array) off the main thread, after the host's
-//!   destroy, for a node the tree no longer holds, and while the tree is borrowed;
-//! - runs as one question, so a flush that comes meanwhile answers busy and is retried;
-//! - reads plain values under the tree's borrow and sends every Objective-C message (a string,
-//!   an array, a new element, a frame conversion) after the borrow ends;
-//! - only queues an action, which the next flush runs.
+//! It answers nothing off the main thread, after the host's end, for a node that is gone and while
+//! the tree is borrowed. Objective-C messages are sent only after the borrow ends. An action is
+//! queued for the next flush.
 
 use std::rc::Rc;
 
@@ -41,17 +37,15 @@ use crate::accessibility::mapping::{
 };
 use crate::accessibility::{ElementPort, Lookup, Target};
 
-/// An element's state: the way to its node.
 pub(crate) struct ElementIvars {
     lookup: Lookup<Retained<Element>>,
 }
 
 define_class!(
-    // SAFETY: `UIAccessibilityElement` asks of a subclass only that its designated initializer,
-    // `initWithAccessibilityContainer:`, runs, which `Element::new` does. `Element`'s `Drop`
-    // (below) calls no overridden method and retains nothing: it releases the lookup's weak
-    // reference. Its ivars have no drop glue (`accessibility/lookup/mod.rs`), so a method the superclass's
-    // `dealloc` calls afterwards reads valid ivars and answers nothing.
+    // SAFETY: `UIAccessibilityElement` asks of a subclass only that its designated initializer
+    // runs, which `Element::new` does. `Drop` calls no overridden method and retains nothing. The
+    // ivars have no drop glue (`accessibility/lookup/mod.rs`), so a method that the superclass's
+    // `dealloc` calls reads valid ivars.
     #[unsafe(super(UIAccessibilityElement, UIResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "FramebindAccessibilityElement"]
@@ -61,16 +55,12 @@ define_class!(
     // SAFETY: `NSObjectProtocol` asks nothing more of a subclass of `NSObject`.
     unsafe impl NSObjectProtocol for Element {}
 
-    // UIKit's questions.
-    // SAFETY (every method of this block): each selector's argument and result types are the
-    // ones UIKit's headers declare for it (`UIAccessibility.h`, `UIAccessibilityContainer.h`,
-    // `UIAccessibilityElement.h`, `UITextInputTraits.h`), and a debug build's registration
-    // checks each the superclass has against the superclass's. `performCustomAction:` is this
-    // class's own: its argument is taken as any object and checked (`CustomAction` targets it,
-    // `actions.rs`).
+    // SAFETY (every method of this block): the argument and result types are those of UIKit's
+    // headers (`UIAccessibility.h`, `UIAccessibilityContainer.h`, `UIAccessibilityElement.h`,
+    // `UITextInputTraits.h`). A debug build checks each overridden selector against the superclass.
+    // `performCustomAction:` is this class's own, takes any object and checks it.
     impl Element {
-        /// The parent's element, or the host view for a top-level node; computed when asked,
-        /// since the tree's shape changes under a kept element.
+        /// Computed on each question, since a kept element can move in the tree.
         #[unsafe(method_id(accessibilityContainer))]
         fn container(&self) -> Option<Retained<AnyObject>> {
             self.answer(|mtm, shared| match self.lookup().container(shared, UikitPort::NESTED)? {
@@ -79,9 +69,8 @@ define_class!(
             })
         }
 
-        /// Kept as nothing: the container is computed (`accessibilityContainer`). A container
-        /// UIKit stored at init would be returned by its own paths in place of ours (Flutter
-        /// issue 54366).
+        /// Ignored. UIKit would return a stored container in place of the computed one
+        /// (<https://github.com/flutter/flutter/issues/54366>).
         #[unsafe(method(setAccessibilityContainer:))]
         fn set_container(&self, _container: Option<&AnyObject>) {}
 
@@ -112,7 +101,7 @@ define_class!(
                 .unwrap_or(0)
         }
 
-        /// The node's frame in the screen's points, converted by UIKit from the view's.
+        /// In the screen's points.
         #[unsafe(method(accessibilityFrame))]
         fn frame(&self) -> CGRect {
             self.answer(|_, shared| {
@@ -123,7 +112,7 @@ define_class!(
             .unwrap_or(CGRect::ZERO)
         }
 
-        /// A container's elements, made on first ask; a leaf lists none.
+        /// A container's elements. A leaf lists none.
         #[unsafe(method_id(accessibilityElements))]
         fn elements(&self) -> Option<Retained<NSArray<AnyObject>>> {
             self.answer(|mtm, shared| {
@@ -140,14 +129,13 @@ define_class!(
                 .unwrap_or(UIAccessibilityContainerType::None)
         }
 
-        /// A dialog or a sheet the core shows modal holds VoiceOver inside it.
+        /// VoiceOver stays inside a modal dialog or sheet.
         #[unsafe(method(accessibilityViewIsModal))]
         fn is_modal(&self) -> bool {
             self.answer(|_, shared| self.read(shared, mapping::is_modal_group)) == Some(true)
         }
 
-        /// One action per extra action of the node, named by its label, in tree order; nil when
-        /// it has none.
+        /// Nil when the node has none.
         #[unsafe(method_id(accessibilityCustomActions))]
         fn custom_actions(&self) -> Option<Retained<NSArray<UIAccessibilityCustomAction>>> {
             self.answer(|mtm, shared| {
@@ -167,8 +155,7 @@ define_class!(
             })
         }
 
-        /// True for a masked secret's field; false for a shown one, which reads out
-        /// (D-SEC-23 a).
+        /// True for a masked secret. A shown one is read out.
         #[unsafe(method(isSecureTextEntry))]
         fn is_secure(&self) -> bool {
             self.answer(|_, shared| self.read(shared, |node| node.is_password_input()))
@@ -194,8 +181,7 @@ define_class!(
             });
         }
 
-        /// `direction` is UIKit's raw `UIAccessibilityScrollDirection`: a number outside its six
-        /// answers false.
+        /// `direction` is a raw `UIAccessibilityScrollDirection`. Any other number answers false.
         #[unsafe(method(accessibilityScroll:))]
         fn scroll(&self, direction: isize) -> bool {
             let action = || scroll_action(direction);
@@ -204,9 +190,8 @@ define_class!(
             })
         }
 
-        /// A `CustomAction`'s selector: queues a click on the action's node when the action is
-        /// one of this node's extra actions. Any other object, a stale action and a node the
-        /// tree no longer holds answer false.
+        /// Called for a `CustomAction`. False for any other object and for an action that is no
+        /// longer one of this node's.
         #[unsafe(method(performCustomAction:))]
         fn perform_custom_action(&self, action: Option<&AnyObject>) -> bool {
             self.answer(|_, shared| {
@@ -215,7 +200,8 @@ define_class!(
             }) == Some(true)
         }
 
-        /// VoiceOver's cursor is on this element: the app's focus moving here needs no notice.
+        /// VoiceOver's cursor is here, so a move of the app's focus to this element needs no
+        /// notice.
         #[unsafe(method(accessibilityElementDidBecomeFocused))]
         fn did_become_focused(&self) {
             self.answer(|_, shared| {
@@ -237,14 +223,12 @@ define_class!(
     }
 );
 
-/// Runs before the ivars go and before the superclass's `dealloc`, which can ask
-/// `accessibilityContainer`: the element answers nothing from here on.
+/// Runs before the ivars go and before the superclass's `dealloc`, which can still ask for the
+/// container.
 impl Drop for Element {
     fn drop(&mut self) {
-        // The last release can come from another thread (an autorelease pool there, or a
-        // release inside UIKit). The `Weak`'s count is not atomic and the main thread may use
-        // the same `Rc` then, so off the main thread the `Weak` is left as it is: its count is
-        // leaked, which is a leak of the shared state's allocation, not undefined behaviour.
+        // The last release can come from another thread, such as an autorelease pool there. The
+        // count of the `Weak` is not atomic, so it is leaked then.
         if MainThreadMarker::new().is_some() {
             self.ivars().lookup.release();
         }
@@ -252,8 +236,7 @@ impl Drop for Element {
 }
 
 impl Element {
-    /// The element of `lookup`'s node, with the host view as its container at init; `None`
-    /// when the initializer answers nil.
+    /// `None` when the initializer answers nil.
     pub(crate) fn new(
         mtm: MainThreadMarker,
         lookup: Lookup<Retained<Element>>,
@@ -261,13 +244,12 @@ impl Element {
     ) -> Option<Retained<Element>> {
         let this = Element::alloc(mtm).set_ivars(ElementIvars { lookup });
         let container: &AnyObject = view.as_ref();
-        // SAFETY: `initWithAccessibilityContainer:` is the superclass's designated initializer,
-        // given an object as its header declares. The view stands in as the container at init,
-        // as Flutter's adapter does; `accessibilityContainer` answers the real one.
+        // SAFETY: the superclass's designated initializer, which takes an object. The view stands
+        // in here, and `accessibilityContainer` answers the real container.
         unsafe { msg_send![super(this), initWithAccessibilityContainer: container] }
     }
 
-    /// The element as the object UIKit takes in arrays and notifications.
+    /// The object UIKit takes in arrays and notifications.
     pub(crate) fn into_object(this: Retained<Element>) -> Retained<AnyObject> {
         let responder = Retained::into_super(Retained::into_super(this));
         object_of(Retained::into_super(responder))
@@ -281,9 +263,8 @@ impl Element {
         self.lookup().node()
     }
 
-    /// Runs `body` as one question, on the main thread, while the glue lives; `None` otherwise
-    /// and after a panic in `body` ([`Lookup::ask`]). Every message a method sends runs inside
-    /// `body`, so no panic leaves the method.
+    /// Runs `body` as one question on the main thread ([`Lookup::ask`]). Every message is sent
+    /// inside `body`, so no panic leaves the method.
     fn answer<T>(
         &self,
         body: impl FnOnce(MainThreadMarker, &Rc<UikitShared>) -> Option<T>,
@@ -292,12 +273,11 @@ impl Element {
         self.lookup().ask(|shared| body(mtm, shared))
     }
 
-    /// Runs `read` on the node under the tree's borrow.
     fn read<T>(&self, shared: &UikitShared, read: impl FnOnce(&NodeRef) -> T) -> Option<T> {
         self.lookup().read(shared, read)
     }
 
-    /// The text `read` gives, as a string made after the borrow ends.
+    /// The string is made after the borrow ends.
     fn text(&self, read: impl FnOnce(&NodeRef) -> Option<String>) -> Option<Retained<NSString>> {
         self.answer(|_, shared| {
             let text = self.read(shared, read).flatten()?;
@@ -305,8 +285,7 @@ impl Element {
         })
     }
 
-    /// Queues the action `action` gives when `supported` says the node takes it; true when
-    /// queued.
+    /// Queues the action when the node takes it. True when queued.
     fn act(
         &self,
         action: impl FnOnce() -> Option<Action>,
@@ -316,16 +295,13 @@ impl Element {
     }
 }
 
-/// `object` as UIKit's `id`.
 fn object_of(object: Retained<NSObject>) -> Retained<AnyObject> {
     Retained::into_super(object)
 }
 
-/// UIKit's traits for `set`. The toggle trait comes from the run-time lookup, so an iOS 16
-/// device gets none.
+/// On iOS 16 there is no toggle trait.
 pub(crate) fn uikit_traits(set: TraitSet) -> UIAccessibilityTraits {
-    // SAFETY: each is a UIKit `const UIAccessibilityTraits` global that iOS 16 defines (iOS 6
-    // or earlier); reading one copies a `u64`.
+    // SAFETY: `const UIAccessibilityTraits` globals of UIKit's that iOS 16 has.
     let constants = unsafe {
         [
             (TraitSet::BUTTON, UIAccessibilityTraitButton),
@@ -357,7 +333,6 @@ pub(crate) fn uikit_traits(set: TraitSet) -> UIAccessibilityTraits {
     traits
 }
 
-/// UIKit's container type for `kind`.
 pub(crate) fn container_type(kind: ContainerKind) -> UIAccessibilityContainerType {
     match kind {
         ContainerKind::None => UIAccessibilityContainerType::None,
@@ -368,7 +343,7 @@ pub(crate) fn container_type(kind: ContainerKind) -> UIAccessibilityContainerTyp
     }
 }
 
-/// `frame`, in the view's points, as a rectangle in the screen's points.
+/// From the view's points to the screen's.
 fn screen_frame(frame: Frame, view: &UIView) -> CGRect {
     let local = match frame {
         Frame::Rect([x, y, width, height]) => {

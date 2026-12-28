@@ -1,8 +1,5 @@
-//! What the glass pass asks of a device beyond Vulkan 1.1: that its images can be drawn on, blended on and
-//! sampled with a linear filter in both formats, and that one image can be seen in both.
-//!
-//! The specification asks every device for the two formats' features and leaves views of another format to
-//! the driver's answer about such an image, so this refuses broken drivers rather than old phones.
+//! Whether a device can run the glass pass. The specification asks every device for what is checked
+//! here, except for an image with views in two formats, so this only refuses broken drivers.
 
 use ash::vk;
 
@@ -12,13 +9,13 @@ use super::image::{DRAWN_FORMAT, LEVEL_FORMAT, USAGE};
 use crate::draw_plan::glass::TARGET_STEP_PX;
 use crate::glass::DEEPEST_LEVEL;
 
-/// The least side of an image a device must make: the widest phone's glass with its reach fits. A surface
-/// whose image is larger than a device makes turns the pass off when it comes.
+/// Enough for the glass of the widest phone. A surface that needs more than the device allows turns
+/// the pass off when it is drawn.
 const MIN_IMAGE_SIDE_PX: u32 = 4096;
 
 const _: () = assert!(MIN_IMAGE_SIDE_PX.is_multiple_of(TARGET_STEP_PX));
 
-/// The longest side of an image a device both makes and draws on: a framebuffer has limits of its own.
+/// The longest side of an image that a framebuffer can hold too.
 pub(super) fn longest_side(limits: &vk::PhysicalDeviceLimits) -> u32 {
     let drawn = limits
         .max_framebuffer_width
@@ -26,22 +23,22 @@ pub(super) fn longest_side(limits: &vk::PhysicalDeviceLimits) -> u32 {
     limits.max_image_dimension2_d.min(drawn)
 }
 
-/// What a device answered.
+/// What the device supports.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Support {
-    /// The features of an image of [`LEVEL_FORMAT`].
+    /// For images of [`LEVEL_FORMAT`].
     pub(super) level: vk::FormatFeatureFlags,
-    /// Those of a view of [`DRAWN_FORMAT`].
+    /// For views of [`DRAWN_FORMAT`].
     pub(super) drawn: vk::FormatFeatureFlags,
-    /// The most mip levels of a target's image.
+    /// The most mip levels of a target.
     pub(super) mips: u32,
-    /// The longest side of the page, which has a view of the other format; 0 when the device makes none.
+    /// The longest side of an image with views in both formats, 0 when there is none.
     pub(super) page_side: u32,
 }
 
 impl Support {
-    /// Whether the device runs the pass, with `clock` its GPU's clock. One that gives no GPU time does not:
-    /// nothing would say that the pass is too much for it.
+    /// Without a `clock` the pass does not run, since nothing would tell that it is too much for
+    /// the device.
     pub(super) fn draws_glass(self, clock: Option<TimestampClock>) -> bool {
         let sampled = vk::FormatFeatureFlags::SAMPLED_IMAGE
             | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR
@@ -56,7 +53,7 @@ impl Support {
     }
 }
 
-/// What `gpu` answers. A question it answers with an error is one it does not support.
+/// A failed query counts as not supported.
 ///
 /// # Safety
 /// `gpu` is valid.

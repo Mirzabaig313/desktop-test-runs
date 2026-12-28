@@ -1,23 +1,19 @@
-//! Whether the callers of `_fstat` in an iPhone executable are the ones that stay linked whatever
-//! the app does: std's backtrace printer, and the two lookups of the system's version (std's and
-//! `objc2`'s). No reason of Apple's required-reason list fits the version lookups: they read
-//! `SystemVersion.plist` when the sysctl fails, and always in the simulator.
+//! Finds the callers of `_fstat` in an iPhone executable.
 //!
-//! The disassembly (`otool -v -V -s __TEXT <section>`) is read as a stream, so an executable of
-//! any size is read whole. A caller is the last line that ends in `:` and starts with a character
-//! other than a hex digit, a space or a tab. Limits: it sees calls, so not a function held as a
-//! plain pointer or in a table of data, nor a call `otool` shows as a bare address. It reads the
-//! two sections Rust and Swift code is in; a third code section beside the linker's two of stubs
-//! is a failed check. This is `keeps_known_fstat` of `scripts/build-apple.sh`.
+//! Rust's standard library and `objc2` call it to print a backtrace and to look up the system's
+//! version, whatever the app does. No reason in Apple's required-reason list fits those lookups, so
+//! these callers are accepted and any other is not.
+//!
+//! The disassembly of `otool` is searched for calls. A call through a pointer or to a bare address
+//! is not seen. `scripts/build-apple.sh` makes the same check (`keeps_known_fstat`).
 
 use std::path::Path;
 
 use super::steps::Build;
 use crate::exit::Failure;
-use crate::system::ErrorTo;
 
-/// The code sections the check reads, and the stubs the linker adds; any other section that holds
-/// only instructions fails the check.
+/// The sections with Rust and Swift code, and those with the linker's stubs. Any other code section
+/// fails the check.
 const READ_SECTIONS: [&str; 2] = ["__text", "__text_cold"];
 const KNOWN_SECTIONS: [&str; 4] = [
     "__TEXT,__text",
@@ -26,60 +22,37 @@ const KNOWN_SECTIONS: [&str; 4] = [
     "__TEXT,__objc_stubs",
 ];
 
-/// The answer: every caller of `_fstat` is known, or one is not (or none was found).
+/// `Unknown` also when no caller was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FstatVerdict {
     Known,
     Unknown,
 }
 
-/// Reads `otool -l` and then the two code sections of `executable` (the slice `slice` of a
-/// universal one) and decides about the callers of `_fstat`.
-pub(super) fn known_callers(
-    build: &Build<'_>,
-    executable: &Path,
-    slice: Option<&str>,
-) -> Result<FstatVerdict, Failure> {
-    let suffix = slice.map(|slice| format!("-{slice}")).unwrap_or_default();
-    let with_slice = |invocation: crate::system::Invocation| match slice {
-        Some(slice) => invocation.args(["-arch", slice]),
-        None => invocation,
-    };
+/// Reads the code of `executable`.
+pub(super) fn known_callers(build: &Build<'_>, executable: &Path) -> Result<FstatVerdict, Failure> {
     let mut sections = SectionReader::default();
-    let listing = with_slice(build.tool_invocation("otool"))
-        .arg("-l")
-        .arg(executable);
-    build.lines(
-        &format!("otool-sections{suffix}"),
-        listing,
-        ErrorTo::Kept,
-        &mut |line| sections.read(line),
-    )?;
+    let listing = build.tool_invocation("otool").arg("-l").arg(executable);
+    build.lines("otool-sections", listing, &mut |line| sections.read(line))?;
     if sections.unknown.is_some() {
-        return Err(Failure::step_failed(format!(
-            "otool: the _fstat check does not read a code section of the executable{}",
-            slice
-                .map(|slice| format!(" ({slice} slice)"))
-                .unwrap_or_default()
-        )));
+        return Err(Failure::step_failed(
+            "otool: the _fstat check does not read a code section of the executable",
+        ));
     }
     let mut callers = CallerReader::default();
     for section in READ_SECTIONS {
-        let disassembly = with_slice(build.tool_invocation("otool"))
+        let disassembly = build
+            .tool_invocation("otool")
             .args(["-v", "-V", "-s", "__TEXT", section])
             .arg(executable);
-        build.lines(
-            &format!("otool-text{suffix}{section}"),
-            disassembly,
-            ErrorTo::Kept,
-            &mut |line| callers.read(line),
-        )?;
+        build.lines(&format!("otool-text{section}"), disassembly, &mut |line| {
+            callers.read(line)
+        })?;
     }
     Ok(callers.verdict())
 }
 
-/// The sections of `otool -l` that hold only instructions (flag `0x80000000`), and the first
-/// one that is not in [`KNOWN_SECTIONS`].
+/// Reads `otool -l` and keeps the first code section that is not in [`KNOWN_SECTIONS`].
 #[derive(Default)]
 pub(super) struct SectionReader {
     section: String,
@@ -107,7 +80,7 @@ impl SectionReader {
     }
 }
 
-/// `flags` as `otool -l` prints it: ten characters, `0x` and eight hex digits, the top bit set.
+/// Whether the flag `S_ATTR_PURE_INSTRUCTIONS` (`0x80000000`) is set.
 fn holds_only_instructions(flags: &str) -> bool {
     flags.len() == 10
         && flags
@@ -116,9 +89,8 @@ fn holds_only_instructions(flags: &str) -> bool {
             .is_some_and(|top| matches!(top, '8'..='9' | 'a'..='f'))
 }
 
-/// The state of the walk over the disassembly: the function being read, how many calls to
-/// `_fstat` were seen and how many of them, or of `fs::read`, came from a caller that is not
-/// known.
+/// Reads the disassembly line by line. `callers` counts the calls of `_fstat`, `others` the calls
+/// from functions that are not accepted.
 #[derive(Default)]
 pub(super) struct CallerReader {
     caller: String,
@@ -153,8 +125,7 @@ impl CallerReader {
     }
 }
 
-/// A function's name line: it ends in `:` and starts with something other than a hex digit, a
-/// space or a tab, which an instruction's address does.
+/// The line with a function's name. An instruction's line starts with its address.
 fn is_label(line: &str) -> bool {
     line.ends_with(':')
         && line
@@ -163,7 +134,7 @@ fn is_label(line: &str) -> bool {
             .is_some_and(|first| !matches!(first, '0'..='9' | 'a'..='f' | ' ' | '\t'))
 }
 
-/// `objc2`'s lookup of the system version, or std's own (`std::sys::platform_version::darwin`).
+/// The version lookup of `objc2` or of the standard library.
 fn is_version_lookup(caller: &str) -> bool {
     const STD_LOOKUP: &str = "_3std3sys16platform_version6darwin";
     if caller.contains(STD_LOOKUP) {
@@ -178,13 +149,13 @@ fn is_version_lookup(caller: &str) -> bool {
     after_version.ends_with("14lookup_version:") || after_version.ends_with("18version_from_plist:")
 }
 
-/// std's backtrace printer (it maps files) and `std::fs::read`'s inner function.
+/// The standard library's backtrace printer, or the inner function of `std::fs::read`.
 fn is_backtrace_or_read_inner(caller: &str) -> bool {
     caller.ends_with("_3std12backtrace_rs9symbolize5gimli4mmap:")
         || caller.ends_with("_3std2fs4read5inner:")
 }
 
-/// A call whose target, the last word of the line, is a symbol of `std::fs::read`.
+/// A call of `std::fs::read`.
 fn calls_fs_read(line: &str) -> bool {
     let Some((_, target)) = line.rsplit_once([' ', '\t']) else {
         return false;
@@ -194,7 +165,7 @@ fn calls_fs_read(line: &str) -> bool {
         .is_some_and(|rest| rest.contains("_3std2fs4read"))
 }
 
-/// A caller that is `std::fs::read` itself: a name `_3std2fs4readR...` with no blank after it.
+/// `std::fs::read` itself.
 fn is_fs_read_caller(caller: &str) -> bool {
     const READ_WRAPPER: &str = "_3std2fs4readR";
     caller.ends_with(':')

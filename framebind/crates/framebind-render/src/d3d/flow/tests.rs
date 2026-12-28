@@ -6,13 +6,13 @@ use crate::d3d::device_error;
 use crate::d3d::tests::DEVICE_REMOVED;
 use crate::geometry::Size;
 
-/// The largest side the loop's upload checks take, as a device at feature level 11_0 has.
+/// As a device at feature level 11_0 has.
 const MAX_SIDE: u32 = 16_384;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
     Wait,
-    /// The ring half and each upload's `Debug` text (kind and size, never the bytes).
+    /// The ring half and each upload's `Debug` text, which has no pixel bytes.
     Encode {
         half: usize,
         uploads: Vec<String>,
@@ -21,8 +21,8 @@ enum Call {
 }
 use Call::*;
 
-/// A device as scripted results; records every call. A script that runs out answers "ready" and
-/// "presented".
+/// A device with scripted results that records every call. When a script runs out, the answer is
+/// "ready" or "presented".
 #[derive(Default)]
 struct FakeOps {
     calls: Vec<Call>,

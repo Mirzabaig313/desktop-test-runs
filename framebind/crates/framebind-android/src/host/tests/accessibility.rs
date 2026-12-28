@@ -1,5 +1,4 @@
-//! Accessibility tests: tree updates, the adapter's lifecycle, actions, scrolls and the masked
-//! tree handed over on going to the background.
+//! Tree updates, the adapter's lifecycle, actions, scrolls, and the masked tree in the background.
 
 use super::*;
 
@@ -16,7 +15,6 @@ fn frame_updates_only_when_changed() {
     assert!(host.a11y_events().is_empty());
     assert_eq!(host.a11y.trees_built(), 1, "no change, no tree");
 
-    // Add one changes the counter's text, which shows in the frame that paints it.
     let plus = node_labelled(&host.core.app.accessibility_tree(), "Add one");
     assert!(act(&mut host, Action::Click, plus));
     assert_eq!(host.a11y_events().len(), 1, "the click's own events");
@@ -38,7 +36,6 @@ fn deactivation_drops_the_adapter_until_asked_again() {
     draw(&mut host, &probe, 0);
     start_a11y(&mut host);
     assert_eq!(host.a11y.trees_built(), 1);
-    // A change queued but not raised yet, then accessibility goes off.
     let plus = node_labelled(&host.core.app.accessibility_tree(), "Add one");
     assert!(act(&mut host, Action::Click, plus));
     host.a11y_deactivate();
@@ -49,12 +46,10 @@ fn deactivation_drops_the_adapter_until_asked_again() {
         50_000_000,
         "the platform's interval stays"
     );
-    // Changes build nothing while no service asks.
     host.frame(2 * FRAME_NS);
     settle(&mut host, 3);
     assert!(host.a11y_events().is_empty());
     assert_eq!(host.a11y.trees_built(), 0, "inactive: no tree is built");
-    // A service asking again gets the tree as it is now.
     start_a11y(&mut host);
     assert_eq!(host.a11y.trees_built(), 1, "the initial tree again");
 }
@@ -69,13 +64,11 @@ fn refused_actions_return_false_and_raise_nothing() {
     let plus = node_labelled(&tree, "Add one");
 
     let built = host.a11y.trees_built();
-    // A scroll back at the top moves nothing: TalkBack hears false (its end-of-list cue).
     assert!(!act(&mut host, Action::ScrollUp, home));
     assert!(host.a11y_events().is_empty(), "nothing to raise");
     assert!(!host.core.frame_due);
     assert_eq!(host.a11y.trees_built(), built, "a refusal builds no tree");
-    // Since the Pages card's third line the cards no longer fit in portrait:
-    // one page reaches the end, and a scroll on past it is refused the same way.
+    // In portrait one page down reaches the end.
     assert!(
         act(&mut host, Action::ScrollDown, home),
         "a page to the end"
@@ -89,9 +82,8 @@ fn refused_actions_return_false_and_raise_nothing() {
     assert!(!host.core.frame_due);
     assert_eq!(host.a11y.trees_built(), built, "refusals build no tree");
 
-    // The home screen is covered by the List page: its Add one is gone. The List row is found
-    // by its label once a page up brings it back on screen, wherever the page down left it.
-    // (Frames go on after the scroll's, which may have run to frame 600.)
+    // The List page covers the home screen. Frames go on after the scroll's, which may have run to
+    // frame 600.
     let from = scroll_up_to(&mut host, home, "List", 700);
     let tree = host.core.app.accessibility_tree();
     assert!(act(&mut host, Action::Click, node_labelled(&tree, "List")));
@@ -105,7 +97,6 @@ fn refused_actions_return_false_and_raise_nothing() {
     assert!(!host.core.frame_due);
 }
 
-/// Whether the node labelled `label` lies inside the visible box of the scroller `home`.
 fn shows_in(tree: &TreeUpdate, home: NodeId, label: &str) -> bool {
     let bounds = |id: NodeId| {
         tree.nodes
@@ -124,8 +115,8 @@ fn shows_in(tree: &TreeUpdate, home: NodeId, label: &str) -> bool {
     }
 }
 
-/// Scrolls the home screen `home` up a page at a time, frames from `from` on, until the node
-/// labelled `label` shows whole; returns the first frame number after the last scroll.
+/// Scrolls the home screen up a page at a time, drawing from frame `from` on, until `label` shows
+/// whole. Returns the next frame number.
 fn scroll_up_to(host: &mut Host, home: NodeId, label: &str, mut from: i64) -> i64 {
     for _ in 0..4 {
         if shows_in(&host.core.app.accessibility_tree(), home, label) {
@@ -142,12 +133,12 @@ fn scroll_up_to(host: &mut Host, home: NodeId, label: &str, mut from: i64) -> i6
 #[test]
 fn scroll_reaches_adapter_once_per_interval_and_rest() {
     let (mut host, probe, _) = attached();
-    // In landscape the home screen's cards do not fit, so a drag scrolls them.
+    // Only in landscape do the home screen's cards not fit, so that a drag scrolls them.
     host.resize(Size { w: 2400, h: 1080 });
     draw(&mut host, &probe, 0);
     start_a11y(&mut host);
     let start = host.a11y.trees_built();
-    // The drag starts in the page: the tab bar covers the bottom 80 dp of the landscape screen.
+    // Clear of the tab bar, the bottom 80 dp.
     let (x, y) = (1200.0, 700.0);
     host.touch(PointerSample::new(
         ACTION_DOWN,
@@ -158,7 +149,6 @@ fn scroll_reaches_adapter_once_per_interval_and_rest() {
         FRAME_NS,
     ));
     let mut owed_frames = 0;
-    // A second of dragging at 60 Hz, events flushed after each frame as Kotlin does.
     for n in 1..=60 {
         let t = n * FRAME_NS;
         host.touch(PointerSample::new(
@@ -171,7 +161,7 @@ fn scroll_reaches_adapter_once_per_interval_and_rest() {
         ));
         host.frame(t);
         drop(host.a11y_events());
-        // A held-back change has a frame scheduled for it.
+        // A held change has a frame scheduled for it.
         if let Some(owed) = host.a11y.deadline_ns(&host.core.app) {
             owed_frames += 1;
             assert!(owed > t && owed <= t + 100_000_000);
@@ -242,7 +232,6 @@ fn scroll_positions_reach_the_adapter_in_px() {
     assert_eq!(scrolled, 1, "the home screen moved down a page");
 }
 
-/// The field's node in the tree last handed to the adapter, and every value in that tree.
 fn handed_field(host: &Host) -> (Role, Option<String>, Vec<String>) {
     let tree = host.a11y.last_tree().expect("a tree was handed over");
     let values = tree
@@ -259,7 +248,7 @@ fn handed_field(host: &Host) -> (Role, Option<String>, Vec<String>) {
     (field.0, field.1, values)
 }
 
-/// A focused secret field holding "pw12", revealed, with TalkBack on and the app idle.
+/// A focused, revealed secret field holding "pw12", with TalkBack on and the app idle.
 fn revealed_field() -> (Host, Probe) {
     let (mut host, probe, _) = focused_field(true);
     assert!(host.ime_edit(ime::OP_COMMIT, Some(&utf16("pw12")), 1, 0));

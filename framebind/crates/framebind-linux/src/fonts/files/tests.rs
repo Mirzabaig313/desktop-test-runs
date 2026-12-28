@@ -7,8 +7,8 @@ use framebind_host::testing::{lines, recording_log};
 
 use super::{FOLDERS, FontBytes, mappable_folders, open_font};
 
-/// Folders with fixed rights, in [`FOLDERS`]' order: owner and mode (`None`: missing), and
-/// whether the mount is read-only. This process can write none of them.
+/// Fixed rights for [`FOLDERS`] in their order: owner and mode (`None` if missing), and whether the
+/// mount is read-only.
 struct Fixed([(Option<(u32, u32)>, bool); 3]);
 
 impl Fixed {
@@ -33,7 +33,7 @@ impl FolderProbe for Fixed {
     }
 }
 
-/// The folders kept of [`FOLDERS`], and the lines logged.
+/// The folders that are kept, and the log.
 fn kept(probe: &Fixed) -> (Vec<&'static str>, Vec<String>) {
     let (recorded, log) = recording_log();
     let log: Log = Arc::new(log);
@@ -62,7 +62,7 @@ fn a_flatpak_sandbox_keeps_its_folders() {
     assert!(log.is_empty(), "{log:?}");
 }
 
-/// A root-owned 644 file every Unix has, with its links resolved, and its folder.
+/// A root-owned file with mode 644 that every Unix has, and its folder.
 fn root_file() -> (PathBuf, String) {
     let path = std::fs::canonicalize("/etc/passwd").expect("a Unix has one");
     let folder = path.parent().and_then(Path::to_str).expect("its folder");
@@ -89,7 +89,7 @@ fn a_file_others_can_write_is_read() {
     std::fs::create_dir_all(&dir).expect("temp folder");
     let path = dir.join("font.ttf");
     std::fs::write(&path, b"font").expect("temp file");
-    // Refused by its mode when the tests run as root too.
+    // The mode refuses it even when the tests run as root.
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).expect("chmod");
     let folder = std::fs::canonicalize(&dir).expect("canonical");
     let opened = open_font(

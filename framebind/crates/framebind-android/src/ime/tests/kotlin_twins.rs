@@ -1,8 +1,6 @@
-//! The code lists and limits that Rust and Kotlin keep by hand on both sides of JNI, each
-//! compared with its Kotlin twin as written in the Kotlin source. The Kotlin test
-//! `JniTwinsTest` reads this side's sources the same way, so a value changed on one side only
-//! fails a test on both. Where the twins' names differ, each test lists the pairs. The request
-//! and back codes have one shared list instead (`request_codes.rs`).
+//! The codes and limits that both sides of JNI keep by hand, compared with the Kotlin sources.
+//! `JniTwinsTest` does the same from Kotlin, so a value changed on one side fails on both. The
+//! request and back codes have a shared list instead (`request_codes.rs`).
 
 use crate::host::Host;
 use crate::host::autofill::{
@@ -18,7 +16,6 @@ use framebind_host::plugin_native::{
     REPLY_OK, REPLY_PLUGIN_ERROR, REPLY_TOO_LARGE, REPLY_UNKNOWN_METHOD, encode,
 };
 
-/// The Kotlin host's sources, by file name.
 macro_rules! kotlin_source {
     ($file:literal) => {
         include_str!(concat!(
@@ -39,15 +36,13 @@ const HOST_ACTIVITY: &str = kotlin_source!("HostActivity.kt");
 const HOST_AUTOFILL: &str = kotlin_source!("HostAutofill.kt");
 const PLUGIN_EXECUTORS: &str = kotlin_source!("plugin/PluginExecutors.kt");
 
-/// Two Rust twins this crate cannot name, being private to their modules: read from their
-/// source, as the Kotlin side reads them.
+/// Private to their modules, so read from the source.
 const HOST_FLING_RS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/host/fling.rs"));
 const CORE_TEXT_INPUT_RS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../framebind-core/src/text_input/mod.rs"
 ));
 
-/// A constant's value as a source writes it: a whole number, or a float literal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Value {
     Int(i128),
@@ -55,7 +50,7 @@ enum Value {
 }
 
 impl Value {
-    /// The value as a float, to compare an integer twin with a float one (each is exact).
+    /// Exact for both kinds.
     fn as_f64(self) -> f64 {
         match self {
             Value::Int(v) => v as f64,
@@ -64,8 +59,8 @@ impl Value {
     }
 }
 
-/// The value of `const val <name> = …` in a Kotlin source (`private` or `internal` allowed,
-/// any indent). Exactly one such line must exist.
+/// The value of `const val <name> = …`, any visibility and indent. Exactly one such line must
+/// exist.
 fn kotlin_const(source: &str, file: &str, name: &str) -> Value {
     let head = format!("const val {name} = ");
     let values: Vec<&str> = source
@@ -83,8 +78,8 @@ fn kotlin_const(source: &str, file: &str, name: &str) -> Value {
     evaluate(value.trim(), &|other| kotlin_const(source, file, other))
 }
 
-/// The value of `const <name>: <type> = …;` in a Rust source (any visibility, any indent).
-/// Exactly one such line must exist.
+/// The value of `const <name>: <type> = …;`, any visibility and indent. Exactly one such line must
+/// exist.
 fn rust_const(source: &str, file: &str, name: &str) -> Value {
     let head = format!("const {name}: ");
     let values: Vec<&str> = source
@@ -107,12 +102,9 @@ fn rust_const(source: &str, file: &str, name: &str) -> Value {
     evaluate(value.trim(), &|other| rust_const(source, file, other))
 }
 
-/// A constant's value as the two sources write them: operands (a number: decimal with `_`,
-/// hex, a float, a Kotlin `L` or `f` suffix, a leading `-`; or a constant of the same file)
-/// joined by `*` and `/`, or by `<<` and Kotlin's `shl`, folded left to right in whole numbers
-/// as both languages do (`/` truncates). Any other shape (another operator, the two groups
-/// mixed, an operator on a float) fails the test, so a value this test cannot read never
-/// passes unchecked.
+/// Folds operands joined by `*` and `/`, or by `<<` and `shl`, left to right in whole numbers, as
+/// both languages do. An operand is a number or a constant of the same file. Any other shape fails
+/// the test, so no value passes unread.
 fn evaluate(expr: &str, resolve: &dyn Fn(&str) -> Value) -> Value {
     let tokens: Vec<&str> = expr.split_whitespace().collect();
     let Some((first, rest)) = tokens.split_first() else {
@@ -174,7 +166,7 @@ fn operand(token: &str, resolve: &dyn Fn(&str) -> Value) -> Value {
     }
 }
 
-/// A constant's literal value, for [`evaluate`]'s own test.
+/// For [`evaluate`]'s own test.
 fn literal(expr: &str) -> Value {
     evaluate(expr, &|name| match name {
         "FOUR" => Value::Int(4),
@@ -223,7 +215,6 @@ fn a_constant_value_this_test_cannot_read_fails() {
     }
 }
 
-/// Asserts each Kotlin constant of `file` equals its Rust twin's value.
 fn assert_twins(source: &str, file: &str, pairs: &[(&str, f64)]) {
     for &(kotlin, rust) in pairs {
         assert_eq!(
@@ -317,8 +308,7 @@ fn reply_statuses_equal_their_kotlin_twins() {
     );
 }
 
-/// Rust's kinds are private to `plugin_native`; the first byte the encoder writes is the kind
-/// Kotlin's pump reads.
+/// Rust's kinds are private, so this compares the first byte the encoder writes.
 #[test]
 fn message_kinds_equal_their_kotlin_twins() {
     let channel = "a.b";
@@ -416,14 +406,12 @@ fn editor_info_len<const N: usize>(_: fn(&Host) -> Option<[i32; N]>) -> usize {
     N
 }
 
-/// How many lines of `source`, trimmed, are `line`.
 fn count_lines(source: &str, line: &str) -> usize {
     source.lines().filter(|l| l.trim() == line).count()
 }
 
-/// `nativeEditorInfo`'s array: Kotlin's three arrays have the length Rust writes (it refuses a
-/// shorter one), and Kotlin reads each slot where `Host::editor_info` puts it (`[inputType,
-/// imeOptions, selStart, selEnd]`, the order `host_ime_round_trip` pins).
+/// Kotlin's arrays have to be as long as Rust writes, and each slot is read where
+/// `Host::editor_info` puts it.
 #[test]
 fn the_editor_info_slots_equal_their_kotlin_reads() {
     let len = editor_info_len(Host::editor_info);
@@ -456,7 +444,6 @@ fn the_editor_info_slots_equal_their_kotlin_reads() {
     }
 }
 
-/// The slots of `nativeAutofillFields`' array and its bound.
 #[test]
 fn autofill_slots_equal_their_kotlin_twins() {
     let slot = |n: usize| n as f64;
@@ -479,8 +466,7 @@ fn autofill_slots_equal_their_kotlin_twins() {
     );
 }
 
-/// Each hint's word in Android's list, by the number Rust sends for it. The words are the values
-/// of AndroidX's `HintConstants`.
+/// The words are the values of AndroidX's `HintConstants`.
 #[test]
 fn autofill_hints_equal_their_kotlin_words() {
     let words = [
@@ -510,7 +496,6 @@ fn autofill_hints_equal_their_kotlin_words() {
     }
 }
 
-/// The plugin queue's two bounds and their Kotlin twins in `PluginExecutors.kt`.
 #[test]
 fn the_plugin_queue_bounds_equal_their_kotlin_twins() {
     assert_twins(

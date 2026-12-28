@@ -1,24 +1,14 @@
-//! The activity the vsync callback calls: a global reference to it and the method it calls,
-//! through the raw JNI table.
+//! The activity the vsync callback calls, through the raw JNI table.
 //!
-//! The callback runs on the main thread, from the choreographer's native dispatch, so the thread
-//! is attached already and the call needs no attach. The method is `doFrame(long)` of
-//! `android.view.Choreographer.FrameCallback`, an interface of the framework that the host's
-//! activity implements: the callback runs the same frame work the Java choreographer's callback
-//! would, and no method of the host's own is looked up by name (a release build's shrinker does
-//! not rename a framework method). Its ID is found once, when the host starts the callback;
-//! nothing is looked up or allocated per frame.
+//! The method is `doFrame(long)` of `Choreographer.FrameCallback`. A framework method keeps its
+//! name in a shrunk release build. The callback runs on the main thread, which is attached already.
 
 use std::ffi::c_void;
 use std::ptr;
 
 use jni::sys::{self, JNI_OK};
 
-/// The activity and the method to call on it.
-///
-/// The fields are raw JNI handles: `vm` is the process's `JavaVM`, `activity` a global
-/// reference, `method` the ID of `FrameCallback.doFrame(J)V`. The value is `Copy` and holds
-/// nothing that frees: [`Target::release`] deletes the reference, once.
+/// `Copy`, so nothing is freed on drop: [`Target::release`] deletes the global reference, once.
 #[derive(Clone, Copy)]
 pub(super) struct Target {
     vm: *mut sys::JavaVM,
@@ -26,18 +16,15 @@ pub(super) struct Target {
     method: sys::jmethodID,
 }
 
-// SAFETY: a `JavaVM` pointer, a global reference and a method ID are valid on every thread of
-// the process; the value is only a set of handles, and every call through them takes the
-// calling thread's own `JNIEnv`.
+// SAFETY: a `JavaVM` pointer, a global reference and a method ID are valid on every thread, and
+// every call through them uses the calling thread's own `JNIEnv`.
 unsafe impl Send for Target {}
-// SAFETY: as for `Send`: nothing in it changes.
+// SAFETY: as for `Send`, and nothing in it changes.
 unsafe impl Sync for Target {}
 
 impl Target {
-    /// A target for `activity`, which must implement `android.view.Choreographer.FrameCallback`:
-    /// its global reference, the `JavaVM` and the ID of `doFrame(J)V`. `None`, with any Java
-    /// exception cleared, when the interface or the method is not found or `activity` does not
-    /// implement it.
+    /// `None`, with any Java exception cleared, when `activity` does not implement
+    /// `android.view.Choreographer.FrameCallback`.
     ///
     /// # Safety
     /// `env` is the calling thread's `JNIEnv` with no exception pending, and `activity` a live
@@ -81,14 +68,9 @@ impl Target {
         })
     }
 
-    /// Calls `doFrame(frame_time_ns)` on the activity, on the calling thread, which must be
-    /// attached to the VM (the main thread, inside the choreographer's callback). True when it
-    /// called; false, with nothing called, when the thread has no `JNIEnv` and when a Java
-    /// exception is already pending
-    /// (another callback of this dispatch threw: a JNI call with an exception pending is
-    /// undefined). A Java exception the call itself throws is left pending for the looper, which
-    /// raises it to the thread's uncaught-exception handler (Kotlin never logs, rule 70); this
-    /// function makes no further JNI call after it.
+    /// Calls `doFrame(frame_time_ns)` on this thread. False, with nothing called, when the thread
+    /// has no `JNIEnv` or an exception is already pending, as a JNI call is undefined then. An
+    /// exception that `doFrame` throws stays pending for the looper to raise.
     ///
     /// # Safety
     /// `self` came from [`Target::new`] and has not been released.
@@ -102,25 +84,24 @@ impl Target {
             return false;
         }
         let args = [sys::jvalue { j: frame_time_ns }];
-        // SAFETY: `env` is this thread's, with no exception pending (checked above); `activity`
-        // implements the interface `method` belongs to (`Target::new` checked it), the method
-        // takes one `long` and returns nothing, and `args` holds that one `long`.
+        // SAFETY: `env` is this thread's with no exception pending. `activity` implements the
+        // interface `method` belongs to (`Target::new`), and the method takes one `long` and
+        // returns nothing.
         unsafe {
             ((**env).v1_1.CallVoidMethodA)(env, self.activity, self.method, args.as_ptr());
         }
         true
     }
 
-    /// Deletes the global reference. Without a `JNIEnv` on the calling thread the reference is
-    /// kept, which only holds the activity object longer.
+    /// Without a `JNIEnv` on this thread the reference is kept, which only holds the activity
+    /// longer.
     ///
     /// # Safety
     /// `self` came from [`Target::new`] and is released once, with no later [`Target::call`].
     pub(super) unsafe fn release(self) {
         // SAFETY: the target's VM and reference are live (caller).
         if let Some(env) = unsafe { self.env() } {
-            // SAFETY: `env` is this thread's, and `activity` is a global reference that
-            // is still live (caller).
+            // SAFETY: `env` is this thread's, and `activity` is a live global reference (caller).
             unsafe { ((**env).v1_1.DeleteGlobalRef)(env, self.activity) };
         }
     }

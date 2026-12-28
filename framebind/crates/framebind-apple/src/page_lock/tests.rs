@@ -7,8 +7,7 @@ fn the_kernel_reports_a_page_size_and_a_limit() {
     let (page, limit) = page_size_and_limit(&DARWIN);
     assert!(page.is_power_of_two(), "a page size is a power of two");
     assert!(page >= 4096, "Apple pages are 4 or 16 KiB");
-    // Unlimited is mapped to `u64::MAX`; any other value is the environment's own (it can be 0
-    // under `ulimit -l 0`), and is read the same way twice.
+    // Unlimited is `u64::MAX`. Any other value is the environment's own, also 0.
     assert!(limit == u64::MAX || limit < DARWIN.rlim_infinity);
     assert_eq!(page_size_and_limit(&DARWIN), (page, limit));
 }

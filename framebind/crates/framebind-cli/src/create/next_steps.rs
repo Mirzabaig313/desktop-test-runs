@@ -1,23 +1,18 @@
-//! What `create` says to do next: the commands that work for the new app on this machine, and what
-//! makes `Cargo.lock` when `create` did not. Every text that names a command to build or run an
-//! app is here, so a platform that gains a command of the tool changes this file only.
-//!
-//! The machine's own program comes first, since it needs no other device; an Android phone or
-//! emulator works from every system, and comes last.
+//! What `create` prints at its end: the commands to run next. The app on this machine comes first,
+//! since it needs no other device.
 
 use crate::project::platforms::Platforms;
 use crate::system::Os;
 
-/// Printed with `--offline`, in place of making the lock. Every build makes a missing lock: the
-/// Android build with `cargo generate-lockfile`, any other as cargo itself does.
+/// Printed with `--offline`.
 pub(super) const LOCK_LEFT: &str =
     "Cargo.lock is not made (--offline); the first build makes it.\n";
 
-/// The refusal when there is no cargo to make the lock with.
+/// The error when cargo is not found.
 pub(super) const NO_CARGO: &str = "cargo is not in PATH or ~/.cargo/bin, so Cargo.lock is not \
     made. The app's files are written, and the first build makes Cargo.lock once Rust is installed";
 
-/// The refusal when cargo could not make the lock.
+/// The error when cargo cannot make the lock.
 pub(super) const LOCK_FAILED: &str = "cargo generate-lockfile failed in the new app; its error is \
     above. The app's files are written, and the first build makes Cargo.lock";
 
@@ -30,7 +25,7 @@ const SIMULATOR: &str = "  framebind run ios-sim  (the app, in an iOS Simulator 
 const ANDROID: &str = "  framebind run  (the app, on an Android phone or emulator)\n";
 const TESTS: &str = "  cargo test  (the app's tests)\n";
 
-/// The last lines of `create` on a machine with `os` for an app that builds for `platforms`.
+/// The commands that work on `os` for an app for `platforms`.
 pub(super) fn next_steps(os: Os, platforms: Platforms) -> String {
     let on_a_mac = os == Os::MacOs;
     let steps: String = [
@@ -52,7 +47,7 @@ pub(super) fn next_steps(os: Os, platforms: Platforms) -> String {
     )
 }
 
-/// Where the platforms of an app without Android are built.
+/// The machines that can build the app.
 fn places(platforms: Platforms) -> String {
     [
         (platforms.apple(), "a Mac"),

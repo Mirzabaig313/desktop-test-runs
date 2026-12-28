@@ -1,5 +1,3 @@
-//! The fix lines whose text differs per operating system.
-
 use crate::doctor::hints;
 use crate::system::Os;
 use crate::tools::windows::Processor;

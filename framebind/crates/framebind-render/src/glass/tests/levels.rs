@@ -1,6 +1,3 @@
-//! The blur ladder: how a sigma becomes a place on it, what each rung blurs by, and how far a read
-//! reaches.
-
 use super::super::levels::{
     COPY_SIGMA_PX, DEEPEST_LEVEL, Pass, REACH_SIGMAS, RUNG_SIGMA_PX, RUNGS, deepest_level,
     ladder_place, read_reach_px, rung_level, rung_reach_px, rungs_read,
@@ -11,12 +8,11 @@ use crate::testing::reference::glass::{Rounding, Texels, composite_read, half_si
 #[test]
 fn taps_weigh_in_quarters() {
     for pass in [Pass::Down, Pass::Up] {
-        // Every output pixel of the pass: two neighbours give both phases of an up pass.
+        // Two neighbours give both phases of an up pass.
         for out in [0.5_f32, 1.5, 2.5] {
             let centre = pass.source_centre(out);
             for tap in pass.taps() {
                 for at in [centre + f32::from(tap.x), centre + f32::from(tap.y)] {
-                    // Where a bilinear read at `at` sits between two texel centres.
                     let fraction = (at - 0.5).rem_euclid(1.0);
                     let quarters = fraction * 4.0;
                     assert_eq!(quarters.fract(), 0.0, "{pass:?}: a tap at {at}");
@@ -28,8 +24,6 @@ fn taps_weigh_in_quarters() {
 
 #[test]
 fn ladder_rises_with_no_step() {
-    // From rung 0 to past the last, in steps of a hundredth of a px: never down, and never by more
-    // than a sigma that small can ask for.
     let mut last = ladder_place(0.0);
     assert_eq!(last, 0.0);
     for step in 1..=18_000 {
@@ -46,7 +40,6 @@ fn ladder_holds_each_rung_at_its_sigma() {
     for (rung, sigma) in RUNG_SIGMA_PX.into_iter().enumerate() {
         assert_eq!(ladder_place(sigma), rung as f32);
     }
-    // Between two rungs the mix has the asked variance.
     for pair in RUNG_SIGMA_PX.windows(2) {
         let asked = (pair[0] + pair[1]) / 2.0;
         let share = ladder_place(asked).fract();
@@ -86,9 +79,7 @@ fn a_read_names_the_rungs_it_mixes() {
     assert_eq!([0, 1, 2, 6].map(rung_level), [0, 0, 1, 5]);
 }
 
-/// The unrounded response of rung `rung`, at surface size, to one surface pixel of 1 at `(at, at)`:
-/// shrunk to half size (each texel the mean of its four pixels), blurred, and read back by the
-/// composite's bilinear read.
+/// The unrounded response of `rung` to one white surface pixel at `(at, at)`, at surface size.
 fn surface_response(rung: u8, side: u32, at: u32) -> Texels {
     let mut surface = Texels::zeroed(side, side);
     surface.set(at, at, [1.0; 4]);
@@ -96,9 +87,7 @@ fn surface_response(rung: u8, side: u32, at: u32) -> Texels {
     composite_read(&blurred, rung_level(rung), Size { w: side, h: side })
 }
 
-/// A side and the places of an impulse that meet every phase of rung `rung`'s passes, on both axes at
-/// once, with its whole response inside: one texel of the deepest level it goes down to spans that many
-/// surface px.
+/// Positions of an impulse that meet every phase of the passes on both axes.
 fn phases(rung: u8) -> (u32, std::ops::Range<u32>) {
     let period = 2 << rung;
     let reach = rung_reach_px(rung) as u32;
@@ -109,9 +98,8 @@ fn phases(rung: u8) -> (u32, std::ops::Range<u32>) {
 
 #[test]
 fn rungs_blur_by_their_sigma() {
-    // The mean spread of a rung's response over its phases, less that of the shrink (two by two
-    // pixels) and of the composite's read (a texel's tent), is the passes' own. The deeper rungs
-    // are the same passes once more each, and slow in a debug build.
+    // Subtracts what the shrink and the final read add. The deeper rungs repeat the same passes and
+    // are slow in a debug build.
     for rung in 1..=3 {
         let (side, phases) = phases(rung);
         let count = phases.len() as f64;
@@ -134,7 +122,6 @@ fn rungs_blur_by_their_sigma() {
         let error = own.sqrt() / want - 1.0;
         assert!(error.abs() < 0.02, "rung {rung}: {} for {want}", own.sqrt());
     }
-    // Each rung blurs twice as wide as the one under it, or near it.
     for pair in RUNG_SIGMA_PX[1..].windows(2) {
         assert!((pair[1] / pair[0] - 2.0).abs() < 0.03, "{pair:?}");
     }
@@ -143,8 +130,7 @@ fn rungs_blur_by_their_sigma() {
 
 #[test]
 fn rung_reach_holds_its_response() {
-    // The deeper rungs' images are large in a debug build; their reach is the same sum, a level further
-    // each.
+    // The deeper rungs' images are large, and their reach is the same sum.
     for rung in 0..=3 {
         let reach = rung_reach_px(rung);
         assert_eq!(reach.fract(), 0.0, "rung {rung}: {reach}");
@@ -160,7 +146,6 @@ fn rung_reach_holds_its_response() {
             }
         }
         assert!(farthest as f32 <= reach, "rung {rung}: {farthest} px away");
-        // It is not loose: a pixel or two more than the farthest one found.
         assert!(farthest as f32 >= reach - 2.0, "rung {rung}: {farthest}");
     }
 }

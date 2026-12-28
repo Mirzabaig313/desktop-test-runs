@@ -6,7 +6,7 @@ use crate::cost::{COST_CALLS, GlassCost};
 use crate::geometry::Rect;
 use crate::scene::Quad;
 
-/// A report whose every number is distinct, so a key printed with another field's value shows.
+/// Every number is distinct, so a mixed-up field shows.
 fn sample() -> FrameReport {
     let mut cost = FrameCost::new();
     cost.opaque_flat = ClassCost::new(1, 11.0);
@@ -84,7 +84,6 @@ fn the_replay_median_has_its_own_key() {
     let mut none = sample();
     none.replay_median_ns = None;
     assert!(none.to_string().contains(" replay_median_ns=-- "), "{none}");
-    // The gpu time and the replay median do not stand in for each other.
     none.gpu_ns = None;
     let both_unknown = none.to_string();
     assert!(
@@ -100,13 +99,11 @@ fn the_report_line_prints_damage_pixels() {
         line.contains(" replay_median_ns=70000 damage_pixels=24336 "),
         "{line}"
     );
-    // A stage that is off has no number, and the other numbers do not stand in for it.
     let mut off = sample();
     off.damage_pixels = None;
     let line = off.to_string();
     assert!(line.contains(" damage_pixels=-- "), "{line}");
     assert!(!line.contains("24336"), "{line}");
-    // Zero pixels is a number: a frame that redrew nothing.
     off.damage_pixels = Some(0);
     assert!(off.to_string().contains(" damage_pixels=0 "), "{off}");
 }
@@ -118,13 +115,11 @@ fn the_report_line_prints_hidden_pixels() {
         line.contains(" damage_pixels=24336 hidden_pixels=51234 "),
         "{line}"
     );
-    // No sample is no number, and the other numbers do not stand in for it.
     let mut none = sample();
     none.hidden_pixels = None;
     let line = none.to_string();
     assert!(line.contains(" hidden_pixels=-- "), "{line}");
     assert!(!line.contains("51234"), "{line}");
-    // Zero hidden pixels is a number: a depth frame whose pass B was all visible.
     none.hidden_pixels = Some(0);
     assert!(none.to_string().contains(" hidden_pixels=0 "), "{none}");
 }
@@ -132,7 +127,6 @@ fn the_report_line_prints_hidden_pixels() {
 #[test]
 fn hidden_pixels_start_as_none() {
     assert_eq!(FrameReport::new().hidden_pixels, None);
-    // The backend's part carries no hidden pixels: the backend adds the sampled number.
     let report = on(5, Some(6), Some(&one_quad()), None).expect("on gives a report");
     assert_eq!(report.hidden_pixels, None);
 }
@@ -145,8 +139,6 @@ fn damage_pixels_is_none_when_off() {
             .to_string()
             .contains(" damage_pixels=-- ")
     );
-    // The backend's part of a report carries no damage: the backend adds it when the stage is
-    // on, so a report made with the stage off has none.
     let report = on(5, Some(6), Some(&one_quad()), None).expect("on gives a report");
     assert_eq!(report.damage_pixels, None);
 }
@@ -165,8 +157,7 @@ fn a_number_not_finite_prints_as_unknown() {
 
 #[test]
 fn the_line_has_one_key_per_field() {
-    // Both destructurings name every field: a new field is a compile error here until the
-    // line and this list print it.
+    // Names every field, so a new one does not compile until it is printed.
     let FrameReport {
         ui_ns,
         render_ns,
@@ -232,12 +223,10 @@ fn the_line_has_one_key_per_field() {
         ("hidden", hidden),
         ("picture", picture),
     ] {
-        // Named in full, so a field added to a class is a compile error here too.
         let ClassCost { instances, area_px } = class;
         want.push((format!("{name}_instances"), instances.to_string()));
         want.push((format!("{name}_area_px"), format!("{area_px:.0}")));
     }
-    // Named in full, so a field added to the glass cost is a compile error here too.
     let GlassCost {
         surfaces,
         backdrop_instances,
@@ -270,7 +259,6 @@ fn the_line_has_one_key_per_field() {
     assert_eq!(tokens(&sample()), want);
 }
 
-/// A scene of one 10 by 10 px quad.
 fn one_quad() -> Scene {
     let mut scene = Scene::default();
     scene.push_quad(Quad {
@@ -288,7 +276,6 @@ fn one_quad() -> Scene {
     scene
 }
 
-/// How many times [`Scene::cost`] ran on this thread while `f` ran.
 fn cost_calls(f: impl FnOnce()) -> u32 {
     let before = COST_CALLS.with(Cell::get);
     f();
@@ -297,7 +284,6 @@ fn cost_calls(f: impl FnOnce()) -> u32 {
 
 const SIZE: Size = Size { w: 100, h: 200 };
 
-/// A report asked for, with the clip tested in each fragment stage.
 fn on(
     render_ns: u64,
     gpu_ns: Option<u64>,
@@ -360,8 +346,6 @@ fn the_cost_uses_the_swapchain_extent() {
 
 #[test]
 fn the_cost_follows_the_routing_in_use() {
-    // A quad over a clip with fractional edges: the clip test leaves area outside the clip,
-    // and the clamped pipelines rasterise none of it.
     let mut scene = Scene::default();
     scene.push_clip(Rect {
         x: 2.3,

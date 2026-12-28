@@ -1,5 +1,3 @@
-//! The plugin descriptor: its four keys, and each refusal naming the key or the line.
-
 use crate::add::descriptor::{Descriptor, parse};
 use crate::exit::{Failure, Outcome};
 
@@ -8,7 +6,6 @@ const GOOD: &str = "plugin.crate = star-rating\n\
                     plugin.android = android\n\
                     plugin.class = org.example.starrating.StarRatingPlugin\n";
 
-/// `GOOD` with the line of `key` replaced by `key = value`.
 fn with(key: &str, value: &str) -> String {
     GOOD.lines()
         .map(|line| {
@@ -97,7 +94,7 @@ fn a_path_leaving_the_folder_is_refused() {
             "rust//src",
             "rust/",
             ".",
-            // A properties value writes a backslash as two.
+            // A properties file writes a backslash as two.
             r"C:\\Windows",
             "C:rust",
             r"\\\\server\\share",
@@ -162,8 +159,6 @@ fn a_crate_name_with_a_dot_is_refused() {
     }
 }
 
-/// The characters that would end a Kotlin string or a Gradle call, a line break written as a
-/// properties escape, a NUL and non-ASCII letters: each is refused by the key's own rule.
 #[test]
 fn characters_that_break_gradle_lines_are_refused() {
     let crate_message = "plugin.crate in framebind-plugin.properties is not a Cargo package name \
@@ -197,8 +192,6 @@ fn characters_that_break_gradle_lines_are_refused() {
     }
 }
 
-/// Kotlin reserves the names made only of underscores (`_`, `__`), so such a class part could
-/// not be written into `FramebindPlugins.kt`.
 #[test]
 fn an_underscore_only_class_part_is_refused() {
     for class in ["org._.StarPlugin", "__.StarPlugin", "org.example.___"] {

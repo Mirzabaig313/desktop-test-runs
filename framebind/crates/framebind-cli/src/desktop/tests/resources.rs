@@ -1,5 +1,5 @@
-//! The resource file read back by a strict reader of its own, written from Microsoft's pages: a
-//! byte that is not where the format puts it fails the read.
+//! Reads the resource file back with a strict reader of its own, written from Microsoft's
+//! documentation.
 
 use crate::desktop::resources::{
     MAX_EXE_NAME_BYTES, MAX_ICON_BYTES, MAX_ICON_IMAGES, MAX_VERSION_BYTES, ResourceError,
@@ -11,13 +11,12 @@ const RT_GROUP_ICON: u16 = 14;
 const RT_VERSION: u16 = 16;
 const RT_MANIFEST: u16 = 24;
 
-/// The empty entry each 32-bit resource file starts with.
 const EMPTY_ENTRY: [u8; 32] = [
     0, 0, 0, 0, 0x20, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0,
 ];
 
-/// The start of a PNG of `side` by `side` pixels, padded to `length` bytes: what the writer reads.
+/// The start of a PNG, padded to `length` bytes.
 pub(super) fn png(side: u32, length: usize) -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
     png.extend(side.to_be_bytes());
@@ -26,7 +25,7 @@ pub(super) fn png(side: u32, length: usize) -> Vec<u8> {
     png
 }
 
-/// A bitmap image of `side` by `side` pixels, its height doubled for the mask.
+/// The height is doubled for the mask.
 fn bitmap(side: u32) -> Vec<u8> {
     let mut bitmap = 40_u32.to_le_bytes().to_vec();
     bitmap.extend(side.to_le_bytes());
@@ -35,7 +34,7 @@ fn bitmap(side: u32) -> Vec<u8> {
     bitmap
 }
 
-/// An icon file of `images`, each with the side its entry gives (0 for 256).
+/// Each image with the side its entry names, 0 for 256.
 pub(super) fn ico(images: &[(u8, Vec<u8>)]) -> Vec<u8> {
     let mut icon = vec![0, 0, 1, 0];
     icon.extend((images.len() as u16).to_le_bytes());
@@ -52,7 +51,7 @@ pub(super) fn ico(images: &[(u8, Vec<u8>)]) -> Vec<u8> {
     icon
 }
 
-/// Three images, two of them with a length that is no multiple of four.
+/// Two of the lengths are no multiple of four.
 fn usual_icon() -> Vec<u8> {
     ico(&[(16, bitmap(16)), (48, png(48, 61)), (0, png(256, 90))])
 }
@@ -86,8 +85,7 @@ struct Entry {
     data: Vec<u8>,
 }
 
-/// Every entry of a resource file, each header at a multiple of four, every gap zeros, and
-/// nothing after the last.
+/// Checks the alignment, the padding and that nothing follows the last entry.
 fn entries(file: &[u8]) -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut at = 0;
@@ -121,7 +119,6 @@ fn entry(file: &[u8], kind: u16) -> Entry {
     found.remove(0)
 }
 
-/// A block of a version resource, its padding checked.
 #[derive(Debug)]
 struct Block {
     key: String,
@@ -138,7 +135,6 @@ impl Block {
             .unwrap_or_else(|| panic!("no {key}"))
     }
 
-    /// The value as text, its ending zero removed.
     fn text(&self) -> String {
         assert!(self.is_text, "{} is text", self.key);
         let units: Vec<u16> = self.value.chunks(2).map(|unit| u16_of(unit, 0)).collect();
@@ -148,7 +144,6 @@ impl Block {
     }
 }
 
-/// The block at the start of `bytes`, and its length.
 fn block(bytes: &[u8]) -> (Block, usize) {
     let length = usize::from(u16_of(bytes, 0));
     let bytes = &bytes[..length];
@@ -285,7 +280,6 @@ fn the_manifest_runs_as_invoker() {
     assert_eq!(manifest.matches("requestedExecutionLevel").count(), 1);
 }
 
-/// `assemblyIdentity` is the first element inside `assembly`, as Microsoft's page requires.
 #[test]
 fn the_manifest_names_the_app_first() {
     assert!(manifest().starts_with(
@@ -468,7 +462,7 @@ fn a_truncated_ico_is_refused() {
 #[test]
 fn an_icon_offset_outside_is_refused() {
     let icon = ico(&[(16, bitmap(16))]);
-    // The offset, then the length: into the table, past the end, and a sum that overflows 32 bits.
+    // Offsets and lengths into the table, past the end, and with a sum over 32 bits.
     for (at, value) in [(18, 0), (18, 21), (18, 23), (18, u32::MAX), (14, u32::MAX)] {
         let mut changed = icon.clone();
         changed[at..at + 4].copy_from_slice(&value.to_le_bytes());
@@ -500,7 +494,7 @@ fn an_icon_image_must_match_its_entry() {
     assert_eq!(icon_refusal(&ico(&[(32, png(48, 60))])), wrong_size);
     assert_eq!(icon_refusal(&ico(&[(0, png(48, 60))])), wrong_size);
     assert_eq!(icon_refusal(&ico(&[(32, bitmap(16))])), wrong_size);
-    // One side alone: a PNG's width, then its height.
+    // A PNG's width, then its height.
     for at in [19, 23] {
         let mut oblong = png(48, 60);
         oblong[at] = 47;
@@ -514,8 +508,6 @@ fn an_icon_image_must_match_its_entry() {
     assert_eq!(icon_refusal(&ico(&[(16, odd)])), no_image);
 }
 
-/// No run of changed bytes in an icon makes the writer panic, or write a file that breaks the
-/// format.
 #[test]
 fn a_damaged_icon_never_breaks_the_file() {
     let icon = usual_icon();

@@ -12,8 +12,7 @@ use crate::vertex_format::VertexFormat;
 const COMMON: &str = include_str!("../../../shaders/common.wgsl");
 const ROUNDED_RECT: &str = include_str!("../../../shaders/rounded_rect.wgsl");
 
-/// `(location, byte size)` of each `@location` input of a shader's `vs_main`, sorted. The quads
-/// include `rounded_rect.wgsl`; to the others it is two functions they do not call.
+/// The location and the byte size of each input of `vs_main`, sorted.
 fn wgsl_attributes(body: &str) -> Vec<(u32, u32)> {
     let source = format!("{COMMON}\n{ROUNDED_RECT}\n{body}");
     let module = naga::front::wgsl::parse_str(&source).expect("shader parses");
@@ -39,7 +38,6 @@ fn wgsl_attributes(body: &str) -> Vec<(u32, u32)> {
 
 #[test]
 fn push_constants_are_48_bytes_on_both_sides() {
-    // The block `common.wgsl` gives every shader, as naga sizes it.
     let source = format!(
         "{COMMON}\n{ROUNDED_RECT}\n{}",
         include_str!("../../../shaders/quad.wgsl")
@@ -58,7 +56,6 @@ fn push_constants_are_48_bytes_on_both_sides() {
     let TypeInner::Struct { members, .. } = &blocks[0].inner else {
         panic!("the push constant block is not a struct");
     };
-    // The batch's sequence base: a `u32` right after the viewport and the atlas size.
     let base = members
         .iter()
         .find(|m| m.name.as_deref() == Some("sequence_base"))
@@ -69,7 +66,6 @@ fn push_constants_are_48_bytes_on_both_sides() {
         TypeInner::Scalar(naga::Scalar::U32)
     );
 
-    // The Rust side: the constant and the range the pipeline layouts declare.
     assert_eq!(PUSH_CONSTANT_BYTES, block_bytes);
     let range = push_constant_range();
     assert_eq!(range.size, block_bytes);
@@ -146,7 +142,7 @@ fn instance_strides_match_the_wgsl_structs() {
 
 #[test]
 fn every_pipeline_blends_premultiplied_over_in_colour_and_alpha() {
-    // The reference renderer models this blend: `src + dst * (1 - src.a)` on every channel.
+    // The reference renderer computes `src + dst * (1 - src.a)` on every channel.
     let [b] = premultiplied_over();
     assert_eq!(b.blend_enable, vk::TRUE);
     assert_eq!(
@@ -178,7 +174,7 @@ fn every_pipeline_blends_premultiplied_over_in_colour_and_alpha() {
 
 #[test]
 fn the_atlases_are_sampled_at_the_nearest_texel_clamped_to_the_edge() {
-    // The reference renderer's glyph replica reads texel `floor(uv * side)`, clamped.
+    // The reference renderer reads texel `floor(uv * side)`, clamped.
     let s = atlas_sampler_info();
     assert_eq!(
         (s.mag_filter, s.min_filter),
@@ -196,8 +192,6 @@ fn the_atlases_are_sampled_at_the_nearest_texel_clamped_to_the_edge() {
 
 #[test]
 fn scaled_glyphs_use_a_linear_clamped_sampler() {
-    // The second sampler, binding 2 of the atlas set, reads the flagged (scaled) glyphs; the
-    // first stays the nearest-texel one of the test above.
     let s = linear_atlas_sampler_info();
     assert_eq!(
         (s.mag_filter, s.min_filter),
@@ -216,7 +210,6 @@ fn scaled_glyphs_use_a_linear_clamped_sampler() {
 
 #[test]
 fn the_atlas_set_has_an_image_and_two_samplers() {
-    // The glyph shaders declare these numbers (`tests/shader_layout.rs`).
     let bindings = atlas_set_bindings();
     let got: Vec<(u32, vk::DescriptorType, u32, vk::ShaderStageFlags)> = bindings
         .iter()
@@ -248,7 +241,6 @@ fn the_pool_holds_every_binding_of_every_set() {
             .map(|s| (s.ty, s.descriptor_count))
             .collect()
     };
-    // One image and two samplers per set.
     assert_eq!(
         counts(ATLAS_SETS),
         [
@@ -284,9 +276,7 @@ fn the_variant_set_covers_four_kinds_only() {
                 unreachable!("no picture, glass or line variant")
             }
         };
-        // The variant reads the same instance struct through the same layout, and a glyph
-        // variant samples an atlas through the shared glyph pipeline layout.
-        // Compared by value: Rust promises no single address for a `const` item.
+        // Compared by value, since a `const` has no single address.
         assert_eq!(v.layout, base_layout, "{:?}: layout", v.kind);
         assert_eq!(v.samples_atlas, atlas, "{:?}: atlas", v.kind);
         assert_ne!(v.words.fragment, base_words.fragment, "{:?}", v.kind);
@@ -310,8 +300,6 @@ fn the_chosen_set_picks_each_kinds_pipeline() {
     for (kind, base) in bases {
         assert_eq!(p.pipeline(PipelineSet::Interpolated, kind), handle(base));
     }
-    // Before the position set exists its kinds read as null (which is why `VulkanBackend`
-    // chooses it only after `create_position_set` succeeded); the line has no variant.
     for (kind, base) in bases {
         let want = if kind == Kind::Line {
             handle(base)
@@ -332,7 +320,6 @@ fn the_chosen_set_picks_each_kinds_pipeline() {
         );
     }
     assert_eq!(p.pipeline(PipelineSet::Position, Kind::Line), handle(3));
-    // The interpolated set is untouched by the variants.
     assert_eq!(p.pipeline(PipelineSet::Interpolated, Kind::Quad), handle(2));
 }
 
@@ -346,8 +333,6 @@ fn the_clamped_set_picks_its_own_pipelines() {
     for (i, slot) in p.position.iter_mut().enumerate() {
         *slot = handle(10 + i as u64);
     }
-    // Before the set is made its five kinds read as null, as the position set's four do. The
-    // line's clip test pipeline is today's in every set.
     for variant in &CLAMPED_VARIANTS {
         assert_eq!(
             p.pipeline(PipelineSet::Clamped, variant.kind),
@@ -365,10 +350,9 @@ fn the_clamped_set_picks_its_own_pipelines() {
         vk::Pipeline::null()
     );
     assert!(!p.has_clamped_set());
-    // One pipeline is not the set: the lab's check needs all five.
+    // The set counts as made only when all of it is.
     p.clamped[0] = handle(20);
     assert!(!p.has_clamped_set());
-    // The line is part of it: four of five are not the set.
     for (i, slot) in p.clamped.iter_mut().enumerate().take(4) {
         *slot = handle(20 + i as u64);
     }
@@ -376,7 +360,6 @@ fn the_clamped_set_picks_its_own_pipelines() {
     for (i, slot) in p.clamped.iter_mut().enumerate() {
         *slot = handle(20 + i as u64);
     }
-    // The picture's is part of it too.
     assert!(!p.has_clamped_set());
     p.pictures.put(PictureVariant::Clamped, handle(29));
     assert!(p.has_clamped_set());
@@ -389,7 +372,6 @@ fn the_clamped_set_picks_its_own_pipelines() {
             variant.kind
         );
     }
-    // A line with no clip test is the set's own pipeline, and one with the test is today's.
     assert_eq!(
         p.line_pipeline(LineRoute::WithoutClipTest, RenderPassUse::ColourOnly),
         p.pipeline(PipelineSet::Clamped, Kind::Line)
@@ -402,7 +384,6 @@ fn the_clamped_set_picks_its_own_pipelines() {
         p.line_pipeline(LineRoute::WithClipTest, RenderPassUse::ColourOnly),
         handle(3)
     );
-    // The other sets are untouched.
     assert_eq!(p.pipeline(PipelineSet::Position, Kind::Quad), handle(11));
     assert_eq!(p.pipeline(PipelineSet::Position, Kind::Line), handle(3));
     assert_eq!(p.pipeline(PipelineSet::Interpolated, Kind::Quad), handle(2));
@@ -413,7 +394,6 @@ fn each_set_and_pass_b_has_its_picture_pipeline() {
     use ash::vk::Handle;
     let handle = |n: u64| vk::Pipeline::from_raw(n);
     let mut p = Pipelines::null();
-    // None before its set is made.
     for set in [
         PipelineSet::Interpolated,
         PipelineSet::Position,
@@ -467,13 +447,11 @@ fn a_pipeline_ref_resolves_to_its_own_slot() {
     }
     let pass = RenderPassUse::ColourDepth;
     let resolved = |pipeline| p.pipeline_for(pipeline);
-    // Pass A's flat pipeline writes depth, the runs' does not: each pass has its own.
     assert_eq!(resolved(PipelineRef::Opaque(pass)), handle(7));
     assert_eq!(
         resolved(PipelineRef::Opaque(RenderPassUse::ColourOnly)),
         handle(6)
     );
-    // Pass B's kinds are the slots of `PASS_B_VARIANTS`; its two lines are the last two.
     for (kind, slot) in [
         (Kind::Shadow, 10),
         (Kind::Quad, 11),
@@ -490,7 +468,6 @@ fn a_pipeline_ref_resolves_to_its_own_slot() {
         resolved(PipelineRef::Line(LineRoute::WithClipTest, pass)),
         handle(15)
     );
-    // The colour-only pass reads today's pipelines.
     assert_eq!(
         resolved(PipelineRef::Kind(PipelineSet::Interpolated, Kind::Quad)),
         handle(2)
@@ -529,8 +506,6 @@ fn a_bind_follows_how_its_pipeline_was_made() {
         Kind::ColorGlyph => colour,
         Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Picture | Kind::Line => plain,
     };
-    // Today's five pipelines and the two sets of the colour-only pass: `create_pipelines` gives
-    // the glyph layout to the two glyph kinds and the plain one to the rest.
     let kinds = [
         Kind::Shadow,
         Kind::Quad,
@@ -549,7 +524,6 @@ fn a_bind_follows_how_its_pipeline_was_made() {
             assert_eq!(bound, expected(kind), "{set:?} {kind:?}");
         }
     }
-    // `create_variants` picks the layout by `samples_atlas`, in every variant set.
     for variants in [&POSITION_VARIANTS[..], &CLAMPED_VARIANTS[..]] {
         for variant in variants {
             let bound = PipelineRef::Kind(PipelineSet::Position, variant.kind).binding();
@@ -579,7 +553,6 @@ fn a_bind_follows_how_its_pipeline_was_made() {
             variant.kind
         );
     }
-    // The lines of either pass and the flat opaque pipelines are made with the plain layout.
     for pass in [RenderPassUse::ColourOnly, RenderPassUse::ColourDepth] {
         for route in [LineRoute::WithClipTest, LineRoute::WithoutClipTest] {
             assert_eq!(PipelineRef::Line(route, pass).binding(), plain);
@@ -590,8 +563,6 @@ fn a_bind_follows_how_its_pipeline_was_made() {
 
 #[test]
 fn the_clamped_set_mirrors_the_position_set() {
-    // The same kinds in the same order, through the same instance layouts and pipeline
-    // layouts, each with its own shaders; the line comes last, as it has no position variant.
     assert_eq!(CLAMPED_VARIANTS.len(), POSITION_VARIANTS.len() + 1);
     for (clamped, position) in CLAMPED_VARIANTS.iter().zip(&POSITION_VARIANTS) {
         assert_eq!(clamped.kind, position.kind);
@@ -608,7 +579,6 @@ fn the_clamped_set_mirrors_the_position_set() {
     assert_ne!(line.words.fragment, LINE.fragment);
 }
 
-/// The scalar kind, component count and byte size of one attribute format of the opaque layout.
 fn opaque_format_shape(format: VertexFormat) -> (naga::ScalarKind, u32, u32) {
     match format {
         U16X4 => (naga::ScalarKind::Uint, 4, 8),
@@ -618,8 +588,7 @@ fn opaque_format_shape(format: VertexFormat) -> (naga::ScalarKind, u32, u32) {
     }
 }
 
-/// The scalar kind and component count of each `@location` input of `opaque.wgsl`'s `vs_main`,
-/// by location.
+/// The scalar kind and component count of each input of `opaque.wgsl`, by location.
 fn opaque_shader_inputs() -> Vec<(u32, naga::ScalarKind, u32)> {
     let source = format!("{COMMON}\n{}", include_str!("../../../shaders/opaque.wgsl"));
     let module = naga::front::wgsl::parse_str(&source).expect("shader parses");
@@ -654,8 +623,6 @@ fn the_opaque_vertex_reads_32_bytes() {
     use crate::instances::OpaqueInstance;
     assert_eq!(size_of::<OpaqueInstance>(), 32);
     assert_eq!(OPAQUE_LAYOUT.stride, 32);
-    // The Rust field offsets, written out: the rectangle first, the fill after it at a 4-byte
-    // boundary, the sequence number after that, 4 bytes of padding last.
     assert_eq!(offset_of!(OpaqueInstance, rect), 0);
     assert_eq!(offset_of!(OpaqueInstance, fill), 8);
     assert_eq!(offset_of!(OpaqueInstance, sequence), 24);
@@ -664,7 +631,6 @@ fn the_opaque_vertex_reads_32_bytes() {
         [(U16X4, 0), (F4, 8), (U1, 24)],
         "rect, fill, sequence at locations 0, 1 and 2"
     );
-    // Each attribute lies past the one before it and inside the stride.
     let mut end = 0;
     for &(format, offset) in OPAQUE_LAYOUT.attrs {
         let (_, _, bytes) = opaque_format_shape(format);
@@ -674,7 +640,6 @@ fn the_opaque_vertex_reads_32_bytes() {
     }
     assert_eq!(end, 28, "28 bytes are read, the last 4 are padding");
     assert!(end <= OPAQUE_LAYOUT.stride);
-    // The shader declares what the formats feed: location i reads attribute i's kind and width.
     let declared: Vec<_> = (0u32..)
         .zip(OPAQUE_LAYOUT.attrs)
         .map(|(location, &(format, _))| {
@@ -685,10 +650,8 @@ fn the_opaque_vertex_reads_32_bytes() {
     assert_eq!(declared, opaque_shader_inputs());
 }
 
-/// Every attribute of every layout table, as the `vk::Format` the table held when the tables
-/// named Vulkan formats directly: the pipelines see the same vertex input as before.
 #[test]
-fn every_vulkan_format_is_unchanged() {
+fn every_attribute_has_its_vulkan_format() {
     use super::pass_b::{
         COLOR_GLYPH_DEPTH_LAYOUT, LINE_DEPTH_LAYOUT, QUAD_DEPTH_LAYOUT, SHADOW_DEPTH_LAYOUT,
     };

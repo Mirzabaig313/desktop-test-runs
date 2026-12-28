@@ -1,4 +1,4 @@
-//! The plans of frames that follow one another: which layers a backend would not blur again.
+//! Which layers a backend would not blur again in the next frame.
 
 use super::super::pass::{GlassFrame, GlassFrames};
 use crate::color::Rgba;

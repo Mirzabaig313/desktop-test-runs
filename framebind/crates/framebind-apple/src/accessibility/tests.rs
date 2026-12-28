@@ -1,6 +1,4 @@
-//! The glue on the Mac host, with `FakePort` for UIKit: when a tree is built, how an element's
-//! action reaches the app (the queue, the hook, `busy` and its retry), the pacing, the
-//! background and the deactivation, the borrows, and the heap of each per-event path.
+//! The glue with `FakePort` as the platform.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -20,10 +18,8 @@ use crate::test_support::{
     other_hook, reachable, test_hook,
 };
 
-/// The gallery's scale: points to pixels.
 const SCALE: f32 = 2.0;
 
-/// The gallery on Home with the glue attached to a stand-in view and the counting hook.
 struct Glue {
     app: App,
     now_ns: i64,
@@ -43,7 +39,7 @@ impl Glue {
         }
     }
 
-    /// A glue that UIKit has asked once: its tree is built.
+    /// With the tree built.
     fn asked() -> Glue {
         let mut glue = Glue::new();
         assert!(!glue.ask().is_null(), "the view's elements");
@@ -51,12 +47,10 @@ impl Glue {
         glue
     }
 
-    /// UIKit's question for the view's elements.
     fn ask(&mut self) -> *mut c_void {
         self.accessibility.elements(&mut self.app, SCALE)
     }
 
-    /// One frame and its sync, as `HostCore::frame` runs them.
     fn frame(&mut self) {
         self.now_ns += FRAME_NS;
         self.app.frame(self.now_ns);
@@ -64,14 +58,12 @@ impl Glue {
             .sync(&mut self.app, SCALE, Some(self.now_ns));
     }
 
-    /// Frames until a transition and the pacing's interval are over.
     fn settle(&mut self) {
         for _ in 0..90 {
             self.frame();
         }
     }
 
-    /// The element labelled `text` in the glue's tree.
     fn node(&self, text: &str) -> NodeId {
         self.accessibility
             .shared()
@@ -79,20 +71,19 @@ impl Glue {
             .expect("the tree is free")
     }
 
-    /// An element's action, as an element method makes it: inside a question.
+    /// Queues an action as an element does, inside a question.
     fn act(&self, node: NodeId, action: Action) -> bool {
         let shared = self.accessibility.shared();
         let _question = shared.question();
         shared.queue(node, action)
     }
 
-    /// Whether the app keeps an announcement: true only while accessibility is on in the app.
+    /// The app keeps an announcement only while accessibility is on.
     fn app_is_active(&mut self) -> bool {
         self.app.update(|| announce("Probe", Urgency::Polite));
         AppCounts::of(&self.app).pending_announcements > 0
     }
 
-    /// Whether the glue's tree holds a reachable tab labelled `text`.
     fn shows_tab(&self, text: &str) -> bool {
         self.accessibility
             .shared()
@@ -108,7 +99,6 @@ impl Glue {
             .expect("the tree is free")
     }
 
-    /// Whether the glue's tree holds an element labelled `text`.
     fn shows(&self, text: &str) -> bool {
         self.accessibility
             .shared()
@@ -117,7 +107,7 @@ impl Glue {
     }
 }
 
-/// A stand-in for the host view's address: the glue keeps it and never reads through it.
+/// The glue never reads through it.
 fn view() -> NonNull<c_void> {
     NonNull::dangling()
 }
@@ -197,8 +187,7 @@ fn forty_actions_call_the_hook_once() {
     assert_eq!(glue.accessibility.shared().refused(), 8);
 }
 
-/// Runs `first` then `second` on Home's counter through one flush, and answers whether the
-/// count shows 2 after.
+/// Whether the counter shows 2 after `first` and `second` ran in one flush.
 fn count_after(first: &str, second: &str) -> bool {
     let mut glue = Glue::asked();
     let (a, b) = (glue.node(first), glue.node(second));
@@ -212,7 +201,6 @@ fn count_after(first: &str, second: &str) -> bool {
 
 #[test]
 fn the_flush_runs_queued_actions_in_order() {
-    // Add, reset, reset leaves 0; reset, add, add leaves 2.
     assert!(!count_after("Add one", "Reset"), "the reset ran last");
     assert!(count_after("Reset", "Add one"), "reset, add, add");
 }
@@ -350,7 +338,7 @@ fn an_action_before_attach_is_refused() {
     accessibility.appear(true);
     let flushed = accessibility.flush(&mut app, SCALE);
     assert!(!flushed.frame_wanted());
-    // `appear` is ignored before attach, so no tree is built and the queue finds no node.
+    // Ignored before attach, so there is no tree and the queue finds no node.
     let shared = accessibility.shared();
     let node = shared.read_tree(|tree| tree.state().root().locate().0);
     assert!(
@@ -479,7 +467,7 @@ fn a_hit_uses_the_scale_the_tree_was_built_with() {
             }
         })
         .expect("the tree is free");
-    // The density changed and no sync has rebuilt the tree's frames yet.
+    // The density changed, but no sync has rebuilt the tree's frames.
     let found = glue
         .accessibility
         .hit_test(&mut glue.app, SCALE * 2.0, x + w / 2.0, y + h / 2.0);
@@ -487,7 +475,7 @@ fn a_hit_uses_the_scale_the_tree_was_built_with() {
     assert_eq!(fake_log().last_target, Some(Target::Element(add)));
 }
 
-/// Frames for `seconds`, with a question each `every` seconds when one is given.
+/// Draws frames for `seconds`, asking a question each `every` seconds.
 fn frames_for(glue: &mut Glue, seconds: i64, every: Option<i64>) {
     let frames = seconds * 1_000_000_000 / FRAME_NS;
     let every = every.map(|s| s * 1_000_000_000 / FRAME_NS);
@@ -503,7 +491,7 @@ fn frames_for(glue: &mut Glue, seconds: i64, every: Option<i64>) {
 fn an_unasked_tree_with_no_assistive_technology_is_dropped() {
     let mut glue = Glue::asked();
     const { assert!(UNASKED_TREE_LIMIT_NS == 30_000_000_000) };
-    // The question was stamped by the first of `asked`'s 90 frames, 1.5 s ago.
+    // `asked` drew 90 frames after its question, which is 1.5 s.
     frames_for(&mut glue, 28, None);
     assert!(glue.accessibility.shared().has_tree(), "kept before 30 s");
     frames_for(&mut glue, 1, None);
@@ -516,7 +504,6 @@ fn an_unasked_tree_with_no_assistive_technology_is_dropped() {
     assert!(glue.accessibility.shared().has_tree());
 }
 
-/// Tab, as the keyboard sends it.
 fn tab(glue: &mut Glue) {
     let moved = glue
         .app
@@ -678,7 +665,6 @@ fn urgent_changes_go_at_once() {
     assert!(glue.shows("1"));
 }
 
-/// Opens the List page through its Home row, as an element's click does, and settles.
 fn open_list(glue: &mut Glue) {
     assert!(glue.act(glue.node("List"), Action::Click));
     glue.accessibility.flush(&mut glue.app, SCALE);
@@ -757,7 +743,6 @@ fn a_plan_is_posted_by_its_caller() {
     assert_eq!(again.postings(), 0, "each plan is posted once");
 }
 
-/// A window holding a leaf button with a label child, and a group holding two buttons.
 fn focus_tree() -> Tree {
     let bounds = Rect::new(0.0, 0.0, 100.0, 40.0);
     let mut root = Node::new(Role::Window);
@@ -907,12 +892,10 @@ fn a_changed_sync_counts_its_heap() {
     assert_eq!(ops, CHANGED_SYNC_OPS);
 }
 
-/// Nodes [`warm_arena`] makes and frees: far more than the gallery's Home holds.
 const WARM_NODES: usize = 4_096;
 
-/// Grows the app's reactive arena by [`WARM_NODES`] and frees them again: their slots stay, so the
-/// measured sync takes free slots and never pays for the arena's amortized growth, whichever tests
-/// ran before it in the process.
+/// Makes and frees nodes, so that the measured sync finds free slots and does not pay for the
+/// arena's growth, whichever tests ran before.
 fn warm_arena() {
     let scope = create_root_scope();
     scope.run(|| {
@@ -923,16 +906,7 @@ fn warm_arena() {
     scope.dispose();
 }
 
-/// The heap operations of a sync after one label changed on Home, recorded on the first run:
-/// 386, then 390 since Home has a tree for each layout (2026-12-14: the layout's box and its
-/// keyed binding are four more nodes the consumer reads), then 401 since Home lists a tenth page
-/// (2026-12-16: the Lists row's nodes, which the consumer reads too), then 412 since Home lists an
-/// eleventh page (2026-12-19: the Desktop row's nodes). 416 since the test warms the reactive arena
-/// first (2026-12-23): the count read 412 or 416 by which tests ran before it in the process (the
-/// arena's amortized growth fell in the measured sync or not), and reads 416 alone and in the whole
-/// crate's run with the arena warmed. 427 since Home lists a twelfth page (2026-12-25, corrected
-/// 2026-12-26: the Images row's nodes, 11 as for each page before; 416 still held at the last commit
-/// before that page).
+/// Heap operations of a sync after one label changed on Home. Recorded. Grows with Home's nodes.
 const CHANGED_SYNC_OPS: u64 = 427;
 
 #[test]
@@ -945,9 +919,7 @@ fn a_flushed_action_counts_its_heap() {
     assert_eq!(ops, FLUSHED_ACTION_OPS);
 }
 
-/// The heap operations of a flush that runs one queued click, recorded on the first run (34
-/// before effect and memo reruns kept their lists' room, 2026-12-17, then 16 before a set
-/// reused its box, 2026-12-18).
+/// Heap operations of a flush with one queued click. Recorded.
 const FLUSHED_ACTION_OPS: u64 = 12;
 
 #[test]
@@ -1000,7 +972,6 @@ fn the_debug_output_holds_counts_only() {
     assert!(printed[2].contains("postings: 1"), "{}", printed[2]);
 }
 
-/// The hook's type is what the shell passes: a C function and its context.
 #[test]
 fn a_hook_runs_its_function_with_its_context() {
     extern "C" fn mark(context: *mut c_void) {

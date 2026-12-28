@@ -1,11 +1,9 @@
-//! What our data source sends on `send`, on a `clip-writer` thread: the clip's bytes into the
-//! descriptor the compositor passed, bounded in time ([`MAX_CLIP_SEND_MS`]), so a reader that
-//! reads slowly or never holds neither the UI thread nor the thread for long. At most
-//! [`MAX_CLIP_WRITERS`] run at once; a send past them is refused by closing its descriptor
-//! unwritten, which the other client reads as an empty clip.
+//! Sends our clip to another client on a `clip-writer` thread, because that client decides how fast
+//! it reads. Time and the number of threads are limited. A send past the limit closes its
+//! descriptor unwritten, which reads as an empty clip.
 //!
-//! A thread shares the clip's text with the clipboard ([`Payload::Text`]): when the clip is
-//! cancelled or cleared during a send, the text is wiped as the send ends.
+//! A thread shares the clip's text, so a clip that is cleared during a send is wiped when the send
+//! ends.
 
 use std::io::{self, ErrorKind};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,29 +15,24 @@ use framebind_text::unwind::drop_panic_payload;
 use super::Payload;
 use super::reader::WaitStep;
 
-/// How long one send may take, in ms. Past it the send ends, cut short, and its descriptor is
-/// closed.
+/// A send that takes longer is cut off.
 pub(crate) const MAX_CLIP_SEND_MS: u32 = 2_000;
 
-/// How many `clip-writer` threads run at once.
 pub(crate) const MAX_CLIP_WRITERS: usize = 2;
 
-/// The thread's name.
 const WRITER_NAME: &str = "clip-writer";
 
-/// The bytes one write takes at most: a pipe that is writable takes this many without blocking.
+/// A pipe that is ready to write takes this many bytes without blocking.
 const CHUNK_BYTES: usize = 4_096;
 
-/// The descriptor a send writes into, as the send sees it.
+/// Where a send writes to.
 pub(crate) trait ClipSink {
-    /// Waits at most `timeout_ms` for room to write.
+    /// Waits at most `timeout_ms` for room.
     fn wait_writable(&mut self, timeout_ms: u32) -> WaitStep;
-    /// One write.
     fn write(&mut self, data: &[u8]) -> io::Result<usize>;
 }
 
-/// Writes all of `data` into `sink` within `bound_ms`, on the clock `now_ms`. False when it ended
-/// before the last byte: the bound, a failed write, or a reader that closed its end.
+/// Writes all of `data`. False if it took too long, the write failed or the reader closed its end.
 pub(crate) fn write_clip(
     sink: &mut impl ClipSink,
     data: &[u8],
@@ -70,14 +63,13 @@ pub(crate) fn write_clip(
     true
 }
 
-/// The `clip-writer` threads that run.
+/// The running `clip-writer` threads.
 #[derive(Default)]
 pub(crate) struct Writers {
     running: Arc<AtomicUsize>,
 }
 
-/// Counts a writer while it lives: dropped as its thread ends, on unwind too, or with the
-/// closure of a thread the system refused to start.
+/// Counts a writer while it lives. Also dropped on a panic or when the thread cannot start.
 struct Running(Arc<AtomicUsize>);
 
 impl Drop for Running {
@@ -87,15 +79,13 @@ impl Drop for Running {
 }
 
 impl Writers {
-    /// How many run now.
     #[cfg(test)]
     pub(crate) fn running(&self) -> usize {
         self.running.load(Ordering::Acquire)
     }
 
-    /// Starts a `clip-writer` thread that writes `payload` into `sink`, on the clock `now_ms`.
-    /// False, with `sink` dropped (its descriptor closed) unwritten, when [`MAX_CLIP_WRITERS`]
-    /// run already or the system refused the thread. A panic in the write ends that send only.
+    /// Starts a thread that writes `payload`. False if too many run already or the thread cannot
+    /// start. `sink` is then dropped. A panic ends only this send.
     pub(crate) fn spawn<S, C>(&self, sink: S, payload: Payload, now_ms: C) -> bool
     where
         S: ClipSink + Send + 'static,
@@ -113,8 +103,8 @@ impl Writers {
         std::thread::Builder::new()
             .name(WRITER_NAME.to_owned())
             .spawn(move || {
-                // Declared first, dropped last: the count is put right before the descriptor
-                // closes, so a reader that sees the end finds the room for another send.
+                // `_running` drops before `sink`, so a reader that sees the end can start another
+                // send.
                 let mut sink = sink;
                 let _running = running;
                 let sent = catch_unwind(AssertUnwindSafe(|| {

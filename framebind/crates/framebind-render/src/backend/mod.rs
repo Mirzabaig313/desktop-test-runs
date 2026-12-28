@@ -1,5 +1,4 @@
-//! The renderer interface the app's render thread talks to. Platform- and
-//! API-neutral: the Vulkan implementation lives in `vulkan`.
+//! The interface between the render thread and a renderer. It names no graphics API.
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,20 +14,19 @@ mod deadline;
 
 pub use deadline::BackendDeadline;
 
-/// The number of the frame, counted from a frame whose GPU work the system refuses, by whose draw a
-/// backend has found that out and answers [`RenderError::SurfaceLost`]: it looks at a frame's result
-/// only when it needs that frame's slot again.
+/// By this frame a backend has reported a lost GPU as [`RenderError::SurfaceLost`], counted from
+/// the frame whose work the system refused. A frame's result is read only when its slot is needed
+/// again.
 pub const FAILED_FRAME_FOUND_BY: u32 = crate::frame::FRAMES_IN_FLIGHT + 1;
 
 /// The two glyph atlas textures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Atlas {
-    /// R8 coverage for ordinary glyphs, tinted with the text color.
+    /// R8 coverage of ordinary glyphs, tinted with the text colour.
     Grey,
-    /// RGBA8 for color glyphs (emoji): straight (not premultiplied) sRGB, 4 bytes per texel
-    /// in R, G, B, A order. The texture is `R8G8B8A8_SRGB`, so sampling returns linear color
-    /// and the shader premultiplies it.
+    /// Straight sRGB RGBA8 of colour glyphs (emoji), 4 bytes per texel. The texture is
+    /// `R8G8B8A8_SRGB`, so sampling gives linear colour. The shader premultiplies it.
     Color,
 }
 
@@ -42,40 +40,32 @@ impl Atlas {
     }
 }
 
-/// The most picture texture slots a renderer holds: a [`TextureSlot`] names one of
-/// `0..MAX_PICTURE_TEXTURES`, and a [`SlotSet`] holds one bit for each.
+/// The number of picture slots. A [`TextureSlot`] names one of `0..MAX_PICTURE_TEXTURES`.
 pub const MAX_PICTURE_TEXTURES: u32 = 128;
 
-/// The longest side of a picture a [`PictureUpload::Create`] may carry, in px. The picture plan
-/// refuses a create with a side of 0 or past it. [`MAX_PENDING_PICTURE_BYTES`] caps one create at
-/// 8,388,608 texels (32 MiB of RGBA), so a create of 4,096 by 4,096 (64 MiB) is always refused;
-/// the framework's image cache keeps a decoded picture within `MAX_DECODED_IMAGE_BYTES`
-/// (16 MiB).
+/// The longest side of a [`PictureUpload::Create`], in px. [`MAX_PENDING_PICTURE_BYTES`] also
+/// applies, so a create of 4,096 by 4,096 is refused.
 pub const MAX_PICTURE_SIDE_PX: u32 = 4096;
 
-/// The most bytes of picture creates a renderer keeps waiting to be drawn, each create's whole
-/// buffer counted (its capacity, which a decoder's truncated buffer can hold past its length):
-/// the creates of frames skipped since the last drawn one and of packets replaced before they
-/// were drawn, together. The picture plan refuses a create that would take the waiting bytes
-/// past it, wipes its pixels and marks its slot failed. The plan counts a replaced packet's
-/// creates once the render thread takes the packet; before that, a create the host took whose
-/// picture the image cache then released stays in the render thread's inbox with no byte bound.
+/// The most bytes of picture creates that wait to be drawn, counted by buffer capacity. They pile
+/// up when frames are skipped or packets replaced. A create that would exceed the limit is refused:
+/// its pixels are wiped and its slot is marked failed.
+///
+/// Packets that still sit in the render thread's inbox are not counted.
 pub const MAX_PENDING_PICTURE_BYTES: usize = 32 * 1024 * 1024;
 
-// A `SlotSet` is one bit for each slot.
 const _: () = assert!(MAX_PICTURE_TEXTURES == u128::BITS);
 
-/// One of the renderer's picture slots: where the pixels of one picture live, as a texture of
-/// its own or a region of an atlas, as the backend chooses. A slot gets its pixels through a
-/// [`PictureUpload::Create`] and gives them up through a [`PictureUpload::Release`].
+/// A renderer's place for one picture, filled by [`PictureUpload::Create`] and freed by
+/// [`PictureUpload::Release`]. The backend chooses whether it is a texture or a region of an atlas.
 ///
-/// An index at or past [`MAX_PICTURE_TEXTURES`] names no slot: the scene drops a picture of it
-/// and the picture plan refuses its upload steps.
+/// An index at or past [`MAX_PICTURE_TEXTURES`] names no slot: the scene drops pictures that use
+/// it, and uploads to it are refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextureSlot(u32);
 
 impl TextureSlot {
-    /// The slot of `index`.
+    /// The slot with this index.
     pub const fn new(index: u32) -> Self {
         Self(index)
     }
@@ -85,25 +75,24 @@ impl TextureSlot {
         self.0
     }
 
-    /// Whether the index names a slot: it is below [`MAX_PICTURE_TEXTURES`].
+    /// Whether the index is below [`MAX_PICTURE_TEXTURES`].
     pub(crate) const fn exists(self) -> bool {
         self.0 < MAX_PICTURE_TEXTURES
     }
 }
 
-/// A set of picture slots, one bit for each of the [`MAX_PICTURE_TEXTURES`]: no heap, and
-/// `Copy`.
+/// A set of picture slots, stored as one bit per slot.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct SlotSet(u128);
 
 impl SlotSet {
-    /// The set with no slot.
+    /// An empty set.
     pub const fn new() -> Self {
         Self(0)
     }
 
-    /// Adds `slot`; false when it was in the set already or names no slot (an index at or past
-    /// [`MAX_PICTURE_TEXTURES`]), which leaves the set as it was.
+    /// Adds `slot`. Returns false when the set already has it, or when its index is not below
+    /// [`MAX_PICTURE_TEXTURES`].
     pub fn insert(&mut self, slot: TextureSlot) -> bool {
         let Some(bit) = Self::bit(slot) else {
             return false;
@@ -113,7 +102,7 @@ impl SlotSet {
         added
     }
 
-    /// Takes `slot` out; false when it was not in the set.
+    /// Removes `slot`. Returns false when the set does not have it.
     pub fn remove(&mut self, slot: TextureSlot) -> bool {
         let Some(bit) = Self::bit(slot) else {
             return false;
@@ -128,7 +117,7 @@ impl SlotSet {
         Self::bit(slot).is_some_and(|bit| self.0 & bit != 0)
     }
 
-    /// Whether the set holds no slot.
+    /// Whether the set is empty.
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -140,13 +129,11 @@ impl SlotSet {
             .filter(move |&slot| self.contains(slot))
     }
 
-    /// The bit of `slot`, or `None` when it names no slot.
     fn bit(slot: TextureSlot) -> Option<u128> {
         slot.exists().then(|| 1u128 << slot.0)
     }
 }
 
-/// Prints the indices of the slots in the set.
 impl fmt::Debug for SlotSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_set()
@@ -155,40 +142,37 @@ impl fmt::Debug for SlotSet {
     }
 }
 
-/// One step of a picture slot's life, carried in [`TextureUpload::Picture`]. It is not `Clone`,
-/// so no copy of the pixels is made by accident.
+/// One step in the life of a picture slot. Not `Clone`, so pixels are never copied by accident.
 #[derive(PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PictureUpload {
-    /// Gives `slot`, which holds no picture, the picture `pixels`. The picture plan refuses a
-    /// create into a slot that holds one, with a side of 0 or past [`MAX_PICTURE_SIDE_PX`], with
-    /// pixels of another length than `width × height × 4`, or past
-    /// [`MAX_PENDING_PICTURE_BYTES`]; it wipes the pixels of a refused create and marks its slot
-    /// failed.
+    /// Puts a picture into `slot`.
+    ///
+    /// A create is refused when the slot already holds a picture, when a side is 0 or longer than
+    /// [`MAX_PICTURE_SIDE_PX`], when `pixels` has the wrong length, or when it would exceed
+    /// [`MAX_PENDING_PICTURE_BYTES`]. A refused create is wiped and its slot marked failed.
     Create {
-        /// The slot that takes the picture.
+        /// The slot to fill.
         slot: TextureSlot,
-        /// The width in texels.
+        /// Width in texels.
         width: u32,
-        /// The height in texels.
+        /// Height in texels.
         height: u32,
-        /// The picture has no alpha: every texel is opaque.
+        /// Whether every texel has full alpha.
         opaque: bool,
-        /// Tightly packed rows of premultiplied, sRGB-encoded RGBA, 4 bytes a texel in R, G, B, A
-        /// order, `width × height × 4` bytes; wiped when the upload is dropped.
+        /// Premultiplied, sRGB-encoded RGBA, `width * height * 4` bytes without row padding. Wiped
+        /// on drop.
         pixels: Vec<u8>,
     },
-    /// Frees `slot`'s picture. The picture plan refuses a release of a slot that holds none, and
-    /// cancels a release that follows a create of the same slot still waiting to be drawn: both
-    /// go, and the create's pixels are wiped.
+    /// Frees the picture of `slot`. Refused when the slot holds none. A release cancels a create of
+    /// the same slot that is still waiting to be drawn, and the create's pixels are wiped.
     Release {
         /// The slot to free.
         slot: TextureSlot,
     },
 }
 
-/// Prints each step's slot and sizes; a create prints its byte count as `pixels_len`, never the
-/// pixels: a picture is the user's content (rule 7).
+/// Prints the length of the pixels, never the pixels: a picture is the user's content.
 impl fmt::Debug for PictureUpload {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -214,8 +198,6 @@ impl fmt::Debug for PictureUpload {
     }
 }
 
-/// A create's pixels are wiped when it goes, however it goes: recorded, refused, cancelled, or
-/// dropped with the backend. The whole buffer is wiped, the spare capacity past its length too.
 impl Drop for PictureUpload {
     fn drop(&mut self) {
         if let PictureUpload::Create { pixels, .. } = self {
@@ -224,29 +206,21 @@ impl Drop for PictureUpload {
     }
 }
 
-/// One step of an upload stream: a glyph atlas's step, each atlas with its own stream told apart
-/// by [`TextureUpload::atlas`], or a picture slot's step ([`TextureUpload::Picture`]). An atlas's
-/// stream starts with a resize, and a resize makes a new texture whose every texel is zero.
+/// One upload step, for a glyph atlas or a picture slot. Each atlas has its own stream, which
+/// begins with a resize.
 ///
-/// **A backend must zero that texture itself**, as graphics APIs hand out memory with what was in
-/// it: after a resize the stream sends only the texels that are not zero. A new atlas sends its
-/// glyphs, a grown one its old, smaller square. A backend that leaves the rest as it was shows old
-/// memory in place of empty texels.
+/// **A resize makes a texture that the backend must zero itself.** Later steps send only texels
+/// that are not zero, so whatever the graphics API left in the memory would show.
 ///
-/// A region may overlap one before it in the same frame (the old square, then a glyph in its free
-/// room): the later one wins. An API that leaves the order of the regions of one copy command open,
-/// or does not allow them to overlap, as Vulkan, needs a command of its own for the later one.
-///
-/// The grey atlas keeps the variant names it had before the color atlas existed.
+/// Regions in one frame may overlap, and the later one wins. Vulkan does not order the regions of
+/// one copy command, so overlapping regions need separate commands.
 #[derive(PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextureUpload {
-    /// (Re)create the square grey atlas with this side in pixels. The backend sets every texel of
-    /// it to zero; no region or clear that covers it need follow.
+    /// Creates or replaces the square grey atlas with this side in texels, every texel zero.
     Resize(u32),
-    /// Tightly packed R8 rows of width `w` for the grey atlas; `data.len() == w * h`. A
-    /// region that does not fit the atlas, or whose data has another length, is dropped with a
-    /// warning by the Vulkan backend.
+    /// R8 rows for the grey atlas, `w * h` bytes without row padding. The Vulkan backend drops a
+    /// region that does not fit the atlas or has the wrong length, with a warning.
     Region {
         /// Left edge in the atlas, in texels.
         x: u32,
@@ -256,14 +230,13 @@ pub enum TextureUpload {
         w: u32,
         /// Height in texels.
         h: u32,
-        /// The texels, row by row; wiped when the upload is dropped.
+        /// The texels, row by row. Wiped on drop.
         data: Vec<u8>,
     },
-    /// (Re)create the square color atlas with this side in pixels, every texel of it set to zero
-    /// by the backend (see [`TextureUpload::Resize`]).
+    /// Creates or replaces the square colour atlas with this side in texels, every texel zero.
     ColorResize(u32),
-    /// Tightly packed RGBA rows of width `w` for the color atlas (see [`Atlas::Color`]);
-    /// `data.len() == w * h * 4`.
+    /// RGBA rows for the colour atlas, `w * h * 4` bytes without row padding (see
+    /// [`Atlas::Color`]).
     ColorRegion {
         /// Left edge in the atlas, in texels.
         x: u32,
@@ -273,18 +246,14 @@ pub enum TextureUpload {
         w: u32,
         /// Height in texels.
         h: u32,
-        /// The texels, row by row, 4 bytes each; wiped when the upload is dropped.
+        /// The texels, row by row. Wiped on drop.
         data: Vec<u8>,
     },
-    /// Every texel of the grey atlas becomes zero: a blank atlas without a full region's
-    /// bytes, so wiping a large atlas allocates nothing.
+    /// Sets every texel of the grey atlas to zero.
     Clear,
-    /// Every texel of the color atlas becomes zero (see [`TextureUpload::Clear`]).
+    /// Sets every texel of the colour atlas to zero.
     ColorClear,
-    /// A picture slot's step. The Vulkan and the Metal backend apply the steps their
-    /// picture plan keeps, with a texture of its own for each slot. The CPU reference
-    /// ([`ReferenceAtlases::apply`](crate::testing::reference::ReferenceAtlases::apply)) applies
-    /// the steps the picture plan keeps.
+    /// A step for a picture slot.
     Picture(PictureUpload),
 }
 
@@ -327,9 +296,8 @@ impl TextureUpload {
     }
 }
 
-/// Prints each step's kind and size; a region prints its byte count as `data_len`, never the
-/// bytes and never its place in the atlas: glyph pixels, and which cell of the atlas a glyph
-/// took, can show what text was drawn (rule 7).
+/// Prints the size of a region, but neither its bytes nor its place: both can show what text was
+/// drawn.
 impl fmt::Debug for TextureUpload {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -348,7 +316,6 @@ impl fmt::Debug for TextureUpload {
     }
 }
 
-/// A region as `name { w, h, data_len, .. }`.
 fn region_debug(
     f: &mut fmt::Formatter<'_>,
     name: &str,
@@ -362,8 +329,6 @@ fn region_debug(
         .finish_non_exhaustive()
 }
 
-/// A region's bytes are wiped when it goes, however it goes: recorded, superseded in the
-/// queue, or dropped with the backend.
 impl Drop for TextureUpload {
     fn drop(&mut self) {
         if let TextureUpload::Region { data, .. } | TextureUpload::ColorRegion { data, .. } = self {
@@ -372,18 +337,15 @@ impl Drop for TextureUpload {
     }
 }
 
-/// Zeroes `bytes` (a Vulkan or Metal buffer's mapped bytes, or the CPU reference's atlas texels)
-/// before they are freed or left unused: which glyphs were drawn can tell what text was shown.
+/// Zeroes `bytes`. Glyphs and pictures are the user's content, so no copy may stay in memory.
 pub(crate) fn wipe(bytes: &mut [u8]) {
     #[cfg(test)]
     WIPED.with(|w| w.set(w.get() + bytes.len()));
     bytes.zeroize();
 }
 
-/// Zeroes the whole of `bytes`'s block, the spare capacity past its length too, and leaves it
-/// empty: a picture's pixels may come from a buffer a decoder packed in place and truncated, and a
-/// region's glyph pixels from a buffer that grew past its length, so the bytes past the length can
-/// still hold the picture or the glyphs.
+/// Zeroes the whole allocation and empties it. The spare capacity can hold pixels too, when a
+/// decoder truncated the buffer.
 pub(crate) fn wipe_vec(bytes: &mut Vec<u8>) {
     #[cfg(test)]
     WIPED.with(|w| w.set(w.get() + bytes.capacity()));
@@ -392,12 +354,11 @@ pub(crate) fn wipe_vec(bytes: &mut Vec<u8>) {
 
 #[cfg(test)]
 thread_local! {
-    /// Bytes [`wipe`] and [`wipe_vec`] have zeroed on this thread (a `Vec`'s whole capacity),
-    /// for tests that each copy is wiped.
+    /// Bytes zeroed by [`wipe`] and [`wipe_vec`] on this thread.
     static WIPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The bytes [`wipe`] and [`wipe_vec`] zero on this thread while `f` runs.
+/// The number of bytes zeroed on this thread while `f` runs.
 #[cfg(test)]
 pub(crate) fn wiped_by(f: impl FnOnce()) -> usize {
     WIPED.with(|w| w.set(0));
@@ -405,28 +366,25 @@ pub(crate) fn wiped_by(f: impl FnOnce()) -> usize {
     WIPED.with(std::cell::Cell::get)
 }
 
-/// The bytes [`wipe`] and [`wipe_vec`] have zeroed on this thread since the [`wiped_by`] that is
-/// running began: for a test that checks a step ran before any wipe. Only the Vulkan backend's
-/// tests read it, and no iOS build has them.
+/// The number of bytes zeroed on this thread since the running [`wiped_by`] began.
 #[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn wiped_so_far() -> usize {
     WIPED.with(std::cell::Cell::get)
 }
 
-/// Everything the backend needs to draw one frame.
+/// What a backend needs to draw one frame.
 #[non_exhaustive]
 pub struct FramePacket {
     /// What to draw, in physical pixels.
     pub scene: Scene,
-    /// Upload steps since the last frame, the glyph atlases' and the picture slots', in order;
-    /// applied before the scene is drawn.
+    /// Upload steps since the last frame, in order. They apply before the scene is drawn.
     pub uploads: Vec<TextureUpload>,
-    /// Straight sRGB background color.
+    /// The background, straight sRGB.
     pub clear: Rgba,
 }
 
 impl FramePacket {
-    /// `scene` on `clear`, after `uploads`.
+    /// A frame that applies `uploads`, then draws `scene` on `clear`.
     pub const fn new(scene: Scene, uploads: Vec<TextureUpload>, clear: Rgba) -> FramePacket {
         FramePacket {
             scene,
@@ -436,19 +394,18 @@ impl FramePacket {
     }
 }
 
-/// Why a backend could not be made, resized or draw a frame. It is non-exhaustive: a
-/// `match` outside this crate needs a wildcard arm.
+/// Why a backend could not be made, resized or draw a frame.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum RenderError {
-    /// The device or driver lacks something we need (e.g. Vulkan 1.1).
+    /// The device or driver lacks something the backend needs, such as Vulkan 1.1.
     Unsupported(&'static str),
-    /// The window surface is gone; drop the backend and wait for a new one.
+    /// The window surface is gone. Drop the backend and wait for a new surface.
     SurfaceLost,
     /// The swapchain could not be recreated for the current surface.
     OutOfDate,
-    /// Any other failure, as the backend's own error code: a `VkResult` value for the Vulkan
-    /// backend, an `NSError` code or one of the Metal backend's fixed codes for the Metal one.
+    /// Any other failure, with the backend's error code: a `VkResult`, an `NSError` code or one of
+    /// the Metal backend's own codes.
     Device(i32),
 }
 
@@ -465,59 +422,53 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-/// A non-fatal condition and how often it happened since it was last reported. A warning that
-/// keeps happening is reported again only now and then, with the count of every occurrence
-/// in between, so a renderer stuck in it neither floods the log nor goes silent.
+/// A non-fatal condition and how often it happened since its last report. A condition that persists
+/// is reported only now and then, with the count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Warning {
-    /// What happened: a fixed name such as [`WARN_RING_OVERFLOW`].
+    /// A fixed name such as [`WARN_RING_OVERFLOW`].
     pub kind: &'static str,
-    /// How many times it happened since its last report (saturating at `u32::MAX`).
+    /// Occurrences since the last report, saturating.
     pub count: u32,
 }
 
 impl Warning {
-    /// `count` of `kind`.
+    /// A warning of `kind` that happened `count` times.
     pub const fn new(kind: &'static str, count: u32) -> Warning {
         Warning { kind, count }
     }
 }
 
-/// What drawing one frame cost, and the picture slots it could not fill.
+/// What one frame cost, and the picture slots it could not fill.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FrameStats {
-    /// CPU time spent uploading, recording and submitting the frame, in microseconds.
+    /// CPU time spent uploading, recording and submitting, in microseconds.
     pub record_and_submit_us: u32,
-    /// The picture slots marked failed since the last frame's statistics: creates the picture
-    /// plan refused, creates the GPU refused, and slots a frame drew a picture of with no
-    /// texture. The host hands them to the app (`App::pictures_failed`), which decodes each
-    /// picture once more. Empty for a backend that draws no pictures.
+    /// Slots marked failed since the previous statistics: the create was refused, or a frame drew a
+    /// picture whose slot has no texture. The host passes them to `App::pictures_failed`, which
+    /// decodes each picture once more.
     pub failed_pictures: SlotSet,
 }
 
-/// What a [`Backend::purge`] does: a field bag, built with `..Default::default()`.
+/// What a [`Backend::purge`] does.
 #[derive(Default)]
 pub struct Purge {
-    /// Uploads not drawn so far (the atlas clear a wipe queued, and any glyph uploads after
-    /// it), applied with the purge's first frame, or with the next draw when the purge draws
-    /// none.
+    /// Uploads that have not been drawn. They go with the first frame of the purge, or with the
+    /// next draw when the purge draws none.
     pub uploads: Vec<TextureUpload>,
-    /// How many times to draw and present the kept last scene again. The Vulkan backend caps
-    /// it at the swapchain's image count minus one and at [`MAX_PURGE_PRESENTS`].
+    /// How often to present the last scene again. The Vulkan backend limits it to
+    /// [`MAX_PURGE_PRESENTS`] and to one less than the number of swapchain images.
     pub presents: u32,
-    /// Keep the last scene for a later redraw (the lock screen after a lock); otherwise it is
-    /// wiped too.
+    /// Keep the last scene for a later redraw, such as a lock screen. Otherwise it is wiped.
     pub keep_last: bool,
-    /// Present nothing, whatever [`Purge::presents`] says and whatever waits: for a window
-    /// nobody is shown, where a present can wait without limit (Wayland). An atlas clear among
-    /// the uploads, which otherwise goes with one present, then runs on the Vulkan backend in a
-    /// submission of its own; on the Metal and the Direct3D backend, whose hosts ask for no such
-    /// purge, it waits for the next draw.
+    /// Present nothing, whatever the other fields say. A present to a hidden Wayland window can
+    /// block forever. The Vulkan backend then runs a waiting atlas clear in its own submission. The
+    /// Metal and Direct3D backends leave it to the next draw.
     pub off_screen: bool,
 }
 
-/// Prints how many uploads there are, never their bytes (glyph pixels).
+/// Prints the number of uploads, never their bytes.
 impl fmt::Debug for Purge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Purge")
@@ -529,54 +480,42 @@ impl fmt::Debug for Purge {
     }
 }
 
-// Warnings are reported through `take_warnings`, each kind at most once per
-// `warnings::REPORT_EVERY_FRAMES` frames (600), with the number of occurrences since its last
-// report.
-
-/// Reported when a scene has more instances than a frame's ring slice.
+/// A scene has more instances than fit a frame's part of the instance ring.
 pub const WARN_RING_OVERFLOW: &str = "RingOverflow";
-/// Reported when a frame was skipped because its fence did not signal
-/// within `vulkan::WAIT_TIMEOUT_NS`.
+/// A frame was skipped because its fence did not signal in time.
 pub const WARN_FENCE_TIMEOUT: &str = "FenceTimeout";
-/// Reported when a frame was skipped because no swapchain image became
-/// available within `vulkan::WAIT_TIMEOUT_NS`.
+/// A frame was skipped because no swapchain image became available in time.
 pub const WARN_ACQUIRE_TIMEOUT: &str = "AcquireTimeout";
-/// Reported when a swapchain was created with an extent other than the
-/// size passed to `VulkanBackend::new` or `resize` (the surface's extent wins).
+/// The surface's extent differs from the size the host passed. The surface wins.
 pub const WARN_EXTENT_MISMATCH: &str = "ExtentMismatch";
 
-/// The most times a purge presents the kept last scene again, whatever
-/// [`Purge::presents`] asks. A purge also presents at most the swapchain's image count minus
-/// one times: the image on screen shows that frame already. At the bound no more presents
-/// are made; the remaining swapchain images keep what they last showed.
+/// The most times a purge presents the last scene again. Swapchain images past this limit keep what
+/// they last showed.
 pub const MAX_PURGE_PRESENTS: u32 = 2;
 
-/// A renderer: draws [`FramePacket`]s into a window surface. The render thread owns it.
+/// Draws [`FramePacket`]s into a window surface. The render thread owns it.
 pub trait Backend {
-    /// Tells the backend the surface's new size in physical pixels, and rebuilds what depends
-    /// on it (the Vulkan swapchain). A size with no area draws nothing until the next resize.
+    /// Adapts to the surface's new size in physical pixels. A size without area draws nothing until
+    /// the next resize.
     ///
     /// # Errors
     ///
-    /// [`RenderError::SurfaceLost`] when the surface is gone, or another [`RenderError`] when
-    /// the swapchain cannot be made.
+    /// [`RenderError::SurfaceLost`] when the surface is gone, or another [`RenderError`] when the
+    /// swapchain cannot be made.
     fn resize(&mut self, size: Size) -> Result<(), RenderError>;
-    /// Applies `frame.uploads`, then draws `frame.scene` over `frame.clear` and presents it.
-    /// A frame whose GPU work or swapchain image does not come in time is skipped, not failed
-    /// (its uploads are kept for the next one).
+    /// Applies `frame.uploads`, draws `frame.scene` over `frame.clear` and presents the result. A
+    /// frame is skipped without an error when the GPU or the swapchain is late. Its uploads wait
+    /// for the next frame.
     ///
     /// # Errors
     ///
-    /// [`RenderError::SurfaceLost`] or [`RenderError::OutOfDate`] when the surface changed
-    /// under it, [`RenderError::Device`] on another driver failure.
+    /// [`RenderError::SurfaceLost`] or [`RenderError::OutOfDate`] when the surface changed,
+    /// [`RenderError::Device`] on another driver failure.
     fn draw(&mut self, frame: FramePacket) -> Result<FrameStats, RenderError>;
-    /// [`Backend::draw`] with the time the frame is meant to be shown: `desired_present_ns` is
-    /// in nanoseconds on the monotonic clock (Android's `CLOCK_MONOTONIC`, the clock of
-    /// `Choreographer`'s frame times), or `None` for a frame with no wanted time. A backend that
-    /// can give a present a wanted time does so (the Vulkan backend, with
-    /// [`RendererStage::PresentTiming`](crate::renderer_config::RendererStage::PresentTiming)
-    /// on and `VK_GOOGLE_display_timing` on the device); the default ignores it and calls
-    /// [`Backend::draw`], which is also what a backend that has no such time does.
+    /// [`Backend::draw`] with the time to show the frame, in nanoseconds on the monotonic clock
+    /// (Android's `CLOCK_MONOTONIC`). The default ignores the time. The Vulkan backend uses it when
+    /// [`RendererStage::PresentTiming`](crate::renderer_config::RendererStage::PresentTiming) is on
+    /// and the device has `VK_GOOGLE_display_timing`.
     ///
     /// # Errors
     ///
@@ -589,17 +528,11 @@ pub trait Backend {
         let _ = desired_present_ns;
         self.draw(frame)
     }
-    /// Wipes what earlier frames left in the backend's memory: the scenes it keeps, and the
-    /// instance and upload bytes it holds for the GPU (see [`Purge`]). A call of its own,
-    /// never part of a frame; the host sends it when the app goes to the background or locks.
+    /// Wipes what earlier frames left in the backend's memory: scenes, instances and upload bytes.
+    /// The host calls it when the app goes to the background or locks. [`Purge`] says what to
+    /// present on the way.
     ///
-    /// Every backend implements it; there is no default, so a backend that leaves it out does
-    /// not compile. The Vulkan backend forgets what partial redraw knows of the screen (so no
-    /// present keeps pixels an image held before the purge), presents the kept scene again with
-    /// the uploads, waits for the GPU, wipes its instance ring and staging, wipes its scenes,
-    /// and forgets the damage state again. A backend that keeps nothing after a frame drops
-    /// `purge` (its region bytes are wiped as they drop) and returns `Ok(())`, and says so in a
-    /// comment.
+    /// There is no default, so a backend cannot forget it:
     ///
     /// ```compile_fail
     /// use framebind_render::backend::{Backend, FramePacket, FrameStats, RenderError};
@@ -616,7 +549,7 @@ pub trait Backend {
     /// }
     /// ```
     ///
-    /// The same backend with the method compiles:
+    /// A backend that keeps nothing after a frame drops `purge`, which wipes the uploads in it:
     ///
     /// ```
     /// use framebind_render::backend::{Backend, FramePacket, FrameStats, Purge, RenderError};
@@ -631,7 +564,6 @@ pub trait Backend {
     ///         Ok(FrameStats::default())
     ///     }
     ///     fn purge(&mut self, purge: Purge) -> Result<(), RenderError> {
-    ///         // Keeps no scene, instance or upload after a frame: nothing to wipe.
     ///         drop(purge);
     ///         Ok(())
     ///     }
@@ -640,81 +572,66 @@ pub trait Backend {
     ///
     /// # Errors
     ///
-    /// The first error of a present or of the wait for the GPU, returned after every wipe
-    /// that was safe to run has run; as for [`Backend::draw`], `SurfaceLost` and `Device`
-    /// mean the host drops the backend, whose drop wipes the rest (the Vulkan backend's drop
-    /// leaves its GPU memory unwiped and leaked when its idle wait fails other than by a lost
-    /// device).
+    /// The first error of a present or of the wait for the GPU, after every wipe that was safe has
+    /// run. On `SurfaceLost` and `Device` the host drops the backend, which wipes the rest. The
+    /// Vulkan backend cannot wipe GPU memory when its wait for an idle device fails for another
+    /// reason than a lost device. It leaks that memory.
     fn purge(&mut self, purge: Purge) -> Result<(), RenderError>;
 }
 
-/// A [`Backend`] the render thread can own, plus its non-fatal warnings.
+/// A [`Backend`] for the render thread, with its warnings and its state.
 pub trait RenderBackend: Backend + Send {
-    /// Warnings due for a report since the last call, with how often each happened since its
-    /// previous report.
+    /// The warnings that are due for a report.
     fn take_warnings(&mut self) -> Vec<Warning>;
 
-    /// Every warning count not yet reported, due or not; called once, before the backend is
-    /// dropped.
+    /// Every warning not yet reported, due or not. Called once, before the backend is dropped.
     fn flush_warnings(&mut self) -> Vec<Warning> {
         Vec::new()
     }
 
-    /// A scene the backend no longer needs, emptied, for the UI thread (see
-    /// `RenderThread::take_spare_scene`).
+    /// An emptied scene the backend no longer needs, for the UI thread to reuse.
     fn take_spare_scene(&mut self) -> Option<Scene> {
         None
     }
 
-    /// The last frame may not match the surface (it went to a swapchain of another size).
-    /// The app draws only on change, so nothing else would replace it.
+    /// Whether the last frame may not match the surface, because it went to a swapchain of another
+    /// size. Apps draw only on change, so the host has to ask for a [`redraw`](Self::redraw).
     fn stale(&self) -> bool;
 
-    /// Draws the last frame again into a swapchain recreated for the surface.
+    /// Draws the last frame again, into a swapchain that fits the surface.
     fn redraw(&mut self) -> Result<FrameStats, RenderError>;
 
-    /// How many frames the backend has presented, draws and redraws alike. A skipped or failed
-    /// frame does not count.
+    /// How many frames the backend has presented, redraws included.
     fn presented_frames(&self) -> u64;
 
-    /// The time this backend's waits end by, for the UI thread to set while a frame or a purge runs;
-    /// `None` (the default) for a backend that does not cut its waits. Called once, before the backend
-    /// moves to the render thread.
+    /// The limit the UI thread can set on this backend's waits, or `None` when it cannot cut them.
+    /// Called once, before the backend moves to the render thread.
     fn deadline(&self) -> Option<Arc<BackendDeadline>> {
         None
     }
 
-    /// The backend's part of the report (the latest numbers it has, see [`FrameReport`]), or
-    /// `None` when the app did not ask for one (the default). Called after every draw that
-    /// succeeded, so with no report it costs one call that returns.
+    /// The backend's part of the [`FrameReport`], or `None` when the app did not ask for one.
+    /// Called after every successful draw.
     fn frame_report(&self) -> Option<FrameReport> {
         None
     }
 
-    /// A line of the lab's replay numbers that is due, once, for the render thread to log (the
-    /// default is none). The text holds fixed keys and numbers only (rule 7). Called once for
-    /// each wake of the render thread, so with replay off it costs one call that returns.
+    /// A line of the lab's replay timings to log, once. It holds fixed keys and numbers only.
     #[cfg(any(test, feature = "lab"))]
     fn take_replay_line(&mut self) -> Option<String> {
         None
     }
 
-    /// The line of the lab's readback check that is due, once, for the render thread to log (the
-    /// default is none): `identity stage=<name> ...` (`coordinates`, `self`, `clamp` or
-    /// `partial`), or `identity stage=opaque order=<depth|runs> differing_pixels=<n>
-    /// max_channel_delta=<d> pixels=<n> pass=<0|1>`. There is one line for each comparison, at
-    /// most two, in one string separated by `\n`, which logcat prints as two lines. The text holds
-    /// fixed keys and numbers only, never a pixel, a hash or a position (rule 7). Called once for
-    /// each wake of the render thread, so with the check off it costs one call that returns.
+    /// The result of the lab's readback check to log, once: `identity stage=<name> ...`, one line
+    /// per comparison, at most two. It holds fixed keys and numbers only, never a pixel, a hash or
+    /// a position.
     #[cfg(any(test, feature = "lab"))]
     fn take_identity_line(&mut self) -> Option<String> {
         None
     }
 
-    /// A line of the lab's retention check that is due, once, for the render thread to log (the
-    /// default is none). The text holds fixed keys and numbers only, never a pixel (rule 7).
-    /// Called once for each wake of the render thread, so with the check off it costs one call
-    /// that returns.
+    /// A line of the lab's retention check to log, once. It holds fixed keys and numbers only,
+    /// never a pixel.
     #[cfg(any(test, feature = "lab"))]
     fn take_retention_line(&mut self) -> Option<String> {
         None

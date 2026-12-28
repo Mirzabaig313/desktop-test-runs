@@ -1,12 +1,8 @@
-//! The kinds the gallery's GPU-energy meter counts, and each kind's index.
-
 use super::*;
 
-/// `Kind` is `#[non_exhaustive]`, so the gallery's GPU-energy meter
-/// (`framebind-gallery/src/tests/gpu_energy.rs`) cannot match it exhaustively and ends its
-/// `match` on a kind with a panicking wildcard arm. This `match` is inside the crate, so it is
-/// exhaustive: a new `Kind` fails to compile here until it is added to the list below, and the
-/// meter must be updated at the same time to count it.
+/// The gallery's energy meter cannot match [`Kind`] exhaustively, since it is `#[non_exhaustive]`.
+/// A new kind does not compile here until it is added, and has to be added to the meter
+/// (`framebind-gallery/src/tests/gpu_energy.rs`) too.
 #[test]
 fn every_kind_is_counted_by_the_energy_meter() {
     let counted = [

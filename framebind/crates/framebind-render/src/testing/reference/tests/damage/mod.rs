@@ -1,5 +1,4 @@
-//! Frame sequences on the simulated swapchain: every frame of every image, drawn with `LOAD`
-//! inside its region, equals a full redraw byte for byte.
+//! Frame sequences on the simulated swapchain: a partial redraw equals a full one byte for byte.
 
 use super::super::swapchain::LoadAreas;
 use super::*;
@@ -7,13 +6,11 @@ use crate::damage::skip::MAX_SKIPPED_FRAMES;
 
 mod scaled;
 
-/// The surface of every sequence here, in px: 12,288 of them, so a region of more than 6,144
-/// is full damage.
+/// 12,288 px, so a region of more than 6,144 is full damage.
 const SURFACE: Size = Size { w: 128, h: 96 };
 const PAPER: Rgba = Rgba(240, 240, 235, 255);
 const INK: Rgba = Rgba(30, 40, 90, 255);
 
-/// One frame to draw: the scene, its clear colour and the atlas uploads that come with it.
 struct Shot {
     scene: Scene,
     clear: Rgba,
@@ -30,7 +27,7 @@ fn shot(clear: Rgba, push: impl FnOnce(&mut Scene)) -> Shot {
     }
 }
 
-/// A rounded quad with a border: antialiased edges that blend over what is under them.
+/// Its antialiased edges blend over what is under them.
 fn card(bounds: Rect, fill: Rgba) -> Quad {
     Quad {
         bounds,
@@ -41,15 +38,13 @@ fn card(bounds: Rect, fill: Rgba) -> Quad {
     }
 }
 
-/// What every sequence draws besides its moving part: a card at the foot and a translucent
-/// band above it. Nothing covers the surface above them, so a moving part there is drawn
-/// over the clear colour alone, and a pixel it leaves stays unless something repaints it.
+/// A card at the foot and a translucent band above it. Above them is only the clear colour, so a
+/// pixel that a moving part leaves stays unless something repaints it.
 fn backdrop(scene: &mut Scene) {
     scene.push_quad(card(rect(6.0, 72.0, 116.0, 18.0), Rgba(255, 255, 255, 255)));
     scene.push_quad(quad(rect(6.0, 62.0, 116.0, 6.0), Rgba(0, 0, 0, 40)));
 }
 
-/// Fails when the frame differs from a full redraw.
 fn check(frame: &SimulatedFrame, index: usize) {
     assert_eq!(
         frame.difference.differing_pixels, 0,
@@ -58,16 +53,14 @@ fn check(frame: &SimulatedFrame, index: usize) {
     );
 }
 
-/// Draws every shot on a swapchain of `images` images and checks each against a full redraw,
-/// twice: with the pass over the region's rectangles, and with the pass the backend records,
-/// over the region's bounding box. Gives the frames of the first.
+/// Draws the shots on `images` images, once with a pass over the region's rectangles and once over
+/// its bounding box, as the backend does. Returns the frames of the first.
 fn play(images: usize, shots: &[Shot]) -> Vec<SimulatedFrame> {
     let frames = play_with(images, LoadAreas::Rectangles, shots);
     play_with(images, LoadAreas::Box, shots);
     frames
 }
 
-/// [`play`] with one pass model.
 fn play_with(images: usize, areas: LoadAreas, shots: &[Shot]) -> Vec<SimulatedFrame> {
     let mut swapchain = SimulatedSwapchain::new(images, SURFACE);
     swapchain.set_load_areas(areas);
@@ -82,7 +75,7 @@ fn play_with(images: usize, areas: LoadAreas, shots: &[Shot]) -> Vec<SimulatedFr
         .collect()
 }
 
-/// Whether `inner` lies inside `outer`, both `[x, y, w, h]` in px.
+/// Both are `[x, y, w, h]`.
 fn inside(inner: [u32; 4], outer: [u32; 4]) -> bool {
     inner[0] >= outer[0]
         && inner[1] >= outer[1]
@@ -90,8 +83,7 @@ fn inside(inner: [u32; 4], outer: [u32; 4]) -> bool {
         && inner[1] + inner[3] <= outer[1] + outer[3]
 }
 
-/// Eight dots round (64, 48); the lead dot is opaque and the others fade by their distance
-/// behind it.
+/// Eight dots, the lead one opaque and the others fading behind it.
 fn spinner(scene: &mut Scene, step: usize) {
     for dot in 0..8_usize {
         let angle = dot as f32 * std::f32::consts::TAU / 8.0;
@@ -105,7 +97,7 @@ fn spinner(scene: &mut Scene, step: usize) {
     }
 }
 
-/// An 8 px square on its `step`th of eight places along a row, never on the place before.
+/// An 8 px square on its `step`th of eight places along a row.
 fn hopper(scene: &mut Scene, step: usize) {
     let x = 12.5 + 12.0 * (step % 8) as f32;
     scene.push_quad(card(rect(x, 20.5, 8.0, 8.0), INK));
@@ -122,8 +114,7 @@ fn a_spinner_step_equals_a_full_redraw() {
         })
         .collect();
     let frames = play(3, &shots);
-    // From the fourth frame on every image has been drawn: the step redraws the spinner's
-    // box and nothing else.
+    // From here on every image has been drawn, so a step redraws the spinner's box alone.
     for (i, frame) in frames.iter().enumerate().skip(3) {
         let region = frame
             .region
@@ -151,9 +142,8 @@ fn a_glass_step_equals_a_full_redraw() {
     }
 }
 
-/// A blinking caret in a field, in the two forms a text field can draw it. A field with a
-/// translucent fill: the caret sits over blended and antialiased pixels and the bare clear
-/// colour, so a pass that does not clear its region leaves the caret's old pixels.
+/// The field's fill is translucent, so a pass that does not clear its region leaves the caret's old
+/// pixels.
 fn blinking_caret(always_pushed: bool) -> Vec<Shot> {
     (0..10)
         .map(|step| {
@@ -174,10 +164,8 @@ fn blinking_caret(always_pushed: bool) -> Vec<Shot> {
         .collect()
 }
 
-/// The caret form that pushes its quad only while it shows, then the form that always pushes
-/// it with alpha 0 while it hides. Both equal a full redraw. The first form is full damage on
-/// every frame, because each blink changes the instance count; the test records that cost and
-/// does not rank the forms. The second changes only the caret's bytes, so it redraws a region.
+/// A caret that is pushed only while it shows changes the instance count, which is full damage. One
+/// that is always pushed, with alpha 0 while it hides, redraws a region.
 #[test]
 fn a_caret_blink_equals_a_full_redraw() {
     for images in 2..=5 {
@@ -211,13 +199,13 @@ fn rows(ids: &[u32]) -> Shot {
 #[test]
 fn an_inserted_row_equals_a_full_redraw() {
     let mut shots: Vec<_> = (0..4).map(|_| rows(&[1, 2, 3, 4, 5])).collect();
-    // A row between the second and third: every later row moves down.
+    // A row between the second and third moves every later row down.
     shots.extend((0..4).map(|_| rows(&[1, 2, 99, 3, 4, 5])));
     let frames = play(3, &shots);
     assert_eq!(frames[4].region, None, "the insert is full damage");
 }
 
-/// A glyph whose instance never changes, over a grey atlas that `uploads` rewrites.
+/// A glyph whose instance never changes, over an atlas that `uploads` rewrites.
 fn glyph_shot(uploads: Vec<TextureUpload>) -> Shot {
     let mut shot = shot(BLACK, |s| {
         s.push_quad(quad(rect(2.0, 2.0, 40.0, 30.0), Rgba(60, 60, 200, 255)));
@@ -239,7 +227,7 @@ fn texels(byte: u8) -> TextureUpload {
 fn an_atlas_upload_equals_a_full_redraw() {
     let mut shots = vec![glyph_shot(vec![TextureUpload::Resize(32), texels(220)])];
     shots.extend((0..2).map(|_| glyph_shot(Vec::new())));
-    // The same glyph instance over new texels: nothing in the instances differs.
+    // Nothing in the instances differs, only the texels.
     shots.push(glyph_shot(vec![texels(40)]));
     shots.extend((0..3).map(|_| glyph_shot(Vec::new())));
     let frames = play(3, &shots);
@@ -281,7 +269,7 @@ fn a_resize_equals_a_full_redraw() {
     for (i, frame) in frames.iter().enumerate() {
         check(frame, i);
     }
-    // The new swapchain's three images are drawn in full, then regions return.
+    // The new swapchain's images are drawn whole, then regions return.
     assert!(
         frames[6..9].iter().all(|f| f.region.is_none()),
         "{frames:?}"
@@ -289,8 +277,8 @@ fn a_resize_equals_a_full_redraw() {
     assert!(frames[9..].iter().all(|f| f.region.is_some()), "{frames:?}");
 }
 
-/// Six dots, as a masked field shows them, or six bars, as it shows revealed text; the bars
-/// cover each dot and reach past it on both sides.
+/// Six dots, as a masked field shows them, or six bars for revealed text. The bars cover each dot
+/// and reach past it.
 fn secret(revealed: bool) -> Shot {
     shot(PAPER, |s| {
         backdrop(s);
@@ -315,7 +303,7 @@ fn a_remasked_secret_equals_a_full_redraw() {
     shots.extend((0..3).map(|_| secret(true)));
     shots.extend((0..4).map(|_| secret(false)));
     let frames = play(3, &shots);
-    // Both the reveal and the mask are partial redraws of the field, never full damage.
+    // The reveal and the mask are partial redraws.
     assert!(frames[3].region.is_some(), "the reveal");
     assert!(frames[6].region.is_some(), "the mask again");
 }
@@ -328,9 +316,9 @@ fn a_failed_frame_equals_a_full_redraw() {
     for _ in 0..4 {
         frames.push(swapchain.draw(&before.scene, before.clear, &[]));
     }
-    // The frame is hashed, an image is acquired and written part way, and nothing is presented.
+    // Hashed and drawn part way, but not presented.
     swapchain.fail_frame(&failed.scene, failed.clear);
-    // The same scene is drawn again: the failed frame's hashes must not make it look drawn.
+    // The failed frame's hashes must not make the scene look drawn.
     for _ in 0..4 {
         frames.push(swapchain.draw(&failed.scene, failed.clear, &[]));
     }
@@ -355,7 +343,6 @@ fn every_image_count_from_two_to_five() {
             })
             .collect();
         let frames = play(images, &shots);
-        // Once every image has been drawn, each frame redraws a few squares' boxes.
         for (i, frame) in frames.iter().enumerate().skip(images) {
             let region = frame
                 .region
@@ -370,8 +357,7 @@ fn every_image_count_from_two_to_five() {
 
 #[test]
 fn two_separate_changes_equal_a_full_redraw() {
-    // The top-left square hops on even frames, the lower one on odd frames: a region of two
-    // rectangles that no single one of them holds.
+    // One square hops on even frames, the other on odd ones: a region of two rectangles.
     let shots: Vec<_> = (0..18)
         .map(|step| {
             shot(PAPER, |s| {
@@ -387,9 +373,8 @@ fn two_separate_changes_equal_a_full_redraw() {
     assert!(frames[3..].iter().all(|f| f.region.is_some()), "{frames:?}");
 }
 
-/// Two squares hop in step at the two ends of a row, with a translucent rounded card between
-/// them that never changes. The region is the two squares' rectangles; its bounding box also
-/// holds a strip of the card.
+/// Two squares hop at the ends of a row, with a translucent card between them that never changes.
+/// Only the region's bounding box holds a strip of the card.
 fn squares_around_a_card() -> Vec<Shot> {
     (0..12)
         .map(|step| {
@@ -411,16 +396,15 @@ fn a_box_pass_over_a_gap_equals_a_full_redraw() {
         let region = frame
             .region
             .unwrap_or_else(|| panic!("frame {i} is full damage"));
-        // The box spans both squares, so it holds the card between them.
+        // The box spans both squares.
         assert!(region[2] > 90, "frame {i}: {region:?}");
     }
 }
 
 #[test]
 fn a_pass_that_clears_less_than_it_draws_differs() {
-    // The wrong pass: it clears the two rectangles and draws over the whole box, so the card
-    // between them is blended over its own earlier pixels. The scene shows that, which is
-    // what makes the box test above able to fail.
+    // The pass clears the two rectangles but draws over the whole box, so the card is blended over
+    // its own earlier pixels. The box test above can fail.
     let mut swapchain = SimulatedSwapchain::new(3, SURFACE);
     swapchain.set_load_areas(LoadAreas::ClearRectanglesDrawBox);
     let differing: u64 = squares_around_a_card()
@@ -435,13 +419,12 @@ fn a_pass_that_clears_less_than_it_draws_differs() {
     assert!(differing > 0, "the gap's card is drawn twice over");
 }
 
-/// A frame of a fling: a pane over the whole surface whose colour alternates, so each frame
-/// changes every pixel.
+/// Each frame changes every pixel.
 fn fling_frame(i: usize) -> Shot {
     pane_frame(i % 2)
 }
 
-/// A pane over the whole surface in the `colour`th of four colours, over the backdrop.
+/// One of four colours over the whole surface, over the backdrop.
 fn pane_frame(colour: usize) -> Shot {
     let pane = Rgba(200, 200 - 40 * colour as u8, 190, 255);
     shot(PAPER, |s| {
@@ -450,7 +433,7 @@ fn pane_frame(colour: usize) -> Shot {
     })
 }
 
-/// A frame of the screen at rest after fling frame `i`: its pane, and the spinner at `step`.
+/// The pane of fling frame `i` at rest, and the spinner at `step`.
 fn spinner_frame(i: usize, step: usize) -> Shot {
     let mut shot = fling_frame(i);
     spinner(&mut shot.scene, step);
@@ -463,9 +446,8 @@ fn fling_then_spinner(flung: usize, spun: usize) -> Vec<Shot> {
     flung_frames.chain(spun_frames).collect()
 }
 
-/// A fling is skipped in runs, and its frames equal a full redraw whichever frame the tracker
-/// hashed. Once the spinner runs, the steps are redrawn in their box again within one skip run
-/// and a probe, and every frame on the way equals a full redraw too.
+/// A fling is skipped in runs. Once the spinner runs, its box alone is redrawn again within one run
+/// and a probe.
 #[test]
 fn fling_then_spinner_equals_a_full_redraw() {
     let flung = 40;
@@ -476,7 +458,7 @@ fn fling_then_spinner_equals_a_full_redraw() {
             .iter()
             .position(|f| f.region.is_some())
             .expect("the spinner is redrawn in a region");
-        // A run of up to the cap, the probe's two frames, and the images the baseline's full
+        // A run of up to the cap, the probe's two frames, and the images that the probe's full
         // damage still reaches.
         let bound = flung + MAX_SKIPPED_FRAMES as usize + 2 + images;
         assert!(
@@ -492,11 +474,9 @@ fn fling_then_spinner_equals_a_full_redraw() {
     }
 }
 
-/// A small change in the middle of a skip run is drawn in full, and the fling goes on after it.
 #[test]
 fn a_change_in_a_fling_equals_a_redraw() {
-    // Frames 3 to 6 are the first skip run (frames 1 and 2 were whole and hashed). The spinner
-    // appears in frame 4 and is gone from frame 5 on.
+    // Frames 3 to 6 are the first skip run. The spinner is in frame 4 only.
     let mut shots: Vec<_> = (0..4).map(fling_frame).collect();
     shots.push(spinner_frame(3, 0));
     shots.extend((4..14).map(fling_frame));
@@ -509,13 +489,11 @@ fn a_change_in_a_fling_equals_a_redraw() {
     }
 }
 
-/// The screen goes back to what the last hashed frame drew, after a skip run that drew other
-/// panes. Compared with the hashes from before the run it would read as unchanged, and the
-/// acquired image, which holds one of the run's panes, would keep it.
+/// After a skip run, compared with the hashes from before it, the old scene would read as
+/// unchanged.
 #[test]
 fn a_return_to_the_old_scene_is_redrawn() {
-    // Frames 0 to 2 are hashed (the second and third compare, both whole), 3 to 6 are the skip
-    // run, 7 and 8 the probe, and the rest hashed again.
+    // Frames 0 to 2 are hashed, 3 to 6 are the skip run, 7 and 8 the probe.
     let colours = [0, 1, 0, 2, 3, 2, 3, 0, 0, 0, 0, 0];
     let shots: Vec<_> = colours.iter().map(|&c| pane_frame(c)).collect();
     for images in 2..=5 {

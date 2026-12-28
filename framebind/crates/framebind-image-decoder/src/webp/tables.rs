@@ -1,24 +1,17 @@
-//! What the package holds for a lossless WebP picture beside its pixels, worked out before it
-//! decodes a byte.
+//! Works out how much memory `image-webp` needs for the code tables of a lossless picture.
 //!
-//! A lossless picture may bring up to 65,536 groups of five prefix codes, whatever its sides are,
-//! and `image-webp` 0.2.5 makes a table for every one of them: a file of a few MB can ask for more
-//! than 1 GB. Nothing outside the data says how many there are. So this module reads the data as
-//! far as the last code, up to the pixels, and adds up what the package makes on the way: the
-//! transforms' own small pictures, the picture that says which group a block uses, the colour
-//! cache, and the tables.
+//! A picture of any size may bring up to 65,536 groups of five prefix codes, and the package makes
+//! a table for each: a file of a few MB can ask for more than 1 GB. Only the data says how many
+//! there are, so this module reads it up to the pixels and adds up what the package allocates on
+//! the way.
 //!
-//! It reads the bits exactly as the package does: a reading that disagreed would count another
-//! file's tables. The package departs from the format in one place, the code of two symbols, and a
-//! later version may not (its pull request 228 mends it). So a file in which the two readings
-//! differ is read both ways ([`TwoSymbols`]), and the larger count holds for either.
+//! The bits must be read exactly as `image-webp` 0.2.5 reads them. It departs from the format for a
+//! code of two symbols (its pull request 228 fixes that). A file where this matters is read both
+//! ways, and the larger count is used.
 //!
-//! **Before `image-webp` moves** to another version: read what changed in its `lossless/decoder/`,
-//! above all in `huffman.rs` (the size of a table) and in the reading of the codes; run
-//! `tests/memory/` and the tests of this module, which hold this reading to the package's; and
-//! measure the time of a lossy picture again (`src/tests/time.rs`).
-//!
-//! It keeps no pixel, and holds the five codes it reads at a time.
+//! Before updating `image-webp`: check its `lossless/decoder/` for changes, above all the table
+//! sizes in `huffman.rs`. Then run this module's tests and `tests/memory/`, and measure
+//! `src/tests/time.rs` again.
 //!
 //! The format:
 //! <https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification>.
@@ -27,45 +20,42 @@ use framebind_core::image::ImageError;
 
 use crate::budget::Budget;
 
-/// The most codes a colour cache of the largest size adds to the green code's 280.
+/// The green code with the largest colour cache.
 const MAX_SYMBOLS: usize = 280 + (1 << 11);
 const MAX_CODE_BITS: usize = 15;
-/// The package looks a code up by its first bits, at most this many, and a longer code in a second
-/// table.
+/// Longer codes go through a second table in the package.
 const FIRST_TABLE_BITS: usize = 10;
-/// The package's list of groups holds five codes of 56 bytes each, and grows by doubling.
+/// Five codes of 56 bytes, in a list that grows by doubling.
 const GROUP_BYTES: u64 = 3 * 5 * 56;
 
-/// The symbols each code of a group has: green with the lengths, red, blue, alpha, distances.
+/// Alphabet sizes: green with the lengths, then red, blue, alpha and distances.
 const GREEN_SYMBOLS: usize = 256 + 24;
 const OTHER_SYMBOLS: [usize; 4] = [256, 256, 256, 40];
 
-/// How many symbols go by between two looks at the budget.
 const SYMBOLS_PER_CHECK: u32 = 4_096;
 
-/// The order in which the lengths of the code for lengths are written.
+/// The order in which the lengths of the length code are stored.
 const LENGTH_ORDER: [usize; 19] = [
     17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
 ];
 
-/// How a code of two symbols of 1 bit is read. The two ways differ when the symbol written first is
-/// not the smaller one.
+/// How a code of two 1-bit symbols is read. The two ways differ unless the smaller symbol comes
+/// first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TwoSymbols {
-    /// The bit 0 stands for the symbol written first, and one written twice takes a bit too:
-    /// `image-webp` 0.2.5.
+    /// As `image-webp` 0.2.5 does it: bit 0 is the symbol written first, and two equal symbols
+    /// still take a bit.
     AsWritten,
-    /// The bit 0 stands for the smaller symbol, and one written twice takes no bit: the format.
+    /// As the format says: bit 0 is the smaller symbol, and two equal symbols take no bit.
     InOrder,
 }
 
-/// What the package keeps for the picture whose data is `stream`, from its transforms on, with
-/// these `sides`, however it reads a code of two symbols. Every part is added to `fixed` and asked
-/// of the budget as it is found.
+/// What the package keeps for a picture of `sides`. `stream` starts at the transforms. Each part is
+/// added to `fixed` and reserved as it is found.
 ///
 /// # Errors
 ///
-/// [`ImageError::Malformed`] when the data cannot be read, and the budget's.
+/// [`ImageError::Malformed`] when the data cannot be read, and those of [`Budget::reserve`].
 pub(crate) fn package_bytes(
     stream: &[u8],
     sides: (u32, u32),
@@ -100,13 +90,12 @@ fn cache_symbols(bits: Option<u32>) -> usize {
     bits.map_or(0, |bits| 1 << bits)
 }
 
-/// One reading of the data.
 pub(crate) struct TableReader<'a> {
     bits: Bits<'a>,
     kept: u64,
     fixed: u64,
     budget: &'a Budget<'a>,
-    /// The symbols read since the last look at the budget.
+    /// Since the last budget check.
     symbols: u32,
 }
 
@@ -131,7 +120,7 @@ impl<'a> TableReader<'a> {
         }
     }
 
-    /// Reads up to the pixels and answers what the package keeps for a picture of these sides.
+    /// Reads up to the pixels and returns the bytes the package keeps.
     pub(crate) fn count(&mut self, (width, height): (u32, u32)) -> Result<u64, ImageError> {
         let width = self.read_transforms(width, height)?;
         let cache_bits = self.bits.read_cache_bits()?;
@@ -172,7 +161,7 @@ impl<'a> TableReader<'a> {
         Ok(())
     }
 
-    /// Reads the transforms and answers the width of the picture they apply to.
+    /// Returns the width of the picture that the transforms leave.
     fn read_transforms(&mut self, width: u32, height: u32) -> Result<u32, ImageError> {
         let mut width = width;
         let mut seen = [false; 4];
@@ -182,16 +171,17 @@ impl<'a> TableReader<'a> {
                 return Err(ImageError::Malformed);
             }
             match kind {
-                // A predictor or a colour factor for each block, as a picture of its own.
+                // A predictor or colour factor for each block, stored as a picture.
                 0 | 1 => {
                     let block_bits = self.bits.read(3)? + 2;
                     let blocks = (blocks(width, block_bits), blocks(height, block_bits));
                     self.keep(area(blocks) * 4)?;
                     self.read_small_picture(area(blocks))?;
                 }
-                // Green taken from red and blue: no data.
+                // Subtract green: no data.
                 2 => {}
-                // A palette, as a picture of one row. A small one packs several pixels in one.
+                // A palette, stored as a picture of one row. A small one packs several pixels into
+                // one.
                 _ => {
                     let colors = self.bits.read(8)? + 1;
                     self.keep(u64::from(colors) * 4)?;
@@ -208,13 +198,11 @@ impl<'a> TableReader<'a> {
         Ok(width)
     }
 
-    /// Reads a picture of `count` pixels that has one group of codes, and answers the largest
-    /// number that red and green make in it.
+    /// Reads a picture of `count` pixels with one group of codes. Returns the largest number that
+    /// red and green make in it.
     ///
-    /// That is the largest among the pixels written out. A run copied from before and a colour out
-    /// of the cache repeat a pixel that is there already, or give the empty cache's 0, so where a
-    /// run comes from and what the cache holds change nothing, and no pixel is kept. A run from
-    /// before the start is no error here: the package refuses the file.
+    /// Only literal pixels matter: copies and cache hits repeat an earlier pixel or give 0, so no
+    /// pixel is kept. A copy from before the start is not caught here, but the package refuses it.
     fn read_small_picture(&mut self, count: u64) -> Result<u16, ImageError> {
         let cache_bits = self.bits.read_cache_bits()?;
         let green = self.read_code(GREEN_SYMBOLS + cache_symbols(cache_bits))?;
@@ -247,18 +235,18 @@ impl<'a> TableReader<'a> {
     }
 }
 
-/// The data read bit by bit, the lowest bit of a byte first.
+/// Reads bits from the lowest of each byte.
 struct Bits<'a> {
     bytes: &'a [u8],
-    /// The next bit.
+    /// The index of the next bit.
     at: usize,
     two_symbols: TwoSymbols,
-    /// Whether a code was met that the other way of reading two symbols reads otherwise.
+    /// Whether a code was met that [`TwoSymbols`] reads differently.
     in_doubt: bool,
 }
 
 impl Bits<'_> {
-    /// The next `count` bits as a number, at most 24 of them.
+    /// At most 24 bits.
     fn read(&mut self, count: u32) -> Result<u32, ImageError> {
         debug_assert!(count <= 24, "a number of up to 24 bits");
         let end = self.at + count as usize;
@@ -274,7 +262,7 @@ impl Bits<'_> {
         Ok(bits & ((1 << count) - 1))
     }
 
-    /// Whether the picture has a colour cache, and the bits of its size.
+    /// The size of the colour cache in bits, if there is one.
     fn read_cache_bits(&mut self) -> Result<Option<u32>, ImageError> {
         if self.read(1)? == 0 {
             return Ok(None);
@@ -285,7 +273,7 @@ impl Bits<'_> {
         }
     }
 
-    /// The length or the distance that a symbol of the two alphabets starts.
+    /// The length or distance that a prefix symbol starts.
     fn read_length(&mut self, symbol: u16) -> Result<u64, ImageError> {
         let symbol = u32::from(symbol);
         if symbol < 4 {
@@ -297,14 +285,14 @@ impl Bits<'_> {
     }
 }
 
-/// A prefix code: how many symbols have each length, and the symbols in the order of their codes.
+/// A canonical prefix code: how many symbols have each length, and the symbols in code order.
 struct Code {
     counts: [u16; MAX_CODE_BITS + 1],
     symbols: Vec<u16>,
 }
 
 impl Code {
-    /// A code of one symbol, which takes no bits.
+    /// A single symbol takes no bits.
     fn single(symbol: u16) -> Code {
         Code {
             counts: [0; MAX_CODE_BITS + 1],
@@ -312,7 +300,7 @@ impl Code {
         }
     }
 
-    /// Reads the code for an alphabet of `symbols`.
+    /// `symbols` is the size of the alphabet.
     fn read(bits: &mut Bits<'_>, symbols: usize) -> Result<Code, ImageError> {
         if bits.read(1)? == 1 {
             let has_two = bits.read(1)? == 1;
@@ -351,7 +339,7 @@ impl Code {
         Code::from_lengths(all)
     }
 
-    /// The code in which each symbol has the length at its place, or none for 0.
+    /// A symbol of length 0 is not in the code.
     fn from_lengths(lengths: &[u8]) -> Result<Code, ImageError> {
         let mut counts = [0; MAX_CODE_BITS + 1];
         for &length in lengths {
@@ -374,7 +362,7 @@ impl Code {
         if let [symbol] = symbols[..] {
             return Ok(Code::single(symbol));
         }
-        // Every string of bits has to stand for a symbol, and none for two.
+        // The code must be complete and unambiguous.
         let longest = longest(&counts);
         let used: u32 = (1..=longest)
             .map(|length| u32::from(counts[length]) << (longest - length))
@@ -408,9 +396,9 @@ impl Code {
         Err(ImageError::Malformed)
     }
 
-    /// An upper bound of the package's tables for this code, 2 bytes an entry: one entry for each
-    /// string of its first bits, and for each of those that starts longer codes a second table that
-    /// takes the longest of them. That one grows by doubling.
+    /// An upper bound of the package's tables for this code, 2 bytes an entry. The first table is
+    /// indexed by the first bits. Each prefix of longer codes adds a second table sized for the
+    /// longest of them, in a vector that grows by doubling.
     fn table_bytes(&self) -> u64 {
         let longest = longest(&self.counts);
         if longest == 0 {
@@ -425,12 +413,12 @@ impl Code {
     }
 }
 
-/// The length of the longest code.
 fn longest(counts: &[u16; MAX_CODE_BITS + 1]) -> usize {
     counts.iter().rposition(|&count| count > 0).unwrap_or(0)
 }
 
-/// Reads the length of each symbol of an alphabet, itself written in the code `code`.
+/// Reads the code length of each symbol of an alphabet. The lengths are themselves coded with
+/// `code`.
 fn read_lengths(bits: &mut Bits<'_>, code: &Code, lengths: &mut [u8]) -> Result<(), ImageError> {
     let mut left = lengths.len();
     if bits.read(1)? == 1 {

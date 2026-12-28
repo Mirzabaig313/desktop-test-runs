@@ -1,31 +1,25 @@
-//! The skip state of the damage tracker: while frames keep changing the whole surface, hashing
-//! them buys nothing (every one is redrawn in full), so the tracker stops hashing for a run of
-//! frames and looks again. Pure code, no device.
+//! Stops hashing while every frame changes the whole surface, since those frames are redrawn in
+//! full anyway. After a run of skipped frames the tracker looks again.
 
-/// The frames in a row that must change the whole surface, compared with the frame before them,
-/// before the tracker stops hashing.
+/// Whole frames in a row before a skip run starts.
 pub(crate) const MIN_WHOLE_FRAMES_TO_SKIP: u32 = 2;
 
-/// The frames the first skip run lasts, and the length a run goes back to after small damage.
+/// The length of the first skip run.
 pub(crate) const MIN_SKIPPED_FRAMES: u32 = 4;
 
-/// The most frames one skip run lasts. A run that ends in a probe that is whole again doubles,
-/// up to this.
+/// The longest skip run. Each run that ends in another whole frame doubles the next, up to this.
 pub(crate) const MAX_SKIPPED_FRAMES: u32 = 32;
 
-/// Where the tracker is in a run of whole frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
-    /// Every frame is hashed; `whole_in_a_row` counts the compared frames that were whole.
+    /// Every frame is hashed.
     Hashing { whole_in_a_row: u32 },
     /// The next `left` frames are not hashed.
     Skipping { left: u32 },
-    /// Frames are hashed until one is compared (the first has nothing to compare with): if it
-    /// is whole the skip run is longer, else hashing goes on.
+    /// Hashes until a frame can be compared, which takes two. A whole one starts a longer run.
     Probing,
 }
 
-/// The state of a run of whole frames: a few counters, so a frame allocates nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SkipState {
     mode: Mode,
@@ -34,7 +28,6 @@ pub(super) struct SkipState {
 }
 
 impl SkipState {
-    /// Hashing, with no whole frame seen.
     pub(super) const fn new() -> Self {
         Self {
             mode: Mode::Hashing { whole_in_a_row: 0 },
@@ -42,8 +35,7 @@ impl SkipState {
         }
     }
 
-    /// Back to hashing every frame: a new swapchain, a purge, a failed frame, a new surface, a
-    /// frame after a rest ([`super::DamageTracker::end_skip`]).
+    /// Hashes every frame again.
     pub(super) fn reset(&mut self) {
         *self = Self::new();
     }
@@ -53,7 +45,7 @@ impl SkipState {
         matches!(self.mode, Mode::Skipping { left } if left > 0)
     }
 
-    /// A frame began and is not hashed: one frame of the run is used.
+    /// Uses up one frame of the run.
     pub(super) fn skipped_frame(&mut self) {
         if let Mode::Skipping { left } = self.mode {
             self.mode = match left.saturating_sub(1) {
@@ -63,9 +55,8 @@ impl SkipState {
         }
     }
 
-    /// A hashed frame was compared with the frame before it; `whole` says it changed the whole
-    /// surface. A frame that was not compared (the first after a skip run, an atlas upload, a
-    /// frame too large to hash) says nothing about the content and is not given here.
+    /// `whole` says whether the frame changed the whole surface. Only for frames that were
+    /// compared.
     pub(super) fn compared_frame(&mut self, whole: bool) {
         match (self.mode, whole) {
             (Mode::Hashing { whole_in_a_row }, true) => {

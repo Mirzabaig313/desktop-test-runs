@@ -4,7 +4,6 @@ import os
 
 @testable import LiveActivityParts
 
-/// An end: when it is done, what it does not wait for, and its background task.
 final class EndTests: XCTestCase {
     func testAnEndWithNoActivityIsDone() {
         let calls = Calls()
@@ -358,7 +357,6 @@ final class EndTests: XCTestCase {
         XCTAssertEqual(calls.system.holdCount, 0)
     }
 
-    /// An end that came during a show has the late activity end by itself, a moment later.
     func testAnExpiryStopsTheTaskOfALateActivityToo() {
         let calls = Calls()
         calls.system.expireAtOnce()
@@ -382,7 +380,6 @@ final class EndTests: XCTestCase {
         XCTAssertEqual(calls.system.holdCount, 2)
     }
 
-    /// The app's own task ran out, and nobody told of it.
     func testNoTaskIsKeptWhenTheAppsTimeIsAlmostOver() {
         for (seconds, released) in [(4.0, 1), (9.9, 1), (10.0, 0)] {
             let calls = Calls([FakeActivity("a", slot: 0, end: .hangs)])
@@ -392,7 +389,7 @@ final class EndTests: XCTestCase {
         }
     }
 
-    /// The end before it was long ago, when a task could still begin.
+    /// The end came while a task could still begin, and the activity much later.
     func testALateActivityKeepsNoTaskWhenTheAppsTimeIsAlmostOver() {
         let calls = Calls()
         let (activities, system, ended) = (calls.activities, calls.system, Answers())
@@ -433,7 +430,7 @@ final class EndTests: XCTestCase {
     }
 }
 
-/// An async function bound to no actor that blocks its thread, as ActivityKit's `end` does.
+/// Blocks its thread inside an async function, as ActivityKit's `end` does.
 private func blockLikeActivityKit(on hang: DispatchSemaphore, _ begun: () -> Void) async {
     begun()
     wait(for: hang)

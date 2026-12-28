@@ -1,17 +1,15 @@
 #if os(iOS)
 import UIKit
 
-/// Whether the system says that the scene is recorded, mirrored or shared, and each change of it: the
-/// trait `sceneCaptureState` from iOS 17 on, `UIScreen.isCaptured` with its notification on iOS 16, each
-/// told on the main thread. It decides nothing: the owner sends the value to Rust. The system tells of a
-/// capture once it runs, says not which kind it is, and is reported to miss some; it never tells of a
-/// screenshot before it is taken.
+/// Whether the system says that the scene is recorded, mirrored or shared. iOS 17 has a trait for
+/// it, iOS 16 a notification. The system tells of a capture only after it has begun and can miss
+/// one, and it never tells of a screenshot beforehand.
 @MainActor
 final class CaptureWatch {
     private weak var scene: UIWindowScene?
     private var observer: NSObjectProtocol?
 
-    /// Calls `onChange` on each change until `stop`, and reads nothing now.
+    /// Calls `onChange` on the main thread after each change.
     init(scene: UIWindowScene, onChange: @escaping @MainActor () -> Void) {
         self.scene = scene
         if #available(iOS 17.0, *) {
@@ -24,7 +22,6 @@ final class CaptureWatch {
         }
     }
 
-    /// The value now. A scene that is gone is not captured: nothing of it shows.
     var isCaptured: Bool {
         guard let scene else { return false }
         if #available(iOS 17.0, *) { return scene.traitCollection.sceneCaptureState == .active }

@@ -17,7 +17,7 @@ fn ring_slices_per_frame_do_not_overlap_and_respect_alignment() {
     assert_eq!(b, (2 << 20)..(2 << 20) + 1000);
     assert!(a.end <= b.start);
 
-    // A frame size that is not a multiple of the alignment.
+    // Not a multiple of the alignment.
     let odd = Ring::new(1000, 3);
     let s: Vec<_> = (0..3).map(|f| odd.slice(f, 300, 16).unwrap()).collect();
     for (f, r) in s.iter().enumerate() {
@@ -36,20 +36,17 @@ fn ring_reports_overflow() {
     assert_eq!(ring.slice(0, 600, 16), None);
     assert_eq!(ring.slice(1, 512, 16), Some(512..1024));
     assert_eq!(ring.slice(2, 1, 16), None, "frame index out of range");
-    // Alignment padding counts against the frame's budget.
+    // The padding counts too.
     assert_eq!(Ring::new(1000, 3).slice(1, 333, 16), None);
 }
 
 #[test]
 fn the_tail_is_the_region_past_the_head() {
     let ring = Ring::new(4096, 2);
-    // Frame 0 wrote to byte 100: the tail starts on the next 16 and ends with the region.
     assert_eq!(ring.tail(0, 100), Some(112..2048));
-    // Frame 1's region starts at 2048, whatever the head of frame 0 says.
     assert_eq!(ring.tail(1, 0), Some(2048..4096));
     assert_eq!(ring.tail(1, 2048), Some(2048..4096));
     assert_eq!(ring.tail(1, 3000), Some(3008..4096));
-    // Nothing left, or no such frame.
     assert_eq!(ring.tail(0, 2048), None);
     assert_eq!(
         ring.tail(0, 2040),
@@ -70,14 +67,13 @@ fn a_packing_ends_where_its_last_array_ends() {
         .map(|k| u64::from(packed.arrays[k].1) * STRIDES[k])
         .sum();
     assert_eq!(packed_end(&packed.arrays), start + bytes);
-    // A frame that packed nothing ends at 0: the tail then starts at its region's base.
     assert_eq!(packed_end(&[(0, 0); ARRAYS]), 0);
 }
 
 #[test]
 fn fit_drops_what_does_not_fit_in_order() {
     assert_eq!(fit(1000, [(2, 48), (3, 80), (4, 48)]), [2, 3, 4]);
-    // 96 + 240 = 336 leaves 64 bytes: one glyph.
+    // 336 bytes are used, and the remaining 64 hold one glyph.
     assert_eq!(fit(400, [(2, 48), (3, 80), (4, 48)]), [2, 3, 1]);
     assert_eq!(fit(100, [(5, 48), (3, 80), (4, 48)]), [2, 0, 0]);
     assert_eq!(fit(0, [(1, 48), (1, 80), (1, 48)]), [0, 0, 0]);
@@ -122,7 +118,7 @@ fn scene(shadows: usize, quads: usize, glyphs: usize) -> Scene {
     s
 }
 
-/// Packs into a byte image of the whole ring.
+/// Packs into an image of the whole ring.
 fn pack(ring: &Ring, frame: u32, s: &Scene) -> (Packed, Vec<u8>) {
     let mut bytes = vec![0u8; ring.capacity as usize];
     let packed = pack_instances(ring, frame, s, GlassForm::Fallback, |at, data| {
@@ -136,7 +132,6 @@ fn instances_are_packed_back_to_back_in_slice() {
     let ring = Ring::new(4096, 2);
     let s = scene(1, 2, 3);
     let (packed, bytes) = pack(&ring, 1, &s);
-    // Shadows 64 B, no glass, quads 96 B, glyphs 64 B each, from the second frame's slice on.
     assert_eq!(
         packed.arrays,
         [
@@ -178,7 +173,6 @@ fn lines_are_packed_after_quads_with_their_stride() {
         });
     }
     let (packed, bytes) = pack(&ring, 0, &s);
-    // Shadows 64 B, quads 96 B, lines 64 B, glyphs 64 B each.
     assert_eq!(size_of::<LineInstance>(), 64);
     assert_eq!(
         packed.arrays,
@@ -204,8 +198,7 @@ fn lines_are_packed_after_quads_with_their_stride() {
         &bytes[384..384 + 192],
         bytemuck::cast_slice::<_, u8>(&i.glyphs)
     );
-    // Lines take their share of the budget like the others: 400 bytes a frame keeps the
-    // shadow (64), both quads (192), both lines (128) and none of the glyphs.
+    // 400 bytes hold the shadow, both quads and both lines, but no glyph.
     let (tight, _) = pack(&Ring::new(800, 2), 0, &s);
     assert_eq!(
         tight.arrays,
@@ -226,7 +219,7 @@ fn lines_are_packed_after_quads_with_their_stride() {
 
 #[test]
 fn what_does_not_fit_is_dropped_and_flagged() {
-    // 400 bytes a frame: the shadow (64) and both quads (192) fit, then two glyphs (128).
+    // 400 bytes hold the shadow, both quads and two glyphs.
     let ring = Ring::new(800, 2);
     let (packed, _) = pack(&ring, 0, &scene(1, 2, 5));
     assert_eq!(
@@ -246,7 +239,6 @@ fn what_does_not_fit_is_dropped_and_flagged() {
     assert!(packed.dropped);
     let (fits, _) = pack(&ring, 0, &scene(1, 2, 2));
     assert!(!fits.dropped);
-    // A frame index past the ring: nothing written.
     let (none, bytes) = pack(&ring, 2, &scene(1, 0, 0));
     assert_eq!(none.arrays, [(0, 0); ARRAYS]);
     assert!(none.dropped);
@@ -255,7 +247,7 @@ fn what_does_not_fit_is_dropped_and_flagged() {
 
 #[test]
 fn the_kept_line_count_is_the_packed_count() {
-    // 400 bytes a frame: both quads (192) and then three of the six lines (64 each).
+    // 400 bytes hold both quads and three lines.
     let s = mixed(2, 6, 0);
     let ring = Ring::new(800, 2);
     let (packed, _) = pack(&ring, 0, &s);
@@ -278,9 +270,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// A scene whose draw order is not its per-kind order: the second quad covers the first
-/// glyph, so it starts a new layer, and the kinds then repeat (shadow, quad, glyph | quad,
-/// line, glyph, colour glyph). `second_fill` is the second quad's colour.
+/// The second quad covers the first glyph, so the kinds repeat in a second layer.
 fn layered(second_fill: Rgba) -> Scene {
     let ink = Rgba(255, 255, 255, 255);
     let quad = |bounds, fill| Quad {
@@ -323,7 +313,7 @@ fn layered(second_fill: Rgba) -> Scene {
     s
 }
 
-/// Packs with a tracker into a byte image of the whole ring.
+/// Packs with a tracker.
 fn pack_tracked(
     ring: &Ring,
     frame: u32,
@@ -343,8 +333,7 @@ fn pack_tracked(
     (packed, bytes)
 }
 
-/// The hash of every instance in draw order, built from the scene's batches and the bytes of
-/// the plain per-kind packing: the kind's tag, then the instance as the GPU reads it.
+/// Computes the hashes from the batches and the bytes of a plain frame.
 fn draw_order_hashes(s: &Scene, plain: &Packed, bytes: &[u8]) -> Vec<u64> {
     let strides = STRIDES.map(|stride| stride as usize);
     let mut hashes = Vec::new();
@@ -370,13 +359,10 @@ fn packing_fills_the_hash_array() {
     );
     let mut tracker = DamageTracker::new();
     let (packed, bytes) = pack_tracked(&ring, 0, &s, &mut tracker);
-    // The same bytes in the same places as the stage-off packing.
     let (plain, plain_bytes) = pack(&ring, 0, &s);
     assert_eq!(packed.arrays, plain.arrays);
     assert_eq!(bytes, plain_bytes);
     assert_eq!(packed.damage, Some(Damage::Full), "the first frame");
-    // One hash per instance, in draw order, as an independent walk of the batches gives them
-    // and as the tracker's own walk of the scene gives them.
     let expected = draw_order_hashes(&s, &plain, &plain_bytes);
     assert_eq!(expected.len(), 7);
     assert_eq!(tracker.hashes(), expected);
@@ -395,7 +381,7 @@ fn packed_frames_give_the_damage_of_the_change() {
     let (same, _) = pack_tracked(&ring, 1, &layered(Rgba(255, 0, 0, 255)), &mut tracker);
     assert!(matches!(same.damage, Some(Damage::Region(r)) if r.rects().is_empty()));
     tracker.commit();
-    // Only the second quad (index 3 in draw order) changes colour: its extent is the damage.
+    // Index 3 in draw order.
     let (changed, _) = pack_tracked(&ring, 0, &layered(Rgba(0, 0, 255, 255)), &mut tracker);
     let Some(Damage::Region(region)) = changed.damage else {
         panic!("expected a region, got {:?}", changed.damage);
@@ -420,13 +406,12 @@ fn no_hash_when_the_stage_is_off() {
     });
     assert_eq!(hash_calls(), before, "the stage is off: nothing is hashed");
     assert_eq!(packed.damage, None);
-    // The seam sees hashing when it happens: one call for each of the 7 instances.
     let mut tracker = DamageTracker::new();
     pack_tracked(&ring, 0, &s, &mut tracker);
     assert_eq!(hash_calls(), before + 7);
 }
 
-/// `quads` quads, `lines` lines and `glyphs` glyphs, spread out so none covers another.
+/// Spread out, so that none overlap.
 fn mixed(quads: usize, lines: usize, glyphs: usize) -> Scene {
     let ink = Rgba(255, 255, 255, 255);
     let mut s = Scene::default();
@@ -457,10 +442,8 @@ fn mixed(quads: usize, lines: usize, glyphs: usize) -> Scene {
     s
 }
 
-/// `fit` fills the arrays in order, so which glyph drops depends on the quads and lines before
-/// it: here 1,216 bytes a frame keep every instance of `mixed(8, 2, 5)` but not the fifth
-/// glyph of `mixed(10, 0, 5)`. A frame with drops and the frame after it are full damage, in
-/// either order of the two.
+/// Which instances are dropped depends on the kinds before them. 1,216 bytes hold all of `mixed(8,
+/// 2, 5)` but not the last glyph of `mixed(10, 0, 5)`.
 #[test]
 fn a_frame_with_drops_is_full_damage() {
     let ring = Ring::new(2432, 2);
@@ -476,11 +459,9 @@ fn a_frame_with_drops_is_full_damage() {
         })
     };
     let is_region = |d: &Damage| matches!(d, Damage::Region(_));
-    // Drops, then a frame that fits (full: nothing to compare), then one that compares.
     let [first, second, third] = damages([drops(), fits(), fits()]);
     assert_eq!([first, second], [Damage::Full; 2]);
     assert!(is_region(&third));
-    // A frame that fits, one that compares, then drops: full, and the frame after is full too.
     let [first, second, third] = damages([fits(), fits(), drops()]);
     assert_eq!(first, Damage::Full);
     assert!(is_region(&second));
@@ -494,7 +475,6 @@ fn a_missing_slice_is_full_damage() {
     let (warm, _) = pack_tracked(&ring, 0, &scene(1, 0, 0), &mut tracker);
     tracker.commit();
     assert_eq!(warm.damage, Some(Damage::Full));
-    // A frame index past the ring writes nothing; the frame cannot be compared afterwards.
     let (none, bytes) = pack_tracked(&ring, 2, &scene(1, 0, 0), &mut tracker);
     assert!(none.dropped);
     assert!(bytes.iter().all(|&b| b == 0));
@@ -504,7 +484,7 @@ fn a_missing_slice_is_full_damage() {
     assert_eq!(after.damage, Some(Damage::Full));
 }
 
-/// A full-surface pane in `fill` over a glyph: changing the fill changes the whole surface.
+/// A full-surface quad over a glyph.
 fn pane(fill: Rgba) -> Scene {
     let mut s = Scene::default();
     s.push_quad(Quad {
@@ -525,8 +505,7 @@ fn pane(fill: Rgba) -> Scene {
 const PANE_A: Rgba = Rgba(200, 0, 0, 255);
 const PANE_B: Rgba = Rgba(0, 200, 0, 255);
 
-/// A tracker that has packed a first frame and two whole frames in a row, with the ring those
-/// frames used: its next frame is not hashed.
+/// Its next frame is not hashed.
 fn tracker_in_a_skip_run(ring: &Ring) -> DamageTracker {
     let mut tracker = DamageTracker::new();
     for fill in [PANE_A, PANE_B, PANE_A] {
@@ -631,8 +610,6 @@ fn a_skipped_split_frame_is_packed_unhashed() {
 
 #[test]
 fn a_dropped_frame_in_a_run_is_full() {
-    // A frame that does not fit its slice ends through the unhashed path too, whatever the
-    // state: the skip run counts it, and it is full damage and pending.
     let ring = Ring::new(1 << 16, 2);
     let mut tracker = tracker_in_a_skip_run(&ring);
     let tiny = Ring::new(64, 2);
@@ -646,8 +623,7 @@ fn a_dropped_frame_in_a_run_is_full() {
 fn glass_packs_its_fallback_quad() {
     use crate::instances::quad_instance_of;
     use crate::test_support::glass_page;
-    // The twin holds each surface's fallback quad among its quads, in push order: the page, the
-    // bar, the card, the clipped two, the fallback-only one, the scrim.
+    // The page, the bar, the card, the two clipped ones, the fallback-only one and the scrim.
     let (scene, twin) = (glass_page(true), glass_page(false));
     let quads: Vec<QuadInstance> = [1, 3, 4, 5]
         .map(|i: usize| quad_instance_of(&twin.quads[i]))
@@ -676,12 +652,10 @@ fn glass_packs_its_fallback_quad() {
         assert_eq!(&bytes[start..start + expected.len()], expected);
         bytes
     };
-    // Kind by kind, and in draw order with the damage walk: the same bytes.
     let plain = packed_bytes(None);
     assert_eq!(packed_bytes(Some((&mut tracker, facts()))), plain);
 }
 
-/// `scene`'s glass plan on a surface of [`SURFACE`].
 fn glass_plan_of(scene: &Scene) -> crate::draw_plan::GlassPlan {
     use crate::draw_plan::glass::{BackdropKeys, GlassPlan};
     let mut plan = GlassPlan::new();
@@ -701,7 +675,7 @@ fn a_frame_with_glass_packs_both_forms() {
     let glass = GlassForm::Pass(&plan);
     let fallbacks: Vec<QuadInstance> = scene.glass.iter().map(glass_fallback_of).collect();
     let placed: Vec<GlassInstance> = plan.placed_instances(&scene).collect();
-    // The last of the four draws its fallback only, so it has no slot; the others have their places.
+    // The last surface only draws its fallback.
     assert_eq!((fallbacks.len(), placed.len()), (4, 3));
     assert!(placed.iter().all(|g| g.backdrop[2] > 0.0));
     let ring = Ring::new(1 << 14, 1);
@@ -728,10 +702,8 @@ fn a_frame_with_glass_packs_both_forms() {
     assert!(quads == bytemuck::cast_slice::<_, u8>(&fallbacks));
     let glasses = array(&packed, &plain, PLACED_GLASS_ARRAY);
     assert!(glasses == bytemuck::cast_slice::<_, u8>(&placed));
-    // In draw order with the damage walk: the same bytes.
     let mut tracker = DamageTracker::new();
     assert!(pack(Some((&mut tracker, facts())), false).1 == plain);
-    // Numbered: both forms of a surface carry its one number.
     let (packed, numbered) = pack(None, true);
     let quads = array(&packed, &numbered, kind_index(Kind::Glass));
     let glasses = array(&packed, &numbered, PLACED_GLASS_ARRAY);
@@ -745,7 +717,6 @@ fn a_frame_with_glass_packs_both_forms() {
         assert!(quad > 0);
         assert_eq!(number(&glasses, i, 208, PLACED_GLASS_SEQUENCE), quad, "{i}");
     }
-    // Without the pass the array is empty, and every other array is where it was.
     let fallback = (&scene, GlassForm::Fallback);
     let mut none = pack_with(&ring, 0, fallback, None, |_, _| {});
     let (with, _) = pack(None, false);
@@ -762,7 +733,7 @@ fn a_full_ring_drops_the_glass_first() {
     let whole = pack_with(&Ring::new(1 << 14, 1), 0, glass, None, |_, _| {});
     let (start, count) = whole.arrays[PLACED_GLASS_ARRAY];
     assert_eq!(count, 3);
-    // Room for one placed surface and not two: every fallback quad is still there.
+    // Room for one placed surface.
     let cut = pack_with(&Ring::new(start + 240, 1), 0, glass, None, |_, _| {});
     assert!(cut.dropped);
     assert_eq!(cut.arrays[PLACED_GLASS_ARRAY].1, 1);

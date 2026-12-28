@@ -27,7 +27,6 @@ mod shadow_straight;
 const BLACK: Rgba = Rgba(0, 0, 0, 255);
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 
-/// A plain quad: no radius, no border.
 fn quad(bounds: Rect, fill: Rgba) -> Quad {
     Quad {
         bounds,
@@ -38,21 +37,19 @@ fn quad(bounds: Rect, fill: Rgba) -> Quad {
     }
 }
 
-/// The scene `push` builds, drawn over `clear` with no atlas.
 fn draw(surface: Size, clear: Rgba, push: impl FnOnce(&mut Scene)) -> Image {
     let mut s = Scene::default();
     push(&mut s);
     render(&s, clear, surface, &ReferenceAtlases::new()).image
 }
 
-/// Channel `channel` of every pixel of row `y`.
 fn row(image: &Image, y: u32, channel: usize) -> Vec<u8> {
     (0..image.width)
         .map(|x| image.pixel(x, y)[channel])
         .collect()
 }
 
-/// The sRGB decode of a byte, by the formula in `f64`: what the tables are checked against.
+/// The formula in `f64`, to check the tables against.
 fn dec(b: u8) -> f64 {
     decode_formula(f64::from(b) / 255.0)
 }
@@ -65,8 +62,7 @@ fn decode_formula(c: f64) -> f64 {
     }
 }
 
-/// The sRGB encode of a linear value to a byte, by the formula in `f64`, rounded to nearest in
-/// the encoded domain.
+/// Rounded to nearest in the encoded domain.
 fn enc(v: f64) -> u8 {
     let v = v.clamp(0.0, 1.0);
     let c = if v <= 0.0031308 {
@@ -82,7 +78,7 @@ fn an_empty_scene_is_the_cleared_surface_in_srgb() {
     let image = draw(Size { w: 3, h: 2 }, Rgba(14, 14, 18, 255), |_| {});
     assert_eq!((image.width, image.height, image.pixels.len()), (3, 2, 24));
     assert!(image.pixels.chunks(4).all(|p| p == [14, 14, 18, 255]));
-    // A translucent clear is premultiplied in linear light, then encoded; alpha is linear.
+    // Premultiplied in linear light, then encoded. Alpha is linear.
     let image = draw(Size { w: 1, h: 1 }, Rgba(200, 100, 50, 128), |_| {});
     let a = 128.0 / 255.0;
     assert_eq!(
@@ -107,8 +103,8 @@ fn a_pixel_is_covered_when_its_centre_is_inside_with_left_and_top_edges_included
         covered_pixels(rect(0.5, 0.0, 1.0, 0.5), surface),
         (0..1, 0..0)
     );
-    // Drawn: the left edge's pixel is half covered by the shader's 1 px ramp; the pixel
-    // whose centre is on the right edge would be half covered too, but is not rasterised.
+    // The left edge's pixel is half covered by the shader's ramp. The one on the right edge is not
+    // rasterised.
     let image = draw(Size { w: 5, h: 1 }, BLACK, |s| {
         s.push_quad(quad(rect(1.5, 0.0, 2.0, 1.0), WHITE));
     });
@@ -126,8 +122,8 @@ fn a_negative_size_quad_covers_leftwards() {
         covered_pixels(rect(1.0, 8.0, 2.0, -3.0), surface),
         (1..3, 5..8)
     );
-    // Its pixels are rasterised, but the shader's distance with a negative half size is
-    // positive everywhere: it writes zero alpha and the surface stays cleared.
+    // The shader's distance with a negative half size is positive everywhere, so it writes zero
+    // alpha.
     let drawn = draw(surface, BLACK, |s| {
         s.push_quad(quad(rect(6.0, 0.0, -4.0, 2.0), WHITE));
     });
@@ -144,9 +140,8 @@ fn the_clip_keeps_pixels_whose_centre_is_inside() {
         s.push_clip(rect(2.5, 0.0, 5.0, 1.0));
         s.push_quad(quad(rect(0.0, 0.0, 10.0, 1.0), WHITE));
     });
-    // Centres 2.5 to 6.5 are inside; 7.5 is on the clip's right edge, outside.
+    // The centre 7.5 is on the clip's right edge.
     assert_eq!(row(&image, 0, 0), [0, 0, 255, 255, 255, 255, 255, 0, 0, 0]);
-    // The same down a column: the top edge is inside, the bottom edge outside.
     let image = draw(Size { w: 1, h: 10 }, BLACK, |s| {
         s.push_clip(rect(0.0, 2.5, 1.0, 5.0));
         s.push_quad(quad(rect(0.0, 0.0, 1.0, 10.0), WHITE));
@@ -166,8 +161,8 @@ fn blending_is_premultiplied_over_in_linear_and_written_as_8_bit_srgb() {
 
 #[test]
 fn two_translucent_quads_round_after_each_draw() {
-    // White at alpha 90 twice over black. Each draw writes 8 bits: 160, then
-    // enc(a + dec(160) (1 - a)) = 200. One blend of the two in f32 gives 201.
+    // Each draw writes 8 bits: 160, then enc(a + dec(160) (1 - a)) = 200. One blend of the two in
+    // `f32` would give 201.
     let a = 90.0 / 255.0;
     let image = draw(Size { w: 1, h: 1 }, BLACK, |s| {
         for _ in 0..2 {
@@ -197,9 +192,8 @@ fn the_srgb_tables_match_the_formula() {
         );
         assert_eq!(tables.encode(decoded), b, "encode is the inverse of decode");
     }
-    // Rounding is to the nearest encoded value, not the nearest decoded one. Between 100
-    // and 101, the encoded midpoint decodes below the midpoint of the two linear values; a
-    // value between the two is 101 in the encoded domain and 100 in the linear one.
+    // Between 100 and 101 the encoded midpoint decodes below the midpoint of the two linear values.
+    // A value between those is 101 when rounded in the encoded domain, and 100 in the linear one.
     let encoded_mid = decode_formula(100.5 / 255.0);
     let linear_mid = (dec(100) + dec(101)) / 2.0;
     assert!(encoded_mid < linear_mid);
@@ -226,18 +220,17 @@ fn the_atlas_applies_resize_regions_and_clear_in_order() {
     assert_eq!(grey.texel(1, 1), [7]);
     assert_eq!(grey.texel(2, 1), [8]);
     assert_eq!(grey.texel(0, 0), [0]);
-    // A clear, then a region: the clear empties what was there, the region lands after it.
+    // The clear empties what was there, and the region lands after it.
     grey.apply(&[TextureUpload::Clear, region(Atlas::Grey, 0, 0, 1, 1, &[9])]);
     assert_eq!(grey.texel(1, 1), [0]);
     assert_eq!(grey.texel(0, 0), [9]);
-    // A region before a resize is lost with the texture it was written to.
+    // A region before a resize is lost with its texture.
     grey.apply(&[
         region(Atlas::Grey, 1, 1, 1, 1, &[5]),
         TextureUpload::Resize(2),
     ]);
     assert_eq!(grey.side(), Some(2));
     assert!((0..2).all(|y| (0..2).all(|x| grey.texel(x, y) == [0])));
-    // Each atlas takes its own steps from one list.
     let mut color = ReferenceAtlas::new(Atlas::Color);
     color.apply(&[
         TextureUpload::ColorResize(2),
@@ -253,15 +246,14 @@ fn the_atlas_applies_resize_regions_and_clear_in_order() {
 #[test]
 fn the_atlas_drops_a_region_that_does_not_fit_as_the_backend_does() {
     let mut grey = ReferenceAtlas::new(Atlas::Grey);
-    // Before any resize: no texture to write to.
+    // There is no texture before a resize.
     grey.apply(&[region(Atlas::Grey, 0, 0, 1, 1, &[1])]);
     assert_eq!(grey.side(), None);
     grey.apply(&[
         TextureUpload::Resize(4),
-        // Past the right edge, and data of the wrong length: both dropped.
+        // Past the right edge, and data of the wrong length.
         region(Atlas::Grey, 3, 3, 2, 1, &[2, 2]),
         region(Atlas::Grey, 0, 0, 2, 2, &[3, 3, 3]),
-        // A good one after them still lands.
         region(Atlas::Grey, 3, 3, 1, 1, &[4]),
     ]);
     let texels: Vec<u8> = (0..4)
@@ -271,7 +263,7 @@ fn the_atlas_drops_a_region_that_does_not_fit_as_the_backend_does() {
     let mut want = [0; 16];
     want[15] = 4;
     assert_eq!(texels, want);
-    // A resize past the side limit is refused; the texture stays.
+    // The texture stays when a resize is refused.
     grey.apply(&[TextureUpload::Resize(MAX_ATLAS_SIDE_PX + 1)]);
     assert_eq!(grey.side(), Some(4));
 }
@@ -300,7 +292,7 @@ fn the_hash_is_fnv1a_64() {
     assert_eq!(fnv1a_64(b"foobar"), 0x8594_4171_f739_67e8);
 }
 
-/// Every kind the reference draws so far, overlapping, translucent and clipped.
+/// Overlapping, translucent and clipped.
 fn mixed(s: &mut Scene) {
     s.push_quad(Quad {
         radii: [3.0, 0.0, 5.5, 1.0],
@@ -323,15 +315,14 @@ fn rendering_twice_gives_the_same_bytes() {
         ImageDifference::default()
     );
     assert_eq!(fnv1a_64(&first.pixels), fnv1a_64(&second.pixels));
-    // Not a blank image: the scene changed pixels.
+    // The scene changed pixels.
     let cleared = draw(surface, Rgba(14, 14, 18, 255), |_| {});
     assert!(compare_rgba(&first.pixels, &cleared.pixels, surface.w).differing_pixels > 100);
 }
 
 #[test]
 fn a_later_batch_draws_over_an_earlier_one() {
-    // Text, then a quad over it: the scene starts a new layer for the quad, so the glyph's
-    // batch draws first and the quad's batch covers it.
+    // The quad starts a new layer, so the glyph's batch draws first.
     let mut atlases = ReferenceAtlases::new();
     atlases.apply(&[
         TextureUpload::Resize(1),
@@ -350,9 +341,8 @@ fn a_later_batch_draws_over_an_earlier_one() {
     assert_eq!(image.pixel(1, 0), [255, 0, 0, 255], "the quad is on top");
 }
 
-/// The five kinds, each covering pixel (2, 2) of a 5 × 5 surface with an opaque colour at full
-/// coverage there (the shadow's blur keeps it just short of full, so the shadow is only ever
-/// drawn first), in this order: shadow, quad, line, grey glyph, colour glyph.
+/// The kinds in this order: shadow, quad, line, grey glyph, colour glyph. Each covers pixel (2, 2)
+/// of a 5 × 5 surface. The shadow is not quite opaque, so it is only drawn first.
 const KIND_COLOURS: [[u8; 4]; 5] = [
     [255, 0, 0, 255],
     [0, 0, 255, 255],
@@ -361,7 +351,6 @@ const KIND_COLOURS: [[u8; 4]; 5] = [
     [10, 200, 30, 255],
 ];
 
-/// Pushes kind `kind` of [`KIND_COLOURS`].
 fn push_kind(s: &mut Scene, kind: usize) {
     let [r, g, b, _] = KIND_COLOURS[kind];
     match kind {
@@ -391,7 +380,7 @@ fn push_kind(s: &mut Scene, kind: usize) {
     }
 }
 
-/// Pixel (2, 2) after drawing the kinds `order` names, in that push order.
+/// Pixel (2, 2) after the kinds of `order` are pushed.
 fn overlap_pixel(order: &[usize]) -> [u8; 4] {
     let mut atlases = ReferenceAtlases::new();
     atlases.apply(&[
@@ -411,8 +400,7 @@ fn overlap_pixel(order: &[usize]) -> [u8; 4] {
 
 #[test]
 fn every_kind_renders_in_batch_order() {
-    // Pushed in kind order they share one layer, drawn shadow, quad, line, glyph, colour glyph:
-    // each opaque kind replaces what is under it, and the quad replaces the shadow below it.
+    // In kind order they share one layer, and each replaces what is under it.
     for count in 2..=5 {
         let order: Vec<usize> = (0..count).collect();
         assert_eq!(
@@ -421,8 +409,7 @@ fn every_kind_renders_in_batch_order() {
             "{count} kinds"
         );
     }
-    // Pushed against the kind order, each one overlaps a kind drawn later in a layer, so it
-    // opens a layer of its own and draws above: the last pushed is on top.
+    // Against the kind order each opens a layer of its own.
     for count in 2..=4 {
         let order: Vec<usize> = (1..5).rev().take(count).collect();
         assert_eq!(

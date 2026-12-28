@@ -1,6 +1,4 @@
-//! What the Metal renderer wipes and when: staging before its next use, an atlas before the
-//! texture goes, and the ring, staging and readback buffers when the renderer is dropped (or
-//! none of them when the GPU may still read them).
+//! What the Metal renderer wipes, and when.
 
 use super::super::Renderer;
 use super::super::atlas::Atlases;
@@ -14,8 +12,7 @@ use crate::staging::KEEP_STAGING_BYTES;
 
 const CLEAR: Rgba = Rgba(0, 0, 0, 255);
 
-/// The bytes the staging of `uploads` takes, as the plan places them.
-fn staged_bytes(uploads: &[TextureUpload]) -> u64 {
+pub(super) fn staged_bytes(uploads: &[TextureUpload]) -> u64 {
     Atlases::new().plans(uploads)[1].staging_bytes
 }
 
@@ -28,7 +25,7 @@ fn staging_is_wiped_before_its_next_use() {
     let staged = staged_bytes(&uploads);
     assert!(staged > 0);
     let scene = Scene::default();
-    // Slot 0 uploads, slot 1 uploads nothing, slot 0 is used again.
+    // Slot 0 uploads, slot 1 does not, slot 0 is used again.
     draw_image(&mut renderer, &scene, uploads, CLEAR);
     draw_image(&mut renderer, &scene, Vec::new(), CLEAR);
     let wiped = wiped_by(|| {
@@ -39,8 +36,7 @@ fn staging_is_wiped_before_its_next_use() {
     assert_eq!(wiped as u64, staged);
 }
 
-/// Fills the `atlas` with a region of nonzero bytes, then replaces it with a larger texture in a
-/// second frame, and checks the replaced texture holds zeros.
+/// A second frame replaces the filled atlas with a larger one.
 fn replaced_atlas_is_zeroed(atlas: Atlas) {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(8))) else {
         return;
@@ -112,7 +108,6 @@ fn a_failed_drop_wait_wipes_nothing() {
         return;
     };
     draw_image(&mut renderer, &Scene::default(), atlas_uploads(), CLEAR);
-    // The seam releases once and drops the renderer, whose `Drop` then does nothing more.
     let wiped = wiped_by(move || renderer.drop_after_failed_wait());
     assert_eq!(wiped, 0);
     let kept = "the target and two atlas textures, the ring and one staging buffer";
@@ -153,7 +148,7 @@ fn drop_clears_the_atlases() {
     }
 }
 
-/// The colour a test draws, so the target texture holds nonzero bytes.
+/// Nonzero in every channel.
 const DRAWN: Rgba = Rgba(200, 100, 50, 255);
 
 #[test]
@@ -184,8 +179,6 @@ fn drop_clears_the_target_texture() {
     );
 }
 
-/// When the clear cannot run to an end, the buffers are still wiped (the GPU is idle) and the
-/// textures are kept as they are for the next renderer: the target's and both atlases'.
 #[test]
 fn a_failed_clear_wipes_buffers_and_keeps_textures() {
     let Some(mut renderer) = metal_or_skip(|| Renderer::new(surface(16))) else {

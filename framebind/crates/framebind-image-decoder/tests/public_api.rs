@@ -1,5 +1,4 @@
-//! The recorded public surface of the crate, as `framebind-core`'s `public_api` test records that
-//! crate's: a later change to it is a conscious one.
+//! Compares the crate's public API with its recorded list.
 
 #[path = "../../framebind-core/tests/surface/mod.rs"]
 mod surface;

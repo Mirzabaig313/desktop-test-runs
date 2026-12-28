@@ -1,5 +1,3 @@
-//! The Back swipe's one rule, alone: what each phase of a left-edge pan gives the app.
-
 use framebind_core::{BackEdge, BackEvent, ScrollInput, ScrollInputPhase};
 
 use super::{
@@ -7,17 +5,13 @@ use super::{
     is_swipe_begin,
 };
 
-/// The layer's width in these tests, in px.
 const WIDTH_PX: u32 = 800;
-/// Physical pixels per dp in these tests.
 const DENSITY: f32 = 2.0;
 
-/// One phase on a layer of `WIDTH_PX` at `DENSITY`, with the app able to go back.
 fn step(swipe: &mut BackSwipe, phase: SwipePhase, dx_px: f32, vx: f32) -> Option<BackEvent> {
     swipe.step(phase, dx_px, vx, WIDTH_PX, DENSITY, true)
 }
 
-/// A swipe that began and moved `dx_px`.
 fn moved(dx_px: f32) -> BackSwipe {
     let mut swipe = BackSwipe::default();
     step(&mut swipe, SwipePhase::Begin, 0.0, 0.0);
@@ -77,7 +71,7 @@ fn a_fast_short_swipe_goes_back() {
 
 #[test]
 fn a_slow_short_swipe_cancels() {
-    // 900 px/s is 450 dp/s at this density, under the release speed that goes back.
+    // 450 dp/s.
     let mut swipe = moved(100.0);
     const { assert!(900.0 / DENSITY < MIN_BACK_RELEASE_DP_PER_S) };
     assert_eq!(
@@ -166,7 +160,6 @@ fn a_new_begin_cancels_the_old_swipe() {
 
 #[test]
 fn a_zero_width_refuses_every_phase() {
-    // No layer: the fraction would be 0 / 0 or x / 0, and `NaN.clamp(0, 1)` is NaN.
     let mut idle = BackSwipe::default();
     assert_eq!(
         idle.step(SwipePhase::Begin, 0.0, 0.0, 0, DENSITY, true),
@@ -189,7 +182,6 @@ fn a_zero_width_refuses_every_phase() {
     );
 }
 
-/// A trackpad begin at the middle of the layer, in px, as the shell sends it.
 fn begin_of(dx_px: f32, dy_px: f32) -> ScrollInput {
     ScrollInput::new(400.0, 800.0, dx_px, dy_px, 0, ScrollInputPhase::Begin)
 }
@@ -218,7 +210,7 @@ fn a_vertical_begin_never_starts_a_swipe() {
 
 #[test]
 fn a_leftward_begin_never_starts_a_swipe() {
-    // The content would move left: there is no forward to go.
+    // There is no forward.
     assert!(!is_swipe_begin(&begin_of(-20.0, 5.0), DENSITY));
     assert!(!is_swipe_begin(&begin_of(-20.0, 0.0), DENSITY));
 }
@@ -236,8 +228,7 @@ fn a_begin_of_another_phase_never_starts_a_swipe() {
 
 #[test]
 fn a_begin_not_finite_in_dp_never_starts_a_swipe() {
-    // Finite in px, but a density below 1 turns `f32::MAX` px into an infinite number of dp,
-    // which is what the core refuses.
+    // `f32::MAX` px is infinite in dp at a density below 1.
     assert!(!is_swipe_begin(&begin_of(f32::MAX, 0.0), 0.25));
     assert!(is_swipe_begin(&begin_of(f32::MAX, 0.0), 1.0));
     let far = ScrollInput::new(f32::MAX, 0.0, 20.0, 0.0, 0, ScrollInputPhase::Begin);

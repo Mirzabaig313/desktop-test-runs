@@ -1,7 +1,3 @@
-//! The window's own frame on a compositor without server-side decorations: who draws it, the
-//! top inset, the window's states and the compositor's capabilities, the press a request takes
-//! its serial from, the requests on the toplevel, and the resize edges.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -18,23 +14,23 @@ use crate::wayland::cursor::SHAPE_DEFAULT;
 use crate::wayland::pointer::PointerSignal;
 use crate::wayland::seat::Devices;
 
-/// `zxdg_toplevel_decoration_v1.mode`'s `client_side`.
+/// `zxdg_toplevel_decoration_v1.mode`: `client_side`.
 const MODE_CLIENT_SIDE: u32 = 1;
 const BTN_RIGHT: u32 = 0x111;
 
-/// A window of 800 by 600 surface units at 1 px per dp.
+/// 800 by 600 surface units at 1 px per dp.
 const VIEWPORT: Viewport = Viewport {
     width_px: 800,
     height_px: 600,
     scale: 1.0,
 };
 
-/// The states array as the compositor sends it.
+/// The array as the compositor sends it.
 fn states(of: &[u32]) -> Vec<u8> {
     of.iter().flat_map(|state| state.to_ne_bytes()).collect()
 }
 
-/// A window on a compositor that offers server-side decorations and answered `mode`, applied.
+/// A window whose compositor offers decorations and answered `mode`.
 fn answered(mode: u32) -> Decorations {
     let mut decorations = Decorations::new(true);
     decorations.mode_answered(mode);
@@ -42,7 +38,7 @@ fn answered(mode: u32) -> Decorations {
     decorations
 }
 
-/// A window that draws its own frame, applied, with `of` as its states.
+/// A window that draws its own frame, with the states `of`.
 fn own_frame_with(of: &[u32]) -> Decorations {
     let mut decorations = Decorations::new(false);
     decorations.states_configured(&states(of));
@@ -50,7 +46,7 @@ fn own_frame_with(of: &[u32]) -> Decorations {
     decorations
 }
 
-/// A window that draws its own frame, with the primary button held from a press of `serial`.
+/// A window that draws its own frame, with the primary button held.
 fn pressed(serial: u32) -> Decorations {
     let mut decorations = own_frame_with(&[]);
     decorations.seat_event(SeatSerial::Press {
@@ -183,7 +179,6 @@ fn capabilities_hide_what_the_compositor_lacks() {
 
 #[test]
 fn a_press_serial_is_a_buttons_a_touchs_or_a_keys() {
-    // The seat's last press, which a copy names, is read from the same events as the frame's.
     let button = SeatSerial::Press {
         serial: 1,
         button: BTN_LEFT,
@@ -201,7 +196,7 @@ fn a_press_serial_is_a_buttons_a_touchs_or_a_keys() {
     for end in ends {
         assert_eq!(end.press(), None, "{end:?}");
     }
-    // A key's press starts no move: the button's serial stays the one a move takes.
+    // A move still names the button's serial.
     let mut decorations = pressed(41);
     decorations.seat_event(SeatSerial::Key { serial: 44 });
     assert_eq!(
@@ -230,7 +225,7 @@ fn a_routed_press_reaches_the_last_press_and_the_frame() {
         decorations.call_for(WindowAction::Move),
         Some(ToplevelCall::Move { serial: 5 })
     );
-    // A key's press is the last one, which a copy names; the frame holds no request for it.
+    // A key is the seat's last press, but no request of the frame names it.
     let key = SeatSerial::Key { serial: 6 };
     assert_eq!(
         route_serial(key, &mut last, Some((&mut decorations, None))),
@@ -241,7 +236,7 @@ fn a_routed_press_reaches_the_last_press_and_the_frame() {
         decorations.call_for(WindowAction::Move),
         Some(ToplevelCall::Move { serial: 5 })
     );
-    // An end lets go in the frame and keeps the last press.
+    // A release leaves the last press alone.
     let release = SeatSerial::Release { button: BTN_LEFT };
     assert_eq!(
         route_serial(release, &mut last, Some((&mut decorations, None))),
@@ -249,7 +244,7 @@ fn a_routed_press_reaches_the_last_press_and_the_frame() {
     );
     assert_eq!(last, Some(6));
     assert_eq!(decorations.call_for(WindowAction::Move), None);
-    // A press for no window of the process is still the last.
+    // A press for no window still counts as the last.
     let touch = SeatSerial::TouchDown { serial: 7, id: 0 };
     assert_eq!(route_serial(touch, &mut last, None), None);
     assert_eq!(last, Some(7));
@@ -277,7 +272,7 @@ fn a_routed_edge_press_comes_back_as_the_resize() {
 #[test]
 fn a_move_uses_the_press_serial() {
     let mut decorations = pressed(41);
-    // Presses with serials of their own come and end after it.
+    // A touch comes and goes in between.
     decorations.seat_event(SeatSerial::TouchDown { serial: 42, id: 0 });
     decorations.seat_event(SeatSerial::TouchUp { id: 0 });
     decorations.seat_event(SeatSerial::Press {
@@ -352,7 +347,7 @@ fn the_held_presses_are_bounded() {
             id: serial as i32,
         });
     }
-    // Every touch but the first, which was dropped, ends from the newest.
+    // All but the first touch, which was dropped, end from the newest on.
     for id in (1..count).rev() {
         let held = decorations.call_for(WindowAction::Move);
         assert_eq!(held, Some(ToplevelCall::Move { serial: id }));
@@ -486,7 +481,6 @@ fn resize_edges_have_their_protocol_values() {
     }
 }
 
-/// The edge under the pointer at `x`, `y` of a window drawn by `decorations`.
 fn edge_at(decorations: &mut Decorations, x: f64, y: f64) -> Option<ResizeEdge> {
     decorations.pointer_at(Some((x, y)));
     decorations.edge(Some(VIEWPORT))
@@ -522,7 +516,7 @@ fn edges_lie_on_the_border_and_corners() {
 fn edges_follow_the_scale() {
     let mut decorations = own_frame_with(&[]);
     decorations.pointer_at(Some((399.0, 299.0)));
-    // 800 by 600 px at 2 px per dp: 400 by 300 surface units.
+    // 800 by 600 px at 2 px per dp are 400 by 300 surface units.
     let viewport = Viewport {
         scale: 2.0,
         ..VIEWPORT
@@ -616,7 +610,7 @@ fn an_edge_press_resizes_with_its_serial() {
         })
     );
     decorations.seat_event(SeatSerial::Release { button: BTN_LEFT });
-    // A touch held gives a drag's serial, which the secondary press must not take.
+    // A drag could use the held touch's serial, but a secondary press must not start one.
     decorations.seat_event(SeatSerial::TouchDown { serial: 70, id: 0 });
     let right = SeatSerial::Press {
         serial: 78,
@@ -649,7 +643,7 @@ fn no_edge_while_a_button_is_held() {
         serial: 1,
         button: BTN_LEFT,
     });
-    // A drag of the app's reaches the border.
+    // A drag of the app reaches the border.
     assert_eq!(edge_at(&mut decorations, 0.0, 300.0), None);
     let press = SeatSerial::Press {
         serial: 2,
@@ -718,7 +712,7 @@ fn the_seat_path_makes_no_heap_operation() {
     assert_eq!(ops, 0);
 }
 
-/// A driver of an app whose root keeps `Env::safe_area`, and that signal.
+/// A driver of an app whose root reads `Env::safe_area`, and that signal.
 fn inset_fixture() -> (crate::test_support::Fixture, Signal<Edges>) {
     let seen: Rc<Cell<Option<Signal<Edges>>>> = Rc::default();
     let kept = Rc::clone(&seen);
@@ -763,14 +757,12 @@ fn a_configure_lets_go_of_a_stale_edge_cursor() {
     decorations.pointer_at(Some((0.0, 300.0)));
     let held = decorations.edge_cursor(driver);
     assert_eq!(held.map(|change| change.shape), Some(25), "the left edge");
-    // Maximised with the pointer still: the edge is gone, and so is its cursor.
+    // Maximised without a pointer move: the edge and its cursor are gone.
     decorations.states_configured(&states(&[STATE_MAXIMIZED]));
     decorations.apply();
     let after = decorations.edge_cursor(driver);
     assert_eq!(after.map(|change| change.shape), Some(SHAPE_DEFAULT));
 }
-
-// ---- the app's window requests and the window's state ---------------------------------------
 
 #[test]
 fn a_request_is_drained_while_the_press_is_held() {
@@ -847,7 +839,7 @@ fn requests_without_a_press_map_to_the_toplevel() {
 fn the_window_frame_follows_the_states_and_capabilities() {
     let mut decorations = Decorations::new(false);
     decorations.states_configured(&states(&[STATE_MAXIMIZED, STATE_TILED_LEFT]));
-    // `window_menu` and `minimize`, no `maximize`.
+    // `window_menu` and `minimize`, but no `maximize`.
     decorations.capabilities_sent(&states(&[1, 4]));
     decorations.apply();
     let layout = ButtonLayout::parse("close:minimize");

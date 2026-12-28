@@ -1,21 +1,16 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 // Derived from the Flutter engine. Copyright 2013 The Flutter Authors. All rights reserved. BSD-style licence; see THIRD-PARTY.md.
 
-//! `Element`: one node of the app's tree as AppKit's accessibility element.
+//! One node of the app's tree as AppKit's accessibility element. It keeps the node's id and a weak
+//! reference, never text of the app, and reads the node each time AppKit asks.
 //!
-//! An element keeps only its node's id and a weak reference to the shared state; it reads the
-//! node through the mapping each time AppKit asks, so it keeps no text of the app. Every method:
-//! - answers nothing (nil, 0, false, an empty array) off the main thread, after the host's
-//!   destroy, for a node the tree no longer holds, and while the tree is borrowed;
-//! - runs as one question, so a flush that comes meanwhile answers busy and is retried;
-//! - reads plain values under the tree's borrow and sends every Objective-C message (a string,
-//!   an array, a new element, a frame conversion) after the borrow ends;
-//! - only queues an action, which the next flush runs.
+//! It answers nothing off the main thread, after the host's end, for a node that is gone and while
+//! the tree is borrowed. Objective-C messages are sent only after the borrow ends. An action is
+//! queued for the next flush.
 //!
 //! One class stands for every kind of element, so `isAccessibilitySelectorAllowed:` says which
-//! actions and attributes this one has. AppKit also asks it about selectors of its own; those are
-//! the superclass's to answer. No method sets a value: a process with the Accessibility permission
-//! can press and move the focus, and write into no field.
+//! actions and attributes this one has. No method sets a value: a program with the Accessibility
+//! permission can press and move the focus, but writes into no field.
 
 use std::rc::Rc;
 
@@ -39,17 +34,15 @@ use crate::accessibility::mapping::{
 };
 use crate::accessibility::{ElementPort, Lookup, Target};
 
-/// An element's state: the way to its node.
 pub(crate) struct ElementIvars {
     lookup: Lookup<Retained<Element>>,
 }
 
 define_class!(
-    // SAFETY: `NSAccessibilityElement` asks of a subclass only that its initializer, `init`, runs,
-    // which `Element::new` does. `Element`'s `Drop` (below) calls no overridden method and retains
-    // nothing: it releases the lookup's weak reference. Its ivars have no drop glue
-    // (`accessibility/lookup/mod.rs`), so a method the superclass's `dealloc` would call
-    // afterwards reads valid ivars and answers nothing.
+    // SAFETY: `NSAccessibilityElement` asks of a subclass only that `init` runs, which
+    // `Element::new` does. `Drop` calls no overridden method and retains nothing. The ivars have no
+    // drop glue (`accessibility/lookup/mod.rs`), so a method that the superclass's `dealloc` calls
+    // reads valid ivars.
     #[unsafe(super(NSAccessibilityElement, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "FramebindAccessibilityElement"]
@@ -59,17 +52,14 @@ define_class!(
     // SAFETY: `NSObjectProtocol` asks nothing more of a subclass of `NSObject`.
     unsafe impl NSObjectProtocol for Element {}
 
-    // AppKit's questions.
-    // SAFETY (every method of this block): each selector's argument and result types are the
-    // ones AppKit's headers declare for it (`NSAccessibilityProtocols.h`, and `NSAccessibility.h`
-    // for `accessibilityActionNames`, `accessibilityPerformAction:` and
-    // `accessibilityNotifiesWhenDestroyed`), and a debug build's registration checks each the
-    // superclass has against the superclass's. `performCustomAction:` is this class's own: its
-    // argument is taken as any object and checked (`CustomAction` targets it, `actions.rs`).
+    // SAFETY (every method of this block): the argument and result types are those of AppKit's
+    // headers (`NSAccessibilityProtocols.h`, and `NSAccessibility.h` for
+    // `accessibilityActionNames`, `accessibilityPerformAction:` and
+    // `accessibilityNotifiesWhenDestroyed`). A debug build checks each overridden selector against
+    // the superclass. `performCustomAction:` is this class's own, takes any object and checks it.
     impl Element {
-        /// The element that holds this one, or for a top-level one what AppKit shows in place of
-        /// the host view; computed when asked, since the tree's shape changes under a kept
-        /// element.
+        /// Computed on each question, since a kept element can move in the tree. For a top-level
+        /// element it is what AppKit shows in place of the host view.
         #[unsafe(method_id(accessibilityParent))]
         fn parent(&self) -> Option<Retained<AnyObject>> {
             self.answer(|mtm, shared| {
@@ -90,7 +80,7 @@ define_class!(
             self.own_window()
         }
 
-        /// A leaf and a container both are: a container is a group, a list or a dialog here.
+        /// Containers too: a container is a group, a list or a dialog here.
         #[unsafe(method(isAccessibilityElement))]
         fn is_element(&self) -> bool {
             self.answer(|_, shared| self.read(shared, ElementRule::of))
@@ -107,8 +97,8 @@ define_class!(
             self.name(|node| describe::kind(node).subrole)
         }
 
-        /// A dialog is said as the system says one: its role alone would be said as a group. Every
-        /// other element's words are the superclass's, from the role and the subrole.
+        /// A dialog's role alone would be said as "group". The superclass has the words for the
+        /// rest.
         #[unsafe(method_id(accessibilityRoleDescription))]
         fn role_description(&self) -> Option<Retained<NSString>> {
             let dialog = self.answer(|_, shared| {
@@ -137,8 +127,8 @@ define_class!(
             })
         }
 
-        /// The length of the text `accessibilityValue` gives, in UTF-16 units as an `NSString`
-        /// counts: a masked field's bullets, never its typed text. 0 for a value that is no text.
+        /// The length of the text of `accessibilityValue` in UTF-16 units: a masked field's
+        /// bullets, never its typed text. 0 for a value that is no text.
         #[unsafe(method(accessibilityNumberOfCharacters))]
         fn number_of_characters(&self) -> isize {
             self.answer(|_, shared| match self.read(shared, describe::value).flatten()? {
@@ -168,7 +158,7 @@ define_class!(
             self.text(mapping::hint)
         }
 
-        /// The node's frame in the screen's points, converted by AppKit from the view's.
+        /// In the screen's points.
         #[unsafe(method(accessibilityFrame))]
         fn frame(&self) -> CGRect {
             self.answer(|_, shared| {
@@ -179,7 +169,7 @@ define_class!(
             .unwrap_or(CGRect::ZERO)
         }
 
-        /// A container's elements, made on first ask; a leaf lists none.
+        /// A container's elements. A leaf lists none.
         #[unsafe(method_id(accessibilityChildren))]
         fn children(&self) -> Option<Retained<NSArray<AnyObject>>> {
             self.answer(|mtm, shared| {
@@ -190,8 +180,7 @@ define_class!(
             })
         }
 
-        /// One action per extra action of the node, named by its label, in tree order; nil when
-        /// it has none.
+        /// Nil when the node has none.
         #[unsafe(method_id(accessibilityCustomActions))]
         fn custom_actions(&self) -> Option<Retained<NSArray<AnyObject>>> {
             self.answer(|mtm, shared| {
@@ -222,13 +211,12 @@ define_class!(
             self.is(|node| describe::is_chosen(node) == Some(true))
         }
 
-        /// A dialog or a sheet the core shows modal holds VoiceOver inside it.
+        /// VoiceOver stays inside a modal dialog or sheet.
         #[unsafe(method(isAccessibilityModal))]
         fn is_modal(&self) -> bool {
             self.is(is_modal_group)
         }
 
-        /// Whether the app's focus is on this element.
         #[unsafe(method(isAccessibilityFocused))]
         fn is_focused(&self) -> bool {
             self.answer(|_, shared| {
@@ -239,8 +227,8 @@ define_class!(
             }) == Some(true)
         }
 
-        /// An assistive technology moves the keyboard focus here. Taking it away is not asked of
-        /// the app: the focus goes to another element.
+        /// Only a move to this element is passed on. The app loses the focus here when another
+        /// element gets it.
         #[unsafe(method(setAccessibilityFocused:))]
         fn set_focused(&self, focused: bool) {
             if focused {
@@ -264,8 +252,8 @@ define_class!(
         }
 
         /// The page scrolls there is room for, as `NSScrollView` lists its own. The protocol has no
-        /// selector for them, so they go through the older pair of methods; AppKit adds the
-        /// actions of the selectors above by itself.
+        /// selector for them, so they need this older method. AppKit adds the actions of the
+        /// selectors above.
         #[unsafe(method_id(accessibilityActionNames))]
         fn action_names(&self) -> Retained<NSArray<NSString>> {
             let names = self
@@ -276,8 +264,7 @@ define_class!(
             NSArray::from_retained_slice(&names)
         }
 
-        /// Queues a page scroll. Any other name goes to the superclass, which knows the actions of
-        /// the selectors above.
+        /// Queues a page scroll. The superclass knows the actions of the selectors above.
         #[unsafe(method(accessibilityPerformAction:))]
         fn perform_action(&self, action: &NSString) {
             match describe::page_action(&action.to_string()) {
@@ -289,9 +276,8 @@ define_class!(
             }
         }
 
-        /// A `CustomAction`'s selector: queues a click on the action's node when the action is
-        /// one of this node's extra actions. Any other object, a stale action and a node the
-        /// tree no longer holds answer false.
+        /// Called for a `CustomAction`. False for any other object and for an action that is no
+        /// longer one of this node's.
         #[unsafe(method(performCustomAction:))]
         fn perform_custom_action(&self, action: Option<&AnyObject>) -> bool {
             self.answer(|_, shared| {
@@ -300,7 +286,7 @@ define_class!(
             }) == Some(true)
         }
 
-        /// Which of this class's selectors this element answers to.
+        /// Which selectors this element answers to.
         #[unsafe(method(isAccessibilitySelectorAllowed:))]
         fn is_selector_allowed(&self, selector: Sel) -> bool {
             match self.offers(selector) {
@@ -310,8 +296,7 @@ define_class!(
             }
         }
 
-        /// The glue tells when an element goes (`notify::gone`), which AppKit asks of an object
-        /// that posts notifications.
+        /// `notify::gone` tells of it.
         #[unsafe(method(accessibilityNotifiesWhenDestroyed))]
         fn notifies_when_destroyed(&self) -> bool {
             true
@@ -319,14 +304,11 @@ define_class!(
     }
 );
 
-/// Runs before the ivars go and before the superclass's `dealloc`: the element answers nothing
-/// from here on.
+/// Runs before the ivars go and before the superclass's `dealloc`.
 impl Drop for Element {
     fn drop(&mut self) {
-        // The last release can come from another thread (an autorelease pool there, or a
-        // release inside AppKit). The `Weak`'s count is not atomic and the main thread may use
-        // the same `Rc` then, so off the main thread the `Weak` is left as it is: its count is
-        // leaked, which is a leak of the shared state's allocation, not undefined behaviour.
+        // The last release can come from another thread, such as an autorelease pool there. The
+        // count of the `Weak` is not atomic, so it is leaked then.
         if MainThreadMarker::new().is_some() {
             self.ivars().lookup.release();
         }
@@ -334,17 +316,17 @@ impl Drop for Element {
 }
 
 impl Element {
-    /// The element of `lookup`'s node; `None` when the initializer answers nil.
+    /// `None` when the initializer answers nil.
     pub(super) fn new(
         mtm: MainThreadMarker,
         lookup: Lookup<Retained<Element>>,
     ) -> Option<Retained<Element>> {
         let this = Element::alloc(mtm).set_ivars(ElementIvars { lookup });
-        // SAFETY: `init` is the superclass's initializer, inherited from `NSObject`.
+        // SAFETY: the superclass's initializer, inherited from `NSObject`.
         unsafe { msg_send![super(this), init] }
     }
 
-    /// The element as the object AppKit takes in arrays and notifications.
+    /// The object AppKit takes in arrays and notifications.
     pub(super) fn into_object(this: Retained<Element>) -> Retained<AnyObject> {
         let element = Retained::into_super(this);
         Retained::into_super(Retained::into_super(element))
@@ -358,9 +340,8 @@ impl Element {
         self.lookup().node()
     }
 
-    /// Runs `body` as one question, on the main thread, while the glue lives; `None` otherwise
-    /// and after a panic in `body` ([`Lookup::ask`]). Every message a method sends to anything but
-    /// the superclass runs inside `body`, so no panic leaves the method.
+    /// Runs `body` as one question on the main thread ([`Lookup::ask`]). Every message to anything
+    /// but the superclass is sent inside `body`, so no panic leaves the method.
     fn answer<T>(
         &self,
         body: impl FnOnce(MainThreadMarker, &Rc<AppKitShared>) -> Option<T>,
@@ -369,17 +350,16 @@ impl Element {
         self.lookup().ask(|shared| body(mtm, shared))
     }
 
-    /// Runs `read` on the node under the tree's borrow.
     fn read<T>(&self, shared: &AppKitShared, read: impl FnOnce(&NodeRef) -> T) -> Option<T> {
         self.lookup().read(shared, read)
     }
 
-    /// Whether `read` holds for the node; false for a node that is gone.
+    /// False for a node that is gone.
     fn is(&self, read: impl FnOnce(&NodeRef) -> bool) -> bool {
         self.answer(|_, shared| self.read(shared, read)) == Some(true)
     }
 
-    /// The text `read` gives, as a string made after the borrow ends.
+    /// The string is made after the borrow ends.
     fn text(&self, read: impl FnOnce(&NodeRef) -> Option<String>) -> Option<Retained<NSString>> {
         self.answer(|_, shared| {
             let text = self.read(shared, read).flatten()?;
@@ -387,7 +367,6 @@ impl Element {
         })
     }
 
-    /// The window the view is in, for an element whose node is there.
     fn own_window(&self) -> Option<Retained<AnyObject>> {
         self.answer(|_, shared| {
             self.read(shared, |_| ())?;
@@ -395,7 +374,6 @@ impl Element {
         })
     }
 
-    /// The fixed name `read` gives.
     fn name(
         &self,
         read: impl FnOnce(&NodeRef) -> Option<&'static str>,
@@ -403,7 +381,6 @@ impl Element {
         self.answer(|_, shared| Some(NSString::from_str(self.read(shared, read).flatten()?)))
     }
 
-    /// The number `read` gives, as an object.
     fn number(&self, read: impl FnOnce(&NodeRef) -> Option<f64>) -> Option<Retained<AnyObject>> {
         self.answer(|_, shared| {
             let number = self.read(shared, read).flatten()?;
@@ -411,7 +388,7 @@ impl Element {
         })
     }
 
-    /// Queues `action` when the node takes it; true when queued.
+    /// Queues `action` when the node takes it. True when queued.
     fn act(&self, action: Action) -> bool {
         self.answer(|_, shared| {
             Some(
@@ -421,8 +398,8 @@ impl Element {
         }) == Some(true)
     }
 
-    /// Whether this element has the action or the attribute of `selector`; `None` for a selector
-    /// that does not depend on the element.
+    /// Whether this element has the action or attribute of `selector`. `None` for a selector that
+    /// every element answers.
     fn offers(&self, selector: Sel) -> Option<bool> {
         let offered: fn(&NodeRef) -> bool = if selector == sel!(accessibilityPerformPress) {
             |node| takes(node, Action::Click)
@@ -446,7 +423,6 @@ impl Element {
     }
 }
 
-/// Whether `node` takes `action`.
 fn takes(node: &NodeRef, action: Action) -> bool {
     match action {
         Action::Click => node.is_clickable(&common_filter),
@@ -458,14 +434,13 @@ fn string_object(text: &str) -> Retained<AnyObject> {
     Retained::into_super(Retained::into_super(NSString::from_str(text)))
 }
 
-/// `number` as AppKit's `id`.
 fn number_object(number: &NSNumber) -> Retained<AnyObject> {
     let object: &AnyObject = number.as_ref();
     object.retain()
 }
 
-/// `frame`, in the view's points from its top left, as a rectangle in the screen's points. A
-/// plain `NSView` has its origin at the bottom left, so y is turned over.
+/// From the view's points, counted from the top left, to the screen's. The origin of a plain
+/// `NSView` is at the bottom left, so y is turned over.
 fn screen_frame(frame: Frame, view: &NSView) -> CGRect {
     let bounds = view.bounds();
     let local = match frame {

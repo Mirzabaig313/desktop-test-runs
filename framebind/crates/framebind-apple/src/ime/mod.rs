@@ -1,17 +1,8 @@
-//! The text input connection's rules: what a field asks of the keyboard (the editor's traits),
-//! the edits the text system makes (the ops of `framebind_host_ime_edit`), and the platform
-//! requests as `framebind_host_take_request` hands them to the shell, and the checks of the text
-//! and geometry queries.
+//! What a field asks of the keyboard, the text system's edits, and the platform requests in the
+//! form the shell takes them. Bad values from the shell are refused before they reach the app.
 //!
-//! The shell's values are hostile input: [`edit`] gives `None` for anything it does not know, so
-//! the call changes nothing. The request kinds and edit ops have Android's numbers
-//! (`framebind-android`'s `ime` module), and the two hosts' docs name each other.
-//!
-//! A sensitive copy and its clear are refused on every target but the iPhone ([`is_refused`]).
-//!
-//! A request's text is wiped when the request drops. No type here derives `Debug`: a request of
-//! a secret field prints its kind only, because its selection is the secret's length, and a
-//! sensitive copy prints no length.
+//! A request's text is wiped when the request drops. [`Request`] prints no text, and no number of a
+//! secret's selection, which gives away the secret's length. The wire types have no `Debug`.
 
 use std::fmt;
 
@@ -40,13 +31,12 @@ use crate::content_type::content_type;
 #[cfg(test)]
 mod tests;
 
-/// What a field asks of the keyboard, as `FramebindEditorInfo` carries it: the keyboard, the
-/// return key, the capitals (the header's `FRAMEBIND_KEYBOARD_*`, `_RETURN_*` and
-/// `_CAPITALIZE_*` codes) and the `FRAMEBIND_EDITOR_*` flag bits; and last the content type,
-/// which `framebind_host_content_type` answers, so another hint reloads the keyboard too.
+/// What a field asks of the keyboard: the keyboard, the return key, the capitals, the `EDITOR_*`
+/// flags and the content type. A new hint has to reload the keyboard, so the content type is here
+/// too.
 pub(crate) type Traits = (i32, i32, i32, u32, i32);
 
-/// `FramebindRequest`, as `framebind_host.h` declares it.
+/// `FramebindRequest` in `framebind_host.h`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct WireRequest {
@@ -56,7 +46,7 @@ pub(crate) struct WireRequest {
     pub(crate) text_units: usize,
 }
 
-/// `FramebindEditorInfo`, as `framebind_host.h` declares it.
+/// `FramebindEditorInfo` in `framebind_host.h`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct WireEditorInfo {
@@ -71,8 +61,8 @@ pub(crate) struct WireEditorInfo {
     pub(crate) len_utf16: i64,
 }
 
-/// `FramebindRect`, as `framebind_host.h` declares it: a box in window px. No `Debug`: a box is
-/// measured from the field's text.
+/// `FramebindRect` in `framebind_host.h`, in window px. No `Debug`: the box is measured from the
+/// field's text.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct WireRect {
@@ -82,29 +72,23 @@ pub(crate) struct WireRect {
     pub(crate) h: f32,
 }
 
-/// The UTF-16 range of a text or geometry query, or `None` for a negative offset or an `end`
-/// before `start`. Offsets past the text are kept: the core holds them to the text.
+/// `None` for a negative offset and a reversed range. The core holds offsets to the text.
 pub(crate) fn query_range(start: i64, end: i64) -> Option<(usize, usize)> {
     let (start, end) = (usize::try_from(start).ok()?, usize::try_from(end).ok()?);
     (start <= end).then_some((start, end))
 }
 
-/// `end`, held to [`MAX_IME_QUERY_UNITS`] units after `start`: a text query answers the start of
-/// a longer range, as Android's `MAX_QUERY_UNITS` clamps one.
+/// `end`, at most [`MAX_IME_QUERY_UNITS`] units after `start`.
 pub(crate) fn capped_end(start: usize, end: usize) -> usize {
     end.min(start.saturating_add(MAX_IME_QUERY_UNITS))
 }
 
-/// What a field with `config` asks of the keyboard. `config` is the field's config as the
-/// keyboard is told it (`App::input_config`).
+/// What a field with `config` asks of the keyboard.
 ///
-/// A secret, masked or revealed, has `EDITOR_SECURE`, `EDITOR_NO_SUGGESTIONS` and
-/// `EDITOR_NO_WRITING_TOOLS` with the ASCII keyboard and no capitals: a reveal changes what the
-/// framework draws, not what the system does with the input, so it changes no trait. A field that
-/// allows no copy has `EDITOR_NO_SUGGESTIONS` and `EDITOR_NO_WRITING_TOOLS`: it says that its text
-/// stays in the field, and both hand the text to a service of the system. Email, URL,
-/// number and secret fields capitalize nothing. A multi-line field's Return types a newline, so
-/// its return key is the default one.
+/// A revealed secret has the traits of a masked one: the system must handle its input the same. A
+/// field that allows no copy keeps its text to itself, so it has no suggestions and no Writing
+/// Tools, which both hand the text to the system. Return types a newline in a field with several
+/// lines, so its return key is the default one.
 pub(crate) fn editor_traits(config: &InputConfig) -> Traits {
     let secret = config.kind.holds_secret(false);
     let (keyboard, capitalize) = match config.kind {
@@ -158,7 +142,7 @@ fn return_code(action: EnterAction) -> i32 {
     }
 }
 
-/// A `RETURN_*` code as an action; `None` for a number the header does not name.
+/// `None` for an unknown code.
 fn enter_action(code: i64) -> Option<EnterAction> {
     let code = i32::try_from(code).ok()?;
     Some(match code {
@@ -172,7 +156,7 @@ fn enter_action(code: i64) -> Option<EnterAction> {
     })
 }
 
-/// A `MENU_*` code as an action; `None` for a number the header does not name.
+/// `None` for an unknown code.
 fn menu_action(code: i64) -> Option<MenuAction> {
     let code = i32::try_from(code).ok()?;
     Some(match code {
@@ -184,17 +168,14 @@ fn menu_action(code: i64) -> Option<MenuAction> {
     })
 }
 
-/// One `framebind_host_ime_edit` call as a keyboard edit, or `None` when any value is bad: an
-/// unknown op (Android's region and surrounding deletes among them: UIKit never sends those), an
-/// unknown action or menu code, a negative offset, a reversed selection, a cursor outside `i32`,
-/// or a text that is missing, too long or not valid UTF-16. `text` is what the op needs for a
-/// commit and a compose; an empty text is allowed (it deletes, or cancels a composition). Values
-/// an op does not use are not looked at.
+/// One `framebind_host_ime_edit` call as a keyboard edit. `None` for an unknown op or code, a bad
+/// offset or cursor, and a text that is missing, too long or not valid UTF-16. An empty text is
+/// valid: it deletes, or cancels a composition. Values the op does not use are not checked.
 pub(crate) fn edit(op: i32, text: Option<&[u16]>, a: i64, b: i64) -> Option<ImeEdit> {
     let text = || text.and_then(decode_utf16);
     let offset = |v: i64| usize::try_from(v).ok();
     Some(match op {
-        // The cursor is checked first: a refused call decodes no text.
+        // The cursor comes first, so that a refused call decodes no text.
         EDIT_COMMIT => ImeEdit::Commit {
             cursor: i32::try_from(a).ok()?,
             text: text()?,
@@ -220,17 +201,15 @@ pub(crate) fn edit(op: i32, text: Option<&[u16]>, a: i64, b: i64) -> Option<ImeE
     })
 }
 
-/// One `framebind_host_ime_replace` call, checked: `HostCore::ime_replace`'s arguments.
+/// One `framebind_host_ime_replace` call, checked.
 pub(crate) struct Replacement {
     pub(crate) range: Option<(usize, usize)>,
     pub(crate) edit: ImeEdit,
     pub(crate) select: Option<(usize, usize)>,
 }
 
-/// The values of one `framebind_host_ime_replace` call, or `None` when any is bad: an op that is
-/// no commit and no compose, a range or a selection that is neither (-1, -1), which is none, nor
-/// two offsets in order, a selection with a commit or past the text's end, and a text [`edit`]
-/// refuses.
+/// `None` for an op other than commit and compose, a range that is neither (-1, -1) nor two offsets
+/// in order, a selection with a commit or past the text's end, and a text [`edit`] refuses.
 pub(crate) fn replacement(
     op: i32,
     text: &[u16],
@@ -255,35 +234,28 @@ pub(crate) fn replacement(
 
 #[cfg(test)]
 thread_local! {
-    /// How many texts [`wipe`] zeroed on this thread, for the tests.
+    /// How many texts [`wipe`] zeroed.
     static WIPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// How many texts [`wipe`] has zeroed on this thread.
 #[cfg(test)]
 pub(crate) fn wipes() -> usize {
     WIPES.get()
 }
 
-/// Wipes `text` (`zeroize`) and counts the wipe in a test. The zeroing allocator the app installs
-/// wipes freed blocks too; this is the wipe of rule 8 for the host's own copies.
+/// Zeroes `text`. The app's allocator does so too, but an app can turn that off.
 pub(crate) fn wipe(text: &mut String) {
     #[cfg(test)]
     WIPES.set(WIPES.get() + 1);
     text.zeroize();
 }
 
-/// One platform request as the shell takes it: a kind, flags, four numbers and, for a copy, its
-/// text. Unused numbers are 0.
-///
-/// The text is wiped when this drops. `Debug` prints no text, and for a field that holds a secret
-/// no number either (a selection is the secret's length).
+/// One platform request as the shell takes it. Unused numbers are 0. The text is wiped on drop.
 pub(crate) struct Request {
     pub(crate) kind: i32,
     pub(crate) flags: u32,
     pub(crate) numbers: [i64; 4],
     pub(crate) text: Option<String>,
-    /// The request is about a secret field's selection.
     secret: bool,
 }
 
@@ -316,8 +288,8 @@ impl Drop for Request {
 }
 
 impl Request {
-    /// A request with no numbers and no text. `Request` has a `Drop`, so a request with more is
-    /// made by setting fields on this, not by struct update.
+    /// `Request` has a `Drop`, so struct update syntax does not work on it: callers set the fields
+    /// they need.
     fn new(kind: i32) -> Request {
         Request {
             kind,
@@ -328,8 +300,7 @@ impl Request {
         }
     }
 
-    /// A request that carries `selection`: its start and end, then its composing range, or -1
-    /// and -1 without one.
+    /// The numbers are the selection, then the composing range, or -1 and -1 without one.
     fn with_selection(kind: i32, selection: ImeSelection, secret: bool) -> Request {
         let n = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
         let (composing_start, composing_end) = selection
@@ -347,32 +318,26 @@ impl Request {
     }
 }
 
-/// Whether this build is for an iPhone: the device target only, whose `target_env` and
-/// `target_abi` are empty. Mac Catalyst (`macabi`), the simulators (`sim`) and the Mac
-/// (`target_os = "macos"`) are not, so a target not named here refuses sensitive copies: the
-/// refusal fails closed.
+/// Whether this build is for an iPhone or iPad. Mac Catalyst (`macabi`), the simulators (`sim`) and
+/// the Mac are not, and neither is a target that is unknown here.
 pub(crate) const ON_IPHONE: bool = cfg!(all(target_os = "ios", target_env = "", target_abi = ""));
 
-/// Whether this host runs on an iPhone: built for the device target (`target`) and told so by the
-/// shell (`framebind_host_set_device`, `told`). The same build runs on an Apple-silicon Mac too
-/// ("Designed for iPhone", PlayCover), where the pasteboard is the Mac's, so the build alone does
-/// not decide it; a host the shell has not told is not an iPhone.
+/// Whether this host runs on an iPhone. The build alone does not decide it: an iPhone app also runs
+/// on a Mac with Apple silicon, where the pasteboard is the Mac's. So the shell has to say so too
+/// (`told`).
 pub(crate) fn is_iphone(target: bool, told: Option<bool>) -> bool {
     target && told == Some(true)
 }
 
-/// Whether a copy is refused: a sensitive one (a revealed secret's) everywhere but on an iPhone,
-/// where the shell keeps it on the device and lets it expire. On Mac Catalyst the pasteboard is
-/// the Mac's, which clipboard histories record, and the simulator can sync its pasteboard with
-/// the Mac's (D-SEC-21).
+/// A sensitive copy is refused everywhere but on an iPhone, where the shell keeps it on the device
+/// and lets it expire. Clipboard histories record a Mac's pasteboard, and the simulator can sync
+/// its own with the Mac's.
 pub(crate) fn refuses_sensitive(on_iphone: bool, sensitive: bool) -> bool {
     sensitive && !on_iphone
 }
 
-/// Whether `request` is dropped before the shell sees it: a sensitive copy where
-/// [`refuses_sensitive`] refuses it, and there every clear, since the core queues a clear only
-/// 60 s after a sensitive copy (`clipboard_copy`), so each belongs to a refused copy. No cut is
-/// sensitive (`clipboard_cut` never cuts a secret). A dropped request's text is wiped with it.
+/// Whether `request` is dropped before the shell sees it. The core queues a clear only after a
+/// sensitive copy, so where those are refused every clear is refused too.
 pub(crate) fn is_refused(request: &Request, on_iphone: bool) -> bool {
     match request.kind {
         REQUEST_COPY => refuses_sensitive(on_iphone, request.numbers[0] == 1),
@@ -381,18 +346,16 @@ pub(crate) fn is_refused(request: &Request, on_iphone: bool) -> bool {
     }
 }
 
-/// `r` as the shell reads it, or `None` for a platform fling, which this host never starts (it
-/// runs the decay itself), and for a link that [`opens`] refuses or a text that [`shares`]
-/// refuses, whose text is wiped.
+/// `r` as the shell reads it. `None` for a platform fling, which this host does not run, and for a
+/// link or a shared text that breaks the rules. The text is wiped then.
 ///
-/// - A start of input is `REQUEST_START_INPUT` when the focus moved and `REQUEST_RESTART_INPUT`
-///   when the field that had it changed its config or text. Both carry the selection and the
-///   composing range, and `REQUEST_TRAITS_CHANGED` when the field's traits differ from the last
-///   ones a start carried (`last_traits`, none before the first).
-/// - A selection change carries the same numbers. `config` is the focused field's config: for a
-///   secret field the request prints no number.
-/// - A copy carries 1 when sensitive and its serial, and its text; a clear carries its serial.
-/// - A link and a share carry their text and no number; a haptic its `HAPTIC_*` number first.
+/// - The start of input and a selection change carry the selection and the composing range.
+///   `REQUEST_TRAITS_CHANGED` says that the traits differ from `last_traits`.
+/// - A copy carries 1 when it is sensitive, then its serial. A clear carries its serial in the same
+///   place.
+/// - A haptic carries its `HAPTIC_*` number.
+///
+/// `config` is the focused field's. For a secret, the request's `Debug` prints no number.
 pub(crate) fn encode(
     r: PlatformRequest,
     last_traits: &mut Option<Traits>,
@@ -443,7 +406,6 @@ pub(crate) fn encode(
             request
         }
         PlatformRequest::FlingStart { .. } | PlatformRequest::FlingStop { .. } => return None,
-        // The host actions. A link or a text that breaks the rule is dropped, wiped first.
         PlatformRequest::OpenUrl { url } => with_text(REQUEST_OPEN_URL, url, opens)?,
         PlatformRequest::ShareText { text } => with_text(REQUEST_SHARE_TEXT, text, shares)?,
         PlatformRequest::Haptic(kind) => {
@@ -455,8 +417,7 @@ pub(crate) fn encode(
     })
 }
 
-/// A request of `kind` that carries `text`, or `None` when `allowed` refuses the text, which is
-/// wiped then.
+/// `None` when `allowed` refuses the text, which is wiped then.
 fn with_text(kind: i32, mut text: String, allowed: fn(&str) -> bool) -> Option<Request> {
     if !allowed(&text) {
         wipe(&mut text);
@@ -467,9 +428,9 @@ fn with_text(kind: i32, mut text: String, allowed: fn(&str) -> bool) -> Option<R
     Some(request)
 }
 
-/// Whether the shell may open `url`: core's rule for `open_url` checked again at the boundary. At
-/// most `MAX_URL_BYTES`, printable ASCII only (no space, no control byte) with no `\`, a scheme of
-/// `URL_SCHEMES` in lower case, as core queues it, and for a web link `//` and a host.
+/// Whether the shell may open `url`. The core checked it when it was queued, and this checks it
+/// again: at most `MAX_URL_BYTES` of printable ASCII with no `\`, a scheme of `URL_SCHEMES` in
+/// lower case, and a host for a web link.
 pub(crate) fn opens(url: &str) -> bool {
     if url.is_empty() || url.len() > MAX_URL_BYTES {
         return false;
@@ -487,9 +448,8 @@ pub(crate) fn opens(url: &str) -> bool {
     URL_SCHEMES.contains(&scheme) && (!web || names_a_host(rest))
 }
 
-/// Whether `rest`, what follows a web link's `scheme:`, is `//` and a host that is not empty: what
-/// the authority (up to the first `/`, `?` or `#`) holds after its last `@` and before a port, or
-/// between `[` and `]`.
+/// Whether `rest`, what follows a web link's `scheme:`, is `//` and a host that is not empty. The
+/// host is what the authority holds after its last `@` and before a port, or between brackets.
 fn names_a_host(rest: &str) -> bool {
     let Some(after) = rest.strip_prefix("//") else {
         return false;
@@ -502,12 +462,11 @@ fn names_a_host(rest: &str) -> bool {
     }
 }
 
-/// Whether the shell may share `text`: not empty, at most `MAX_SHARE_TEXT_BYTES`, no NUL.
+/// Whether the shell may share `text`.
 pub(crate) fn shares(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_SHARE_TEXT_BYTES && !text.contains('\0')
 }
 
-/// A haptic's `HAPTIC_*` number.
 fn haptic_number(kind: Haptic) -> i64 {
     match kind {
         Haptic::Tap => HAPTIC_TAP,

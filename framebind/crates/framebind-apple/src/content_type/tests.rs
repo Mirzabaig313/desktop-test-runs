@@ -1,5 +1,3 @@
-//! Every hint has a code of its own, and no hint has none.
-
 use framebind_core::AutofillHint;
 
 use super::content_type;

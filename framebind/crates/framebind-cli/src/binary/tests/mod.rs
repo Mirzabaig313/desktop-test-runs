@@ -1,6 +1,3 @@
-//! The readers' shared parts: the slice source, the piece and name rules, and the helpers both
-//! formats' tests use (a source that records its reads, the overwrite runs, the field writers).
-
 pub(crate) mod elf;
 pub(crate) mod pe;
 
@@ -12,7 +9,7 @@ use super::{BinaryError, BinaryFile, ByteSource, MAX_NAME_BYTES, MAX_PIECE_BYTES
 use crate::system::fake::FakeSystem;
 use crate::system::{MAX_READ_BYTES, Os};
 
-/// A source over `bytes` that keeps the longest read asked of it.
+/// Remembers the longest read.
 pub(super) struct Recording<'a> {
     bytes: &'a [u8],
     longest: Cell<usize>,
@@ -42,10 +39,8 @@ impl ByteSource for Recording<'_> {
     }
 }
 
-/// Calls `read` on `bytes` with every run of 1, 2, 4 and 8 bytes overwritten with `0xFF` and
-/// with `0x80`, one run at a time. A reader that indexes or adds without a check panics here
-/// (debug builds check every sum); one that allocates by a count it has not capped runs out of
-/// memory.
+/// Overwrites every run of 1, 2, 4 and 8 bytes with `0xFF` and with `0x80`, one at a time, and
+/// calls `read`. An unchecked index or sum panics here.
 pub(super) fn overwrite_every_run<T>(bytes: &[u8], read: impl Fn(&[u8]) -> T) {
     for width in [1, 2, 4, 8] {
         for value in [0xFF, 0x80] {
@@ -71,7 +66,6 @@ pub(super) fn put_u64(bytes: &mut [u8], at: usize, value: u64) {
     bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
 }
 
-/// The field a refusal names; empty for one that names none.
 pub(super) fn field_of(error: BinaryError) -> &'static str {
     match error {
         BinaryError::Unsupported { field }
@@ -131,7 +125,7 @@ fn the_piece_bound_fits_the_port() {
     assert!(u64::try_from(MAX_PIECE_BYTES).expect("fits") <= MAX_READ_BYTES);
 }
 
-/// A source that answers fewer bytes than asked, as a file cut between `size` and the read.
+/// Answers fewer bytes than asked, like a file that was cut after its size was read.
 struct Shrinking;
 
 impl ByteSource for Shrinking {

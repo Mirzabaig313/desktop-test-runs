@@ -38,7 +38,7 @@ fn quad(x: f32, y: f32, w: f32, h: f32, fill: Rgba) -> Quad {
     }
 }
 
-/// A scene of 20 px squares, one for each `(x, y, fill)`, in this order.
+/// One 20 px square per item.
 fn squares(items: &[(f32, f32, Rgba)]) -> Scene {
     let mut scene = Scene::default();
     for &(x, y, fill) in items {
@@ -47,7 +47,7 @@ fn squares(items: &[(f32, f32, Rgba)]) -> Scene {
     scene
 }
 
-/// The rectangles of a damage that is a region; a test that expects a region calls this.
+/// Panics for full damage.
 fn rects(damage: Damage) -> Vec<PixelRect> {
     match damage {
         Damage::Region(region) => region.rects().to_vec(),
@@ -55,7 +55,7 @@ fn rects(damage: Damage) -> Vec<PixelRect> {
     }
 }
 
-/// One whole frame: tracked and committed. Returns the frame's own damage.
+/// Tracks and commits a frame.
 fn frame(tracker: &mut DamageTracker, scene: &Scene) -> Damage {
     let damage = tracker.track(scene, facts());
     assert!(tracker.commit().is_some());
@@ -102,7 +102,6 @@ fn a_changed_colour_damages_its_extent() {
 
 #[test]
 fn a_changed_darken_damages_its_extent() {
-    // The same squares, one pushed under a darken: its instance bytes differ, so its hash does.
     let mut tracker = warmed(&squares(&[(10.0, 10.0, RED), (100.0, 100.0, BLUE)]));
     let mut darker = Scene::default();
     darker.push_quad(quad(10.0, 10.0, 20.0, 20.0, RED));
@@ -153,8 +152,6 @@ fn a_reordered_overlap_is_damaged() {
     quad_then_glyph.push_glyph(glyph());
     let mut tracker = warmed(&quad_then_glyph);
 
-    // The glyph first, then the quad over it: the same instances per kind, a new layer, and
-    // the quad now draws over the glyph.
     let mut glyph_then_quad = Scene::default();
     glyph_then_quad.push_glyph(glyph());
     glyph_then_quad.push_quad(quad(20.0, 20.0, 40.0, 40.0, RED));
@@ -241,10 +238,8 @@ fn too_many_instances_is_full_damage() {
     let small = squares(&[(10.0, 10.0, RED)]);
     let mut tracker = warmed(&small);
     assert_eq!(frame(&mut tracker, &big), Damage::Full);
-    // The same frame again is full damage too: the last instance has no stored hash, so a
-    // change in it would go unseen.
+    // A change in the last instance would go unseen.
     assert_eq!(frame(&mut tracker, &big), Damage::Full);
-    // Its hashes were not stored, so the frame after it has nothing to compare with.
     assert_eq!(frame(&mut tracker, &small), Damage::Full);
     assert_eq!(frame(&mut tracker, &small), Damage::Region(Region::EMPTY));
 
@@ -263,7 +258,7 @@ fn a_large_region_becomes_full_damage() {
         scene.push_quad(quad(x, y, 10.0, 10.0, RED));
         scene
     };
-    // The bounds of this frame's change are 400 by 200 px: exactly half the surface.
+    // Changes exactly half of the surface.
     let mut tracker = warmed(&corner(0.0, 0.0));
     let tracked = tracker.track(&corner(390.0, 190.0), facts());
     assert_eq!(rects(tracked), [px(0, 0, 10, 10), px(390, 190, 10, 10)]);
@@ -273,7 +268,6 @@ fn a_large_region_becomes_full_damage() {
     ));
     assert!(tracker.commit().is_some());
 
-    // One row more and the bounds pass half.
     let mut tracker = warmed(&corner(0.0, 0.0));
     tracker.track(&corner(390.0, 191.0), facts());
     assert_eq!(tracker.region_for_image(Some(1)), Damage::Full);
@@ -288,14 +282,13 @@ fn a_failed_frame_keeps_the_old_history() {
     frame(&mut tracker, &second);
     assert_eq!(tracker.committed(), 2);
 
-    // Hashed, then the present failed.
     tracker.track(&third, facts());
     tracker.frame_failed();
     assert_eq!(tracker.committed(), 2);
     assert_eq!(tracker.commit(), None);
 
-    // The retry is the same scene. Its hashes must not already hold it, or it would read as
-    // unchanged and leave the failed frame's change undrawn.
+    // If its hashes were kept, the retry would look unchanged and the failed frame's change be
+    // lost.
     assert_eq!(tracker.track(&third, facts()), Damage::Full);
     assert_eq!(tracker.commit(), Some(3));
     let fourth = squares(&[(10.0, 10.0, RED)]);
@@ -317,7 +310,7 @@ fn a_dropped_tracker_wipes_itself() {
 
 #[test]
 fn the_kind_tag_is_part_of_the_hash() {
-    // The same 64 bytes as a shadow and then as a glyph: both structs are that size.
+    // A shadow and a glyph are both 64 bytes.
     let bytes = [1.0_f32; 16];
     let reach = Some(Bounds::covered(rect(10.0, 10.0, 20.0, 20.0)));
     let mut tracker = DamageTracker::new();
@@ -356,7 +349,6 @@ fn an_unsupported_surface_is_full_damage() {
         let mut tracker = warmed(&scene);
         assert_eq!(tracker.track(&scene, unsupported), Damage::Full);
         assert!(tracker.commit().is_some());
-        // Nothing was stored for it, so the next frame has nothing to compare with.
         assert_eq!(tracker.track(&scene, unsupported), Damage::Full);
     }
 }
@@ -365,7 +357,6 @@ fn an_unsupported_surface_is_full_damage() {
 fn an_unfinished_frame_is_not_trusted() {
     let scene = squares(&[(10.0, 10.0, RED)]);
     let mut tracker = warmed(&scene);
-    // Hashed, then neither committed nor failed: it may never have been drawn.
     tracker.track(&squares(&[(10.0, 10.0, BLUE)]), facts());
     assert_eq!(tracker.track(&scene, facts()), Damage::Full);
 }
@@ -377,7 +368,6 @@ fn too_many_images_warn_once() {
     assert!(tracker.new_swapchain(MAX_DAMAGE_FRAMES + 1));
     for _ in 0..3 {
         tracker.track(&scene, facts());
-        // Nothing changed after the first frame, and still every image takes everything.
         assert_eq!(
             tracker.region_for_image(Some(tracker.committed())),
             Damage::Full
@@ -405,7 +395,7 @@ fn a_ninth_rect_merges_into_the_nearest() {
     for (i, r) in damage.iter().take(7).enumerate() {
         assert_eq!(*r, px(40 * i as u32, 0, 20, 20));
     }
-    // The ninth square, at 320, joined the eighth, at 280: the smallest growth.
+    // The ninth square joined the eighth.
     assert_eq!(damage[7], px(280, 0, 60, 20));
 }
 
@@ -422,14 +412,11 @@ fn an_old_image_takes_full_damage() {
     assert_eq!(tracker.committed(), 10);
     tracker.track(&scenes[0], facts());
     assert_eq!(tracker.region_for_image(None), Damage::Full);
-    // Frames 4 to 10 and this one: eight frames, the most the history holds.
     assert!(matches!(
         tracker.region_for_image(Some(3)),
         Damage::Region(_)
     ));
-    // One frame further back (frame 3 is not in it) and the image takes everything.
     assert_eq!(tracker.region_for_image(Some(2)), Damage::Full);
-    // An image cannot hold a frame that was never committed.
     assert_eq!(tracker.region_for_image(Some(11)), Damage::Full);
 }
 
@@ -441,7 +428,6 @@ fn an_image_takes_every_frame_since() {
     frame(&mut tracker, &three(BLUE, BLUE, RED));
     tracker.track(&three(BLUE, BLUE, BLUE), facts());
     let (first, second, third) = (px(10, 10, 20, 20), px(100, 10, 20, 20), px(200, 10, 20, 20));
-    // Frames 2, 3 and this one, each a different square, since the image drew frame 1.
     assert_eq!(
         rects(tracker.region_for_image(Some(1))),
         [first, second, third]
@@ -465,19 +451,16 @@ fn the_frame_damage_is_this_frames_own_change() {
     assert_eq!(tracker.frame_damage(), None, "a committed frame is history");
     frame(&mut tracker, &three(BLUE, RED, RED));
     let own = tracker.track(&three(BLUE, BLUE, RED), facts());
-    // The frame's own change is the second square; the image that drew frame 1 redraws two.
     assert_eq!(tracker.frame_damage(), Some(own));
     assert_eq!(rects(own), [px(100, 10, 20, 20)]);
     assert_eq!(
         rects(tracker.region_for_image(Some(1))),
         [px(10, 10, 20, 20), px(100, 10, 20, 20)]
     );
-    // A frame that fails leaves no damage to pass.
     tracker.frame_failed();
     assert_eq!(tracker.frame_damage(), None);
 }
 
-/// `damage` with `more` in it.
 fn grown_by(damage: Damage, more: PixelRect) -> Damage {
     let Damage::Region(mut region) = damage else {
         return Damage::Full;
@@ -493,19 +476,15 @@ fn growth_joins_the_frames_history() {
     let (square, bar) = (px(10, 10, 20, 20), px(0, 300, 100, 40));
     tracker.track(&scenes[1], facts());
     tracker.grow_pending(|damage| grown_by(damage, bar));
-    // What an incremental present passes, and what an image that holds the frame before redraws.
     let grown = Some(vec![square, bar]);
     assert_eq!(tracker.frame_damage().map(rects), grown);
     assert_eq!(Some(rects(tracker.region_for_image(Some(1)))), grown);
     tracker.commit();
-    // An image two frames behind takes the growth of the frame it missed.
     tracker.track(&scenes[2], facts());
     assert_eq!(rects(tracker.region_for_image(Some(1))), [square, bar]);
     assert_eq!(rects(tracker.region_for_image(Some(2))), [square]);
-    // A region grown past the bound is the whole surface.
     tracker.grow_pending(|damage| grown_by(damage, px(0, 0, 400, 201)));
     assert_eq!(tracker.region_for_image(Some(2)), Damage::Full);
-    // With no frame pending there is nothing to grow.
     tracker.commit();
     tracker.grow_pending(|_| panic!("no frame is pending"));
 }
@@ -547,9 +526,6 @@ fn damage_allocates_nothing() {
     let nines = [nine(RED), nine(BLUE)];
     let mut tracker = DamageTracker::new();
     let (mut regions, mut merged, mut unions) = (0, 0, 0);
-    // A first frame, a changed one, a failed one and the retry, then frames of nine changing
-    // squares (the ninth rectangle merges) and images several frames behind, all counted
-    // together.
     let ops = heap_ops(|| {
         for i in 0..4 {
             let damage = tracker.track(&scenes[i % 2], facts());
@@ -577,25 +553,20 @@ fn damage_allocates_nothing() {
         }
     });
     assert_eq!(ops, 0);
-    // Frames 2 and 3 gave regions (two each); the first and the retry gave full damage.
     assert_eq!(regions, 4);
-    // The first nine-square frame is full damage (the count changed); the five after it
-    // merge their ninth rectangle. An image three frames behind has a union of regions only
-    // once the full frame is more than three frames back.
+    // The first frame has full damage, since the count changed.
     assert_eq!(merged, 5);
     assert_eq!(unions, 2);
     assert_eq!(tracker.committed(), 9);
 }
 
-/// The pixels where `image` differs from `background`.
 fn changed_pixels(image: &Image, background: &Image) -> Vec<(u32, u32)> {
     let all = (0..SURFACE.h).flat_map(|y| (0..SURFACE.w).map(move |x| (x, y)));
     all.filter(|&(x, y)| image.pixel(x, y) != background.pixel(x, y))
         .collect()
 }
 
-/// For a scene that draws a single instance: every pixel the reference renderer changes
-/// lies in the damage the tracker gives for that frame over an empty one.
+/// Checks one drawn instance against the pixels that the reference renderer changes.
 fn assert_damage_holds_every_drawn_pixel(scene: &Scene) {
     let mut tracker = warmed(&Scene::default());
     let region = rects(frame(&mut tracker, scene));
@@ -687,7 +658,7 @@ fn a_clip_cuts_the_extent() {
 
 #[test]
 fn an_instance_outside_its_clip_has_no_extent() {
-    // Pushed straight into the list: the scene itself drops an instance outside its clip.
+    // Pushed into the list directly, since the scene drops what lies outside the clip.
     let mut tracker = warmed(&Scene::default());
     let mut hidden = Scene::default();
     hidden.quads.push(crate::scene::Clipped {
@@ -707,16 +678,12 @@ fn a_nan_extent_is_the_whole_surface() {
         clip: NO_CLIP,
         darken: 0,
     });
-    // The whole surface is past the percent rule, so the frame's own damage is full damage.
     assert_eq!(frame(&mut tracker, &scene), Damage::Full);
-    // And the stored extent is the whole surface, which the damage alone does not show.
     assert_eq!(unpack(tracker.extents[0]), px(0, 0, 400, 400));
 }
 
 #[test]
 fn glass_damages_as_its_fallback_quad() {
-    // The walk is given the quad a glass surface is drawn as: a frame that holds one is a region
-    // from its second frame, of the pixels that quad changes.
     let page = |bounds: Rect, change: fn(&mut crate::scene::Glass)| {
         let mut scene = squares(&[(0.0, 0.0, RED)]);
         let mut glass = crate::test_support::glass_at(bounds);
@@ -729,7 +696,6 @@ fn glass_damages_as_its_fallback_quad() {
     let mut tracker = DamageTracker::new();
     assert_eq!(frame(&mut tracker, &still), Damage::Full);
     assert_eq!(rects(frame(&mut tracker, &still)), []);
-    // Its tone is not drawn; its fallback fill is.
     let tinted = page(bar, |g| g.tone = [0.5, 0.5, 0.0, 1.0]);
     assert_eq!(rects(frame(&mut tracker, &tinted)), []);
     let filled = page(bar, |g| g.fallback = BLUE);
@@ -794,7 +760,7 @@ fn a_change_of_placed_glass_is_damage() {
         damage
     };
     let still = crate::test_support::glass_at(bar);
-    // Each value the glass shows; the last turns the surface to its fallback.
+    // The last one turns the surface to its fallback.
     type Change = fn(&mut Glass);
     let changes: [(&str, Change); 8] = [
         ("tone", |g| g.tone[0] = 0.3),

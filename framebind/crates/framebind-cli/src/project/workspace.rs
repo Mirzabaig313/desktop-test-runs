@@ -1,5 +1,4 @@
-//! What a build runs in the app's Cargo workspace before its own step: the lock when there is none, and
-//! the crates it names.
+//! The app's Cargo workspace, and the lock and the crates a build needs in it.
 
 use std::path::Path;
 
@@ -9,16 +8,14 @@ use crate::tools::rust_probe;
 
 const CARGO_LOCK: &str = "Cargo.lock";
 
-/// The app's workspace as a cargo step sees it.
 pub(crate) struct Workspace<'a> {
     pub(crate) cargo: &'a Path,
     pub(crate) folder: &'a Path,
-    /// The folder as a refusal names it, never its path.
+    /// How a message names the folder. Never its path.
     pub(crate) place: &'a str,
 }
 
-/// `cargo generate-lockfile` when the workspace has no lock, then `cargo fetch --locked`, for
-/// `target` alone when one is given.
+/// Makes the lock when there is none and fetches the crates, for `target` alone when one is given.
 pub(crate) fn lock_and_fetch(
     system: &dyn System,
     verbose: bool,
@@ -35,8 +32,6 @@ pub(crate) fn lock_and_fetch(
     cargo_step(system, verbose, workspace, &fetch)
 }
 
-/// Streams `cargo <arguments>` in the workspace with the plugin's cargo environment; a failure
-/// is exit 1, cargo's own error being on the terminal.
 fn cargo_step(
     system: &dyn System,
     verbose: bool,

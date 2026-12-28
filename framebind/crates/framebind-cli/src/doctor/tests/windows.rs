@@ -1,9 +1,3 @@
-//! The Windows rows of `doctor`: each answer that warns or fails with its fix line, on a healthy
-//! Windows machine with one part changed, and the machines and apps where no row applies.
-//!
-//! Paths are joined with the same `Path::join` the lookups use, so they are one key on every
-//! machine the tests run on.
-
 use std::path::{Path, PathBuf};
 
 use super::{Machine, TARGET_LIST, assert_fails_with};
@@ -27,7 +21,7 @@ const WINDOWS_CHECKS: [Check; 10] = [
 pub(super) const PROGRAM_FILES: &str = r"C:\Program Files (x86)";
 pub(super) const VISUAL_STUDIO: &str =
     r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools";
-/// The root as the SDK's installer writes it, with its last separator.
+/// With the separator at the end, as the installer writes it.
 const KITS_ROOT: &str = r"C:\Program Files (x86)\Windows Kits\10\";
 
 pub(super) const X64_TOOLS: &str = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";
@@ -91,7 +85,6 @@ pub(super) fn sdk_library(version: &str, processor: &str) -> PathBuf {
         .join("kernel32.lib")
 }
 
-/// Puts the system's library and the C runtime of an SDK version there, for one processor.
 pub(super) fn add_sdk(machine: &mut Machine, version: &str, processor: &str) {
     machine
         .fake
@@ -125,8 +118,7 @@ fn device_query(class: &str) -> [&str; 5] {
     ["query", class, "/s", "/v", "VulkanDriverName"]
 }
 
-/// The three runs of `vswhere.exe`: for a released Visual Studio with `component`, for a preview
-/// with it, and for every installation.
+/// The three searches: a release, a preview, any installation.
 fn tool_searches(component: &str) -> [Vec<&str>; 3] {
     let common = ["-products", "*", "-property", "installationPath", "-utf8"];
     let newest = ["-latest", "-requires", component];
@@ -137,19 +129,16 @@ fn tool_searches(component: &str) -> [Vec<&str>; 3] {
     ]
 }
 
-/// `vswhere.exe` prints `outputs`, one for each of its runs.
 fn vswhere_answers(machine: &mut Machine, component: &str, outputs: [&str; 3]) {
     for (search, output) in tool_searches(component).iter().zip(outputs) {
         machine.answer(&vswhere(), search, 0, &format!("{output}\r\n"), "");
     }
 }
 
-/// `vswhere.exe` finds a released Visual Studio in `output`, and nothing else.
 pub(super) fn build_tools_answer(machine: &mut Machine, component: &str, output: &str) {
     vswhere_answers(machine, component, [output, "", ""]);
 }
 
-/// `reg.exe` prints the key and one line for each of `values`, or fails when there is none.
 fn registry(machine: &mut Machine, query: &[&str], values: &[&str]) {
     let lines: String = values
         .iter()
@@ -164,7 +153,6 @@ fn registry(machine: &mut Machine, query: &[&str], values: &[&str]) {
     machine.answer(&system32("reg.exe"), query, code, output, "");
 }
 
-/// The SDK's folder, and the C runtime's, as its installer writes them.
 fn sdk_roots(machine: &mut Machine, system: &str, runtime: &str) {
     let folder = format!("InstallationFolder    REG_SZ    {system}");
     registry(machine, &SDK_QUERY, &[&folder]);
@@ -179,7 +167,7 @@ pub(super) fn healthy_registry(machine: &mut Machine) {
         &["CurrentBuildNumber    REG_SZ    26100"],
     );
     sdk_roots(machine, KITS_ROOT, KITS_ROOT);
-    // Today's PC: the GPU's driver is listed with its device, and Khronos' key is not there.
+    // The driver is listed with its device, and Khronos' own key is missing.
     registry(machine, &DRIVERS_QUERY, &[]);
     let driver = r"VulkanDriverName    REG_SZ    C:\Windows\secret one\igvk64.json";
     registry(machine, &device_query(DISPLAY_CLASS), &[driver]);
@@ -195,7 +183,6 @@ fn windows() -> Machine {
     Machine::healthy(Os::Windows)
 }
 
-/// A machine whose toolchain is for ARM64, with the target and the tools for it.
 fn arm64() -> Machine {
     let mut machine = windows();
     rustc_of(&mut machine, "aarch64-pc-windows-msvc");
@@ -216,7 +203,6 @@ fn row(machine: &Machine, check: Check) -> Row {
     machine.report(true).row(check).clone()
 }
 
-/// Asserts row `check` warns with `found`, and that no fix is under it.
 fn assert_warns(machine: &Machine, check: Check, found: &str) {
     let row = row(machine, check);
     assert_eq!(row.level, Level::Warn, "{row:?}");
@@ -224,7 +210,6 @@ fn assert_warns(machine: &Machine, check: Check, found: &str) {
     assert_eq!(row.fix, None, "{row:?}");
 }
 
-/// The file names of the programs that ran.
 fn programs(machine: &Machine) -> Vec<String> {
     machine
         .fake
@@ -235,7 +220,6 @@ fn programs(machine: &Machine) -> Vec<String> {
         .collect()
 }
 
-/// `doctor --fix`, answered `y`: what it printed.
 fn fix(machine: &mut Machine) -> String {
     machine.fake.input("y");
     let options = DoctorOptions {
@@ -288,7 +272,7 @@ fn every_windows_row_is_na_without_windows() {
     let mut machine = windows();
     machine.enter_app();
     machine.add_desktop_file("linux");
-    // Each of these would warn or fail in an app with Windows.
+    // Each of these would fail or warn in an app for Windows.
     machine.fake.remove(&system32("d3d11.dll"));
     machine.fake.remove(&vswhere());
     machine.fake.variable("VK_LAYER_PATH", r"C:\layers");
@@ -331,7 +315,7 @@ fn a_build_below_17763_fails() {
     }
 }
 
-/// `reg.exe` ends with 1 for a value that is not there and for a registry it may not read.
+/// `reg.exe` exits with 1 for a missing value and for a registry it may not read.
 #[test]
 fn a_refused_registry_fails_no_row() {
     for values in [&[][..], &["CurrentBuildNumber    REG_SZ    secret"][..]] {
@@ -357,7 +341,6 @@ fn a_refused_registry_fails_no_row() {
 fn no_reg_exe_leaves_its_rows_unchecked() {
     let mut machine = windows();
     machine.fake.remove(&system32("reg.exe"));
-    // One on `PATH` is not looked at.
     let other = machine.tool(&machine.tools_bin.clone(), "reg");
     machine.fake.executable(&other);
     for check in REGISTRY_ROWS {
@@ -379,7 +362,6 @@ fn a_missing_msvc_target_fails() {
     );
 }
 
-/// `framebind build windows` names the MSVC target, so the toolchain's own triple does not matter.
 #[test]
 fn a_gnu_toolchain_needs_the_target_alone() {
     for (host, target) in [
@@ -462,7 +444,6 @@ fn a_failed_vswhere_warns() {
     assert_warns(&machine, Check::CppBuildTools, failed);
 }
 
-/// The linker of a Visual Studio in `folder`, on an x64 PC, for `processor`.
 fn linker(folder: &str, processor: &str) -> PathBuf {
     ["VC", "Tools", "MSVC", "14.29.30133", "bin", "HostX64"]
         .iter()
@@ -486,7 +467,7 @@ fn an_older_toolset_is_found_by_its_linker() {
     let both = format!("{other}\r\n{VISUAL_STUDIO}");
     let mut machine = windows();
     vswhere_answers(&mut machine, X64_TOOLS, ["", "", &both]);
-    // Neither has a linker for x64: one is no C++ Visual Studio, the other is for ARM64.
+    // One has no C++ tools, the other has them for ARM64 only.
     machine.fake.folder(Path::new(other));
     machine.fake.executable(&linker(VISUAL_STUDIO, "arm64"));
     assert_fails_with(&row(&machine, Check::CppBuildTools), BUILD_TOOLS_FIX);
@@ -517,7 +498,6 @@ fn a_lost_letter_in_a_path_warns() {
 
 #[test]
 fn the_vswhere_line_uses_the_arm64_component() {
-    // The fake answers the line with the ARM64 component, and panics on any other.
     let mut machine = arm64();
     assert_eq!(row(&machine, Check::CppBuildTools).level, Level::Ok);
     build_tools_answer(&mut machine, ARM64_TOOLS, "");
@@ -532,7 +512,6 @@ fn the_vswhere_line_uses_the_arm64_component() {
 const OTHER_SDK: &str = " is whole, but Rust links with another version, which lacks libraries \
                          for this processor";
 
-/// rustc takes the newest SDK with the x64 library, whatever the processor.
 #[test]
 fn arm64_reads_the_arm64_lib_folder() {
     let mut machine = arm64();
@@ -610,7 +589,6 @@ fn vulkan_is_looked_for_in_system32_only() {
     );
 }
 
-/// A PC whose GPU has no Vulkan driver is an ordinary one.
 #[test]
 fn with_direct3d_no_vulkan_is_needed() {
     let mut machine = without_drivers();
@@ -666,7 +644,7 @@ fn no_driver_in_any_place_warns() {
     let mut machine = without_drivers();
     machine.fake.remove(&system32("d3d11.dll"));
     assert_warns(&machine, Check::VulkanDrivers, none);
-    // Turned off, and for 32-bit programs.
+    // One is turned off, the other is for 32-bit programs.
     let off = r"C:\off.json    REG_DWORD    0x1";
     registry(&mut machine, &DRIVERS_QUERY, &[off]);
     let wow = r"VulkanDriverNameWow    REG_SZ    C:\32.json";
@@ -727,7 +705,6 @@ fn a_missing_tar_warns() {
     assert!(machine.report(true).verdict().is_ok());
 }
 
-/// A Windows machine with no Vulkan driver in any of the places.
 fn without_drivers() -> Machine {
     let mut machine = windows();
     registry(&mut machine, &DRIVERS_QUERY, &[]);
@@ -737,7 +714,6 @@ fn without_drivers() -> Machine {
     machine
 }
 
-/// A machine where every Windows row that can fail or warn does, but for the MSVC target.
 fn broken() -> Machine {
     let mut machine = without_drivers();
     registry(

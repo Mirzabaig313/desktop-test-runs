@@ -1,8 +1,6 @@
-/// The gallery's Mac app delegate: the shared host delegate, with nothing of its own.
 final class AppDelegate: HostApp {}
 
-/// The program's entry. A Mac app made in code has no nib to name its delegate, so this makes the
-/// delegate and starts the event loop.
+/// A Mac app without a nib needs an entry that makes its delegate.
 @main
 enum GalleryMain {
     @MainActor

@@ -1,29 +1,5 @@
-//! The properties reader against `java.util.Properties.load`'s rules, and the manifest reader
-//! against the Gradle plugin's fixtures.
-//!
-//! The plugin's verdict on each fixture (`AppManifestTest`) comes from two readers: its line
-//! scan (`ManifestLineScan`: a key given twice, a backslash in a key, a continued line, a
-//! malformed `\u` escape) and its validator (`ManifestValidator`: every key and value). The
-//! tool reads four keys before Gradle runs and leaves the rest to the plugin, so:
-//!
-//! | Fixture | Plugin | Tool | Why |
-//! | --- | --- | --- | --- |
-//! | `valid` | read | read | |
-//! | `continuation-line` | refused | refused | the line scan's rule |
-//! | `duplicate-key` | refused | refused | the line scan's rule |
-//! | `escaped-duplicate-key` | refused | refused | the line scan's rule |
-//! | `missing-id` | refused | refused | the tool needs `app.android.id` |
-//! | `bad-id` | refused | refused | the tool passes the id to `adb` |
-//! | `unknown-key` | refused | read | a key the tool does not read |
-//! | `missing-crate` | refused | read | `app.rust.crate` is the plugin's |
-//! | `plugin-entry-without-class` | refused | read | plugin keys are the plugin's |
-//! | `permission-not-true` | refused | read | permission keys are the plugin's |
-//! | `bad-env-name` | refused | read | `app.env.*` keys are the plugin's |
-//! | `env-value-not-in-message` | refused | read | `app.env.*` values are the plugin's |
-//!
-//! Where the tool reads a fixture the plugin refuses, the build's Gradle step refuses it with
-//! the plugin's message; the tests assert the values the tool reads are the ones
-//! `Properties.load` gives.
+//! The tests use the fixtures of the Gradle plugin's `AppManifestTest`. The tool refuses the ones
+//! it cannot read safely, and leaves the keys it does not use to the plugin.
 
 use std::path::Path;
 
@@ -64,7 +40,7 @@ fn an_odd_backslash_run_is_a_continuation() {
             "{text:?}"
         );
     }
-    // A last line ending in a backslash continues too, onto nothing.
+    // On the last line there is nothing to continue with.
     assert_eq!(refusal("a = b\\").problem, LineProblem::Continued);
 }
 
@@ -90,7 +66,7 @@ fn a_unicode_escape_is_decoded() {
         Some("\u{1F600}")
     );
     assert_eq!(value("\\u0061 = 1\n", "a").as_deref(), Some("1"));
-    // An escaped backslash before u is a backslash and a plain u.
+    // An escaped backslash, then a plain `u`.
     assert_eq!(value("a = \\\\u12\n", "a").as_deref(), Some("\\u12"));
 }
 
@@ -153,7 +129,6 @@ fn every_separator_form_reads_alike() {
     assert_eq!(value("a = = b", "a").as_deref(), Some("= b"));
     assert_eq!(value("a", "a").as_deref(), Some(""));
     assert_eq!(value("a =", "a").as_deref(), Some(""));
-    // Properties keeps a value's trailing blanks.
     assert_eq!(value("a = b  ", "a").as_deref(), Some("b  "));
 }
 
@@ -177,8 +152,7 @@ fn comments_and_blank_lines_hold_no_keys() {
     assert_eq!(properties.get("#"), None);
 }
 
-/// The text of the plugin's fixture `name`, read from the plugin's test resources. `create`'s
-/// id tests read it too.
+/// From the Gradle plugin's test resources.
 pub(crate) fn fixture(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../android/build-logic/src/test/resources/manifests")
@@ -189,7 +163,6 @@ pub(crate) fn fixture(name: &str) -> String {
     }
 }
 
-/// Asserts the tool reads fixture `name` with the keys every fixture shares.
 fn assert_read(name: &str) {
     let app = find(&fake_app(&fixture(name))).expect(name);
     assert_eq!(app.android_id, "dev.framebind.example", "{name}");
@@ -227,7 +200,6 @@ fn the_plugins_duplicate_key_fixture_is_refused() {
         refused_fixture("duplicate-key"),
         "line 6 of framebind-app.properties repeats a key given on line 5; give each key once"
     );
-    // The properties reader alone keeps the last value, as Properties does.
     assert_eq!(
         value(&fixture("duplicate-key"), "app.rust.crate").as_deref(),
         Some("other-app-android")

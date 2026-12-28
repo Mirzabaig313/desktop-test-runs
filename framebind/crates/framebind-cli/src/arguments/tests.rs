@@ -21,7 +21,6 @@ fn command(words: &[&str]) -> Command {
     }
 }
 
-/// The refusal of `words`, which must be a bad argument.
 fn refusal(words: &[&str]) -> String {
     match parse_words(words) {
         Err(failure) => {
@@ -234,9 +233,6 @@ fn add_passes_cargo_options_through_unchanged() {
     );
 }
 
-/// `add` chooses the crate `cargo add` changes (the views crate), so the options that point
-/// cargo at another manifest, another package or other configuration are refused in every
-/// spelling cargo takes: separate value, `=`, and short options alone or in a cluster.
 #[test]
 fn add_refuses_options_that_retarget_cargo_add() {
     let cases: [(&[&str], &str); 14] = [
@@ -649,7 +645,6 @@ fn a_drive_without_a_root_is_refused() {
     }
 }
 
-/// Off Windows a colon is a letter of the name like any other.
 #[cfg(unix)]
 #[test]
 fn a_colon_in_a_unix_folder_name_is_taken() {

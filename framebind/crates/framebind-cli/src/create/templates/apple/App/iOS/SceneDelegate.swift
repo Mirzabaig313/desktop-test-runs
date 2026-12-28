@@ -1,3 +1,2 @@
-/// The app's one scene: the shared host scene delegate, which `Info.plist` names as
-/// `App.SceneDelegate` (the shell and these files are one Swift module, `App`).
+/// The app's window. `Info.plist` names it as `App.SceneDelegate`, so change both together.
 final class SceneDelegate: HostSceneDelegate {}

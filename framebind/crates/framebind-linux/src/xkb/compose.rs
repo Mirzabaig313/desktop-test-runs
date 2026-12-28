@@ -1,7 +1,7 @@
-//! The user's compose table and the place in the sequence being typed (`xkb_compose`).
+//! The user's compose table and the state of the current sequence.
 //!
-//! The library keeps the place as two offsets into the table, which tell the keys typed so far;
-//! [`ComposeKeys::reset`] sets both to 0.
+//! The state is two offsets into the table, which reveal the keys typed so far.
+//! [`ComposeKeys::reset`] clears both.
 
 use std::ffi::CStr;
 
@@ -17,12 +17,11 @@ use crate::wayland::keyboard::{
     COMPOSE_FEED_IGNORED, COMPOSE_NOTHING, ComposeKeys, Fed,
 };
 
-/// `xkb_compose_state_feed`, with its answer read as the plain number it is.
+/// `xkb_compose_state_feed` with a plain number as its result.
 type FeedFn = unsafe extern "C" fn(*mut xkb_compose_state, xkb_keysym_t) -> u32;
-/// `xkb_compose_state_get_status`, the same way.
+/// `xkb_compose_state_get_status` with a plain number as its result.
 type StatusFn = unsafe extern "C" fn(*mut xkb_compose_state) -> u32;
 
-/// A table with its place.
 pub(crate) struct XkbCompose {
     library: &'static XkbCommonCompose,
     state: Owned<xkb_compose_state>,
@@ -31,13 +30,12 @@ pub(crate) struct XkbCompose {
 }
 
 impl XkbCompose {
-    /// The table of `locale`, or the user's own (`~/.XCompose`), which the library looks for;
-    /// `None` where there is neither, or it does not parse.
+    /// The user's `~/.XCompose` or the table of `locale`. `None` if there is neither or it does not
+    /// parse.
     pub(super) fn new(context: &Owned<xkb_context>, locale: &CStr) -> Option<XkbCompose> {
         let library = xkbcommon_compose_option()?;
-        // SAFETY: the context is live (its owner is borrowed), and `locale` is NUL-terminated and
-        // lives past the call, which copies it. The table returned, or null, is the caller's, and
-        // `xkb_compose_table_unref` gives it back.
+        // SAFETY: the context is live, and `locale` is NUL-terminated and copied by the call. The
+        // caller owns the returned table, and `xkb_compose_table_unref` releases it.
         let table = unsafe {
             Owned::new(
                 (library.xkb_compose_table_new_from_locale)(
@@ -48,9 +46,8 @@ impl XkbCompose {
                 *library.xkb_compose_table_unref,
             )
         }?;
-        // SAFETY: the table is live (`table` owns it), and the state takes a reference of its own,
-        // so `table` may go at the end of this function. The state returned, or null, is the
-        // caller's, and `xkb_compose_state_unref` gives it back.
+        // SAFETY: the table is live, and the state takes its own reference to it. The caller owns
+        // the returned state, and `xkb_compose_state_unref` releases it.
         let state = unsafe {
             Owned::new(
                 (library.xkb_compose_state_new)(
@@ -60,11 +57,10 @@ impl XkbCompose {
                 *library.xkb_compose_state_unref,
             )
         }?;
-        // SAFETY: both are the library's functions as the bindings typed them; only the type of
-        // the answer changes. The header declares each answer as a C enum whose values are all
-        // positive, which C compilers return as an `unsigned int`, the `u32` read here, on the
-        // 64-bit Linux targets this builds for; reading the number lets an answer the bindings'
-        // Rust enums lack be refused (`Fed::of`) instead of being undefined behaviour.
+        // SAFETY: only the type of the result changes. The header declares it as a C enum without
+        // negative values, which 64-bit Linux compilers return as an `unsigned int`. Read as a
+        // `u32`, a value that the bindings' enums lack is refused by `Fed::of` instead of being
+        // undefined behaviour.
         let (feed, status) = unsafe {
             (
                 std::mem::transmute::<
@@ -91,8 +87,7 @@ impl XkbCompose {
 
 impl ComposeKeys for XkbCompose {
     fn feed(&mut self, symbol: u32) -> Fed {
-        // SAFETY: the state is live (`self.state`); any keysym is accepted. Both functions are
-        // the library's, read as numbers (`new`).
+        // SAFETY: the state is live, and any keysym is accepted.
         let (result, status) = unsafe {
             let result = (self.feed)(self.state.as_ptr(), symbol);
             (result, (self.status)(self.state.as_ptr()))
@@ -101,8 +96,8 @@ impl ComposeKeys for XkbCompose {
     }
 
     fn text(&self, into: &mut [u8]) -> usize {
-        // SAFETY: the state is live (`self.state`), and `into` has room for its length, past which
-        // the library writes nothing; it ends the text with a NUL within it.
+        // SAFETY: the state is live, and the library writes at most `into.len()` bytes, the NUL
+        // included.
         let len = unsafe {
             (self.library.xkb_compose_state_get_utf8)(
                 self.state.as_ptr(),
@@ -114,13 +109,12 @@ impl ComposeKeys for XkbCompose {
     }
 
     fn reset(&mut self) {
-        // SAFETY: the state is live (`self.state`).
+        // SAFETY: the state is live.
         unsafe { (self.library.xkb_compose_state_reset)(self.state.as_ptr()) };
     }
 }
 
-/// The numbers of `wayland::keyboard`, which builds where the bindings do not, against the
-/// bindings' own.
+/// `wayland::keyboard` also builds where the bindings do not, so its numbers are checked here.
 const _: () = {
     let pairs = [
         (

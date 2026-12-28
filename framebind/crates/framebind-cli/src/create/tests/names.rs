@@ -1,6 +1,3 @@
-//! The crate, id and label rules, with a negative test for each refusal. Every refusal is a bad
-//! argument (exit 64) and quotes nothing the developer gave.
-
 use std::path::Path;
 
 use super::{failure, machine, make_app, options};
@@ -13,7 +10,6 @@ use crate::project::properties::parse;
 use crate::project::tests::properties::fixture;
 use crate::system::Os;
 
-/// The refusal in `result`, checked to be a bad argument.
 fn refusal<T: std::fmt::Debug>(result: Result<T, Failure>, given: &str) -> Failure {
     let failure = result.expect_err(given);
     assert_eq!(failure.outcome(), Outcome::BadArguments, "{given}");
@@ -88,8 +84,8 @@ fn the_windows_device_names_are_refused() {
     }
 }
 
-/// Cargo refuses a binary target of these names (`is_conflicting_artifact_name` in its
-/// `src/util/restricted_names.rs`), and the desktop program is named after the app.
+/// `is_conflicting_artifact_name` in cargo's `restricted_names.rs`. The desktop program has the
+/// app's name.
 #[test]
 fn cargos_build_folders_are_refused_everywhere() {
     for name in ["build", "deps", "examples", "incremental"] {

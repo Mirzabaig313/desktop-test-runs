@@ -1,16 +1,9 @@
-//! The version check: the app's `framebind-android` and its Gradle plugin line must name this
-//! tool's version, since before 1.0 a minor version may break the API and the tool drives only
-//! an app of its own version.
+//! Checks that the app uses this tool's version of Framebind. The tool drives only apps of its own
+//! version.
 //!
-//! The crate's version comes from `cargo pkgid framebind-android` in the app's Rust workspace,
-//! run with `--locked --offline` so it never rewrites the lock or reaches the network; the
-//! plugin's from the `id("dev.framebind.app") version "<v>"` line of the Gradle root's
-//! `build.gradle.kts`. An app whose Gradle root takes the plugin from an included build (the
-//! framework's own apps, `included::plugin_from_included_build`) applies it with no version,
-//! since the plugin is built from that tree; only its crate's version is compared, as doctor's
-//! app-version row does. `cargo pkgid` runs with its standard error on the terminal, so its errors
-//! and its wait for Cargo's package-cache lock reach the developer as they happen. A version is printed in the mismatch sentence only when it has a
-//! version's shape (see [`is_version`]); anything else is refused with a fixed sentence.
+//! The crate's version comes from `cargo pkgid`, run with `--locked --offline` so it changes no
+//! lock and needs no network. The Gradle plugin's version is in the app's `build.gradle.kts`. An
+//! app that takes the plugin from an included build has none there, and only its crate is compared.
 
 use std::path::Path;
 
@@ -21,23 +14,16 @@ use crate::pins::FRAMEWORK_VERSION;
 use crate::system::{System, announce};
 use crate::tools::rust_probe;
 
-/// The crate whose version the app's Rust side runs on.
 const ANDROID_CRATE: &str = "framebind-android";
 
-/// The crate whose version the app's desktop program runs on.
 const DESKTOP_CRATE: &str = "framebind-desktop";
 
-/// The Gradle plugin's id on its `plugins { }` line.
 const PLUGIN_ID_CALL: &str = "id(\"dev.framebind.app\")";
 
-/// The longest version the tool reads; a longer one is not a version this tool prints.
+/// A longer text is no version.
 const MAX_VERSION_BYTES: usize = 64;
 
-/// Checks that the app's `framebind-android` and Gradle plugin are this tool's version. Both
-/// naming another version is exit 2 with the matching `cargo install` line; the two naming
-/// different versions is exit 2 naming what to change in the app (no tool fits it); a plugin
-/// line that is missing or cannot be read is exit 2 unless the plugin comes from an included
-/// build, which compares the crate alone; a failed or unreadable `cargo pkgid` is exit 1.
+/// Compares the crate and the Gradle plugin of the Android half with this tool.
 pub(crate) fn check(
     system: &dyn System,
     verbose: bool,
@@ -47,25 +33,22 @@ pub(crate) fn check(
     let crate_found = crate_version(system, verbose, cargo, &app.rust_workspace, None)?;
     match plugin_version_or_included(system, &app.android_project)? {
         PluginVersion::Line(plugin_found) => compare(&crate_found, &plugin_found),
-        // The included plugin is the tree's own, so it stands at the crate's version and only
-        // the crate is compared to the tool.
+        // The plugin is built from the same tree as the crate.
         PluginVersion::Included => compare(&crate_found, &crate_found),
     }
 }
 
-/// Where the app's plugin version comes from.
+/// Where the plugin's version comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PluginVersion {
-    /// The version on the `id("dev.framebind.app") version "<v>"` line.
+    /// The plugin line names it.
     Line(String),
-    /// No version on the line, and the Gradle root takes the plugin from an included build
-    /// that declares it, so the plugin is that tree's own.
+    /// The line has none, and an included build declares the plugin.
     Included,
 }
 
-/// The plugin's version line, else [`PluginVersion::Included`] when the plugin comes from an
-/// included build ([`included::plugin_from_included_build`]); else the line's refusal (exit 2).
-/// `check` and doctor's app-version row both read the plugin through it.
+/// Reads the plugin line, or finds the plugin in an included build. Otherwise fails with the error
+/// of the plugin line.
 pub(crate) fn plugin_version_or_included(
     system: &dyn System,
     project: &Path,
@@ -79,11 +62,10 @@ pub(crate) fn plugin_version_or_included(
     }
 }
 
-/// The version of `framebind-android` in the workspace at `workspace`, from `cargo pkgid`. On
-/// failure cargo's own error has already reached the terminal; the step fails. `toolchain` names the
-/// toolchain that answers; without it the workspace's `rust-toolchain.toml` does, which can name a
-/// folder of programs. `pkgid` itself runs no program the workspace's cargo settings name, and no
-/// alias takes its place.
+/// The version of `framebind-android` in `workspace`.
+///
+/// `toolchain` names the toolchain that answers. Without it the workspace's `rust-toolchain.toml`
+/// decides, which can point at any folder of programs.
 pub(crate) fn crate_version(
     system: &dyn System,
     verbose: bool,
@@ -99,8 +81,7 @@ pub(crate) fn crate_version(
     version_of(system, verbose, &workspace, ANDROID_CRATE, toolchain)
 }
 
-/// Checks that the `framebind-desktop` of the app's workspace is this tool's version: another one is
-/// exit 2 with the matching `cargo install` line, a failed or unreadable `cargo pkgid` exit 1.
+/// Compares the workspace's `framebind-desktop` with this tool.
 pub(crate) fn check_desktop(
     system: &dyn System,
     verbose: bool,
@@ -110,7 +91,7 @@ pub(crate) fn check_desktop(
     compare(&found, &found)
 }
 
-/// The version of the package `name` in `workspace`, from `cargo pkgid`.
+/// The version `cargo pkgid` prints for the package `name`.
 fn version_of(
     system: &dyn System,
     verbose: bool,
@@ -151,8 +132,7 @@ fn version_of(
         })
 }
 
-/// The plugin's version on the `id("dev.framebind.app") version "<v>"` line of
-/// `<project>/build.gradle.kts`.
+/// The version on the plugin line of `<project>/build.gradle.kts`.
 pub(crate) fn plugin_version(system: &dyn System, project: &Path) -> Result<String, Failure> {
     let bytes = system
         .read(&project.join("build.gradle.kts"))
@@ -173,9 +153,7 @@ pub(crate) fn plugin_version(system: &dyn System, project: &Path) -> Result<Stri
         })
 }
 
-/// The version of a `cargo pkgid` line: the text after the last `#`, and after its `@` when it
-/// holds one (`registry+...#framebind-android@0.1.0`, `path+file:///.../framebind-android#0.1.0`,
-/// `path+file:///.../x#framebind-android@0.1.0`); none unless it has a version's shape.
+/// The version in a package id: `...#name@0.1.0`, or `.../name#0.1.0`.
 pub(crate) fn version_from_pkgid(line: &str) -> Option<&str> {
     let (_, fragment) = line.rsplit_once('#')?;
     let version = fragment
@@ -184,8 +162,7 @@ pub(crate) fn version_from_pkgid(line: &str) -> Option<&str> {
     is_version(version).then_some(version)
 }
 
-/// The version on a line `id("dev.framebind.app") version "<v>"` (anything may follow, such as
-/// `apply false`); none for a comment line, another form, or a value without a version's shape.
+/// The version on a line such as `id("dev.framebind.app") version "0.1.0" apply false`.
 pub(crate) fn plugin_version_in(line: &str) -> Option<&str> {
     let line = line.trim();
     if line.starts_with("//") {
@@ -201,8 +178,7 @@ pub(crate) fn plugin_version_in(line: &str) -> Option<&str> {
     is_version(version).then_some(version)
 }
 
-/// Whether `text` has a version's shape: 1 to [`MAX_VERSION_BYTES`] characters from
-/// `[0-9A-Za-z.+-]`, starting with a digit. Only such a text is printed.
+/// Whether `text` looks like a version. Nothing else read from a file or a tool is printed as one.
 pub(crate) fn is_version(text: &str) -> bool {
     text.len() <= MAX_VERSION_BYTES
         && text.starts_with(|first: char| first.is_ascii_digit())
@@ -211,7 +187,7 @@ pub(crate) fn is_version(text: &str) -> bool {
         })
 }
 
-/// The verdict on the two versions an app names, each of a version's shape.
+/// Refuses versions that are not this tool's and says what to change.
 fn compare(crate_found: &str, plugin_found: &str) -> Result<(), Failure> {
     let tool = FRAMEWORK_VERSION;
     let message = match (crate_found == tool, plugin_found == tool) {

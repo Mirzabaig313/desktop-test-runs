@@ -1,7 +1,5 @@
-//! The PE reader on files built here: a DOS header, the PE headers with 16 data directories, and
-//! one section that holds the import descriptors, their names, the delay import descriptors and
-//! theirs, the load configuration and the root of the resource directory; each refusal by one
-//! changed field.
+//! The files are built here, with 16 data directories and one section that holds them all. Most
+//! tests change one field.
 
 use super::super::pe::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, MAX_DEBUG_ENTRIES, MAX_IMPORTED_DLLS, MAX_RESOURCE_TYPES,
@@ -16,26 +14,25 @@ const PE_AT: usize = 0x40;
 const OPTIONAL_AT: usize = PE_AT + 24;
 const DIRECTORIES_AT: usize = OPTIONAL_AT + 112;
 const SECTION_AT: usize = OPTIONAL_AT + 240;
-/// Where the one section's data starts in the file, and its memory address.
+/// The offset of the section's data in the file.
 const DATA_AT: usize = 0x200;
 const DATA_ADDRESS: u32 = 0x1000;
 pub(crate) const LOAD_CONFIG_BYTES: u32 = 0x140;
-/// The two entries of a built debug directory, and the header of its CodeView record.
+/// Two entries of the debug directory.
 const DEBUG_BYTES: usize = 2 * 28;
 const RECORD_HEADER_BYTES: usize = 24;
 
-/// What a built exe holds.
 pub(crate) struct Options<'a> {
     pub(crate) machine: u16,
     pub(crate) subsystem: u16,
     pub(crate) dlls: &'a [&'a str],
-    /// The delay-imported DLLs; none means no delay import directory.
+    /// Empty for no delay import directory.
     pub(crate) delay_dlls: &'a [&'a str],
-    /// The load configuration's own size and its `DependentLoadFlags`; none for no directory.
+    /// The structure's size and its `DependentLoadFlags`.
     pub(crate) load_config: Option<(u32, u16)>,
-    /// The ids of the resource root's entries; none for no directory.
+    /// The ids of the resource directory's entries.
     pub(crate) resources: Option<&'a [u32]>,
-    /// The PDB path of a CodeView record; none for no debug directory.
+    /// The path in the CodeView record.
     pub(crate) pdb: Option<&'a [u8]>,
 }
 
@@ -53,7 +50,6 @@ impl Default for Options<'_> {
     }
 }
 
-/// A built exe and the file offsets of its parts in the section.
 struct Fixture {
     bytes: Vec<u8>,
     imports_at: usize,
@@ -64,13 +60,11 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// The memory address of file offset `at` in the section.
     fn address(at: usize) -> u32 {
         DATA_ADDRESS + (at - DATA_AT) as u32
     }
 }
 
-/// The bytes of an exe with what `options` names, for the checks of a build.
 pub(crate) fn exe(options: &Options<'_>) -> Vec<u8> {
     build(options).bytes
 }
@@ -82,7 +76,7 @@ fn build(options: &Options<'_>) -> Fixture {
     for (index, name) in options.dlls.iter().enumerate() {
         let at = index * 20;
         data[at + 12..at + 16].copy_from_slice(&Fixture::address(names_at).to_le_bytes());
-        // Both thunk lists point at the end descriptor's zeros: an empty list.
+        // Both thunk lists are empty.
         let thunks = Fixture::address(imports_at + options.dlls.len() * 20).to_le_bytes();
         data[at..at + 4].copy_from_slice(&thunks);
         data[at + 16..at + 20].copy_from_slice(&thunks);
@@ -97,7 +91,6 @@ fn build(options: &Options<'_>) -> Fixture {
     data.resize(data.len() + LOAD_CONFIG_BYTES as usize, 0);
     let resources_at = DATA_AT + data.len();
     let ids = options.resources.unwrap_or(&[]);
-    // The root, then one empty directory every type entry points at.
     data.resize(data.len() + 16 + ids.len() * 8 + 16, 0);
     let debug_at = DATA_AT + data.len();
     debug_records(&mut data, debug_at, options.pdb);
@@ -145,8 +138,6 @@ fn build(options: &Options<'_>) -> Fixture {
     }
 }
 
-/// Appends to `data` a debug directory at file offset `at`, as a linker writes it: an entry of
-/// another kind, then the CodeView record that names `pdb`. Appends nothing for no PDB.
 fn debug_records(data: &mut Vec<u8>, at: usize, pdb: Option<&[u8]>) {
     let Some(pdb) = pdb else {
         return;
@@ -155,14 +146,14 @@ fn debug_records(data: &mut Vec<u8>, at: usize, pdb: Option<&[u8]>) {
     data.resize(start + DEBUG_BYTES, 0);
     let record_at = at + DEBUG_BYTES;
     let length = (RECORD_HEADER_BYTES + pdb.len() + 1) as u32;
-    // The first entry is IMAGE_DEBUG_TYPE_REPRO, with no data.
+    // `IMAGE_DEBUG_TYPE_REPRO`, without data.
     put_u32(data, start + 12, 16);
     put_u32(data, start + 28 + 12, 2);
     put_u32(data, start + 28 + 16, length);
     put_u32(data, start + 28 + 20, Fixture::address(record_at));
     put_u32(data, start + 28 + 24, record_at as u32);
     data.extend_from_slice(b"RSDS");
-    // The file's id holds both separators: they are no path.
+    // The id holds separators too, but it is no path.
     data.extend_from_slice(br"\/\/\/\/\/\/\/\/");
     data.extend_from_slice(&1_u32.to_le_bytes());
     data.extend_from_slice(pdb);
@@ -170,9 +161,6 @@ fn debug_records(data: &mut Vec<u8>, at: usize, pdb: Option<&[u8]>) {
     data.resize(data.len().next_multiple_of(8), 0);
 }
 
-/// Appends to `data` the delay import descriptors of `dlls` at file offset `at`, the all-zero
-/// end and the names: each descriptor offset-based (attributes 1), its tables pointing at the
-/// end descriptor's zeros. Appends nothing for no DLL.
 fn delay_imports(data: &mut Vec<u8>, at: usize, dlls: &[&str]) {
     if dlls.is_empty() {
         return;
@@ -193,7 +181,6 @@ fn delay_imports(data: &mut Vec<u8>, at: usize, dlls: &[&str]) {
     data.resize(data.len().next_multiple_of(8), 0);
 }
 
-/// The DOS header, the PE headers and the one section's entry, its data `data_bytes` long.
 fn headers(bytes: &mut [u8], options: &Options<'_>, data_bytes: u32) {
     bytes[..2].copy_from_slice(b"MZ");
     put_u32(bytes, 0x3C, PE_AT as u32);
@@ -295,7 +282,7 @@ fn a_short_load_config_reads_no_flags() {
 fn a_load_config_past_its_section_is_refused() {
     let fixture = usual();
     let mut bytes = fixture.bytes;
-    // The section now ends 16 bytes into the load configuration; the file goes on.
+    // The section ends 16 bytes into the load configuration.
     let held = (fixture.load_config_at + 0x10 - DATA_AT) as u32;
     put_u32(&mut bytes, SECTION_AT + 8, held);
     put_u32(&mut bytes, SECTION_AT + 16, held);
@@ -392,7 +379,7 @@ fn too_many_debug_entries_are_refused() {
             limit: MAX_DEBUG_ENTRIES
         })
     );
-    // A length that is no whole number of entries.
+    // Not a whole number of entries.
     put_u32(&mut bytes, DIRECTORIES_AT + 6 * 8 + 4, 57);
     assert_eq!(refused_field(&bytes), "debug directory");
 }
@@ -419,7 +406,7 @@ fn a_manifest_is_found_beside_a_version() {
 fn a_named_entry_is_not_a_version() {
     let fixture = usual();
     let mut bytes = fixture.bytes;
-    // One named entry, then the ids: the first entry, id 3, now counts as named.
+    // The first entry now counts as a named one.
     put_u16(&mut bytes, fixture.resources_at + 12, 1);
     put_u16(&mut bytes, fixture.resources_at + 14, 2);
     assert!(read_amd64(&bytes).expect("read").has_version_resource);
@@ -575,8 +562,7 @@ fn too_many_imports_are_refused() {
 fn an_import_list_leaving_its_section_is_refused() {
     let fixture = usual();
     let mut bytes = fixture.bytes;
-    // One descriptor in the section's last 20 bytes, naming the first DLL: the next one, which
-    // would end the list, lies past the section.
+    // One descriptor at the very end of the section. The next one would be outside.
     let at = bytes.len() - 20;
     bytes[at..].fill(0);
     let first_name = Fixture::address(fixture.imports_at + 3 * 20);
@@ -753,7 +739,6 @@ fn an_unaligned_section_offset_is_refused() {
 #[test]
 fn every_truncation_is_refused() {
     let fixture = usual();
-    // The reader reads up to the root's last entry; the empty directory after it is not read.
     let read_end = fixture.resources_at + 16 + 3 * 8;
     for length in 0..read_end {
         let cut = &fixture.bytes[..length];

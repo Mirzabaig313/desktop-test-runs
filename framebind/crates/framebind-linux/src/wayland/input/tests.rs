@@ -1,5 +1,3 @@
-//! The event clock, the window's geometry and one frame's list.
-
 use super::*;
 
 const NOW: i64 = 5_000_000_000;
@@ -20,7 +18,7 @@ fn moment(scale: f32) -> Moment {
 fn events_read_together_keep_their_distance() {
     let mut clock = EventClock::default();
     assert_eq!(clock.time_ns(1_000, NOW), NOW, "the first is its receipt");
-    // The UI thread was busy: the next three are read at once, 24 ms later.
+    // The UI thread was busy: the next three are read together, 24 ms later.
     let read = NOW + 24 * NS_PER_MS;
     let times = [1_008, 1_016, 1_024].map(|ms| clock.time_ns(ms, read));
     assert_eq!(times, [8, 16, 24].map(|ms| NOW + ms * NS_PER_MS));
@@ -66,7 +64,7 @@ fn a_jump_of_the_clock_starts_over() {
 
 #[test]
 fn a_stamp_of_the_frame_clock_is_its_time() {
-    // The clock's ms have wrapped: 2^32 ms and 1,500 more.
+    // The clock's milliseconds have wrapped.
     let now_ms = (1_i64 << 32) + 1_500;
     let now_ns = now_ms * NS_PER_MS + 7;
     for (stamp_ms, lag_ms) in [

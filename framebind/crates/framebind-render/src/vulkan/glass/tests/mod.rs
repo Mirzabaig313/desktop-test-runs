@@ -1,5 +1,5 @@
-//! The pass on a device, through the backend with no window (`vulkan/headless/mod.rs`), against the CPU
-//! reference; and, with no device, what its passes, pipelines and device checks are made of.
+//! The glass pass against the CPU reference, on a device without a window
+//! (`vulkan/headless/mod.rs`). `plans` needs no device.
 
 #[cfg(target_os = "linux")]
 mod again;
@@ -20,7 +20,6 @@ mod random;
 #[cfg(target_os = "linux")]
 use self::device::*;
 
-/// What the device tests share.
 #[cfg(target_os = "linux")]
 mod device {
     use ash::vk;
@@ -35,30 +34,28 @@ mod device {
     use crate::vulkan::glass::image::GlassImage;
     use crate::vulkan::headless::Headless;
 
-    /// The largest channel difference, in levels, a device may show against the CPU reference on any
-    /// pixel: the bound Metal is held to (`MAX_METAL_CHANNEL_DELTA`).
+    /// The largest channel difference from the CPU reference. The same bound as Metal's
+    /// (`MAX_METAL_CHANNEL_DELTA`).
     pub(super) const MAX_VULKAN_CHANNEL_DELTA: u8 = 4;
 
     pub(super) const fn square(side: u32) -> Size {
         Size { w: side, h: side }
     }
 
-    /// The backend as an app makes it, over a surface of `side` px a side.
     pub(super) fn gpu(side: u32) -> Option<Headless> {
         Headless::new(square(side), &RendererConfig::new())
     }
 
-    /// [`gpu`] for the scenes of [`SIDE`].
     pub(super) fn page_gpu() -> Option<Headless> {
         gpu(SIDE)
     }
 
-    /// Draws `scene` and holds the frame to the reference's.
+    /// Draws `scene` and compares the frame with the reference.
     pub(super) fn draw_checked(gpu: &mut Headless, what: &str, scene: Scene) -> Image {
         draw_uploading(gpu, what, scene, Vec::new(), &ReferenceAtlases::new())
     }
 
-    /// [`draw_checked`] of a frame that carries `uploads`, after which the atlases hold `atlases`.
+    /// The atlases hold `atlases` after `uploads`.
     pub(super) fn draw_uploading(
         gpu: &mut Headless,
         what: &str,
@@ -91,12 +88,11 @@ mod device {
         );
     }
 
-    /// Whether the last frame drew and blurred a backdrop.
     pub(super) fn blurred(gpu: &Headless) -> bool {
         gpu.backend().glass.commands(0).is_some()
     }
 
-    /// An image of the pass, as `Headless::read` takes it.
+    /// As `Headless::read` takes it.
     pub(super) type Shown = (vk::Image, Size, u32);
 
     fn shown(images: Vec<&GlassImage>) -> Vec<Shown> {
@@ -104,12 +100,13 @@ mod device {
         images.into_iter().map(of).collect()
     }
 
-    /// The images in use: each layer's half-size one, its wide blurs and its light blur, then the page.
+    /// The images in use: for each layer the half-size one, the wide blurs and the light blur, then
+    /// the page.
     pub(super) fn images(gpu: &Headless) -> Vec<Shown> {
         shown(gpu.backend().glass.kept().images())
     }
 
-    /// The images the last frames let go, whose memory is not freed so far.
+    /// The images that were let go but not freed yet.
     pub(super) fn going(gpu: &Headless) -> Vec<Shown> {
         shown(gpu.backend().glass.kept().going())
     }
@@ -118,7 +115,6 @@ mod device {
         gpu.read(image).iter().any(|byte| *byte != 0)
     }
 
-    /// Asserts that the last frame let go of `images` and zeroed each.
     pub(super) fn assert_gone_zeroed(gpu: &mut Headless, images: &[Shown]) {
         let going = going(gpu);
         for (i, image) in images.iter().enumerate() {

@@ -1,5 +1,4 @@
-//! The host's tests: the helpers they share; each subject's tests are in a file under
-//! `tests/`.
+//! What the host's tests share. Each subject has a file of its own.
 
 use super::*;
 use crate::test_support::{
@@ -48,7 +47,6 @@ const SIZE: Size = Size { w: 1080, h: 2400 };
 const DENSITY: f32 = 2.75;
 const FRAME_NS: i64 = 16_666_667;
 
-/// The app the host tests run: the widget gallery.
 fn gallery() -> AppConfig {
     AppConfig::new(framebind_gallery::gallery)
 }
@@ -60,13 +58,12 @@ fn host() -> (Host, Arc<Mutex<Vec<String>>>) {
 fn host_with(config: AppConfig) -> (Host, Arc<Mutex<Vec<String>>>) {
     let (log_lines, log) = recording_log();
     let mut host = Host::new(FontCollection::single(font()), Arc::new(log), config);
-    // The `frames=` lines are on by default only in a debug build; the tests read them in every
-    // profile.
+    // On by default only in a debug build.
     host.set_frame_stats_logged(true);
     (host, log_lines)
 }
 
-/// A host as `HostActivity` sets it up: configured, then given a surface.
+/// Set up as `HostActivity` does: configured, then given a surface.
 fn attached() -> (Host, Probe, Arc<Mutex<Vec<String>>>) {
     attached_with(gallery())
 }
@@ -80,14 +77,27 @@ fn attached_with(config: AppConfig) -> (Host, Probe, Arc<Mutex<Vec<String>>>) {
     (host, probe, log_lines)
 }
 
-/// Frame `n` and what was drawn. Waits for the draw: a packet submitted while another is
-/// pending replaces it, so back-to-back frames may be merged.
+/// [`attached_with`] a renderer that gives each scene back, as Vulkan's does.
+fn recycling_with(config: AppConfig) -> (Host, Probe, Arc<Mutex<Vec<String>>>) {
+    let (mut host, log_lines) = host_with(config);
+    assert!(host.config(DENSITY, 1.0, 0, false));
+    let (mut fake, probe) = FakeBackend::new();
+    fake.recycles = true;
+    host.attach(Box::new(fake), SIZE);
+    (host, probe, log_lines)
+}
+
+/// Frames after which the statistics window is full and scenes come back from the renderer.
+const WARM_UP_FRAMES: i64 = framebind_host::statistics::WINDOW as i64 + 3;
+
+/// Frame `n` and what was drawn. It waits for the draw, as a newer packet replaces one that is
+/// still pending.
 fn draw(host: &mut Host, probe: &Probe, n: i64) -> (bool, Drawn) {
     let wanted = host.frame(n * FRAME_NS);
     (wanted, probe.drawn.recv_timeout(WAIT).expect("frame drawn"))
 }
 
-/// Bounds of the quads filled with `role(theme)`, in paint order.
+/// The bounds of the quads filled with `c`, in paint order.
 fn filled(d: &Drawn, c: framebind_core::Rgba) -> Vec<[f32; 4]> {
     let fill = to_linear_premul(c);
     d.quads
@@ -97,19 +107,16 @@ fn filled(d: &Drawn, c: framebind_core::Rgba) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// Whether a quad of `height` px is a card and not a button: at least twice the shortest quad on
-/// the same fill. The tonal fill is `Surface` in the light theme, so a card and a Tonal button
-/// share it there.
+/// A card and a Tonal button share a fill in the light theme. A card is at least twice as high as
+/// the shortest quad.
 fn is_card(height: f32, quads: &[[f32; 4]]) -> bool {
     let shortest = quads.iter().map(|b| b[3]).fold(f32::MAX, f32::min);
     height >= 2.0 * shortest
 }
 
-/// Opens the gallery's Lab page from its Home, the one page that shows the statistics line: scrolls
-/// the home screen to its end as a service does (the Lab row, the last of the Pages list, is below
-/// the fold, and so out of the tree), taps the row and draws frames until the page is in place.
-/// The number of the last frame drawn and what it drew.
-fn open_lab_page(host: &mut Host, probe: &Probe, from: i64, _dark: bool) -> (i64, Drawn) {
+/// Opens the gallery's Lab page, the one that shows the statistics line. Its row is below the fold,
+/// so this scrolls first. Returns the last frame's number and what it drew.
+fn open_lab_page(host: &mut Host, probe: &Probe, from: i64) -> (i64, Drawn) {
     draw(host, probe, from);
     let tree = host.core.app.accessibility_tree();
     let scrolled = host
@@ -146,12 +153,11 @@ fn open_lab_page(host: &mut Host, probe: &Probe, from: i64, _dark: bool) -> (i64
     }
 }
 
-/// A finger event at time 1 ns.
 fn touch(host: &mut Host, action: i32, id: i32, x: f32, y: f32) -> bool {
     host.touch(PointerSample::new(action, id, TOOL_TYPE_FINGER, x, y, 1))
 }
 
-/// Starts an animation that runs until stopped, so every frame wants the next.
+/// Runs until stopped, so every frame wants the next.
 fn animate(host: &mut Host) -> framebind_core::Ticker {
     host.core.app.update(|| {
         let t = framebind_core::ticker(|_| true);
@@ -160,7 +166,7 @@ fn animate(host: &mut Host) -> framebind_core::Ticker {
     })
 }
 
-/// The first card's quad: `[x, y, w, h]`.
+/// `[x, y, w, h]`.
 fn first_card(d: &Drawn, dark: bool) -> [f32; 4] {
     let on_surface = filled(d, default_theme(dark).colors.surface);
     on_surface
@@ -170,18 +176,14 @@ fn first_card(d: &Drawn, dark: bool) -> [f32; 4] {
         .expect("a card is drawn")
 }
 
-// ---- the keyboard ----
-
-/// `s` as Kotlin hands it over: UTF-16.
+/// As Kotlin hands it over: UTF-16.
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
 type Made = Rc<Cell<Option<(Signal<EditBuffer>, ElementId, Signal<Option<ElementId>>)>>>;
 
-/// An attached host whose app is the gallery with one field below it (a secret one when
-/// `secret`), focused, and the field's buffer. A test-only stand-in for the gallery's
-/// Fields page: the same app and root, plus a field.
+/// The gallery with one focused field below it, and the field's buffer.
 fn focused_field(secret: bool) -> (Host, Probe, Signal<EditBuffer>) {
     let (mut host, probe, _) = attached();
     let made: Made = Rc::default();
@@ -222,13 +224,11 @@ fn text_of(host: &mut Host, buffer: Signal<EditBuffer>) -> String {
         .update(|| buffer.with(|b| b.text().to_owned()))
 }
 
-/// Every request the host has queued, oldest first; read a number by its slot,
-/// `numbers()[ime::SLOT_*]`.
+/// Every queued request, oldest first.
 fn drain(host: &mut Host) -> Vec<ime::Request> {
     std::iter::from_fn(|| host.take_request()).collect()
 }
 
-/// The request a test expects: `kind`, its four numbers after the kind, and its text.
 fn request_of(kind: i32, args: [i64; 4], text: Option<String>) -> ime::Request {
     ime::Request { kind, args, text }
 }
@@ -258,8 +258,6 @@ const DONE: KeyOutcome = KeyOutcome {
     wanted: true,
 };
 
-// ---- accessibility ----
-
 fn node_labelled(update: &TreeUpdate, label: &str) -> NodeId {
     update
         .nodes
@@ -287,7 +285,7 @@ fn request(action: Action, node: NodeId) -> ActionRequest {
     }
 }
 
-/// TalkBack's action on `node`, as the adapter passes it on: the app's answer is Java's.
+/// TalkBack's action on `node`, as the adapter passes it on. Returns Java's answer.
 fn act(host: &mut Host, action: Action, node: NodeId) -> bool {
     host.a11y_act(0, false, |_, handler, _| {
         handler.do_action(request(action, node));
@@ -295,15 +293,13 @@ fn act(host: &mut Host, action: Action, node: NodeId) -> bool {
     })
 }
 
-/// Starts the adapter, as TalkBack's first hover does, and drops the hover's events.
+/// Starts the adapter as TalkBack's first hover does.
 fn start_a11y(host: &mut Host) {
     assert!(host.a11y_hover(crate::accessibility::ACTION_HOVER_ENTER, 540.0, 1200.0));
     assert_eq!(host.a11y_events().len(), 1);
 }
 
-/// Frames until the app is idle (a screen push animates), then, as `HostActivity` does, a
-/// frame at the deadline of an accessibility change held back while things moved, which
-/// hands the adapter the final state.
+/// Draws until the app is idle, then the frame at the deadline of a held accessibility change.
 fn settle(host: &mut Host, from: i64) {
     for n in from..from + 600 {
         if !host.frame(n * FRAME_NS) {

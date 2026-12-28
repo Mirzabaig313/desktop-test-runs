@@ -1,8 +1,3 @@
-//! `run ios`, `ios-sim` and `mac` on a fake Mac: the build's calls first, then what each platform
-//! does with the app, every exit code and the refusals before any tool runs. No simulator, no
-//! iPhone and no app run: every tool of the run is a fixture, and `devicectl`'s and `simctl`'s
-//! forms are those their help prints (the plan's notes name them).
-
 use super::steps::{
     ENTITLEMENTS_FILE, PROFILE_FILE, Step, ios_profile_steps, mac_steps, simulator_steps,
 };
@@ -28,7 +23,6 @@ fn ok() -> Captured {
     Captured::exited(0, "", "")
 }
 
-/// The arguments of `log stream` for the app, the same on the Mac and in the simulator.
 fn log_stream() -> Vec<&'static str> {
     vec![
         "stream",
@@ -41,7 +35,6 @@ fn log_stream() -> Vec<&'static str> {
     ]
 }
 
-/// The calls a list of fixture steps stands for, as [`calls_after`] reads them.
 fn calls_of(steps: &[Step]) -> Vec<(String, Vec<String>)> {
     steps
         .iter()
@@ -49,7 +42,6 @@ fn calls_of(steps: &[Step]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// The program and arguments of each invocation after the first `count`.
 fn calls_after(mac: &Mac, count: usize) -> Vec<(String, Vec<String>)> {
     mac.fake
         .invocations()
@@ -77,9 +69,6 @@ fn call(program: &str, arguments: &[&str]) -> (String, Vec<String>) {
     )
 }
 
-// ---- run mac ----
-
-/// A Mac with a good Mac build and the answers of the log and the app.
 fn mac_machine(release: bool, app: Captured, log: Captured) -> Mac {
     let mut mac = Mac::new();
     mac.install(&mac_steps(release));
@@ -233,8 +222,6 @@ fn the_predicate_names_the_shells_subsystem() {
     );
 }
 
-// ---- every platform ----
-
 #[test]
 fn off_a_mac_every_run_exits_two() {
     for os in [Os::Linux, Os::Windows] {
@@ -277,8 +264,6 @@ fn an_apple_run_never_reads_anything_android() {
     );
 }
 
-// ---- run ios-sim ----
-
 const BOOTED_ONE: &str = "== Devices ==\n-- iOS 26.1 --\n    iPhone 17 Pro (11111111-2222-3333-4444-555555555555) (Booted)\n";
 const BOOTED_TWO: &str = "== Devices ==\n-- iOS 26.1 --\n    iPhone 17 Pro (11111111-2222-3333-4444-555555555555) (Booted)\n    iPad Air (AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE) (Booted)\n";
 const BOOTED_NONE: &str = "== Devices ==\n";
@@ -287,7 +272,6 @@ fn list_booted() -> Vec<&'static str> {
     vec!["simctl", "list", "devices", "booted"]
 }
 
-/// The calls `run ios-sim` makes after the build, for the simulator `udid`.
 fn simulator_calls(udid: &str) -> Vec<(String, Vec<String>)> {
     let predicate = PREDICATE;
     vec![
@@ -321,8 +305,7 @@ fn simulator_calls(udid: &str) -> Vec<(String, Vec<String>)> {
     ]
 }
 
-/// A Mac with a good simulator build, the booted list `listing`, and every simctl call of a run
-/// for `udid` answered with `answer`.
+/// A simulator build that succeeds. Every `simctl` call for `udid` gets `answer`.
 fn simulator_machine(listing: &str, udid: &str, answer: &Captured) -> Mac {
     let mut mac = Mac::new();
     mac.install(&simulator_steps(false));
@@ -341,7 +324,6 @@ fn run_ios_sim_installs_launches_and_follows() {
     let build_calls = simulator_steps(false).len();
     let (outcome, console) = mac.launch(&run_options(Platform::IosSim), false);
     assert_eq!(outcome, Ok(()), "{}", console.out());
-    // The list is asked before the build, so the build's calls follow it.
     let all = calls_after(&mac, 0);
     assert_eq!(all[0], call(XCRUN, &list_booted()));
     assert_eq!(all[1..=build_calls], calls_of(&simulator_steps(false)));
@@ -356,7 +338,6 @@ fn run_ios_sim_installs_launches_and_follows() {
     );
 }
 
-/// The calls of the recorded runs that ran in `mode`, in order.
 fn calls_in(mac: &Mac, mode: RunMode) -> Vec<Invocation> {
     mac.fake
         .recorded()
@@ -372,7 +353,6 @@ fn simulator_calls_run_on_the_terminal() {
     assert_eq!(mac.launch(&run_options(Platform::IosSim), false).0, Ok(()));
     let streamed = calls_in(&mac, RunMode::Streamed);
     assert_eq!(streamed.len(), 2, "the install and the launch");
-    // The log is the one call that outlives the others, so it runs under the guard.
     let supervised = calls_in(&mac, RunMode::Supervised);
     assert_eq!(supervised.len(), 1, "the log");
     assert!(supervised[0].arguments().iter().any(|word| word == "spawn"));
@@ -522,7 +502,7 @@ fn the_list_parser_reads_booted_udids() {
 fn only_ios_simulators_are_targets() {
     use crate::apple::launch::booted_simulators;
     let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
-    // Only the iOS sections count: a booted Watch, TV or Vision simulator is no target of the run.
+    // Simulators of other systems do not count.
     let mixed = format!(
         "== Devices ==\n-- watchOS 11.0 --\n    Apple Watch ({OTHER_UDID}) (Booted)\n-- tvOS 26.0 --\n    \
          Apple TV ({OTHER_UDID}) (Booted)\n-- visionOS 26.0 --\n    Vision ({OTHER_UDID}) (Booted)\n\
@@ -533,8 +513,6 @@ fn only_ios_simulators_are_targets() {
     let headerless = format!("    iPhone ({UDID}) (Booted)\n");
     assert!(booted_simulators(&lines(&headerless)).is_empty());
 }
-
-// ---- run ios ----
 
 fn device_options() -> RunOptions {
     RunOptions {
@@ -697,7 +675,6 @@ fn device_calls_run_on_the_terminal() {
     assert_eq!(mac.launch(&device_options(), false).0, Ok(()));
     let streamed = calls_in(&mac, RunMode::Streamed);
     assert_eq!(streamed.len(), 1, "the install");
-    // The launch with the console runs until the app ends, so it runs under the guard.
     let supervised = calls_in(&mac, RunMode::Supervised);
     assert_eq!(supervised.len(), 1, "the launch");
     assert!(

@@ -1,5 +1,4 @@
-//! When the images of the pass are made and when they go: zeroed before their first read and before their
-//! memory is freed, and freed only after the frames in flight.
+//! When the glass images are made, zeroed and freed.
 
 use std::time::Duration;
 
@@ -19,13 +18,12 @@ use crate::test_support::{glass_at, rect};
 use crate::testing::reference::{ReferenceAtlases, render};
 use crate::vulkan::headless::{self, Headless};
 
-/// Past [`GLASS_TARGET_IDLE_NS`].
 const IDLE: Duration = Duration::from_nanos(GLASS_TARGET_IDLE_NS as u64 + 1);
 
-/// The images of one layer with a light blur and of the page.
+/// The images of a layer with a light blur, and the page.
 const LAYER_AND_PAGE: usize = 4;
 
-/// Where they are among [`images`].
+/// Their places in [`images`].
 const HALF: usize = 0;
 const LIGHT: usize = 2;
 const PAGE_IMAGE: usize = 3;
@@ -34,7 +32,7 @@ fn age(gpu: &mut Headless, by: Duration) {
     gpu.backend_mut().glass.age(by);
 }
 
-/// [`light_page`] with its upper bar alone, over a secret or not.
+/// [`light_page`] with its upper bar only.
 fn one_bar(secret: bool) -> Page {
     let mut page = light_page();
     page.lower = None;
@@ -52,7 +50,7 @@ fn a_new_image_shows_nothing_of_its_memory() {
     assert_eq!(made.len(), LAYER_AND_PAGE);
     for (i, image) in made.into_iter().enumerate() {
         let bytes = gpu.read(image);
-        // The harness fills new memory with one byte, which no texel of these scenes is made of.
+        // No texel of these scenes has this value.
         let old = bytes.chunks(4).filter(|t| *t == [headless::OLD; 4]).count();
         assert_eq!(old, 0, "image {i} of {} texels", bytes.len() / 4);
     }
@@ -64,7 +62,7 @@ fn a_page_is_made_with_its_formats_listed() {
         return;
     };
     for lists in [true, false] {
-        // Lavapipe takes the list; a device that does not gets none.
+        // A device that does not take the list gets none.
         assert!(gpu.backend().gpu.format_lists || !lists);
         gpu.backend_mut().gpu.format_lists = lists;
         gpu.backend_mut().purge(PURGE).expect("the purge");
@@ -103,7 +101,6 @@ fn a_surface_beside_a_secret_starts_anew() {
     page.upper.fallback_only = true;
     draw_checked(&mut gpu, "the upper bar over a secret", page.scene());
     assert_gone_zeroed(&mut gpu, &shown);
-    // The lower bar is glass, from a target of its own, which the next frame uses again.
     assert!(blurred(&gpu));
     draw_checked(&mut gpu, "the same again", page.scene());
     assert!(!blurred(&gpu), "a secret that stays blurs nothing again");
@@ -117,7 +114,7 @@ fn images_are_freed_after_the_frames_in_flight() {
     let alive = LAYER_AND_PAGE as i64;
     draw_checked(&mut gpu, "a light blur", one_bar(false).scene());
     assert_eq!(headless::images(), alive);
-    // The frame of slot 1 lets them go; slot 0's fence comes next and says nothing about it.
+    // The frame of slot 1 let them go, so slot 0's fence says nothing about them.
     for (frame, (waiting, left)) in [([0, 4], alive), ([0, 4], alive), ([0, 0], 0)]
         .into_iter()
         .enumerate()
@@ -142,7 +139,6 @@ fn a_light_blur_is_made_where_read() {
     draw_checked(&mut gpu, "a light blur", light_page().scene());
     let shown = images(&gpu)[LIGHT];
     assert!(holds_pixels(&mut gpu, shown), "the light blur");
-    // It goes on its own when no frame reads it for a while, though its layer is drawn each frame.
     draw_checked(&mut gpu, "none again", wide_page().scene());
     assert_eq!(images(&gpu)[LIGHT], shown, "kept for a while");
     let mut gone = false;
@@ -168,7 +164,7 @@ fn the_page_goes_while_backdrops_stay() {
     let made = images(&gpu);
     let drawn_on = *made.last().expect("the page");
     assert!(holds_pixels(&mut gpu, drawn_on));
-    // Frames that keep every backdrop draw on no page: it goes, zeroed, and the layers stay.
+    // Frames that keep every backdrop do not use the page.
     age(&mut gpu, IDLE / 2);
     draw_checked(&mut gpu, "kept", page());
     age(&mut gpu, IDLE - IDLE / 2);
@@ -235,7 +231,6 @@ fn targets_released_after_idle() {
     let mut solid = Page::new();
     solid.upper.fallback_only = true;
     solid.lower = None;
-    // Surfaces that all draw their fallback use no target, as no glass does.
     let empty = Scene::default;
     let others: [&dyn Fn() -> Scene; 2] = [&empty, &|| solid.scene()];
     for other in others {
@@ -267,8 +262,8 @@ fn a_target_in_use_is_not_released() {
     }
 }
 
-/// Holds that the last frame drew every surface as its fallback and that the pass holds no image but those
-/// that wait for a fence, zeroed.
+/// Checks that every surface was drawn as its fallback, and that only images that wait for a fence
+/// are left.
 fn assert_off(gpu: &mut Headless, scene: &dyn Fn() -> Scene, side: u32) {
     let image = gpu.draw(scene(), Vec::new(), PAGE);
     let atlases = ReferenceAtlases::new();
@@ -282,7 +277,7 @@ fn assert_off(gpu: &mut Headless, scene: &dyn Fn() -> Scene, side: u32) {
 
 #[test]
 fn a_failed_image_turns_the_pass_off() {
-    // Each image the second scene makes fails in turn: the target's two, its light blur and the page.
+    // Fails each image that the second scene needs in turn.
     for made in 0..LAYER_AND_PAGE as u32 {
         let Some(mut gpu) = gpu(1000) else {
             return;
@@ -320,14 +315,12 @@ fn a_failed_image_turns_the_pass_off() {
     }
 }
 
-/// How often `kind` was noted since the last look.
 fn noted(gpu: &mut Headless, kind: &str) -> u32 {
     let warnings = gpu.backend_mut().flush_warnings();
     let noted = warnings.iter().filter(|w| w.kind == kind);
     noted.map(|w| w.count).sum()
 }
 
-/// Holds the pass to the session's limits, on a device that has what the pass needs or not.
 fn limit(gpu: &mut Headless, strong: bool) {
     let backend = gpu.backend_mut();
     backend.glass.limit(strong, &mut backend.warnings);
@@ -351,12 +344,10 @@ fn a_spent_budget_zeroes_and_draws_fallbacks() {
         assert!(!images(&gpu).is_empty(), "frame {frame}");
     }
     let shown = images(&gpu);
-    // The frame that reads the thirtieth time is itself drawn with fallbacks.
     assert_off(&mut gpu, &|| page(glass_frames).scene(), SIDE);
     assert_gone_zeroed(&mut gpu, &shown);
     assert_eq!(noted(&mut gpu, WARN_GLASS_BUDGET), 1);
-    // Nothing brings the glass back: not fast frames, and not another backend, which the app makes when its
-    // window comes back.
+    // Neither fast frames nor another backend bring the glass back.
     gpu.backend_mut().glass.told = Some(ToldTimes::steady(GLASS_BUDGET_NS as u64 / 2));
     for frame in 0..4 {
         assert_off(&mut gpu, &|| page(frame).scene(), SIDE);
@@ -375,7 +366,6 @@ fn only_frames_that_blur_count() {
     };
     limit(&mut gpu, true);
     gpu.backend_mut().glass.told = Some(ToldTimes::steady(GLASS_BUDGET_NS as u64 + 1));
-    // One frame of these drew a backdrop, and every later one kept it.
     for _ in 0..2 * GLASS_BUDGET_FRAMES {
         gpu.draw(Page::new().scene(), Vec::new(), PAGE);
     }
@@ -420,7 +410,6 @@ fn a_purge_zeroes_and_frees_every_image() {
     let Some(mut gpu) = page_gpu() else {
         return;
     };
-    // A bar goes over a secret, so some images are in use and some wait for their fence.
     draw_checked(&mut gpu, "glass", light_page().scene());
     let mut beside = light_page();
     beside.upper.fallback_only = true;
@@ -454,7 +443,7 @@ fn the_drop_zeroes_and_frees_every_image() {
     assert_eq!((headless::images(), headless::passes()), (0, 0));
 }
 
-/// Draws a page of glass, and waits until the device is done with it.
+/// Waits until the device is idle.
 fn drawn_page(config: &RendererConfig) -> Option<Headless> {
     let mut gpu = Headless::new(square(SIDE), config)?;
     for _ in 0..2 {
@@ -482,18 +471,16 @@ fn a_purge_whose_clear_fails_says_so() {
     assert!(result.is_err(), "the purge says {result:?}");
     assert_eq!(headless::images(), used as i64, "none is freed");
     assert_eq!(headless::begun_after_a_failure(), Some(0));
-    // The host drops the backend after an error. One that draws on gets fallbacks, and no image is made.
+    // The host drops the backend after an error. If it draws on, it gets fallbacks.
     assert_off_with_images(&mut gpu, used);
-    // The drop waits for the device first, so it may zero and free them.
     headless::watch_releases();
     gpu.end();
     assert_eq!(headless::releases(), [(used, 0)]);
     assert_eq!((headless::images(), headless::passes()), (0, 0));
 }
 
-/// Holds that a frame draws every surface as its fallback while `images` images stay.
+/// Checks that every surface was drawn as its fallback while `images` images stay.
 fn assert_off_with_images(gpu: &mut Headless, images: usize) {
-    // The clear that was not waited for is done.
     gpu.image();
     let image = gpu.draw(light_page().scene(), Vec::new(), PAGE);
     let fallbacks = render(gpu.scene(), PAGE, square(SIDE), &ReferenceAtlases::new()).image;
@@ -510,7 +497,7 @@ fn a_drop_whose_clear_fails_leaks() {
     headless::fail_waits(true);
     gpu.end();
     headless::fail_waits(false);
-    // The GPU may still work on what the clear was given: nothing is freed, and no buffer is reset.
+    // The GPU may still use the images and the command buffer.
     assert_eq!(headless::images(), used, "the images stay");
     assert_eq!(headless::begun_after_a_failure(), Some(0));
 }
@@ -585,7 +572,7 @@ fn the_drop_zeroes_what_a_failed_frame_let_go() {
     };
     draw_checked(&mut gpu, "glass", one_bar(false).scene());
     let shown = images(&gpu);
-    // Its commands, which zero what the bar over a secret showed, are never submitted.
+    // The commands that zero the images are never submitted.
     gpu.backend_mut().glass.fails_record = true;
     let failed = gpu.submit(one_bar(true).scene(), Vec::new(), PAGE);
     assert!(failed.is_err(), "the frame fails");
@@ -610,8 +597,7 @@ fn a_new_swapchain_blurs_again() {
 
 #[test]
 fn a_check_that_draws_ahead_holds_glass_back() {
-    // Each draws the frame, or one of its own, before the frame's backdrops are drawn, so every surface under
-    // it is its fallback.
+    // These draw before the frame's backdrops are there.
     let lab = RendererConfig::new().with_lab_override(true);
     let checks = [
         (

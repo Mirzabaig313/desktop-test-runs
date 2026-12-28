@@ -1,152 +1,16 @@
-//! Interiors and strips: how an opaque quad is cut into a flat rectangle and up to four
-//! pieces the quad shader draws.
+//! The opaque path: an opaque quad is cut into a flat interior, drawn without blending, and up to
+//! four strips around it, drawn by the quad shader with a smaller clip.
 //!
-//! **The rule.** [`split_quad`] qualifies a quad when all of these hold, and gives it no
-//! interior otherwise (the caller draws the instance as it is):
+//! An interior must equal the quad shader's output, which is the plain fill where `d + border_width
+//! <= -0.5`. Pixels are therefore kept [`INTERIOR_MARGIN_PX`] inside the border and out of the
+//! corner squares. The shader's `f32` error in `d` is below 1/128 px, half that margin. The error
+//! comes from the GPU's `length`, so no CPU test would catch a margin that is too small.
 //!
-//! - its fill alpha is 255 (the instance's `fill[3]` is exactly 1.0, which is what 255 gives);
-//! - its border alpha is 255 or its border width is 0;
-//! - its width and height are positive, and its left, top, right and bottom edges lie within
-//!   [`MAX_OPAQUE_COORD_PX`] of zero, so an `f32` resolves far finer than
-//!   [`INTERIOR_MARGIN_PX`];
-//! - its radii are not negative or NaN (an infinite radius is limited to half the shorter
-//!   side, as the shader limits it) and its border width is finite. A negative border width
-//!   leaves `inner` at 1 wherever `outer` is 1, so it counts as 0 for the interior.
-//!
-//! **The interior.** With `m` = [`INTERIOR_MARGIN_PX`] and `bw` the border width, the
-//! columns run from `ceil(x0 + bw + m)` to `floor(x1 - bw - m)` (end excluded), and the rows
-//! the same on `y`. With a radius, `r` is the largest of the four, each limited to half the
-//! shorter side. The shader's distance equals the box distance wherever the pixel is not in a
-//! corner square (`|local| > half_size - r` on both axes), so two bands avoid the corners: the
-//! one inset by `bw` in columns and by `max(bw, r - 1/2)` in rows (full width), and the one
-//! inset the other way round (full height). Each band is intersected with the quad's covered
-//! pixels, which lie inside the snapped clip and the surface, so the rectangle is never
-//! negative and fits `[u16; 4]` (the coordinate limit keeps it below 16,385). The larger band
-//! by pixel count after that intersection is the interior; a tie is the full-width band. An
-//! interior under [`MIN_INTERIOR_PIXELS`] is dropped and the quad draws whole.
-//!
-//! **Why the interior equals the quad shader's output.** In the quad shader
-//! a pixel with `d + max(bw, 0) <= -0.5` has `outer = inner = 1`, so the output
-//! is `fill * 1 + border * 0 = fill`, and with alpha 1 the blend gives `src`.
-//!
-//! In a band, `d` is the box distance. A pixel's square lies at least `bw + m` inside the
-//! sides of the band, so its centre lies a further 1/2 px in; that half pixel is where the
-//! `r - 1/2` comes from. On the inset axis of the corner the centre is at least
-//! `max(bw + 1/2, r) + m` inside, so that component of `q = |local| - half_size + r` is at
-//! most `-m`, the corner term of the shader's distance is inactive, and `d` is
-//! `max(|local.x| - half_size.x, |local.y| - half_size.y)`. On the other axis the centre is
-//! at least `bw + 1/2 + m` inside. So `d + bw <= -1/2 - m` at every pixel of the band.
-//!
-//! The shader computes `d` in `f32`. The longest path is a pixel of the full-width band with
-//! `q.x` positive: the centre (one rounding), the pixel centre less the centre (one),
-//! `|local| - half_size` (one), `+ r` (one), `length(vec2(q.x, 0))`, `- r` (one) and
-//! `d + bw` (one). Those six roundings are at most 1/2,048 px each (half a unit in the last
-//! place below 16,384). Vulkan does not require `length` or `sqrt` to be correctly rounded
-//! (a GPU takes `sqrt` from `1 / inversesqrt`, a few units in the last place), so the bound
-//! allows 5 units of 1/1,024 px for `length`. The worst case is about 1/128 px, half the
-//! margin of 1/64 px, so rounding cannot move `d` across -0.5 for a pixel claimed as interior.
-//!
-//! The tests evaluate the replica of the shader at every claimed pixel of the fuzzed scenes,
-//! of quads at the far end of the range, and of quads whose band edges lie on the bound
-//! (`interior_pixels_have_full_coverage`, `band_edges_on_the_bound_stay_full`), and assert
-//! `outer == 1.0 && inner == 1.0` exactly. The replica's `sqrt` is correctly rounded, so no
-//! CPU test sees a GPU's `length` error and none tells a margin of 1/1,024 from one of 1/64:
-//! the size of the margin rests on the bound above.
-//!
-//! **The strips.** The covered pixels (those whose centre the quad's rectangle holds, which
-//! is `snap_clip` of the bounds) within the snapped clip are the area to tile. The strips
-//! are that area grown by one pixel on every side, held to the snapped clip and the surface,
-//! less the interior: up to four rectangles, top and bottom at the full width, then left and
-//! right at the interior's rows. Every covered pixel is in exactly one piece and no two
-//! pieces overlap.
-//!
-//! The growth is for the device. It snaps vertices to a sub-pixel grid, so a left or top
-//! edge at `n + 1/2 + e` with `e` below one grid step (1/512 with 8 sub-pixel bits; Vulkan
-//! requires at least 4, a step of 1/32) lands on the centre of pixel `n` and the top-left
-//! rule covers it, at about half coverage. The one-pixel growth covers any snap under half
-//! a pixel. That pixel is outside the covered area,
-//! and the unsplit quad draws it, so a strip cut at the covered area would lose it. With the
-//! growth the quad's own geometry decides its edge pixels, and a pixel it does not cover
-//! costs no fragment. The host reference computes with the exact edge and cannot see this.
-//! A side where the interior meets the covered area still gets a strip for the same reason.
-//!
-//! **How a strip reaches the shader.** [`strip_instance`] copies the instance and writes the
-//! strip's rectangle into its clip field. A strip lies inside the snapped clip already, and
-//! the integer edges of a clip snap to themselves (`clip/mod.rs`), so the clamped quad shader
-//! draws the quad's own pixels that fall in the strip.
-//!
-//! **Sequence numbers and depth.** The opaque path keeps paint order by depth: an interior
-//! writes its depth, and every later draw tests against it. The depth buffer is cleared to
-//! 1.0 and the test is LESS, so a later primitive must be nearer. Primitives are numbered from
-//! 1 in paint order (the scene's draw order, layer by layer, not the order of the per-kind
-//! arrays), and [`sequence_depth`] turns a number into `1 - 2 * number / 65,535`. Two numbers
-//! are two units of a 16-bit depth attachment apart. Vulkan converts a float depth `d` to the
-//! attachment as `convertFloatToUint(d * 65,535)`, which returns one of the two nearest
-//! integers (rounding to the nearest is the usual rule, not a guarantee, and an exact integer
-//! maps to itself). Each number's target, `65,535 - 2 * number`, is an exact step and the
-//! float error is far below one step, so under round-to-nearest, or any rule that rounds every
-//! value the same way (floor or ceil), the stored values fall strictly with the number and no
-//! two numbers store one value. Under round-to-nearest the last number,
-//! [`MAX_DEPTH_SEQUENCE`], stores one unit above 0; under floor it stores 0, which does not
-//! change the order. Number 0 is depth 1.0, the clear value, which no draw passes, so 0 is
-//! never given.
-//!
-//! A shadow, a glass surface (as its fallback quad), a quad, a line and a colour glyph each take
-//! one number, written into the spare
-//! bytes of its instance ([`crate::instances::sequence_offset`]); a quad's interior and strips
-//! share the quad's number, because strips are copies of its instance and the interior takes
-//! its number. A grey glyph has no spare bytes, and a glyph batch never needs ordering against
-//! itself (nothing writes depth in the pass that draws it), so a batch of glyphs takes one
-//! number of its own, reserved for `sequence_base` in the push constants, which the recorder
-//! pushes once for each grey glyph batch of a depth frame's pass B. Glyph batches that follow one
-//! another with no
-//! numbered primitive between them share one number: the packer sees instances, not batch
-//! boundaries, and nothing between them could be ordered against either. [`Sequencer`] is the
-//! one rule for both the packer and the recorder.
-//!
-//! A frame whose highest number passes [`MAX_DEPTH_SEQUENCE`] cannot be ordered by depth:
-//! [`frame_ordering`] answers [`FrameOrdering::Runs`], the backend packs the frame without
-//! numbers and counts one [`WARN_DEPTH_SEQUENCE_FULL`]. Such a frame is split in runs and drawn
-//! in the colour-only pass, as a device without depth draws every frame. Numbers are written
-//! only when [`opaque_path_choice`] says so; with it off
-//! the packer writes the instances as it always did, and every number is 0.
-//!
-//! **Runs, for a device without depth.** Painter's order puts an earlier quad's strips under a
-//! later quad's interior, and a run keeps that order without depth: the interiors of its
-//! quads are drawn first, in paint order, then its strips and whole quads, in paint order. That
-//! is the painter's order only when no piece drawn in the second half lies under an interior
-//! drawn in the first half and is meant to be above it: an interior of a later quad must not
-//! overlap a piece of an earlier quad of the run. A [`RunBuilder`] keeps those pieces in a
-//! fixed list of [`MAX_RUN_PIECES`] rectangles and tests each new interior against it before
-//! the quad's own pieces join. On an overlap, or when the quad's pieces do not fit the list,
-//! the run ends and the quad starts the next one. A piece enters the list as the pixels it can
-//! write, which is the piece's rectangle cut to the quad's own extent (its bounds snapped out
-//! to whole pixels, within its snapped clip: every pixel a device can cover, whatever the
-//! sub-pixel snap), not the whole rectangle: the one-pixel growth of the strips is room for
-//! the snap, and a row's strip then does not reach the next row's interior at any scroll
-//! offset. A quad with no interior is drawn whole, in the second half, so its extent enters
-//! the list the same way: a scrim drawn under a later panel must not be drawn over the panel's
-//! interior. A run never spans a batch of another kind: any instance of another kind between
-//! two quads ends it, and the walk gives the quads of one batch back to back.
-//!
-//! **The split packer.** [`Splitter`] cuts the quads as the packer writes them
-//! ([`crate::pack::pack_split`]): the strips, or the whole quad, go to the quad array in
-//! paint order, in place of the quad; the interior goes to the opaque array, back to front of
-//! the paint order with depth ([`FrameOrdering::Depth`], so the nearest comes first and depth
-//! LESS rejects what is behind it) and in paint order in runs. [`count_pieces`] counts the
-//! pieces first, so the packer checks the whole split frame against the ring's slice before it
-//! writes: a frame that does not fit is packed unsplit and flagged `split_skipped` (the
-//! warning is [`WARN_OPAQUE_SPLIT_SKIPPED`]), and `fit` never drops a strip and keeps its
-//! interior. Under depth no overlap can end a run, since depth orders the pieces; the runs are
-//! still written, ended by another kind alone, because they map each scene quad to its pieces
-//! in the quad array (a quad leaves from none to four pieces).
-//!
-//! The functions are pure and allocate nothing: a [`Split`] holds its four strips inline, the
-//! run list is the caller's `Vec`, which keeps its room from frame to frame.
+//! Paint order is kept by depth ([`sequence_depth`]) or, on a device without depth, by [`Run`]s.
 
 use std::ops::Range;
 
-use crate::clip::{PixelRect, snap_clip};
+use crate::clip::{PixelRect, area, intersect, snap_clip};
 use crate::damage::extent_of;
 use crate::geometry::{Rect, Size};
 use crate::instances::{OpaqueInstance, QuadInstance};
@@ -154,15 +18,14 @@ use crate::pack::SceneArray;
 use crate::renderer_config::{OpaquePathPlan, RendererConfig};
 use crate::scene::{Batch, Bounds, Kind, Scene};
 
-/// The highest paint-order number a frame drawn with depth may use. Numbers are two units of a
-/// 16-bit depth attachment apart (see the module doc), so half of its 65,535 steps, less one
-/// for the number 0, which is the clear value.
+/// The highest paint-order number of a frame drawn with depth. Numbers are two steps of a 16-bit
+/// attachment apart.
 pub(crate) const MAX_DEPTH_SEQUENCE: u32 = 32_767;
 
-/// The steps of a 16-bit unsigned normalised depth attachment.
+/// The steps of a 16-bit normalised depth attachment.
 const DEPTH_STEPS: f32 = 65_535.0;
 
-/// The warning counted for each frame whose numbers pass [`MAX_DEPTH_SEQUENCE`].
+/// A frame has more numbers than [`MAX_DEPTH_SEQUENCE`], so it is drawn in runs.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -172,9 +35,8 @@ const DEPTH_STEPS: f32 = 65_535.0;
 )]
 pub(crate) const WARN_DEPTH_SEQUENCE_FULL: &str = "DepthSequenceFull";
 
-/// Whether the config chooses the opaque path: the stage is on, with stage 1 and stage 0b
-/// ([`RendererConfig::opaque_path_plan`]). The packer's numbering and splitting and the backend's
-/// pipelines all read this one answer, so the three are on together or not at all.
+/// Whether the config chooses the opaque path. The packer and the backend's pipelines must agree on
+/// it.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -186,12 +48,10 @@ pub(crate) fn opaque_path_choice(config: &RendererConfig) -> bool {
     config.opaque_path_plan() == OpaquePathPlan::On
 }
 
-/// The most pieces a run keeps to test a new interior against: the strips of its quads and the
-/// extents of its whole quads.
+/// The most pieces a run remembers.
 pub(crate) const MAX_RUN_PIECES: usize = 64;
 
-/// The warning for a frame [`crate::pack::pack_split`] packed unsplit because the split frame
-/// did not fit its slice (`Packed::split_skipped`). The backend counts it.
+/// The pieces of a split frame did not fit the ring, so it was packed uncut.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -201,46 +61,44 @@ pub(crate) const MAX_RUN_PIECES: usize = 64;
 )]
 pub(crate) const WARN_OPAQUE_SPLIT_SKIPPED: &str = "OpaqueSplitSkipped";
 
-/// A run: consecutive quads with nothing of another kind between them, which a frame ordered
-/// by [`FrameOrdering::Runs`] draws as their interiors, then their pieces, and ends where the
-/// module doc says. Under [`FrameOrdering::Depth`] a run is only a group of such quads, ended
-/// by another kind and never by an overlap; the runs map each scene quad to its pieces.
+/// Consecutive quads that are drawn as their interiors first, then their strips and whole quads.
 ///
-/// The three ranges count in paint order and partition the frame: the runs, in order, cover
-/// every scene quad, interior and piece once.
+/// That is painter's order only while no interior overlaps a piece of an earlier quad of the run,
+/// so such a quad starts a new run, as does an instance of another kind. Under
+/// [`FrameOrdering::Depth`] overlaps do not matter and only another kind ends a run.
+///
+/// The ranges count in paint order. The runs together cover every quad, interior and piece once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
-    /// The scene quads (indices into the scene's quad array) the run covers.
+    /// Indices into the scene's quads.
     pub(crate) source: Range<u32>,
-    /// The run's interiors by paint order. Under runs they are slots of the opaque array; under
-    /// depth the array is written nearest first, so slot `i` holds paint-order interior
-    /// `total - 1 - i`.
+    /// Under [`FrameOrdering::Runs`], slots of the opaque array. Under depth that array is written
+    /// nearest first, so interior `i` is in slot `total - 1 - i`.
     pub(crate) interiors: Range<u32>,
-    /// The run's strips and whole quads, in slots of the quad array.
+    /// Slots of the quad array.
     pub(crate) pieces: Range<u32>,
 }
 
-/// The depth of paint-order number `sequence`: 1.0 for 0, two steps of a 16-bit attachment
-/// less for each number after, so a later number is nearer.
+/// The depth of a paint-order number. Later numbers are nearer. 0 gives 1.0, the clear value.
+///
+/// Two steps of a 16-bit attachment lie between numbers, because Vulkan may round a depth to either
+/// neighbouring step.
 pub(crate) fn sequence_depth(sequence: u32) -> f32 {
     1.0 - 2.0 * sequence as f32 / DEPTH_STEPS
 }
 
-/// Hands out paint-order numbers in the scene's draw order. The packer asks for each
-/// instance's number as it writes it, and the recorder for each batch's first number; both walk
-/// the same order, so they agree.
+/// Hands out paint-order numbers in draw order. The packer asks per instance and the recorder per
+/// batch. Both get the same numbers.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Sequencer {
-    /// The highest number given, 0 before any.
+    /// 0 before any was given.
     last: u32,
-    /// The last instance or batch given a number was a glyph's: glyph batches that follow one
-    /// another share its number, because nothing between them has a number of its own (the
-    /// packer sees instances, not batch boundaries, so it cannot tell them apart).
+    /// Whether the last number went to a glyph. Glyph batches in a row share a number, since the
+    /// packer cannot see where one ends.
     in_glyphs: bool,
 }
 
 impl Sequencer {
-    /// A sequencer that has given no number.
     pub(crate) const fn new() -> Self {
         Self {
             last: 0,
@@ -248,8 +106,7 @@ impl Sequencer {
         }
     }
 
-    /// The number of the next instance of `kind`: 1 first, then 2, and so on. A glyph takes the
-    /// number of its batch, a new one when the instance before it was not a glyph's.
+    /// The number of the next instance, from 1. A glyph shares the number of the glyph before it.
     pub(crate) fn number_for(&mut self, kind: Kind) -> u32 {
         let glyph = kind == Kind::Glyph;
         if !(glyph && self.in_glyphs) {
@@ -259,9 +116,7 @@ impl Sequencer {
         self.last
     }
 
-    /// The first number of `batch`, in draw order. A batch of a kind with numbers in its
-    /// instances uses one for each instance; a glyph batch uses one for the batch, none when
-    /// it follows another glyph batch.
+    /// The first number of `batch`, which uses one per instance, or one in all for glyphs.
     pub(crate) fn batch(&mut self, batch: &Batch) -> u32 {
         let first = self.number_for(batch.kind);
         if batch.kind != Kind::Glyph {
@@ -275,15 +130,13 @@ impl Sequencer {
 /// How a frame keeps paint order under the opaque path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameOrdering {
-    /// Every number fits [`MAX_DEPTH_SEQUENCE`]: depth keeps the order.
+    /// By the depth test.
     Depth,
-    /// Some number passes it: depth cannot order the frame, which is packed without numbers
-    /// and counted, and split in runs.
+    /// By drawing in [`Run`]s, without numbers.
     Runs,
 }
 
-/// How `scene` keeps its order: with depth when its highest number, a glyph batch's included,
-/// is within [`MAX_DEPTH_SEQUENCE`]. Walks the batches and allocates nothing.
+/// Depth, unless `scene` needs more than [`MAX_DEPTH_SEQUENCE`] numbers.
 pub(crate) fn frame_ordering(scene: &Scene) -> FrameOrdering {
     let mut sequencer = Sequencer::new();
     scene.for_each_batch(|batch| {
@@ -296,53 +149,47 @@ pub(crate) fn frame_ordering(scene: &Scene) -> FrameOrdering {
     }
 }
 
-/// The largest coordinate, in px, that a quad's edges may reach and still get an interior.
-/// Within it an `f32` resolves finer than [`INTERIOR_MARGIN_PX`], and an interior fits `u16`.
-/// A quad past it draws whole.
+/// A quad with an edge farther than this from zero is not cut. Up to here an `f32` is finer than
+/// [`INTERIOR_MARGIN_PX`], and an interior fits `u16`.
 pub(crate) const MAX_OPAQUE_COORD_PX: f32 = 16_384.0;
 
-/// How far inside every side, in px, a pixel's centre must lie beyond the border and the
-/// corner radius to count as interior: the room for the shader's rounding.
+/// Extra distance from the border and the corners, in px, for the shader's rounding.
 pub(crate) const INTERIOR_MARGIN_PX: f32 = 1.0 / 64.0;
 
-/// The fewest pixels an interior may hold. A smaller one is dropped and the quad draws whole
-/// (Arm's rule of thumb for small opaque regions).
+/// A smaller interior is not worth a draw, and the quad stays whole.
 pub(crate) const MIN_INTERIOR_PIXELS: u32 = 256;
 
-/// Half a pixel: the pixel's centre is its corner plus this.
 const HALF_PX: f64 = 0.5;
 
-/// The most strips a quad leaves: top, bottom, left and right.
 const MAX_STRIPS: usize = 4;
 
-/// A quad cut into its interior and its strips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Split {
-    /// The flat rectangle, or `None` when the quad draws whole: `strip_count` is then 0 and
-    /// the caller draws the original instance unchanged.
+    /// `None` when the quad is drawn whole. There are then no strips.
     pub(crate) interior: Option<PixelRect>,
-    /// The strips in their first `strip_count` slots; the rest are [`PixelRect::EMPTY`].
+    /// The first `strip_count` are in use.
     pub(crate) strips: [PixelRect; MAX_STRIPS],
-    /// How many of `strips` are in use.
     pub(crate) strip_count: u8,
 }
 
 impl Split {
-    /// The quad draws whole.
     const WHOLE: Self = Self {
         interior: None,
         strips: [PixelRect::EMPTY; MAX_STRIPS],
         strip_count: 0,
     };
 
-    /// The strips in use, top, bottom, left, then right.
+    /// The strips in use: top, bottom, left, right.
     pub(crate) fn strips(&self) -> &[PixelRect] {
         &self.strips[..usize::from(self.strip_count)]
     }
 }
 
-/// `quad` cut into an interior and strips, within `snapped_clip` (the quad's clip through
-/// `snap_clip`) and the surface. The module doc has the rule.
+/// Cuts `quad` within `snapped_clip`, its clip after `snap_clip`, and the surface.
+///
+/// Together the interior and the strips cover every pixel once. The strips reach one pixel past the
+/// covered area, because a device snaps vertices to a sub-pixel grid and may cover a pixel more.
+/// The quad's own geometry decides what is drawn there.
 pub(crate) fn split_quad(quad: &QuadInstance, snapped_clip: PixelRect, surface: Size) -> Split {
     let Some(shape) = Shape::of(quad) else {
         return Split::WHOLE;
@@ -366,9 +213,8 @@ pub(crate) fn split_quad(quad: &QuadInstance, snapped_clip: PixelRect, surface: 
     }
 }
 
-/// `quad` with its clip field replaced by `strip`, so the clamped quad shader draws only the
-/// quad's own pixels within the strip. `strip` comes from a [`Split`], which keeps it inside
-/// the snapped clip.
+/// `quad` with `strip` as its clip. The strip lies inside the snapped clip and its edges are whole,
+/// so the shader draws exactly the quad's pixels in it.
 pub(crate) fn strip_instance(quad: &QuadInstance, strip: PixelRect) -> QuadInstance {
     let mut piece = *quad;
     piece.clip = [
@@ -380,18 +226,15 @@ pub(crate) fn strip_instance(quad: &QuadInstance, strip: PixelRect) -> QuadInsta
     piece
 }
 
-/// How many instances a split frame has in the quad array (strips and whole quads) and in the
-/// opaque array (interiors).
+/// The size of a split frame's quad and opaque arrays.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct PieceCounts {
     /// Strips and whole quads.
     pub(super) quads: u32,
-    /// Interiors.
     pub(super) interiors: u32,
 }
 
-/// The pieces `scene`'s quads are cut into on `surface`, counted without writing. Allocates
-/// nothing; the order of the quads does not matter to a count.
+/// Counts the pieces of the scene's quads without writing them.
 pub(super) fn count_pieces(scene: &Scene, surface: Size) -> PieceCounts {
     let mut counts = PieceCounts::default();
     for quad in scene.quad_instances() {
@@ -408,20 +251,16 @@ pub(super) fn count_pieces(scene: &Scene, surface: Size) -> PieceCounts {
     counts
 }
 
-/// How far a split frame's packing has got.
+/// How much of a split frame has been packed.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Progress {
-    /// Scene quads taken.
     quads: u32,
-    /// Interiors written.
     interiors: u32,
-    /// Strips and whole quads written.
+    /// Strips and whole quads.
     pieces: u32,
 }
 
 impl Progress {
-    /// Takes one quad, cut as `cut`: its interior, if it has one, and its strips, or the quad
-    /// whole.
     pub(crate) fn take(&mut self, cut: &Split) {
         self.quads += 1;
         match cut.interior {
@@ -434,10 +273,9 @@ impl Progress {
     }
 }
 
-/// The pixels the pieces of a quad can write, which a run keeps: each strip of `cut` cut to the
-/// quad's extent (`reach`, the bounds it can cover, snapped out to whole pixels within
-/// `snapped_clip`), or the extent itself for a quad drawn whole; none that holds no pixel. A
-/// NaN `reach` has no extent: the whole clip is what the quad can write.
+/// The pixels each piece of a quad can write. The strips are cut to the quad's extent: their extra
+/// pixel would otherwise reach the interior of the next row in a list and end the run. A NaN
+/// `reach` counts as the whole clip.
 fn kept_pieces(
     cut: &Split,
     snapped_clip: PixelRect,
@@ -462,10 +300,8 @@ fn kept_pieces(
     (kept, len)
 }
 
-/// Where a [`RunBuilder`] puts the runs it closes: the packer's list, or a counter that keeps
-/// none (the cost model).
+/// Receives the finished runs.
 pub(crate) trait RunSink {
-    /// Takes the run that just ended.
     fn run(&mut self, run: Run);
 }
 
@@ -475,8 +311,7 @@ impl RunSink for &mut Vec<Run> {
     }
 }
 
-/// Counts the runs that draw something, and allocates nothing: a run with interiors is one
-/// draw of them in a frame drawn in runs, and a run with pieces is one draw of them.
+/// Counts the draws of the runs, for the cost model.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RunCount {
     /// Runs with at least one interior.
@@ -492,22 +327,20 @@ impl RunSink for RunCount {
     }
 }
 
-/// The run being built: what the list of kept pieces holds, and where the run began.
+/// Groups quads into [`Run`]s.
 pub(crate) struct RunBuilder<S> {
     out: S,
-    /// Depth orders the frame, so no overlap can end a run: the splitter keeps no piece in the
-    /// list, and a run is the quads between two instances of another kind.
+    /// Whether depth orders the frame, so that no overlap ends a run.
     by_depth: bool,
-    /// Where the open run began; `None` between runs.
+    /// `None` between runs.
     start: Option<Progress>,
-    /// The pieces of the open run that an interior must not overlap, in `kept[..len]`.
+    /// What the pieces of the open run can write, in `kept[..len]`.
     kept: [PixelRect; MAX_RUN_PIECES],
     len: usize,
 }
 
 impl<S: RunSink> RunBuilder<S> {
-    /// A builder with no open run that gives each closed run to `out`; `ordering` is the
-    /// frame's.
+    /// `out` receives each finished run.
     pub(crate) fn new(out: S, ordering: FrameOrdering) -> Self {
         Self {
             out,
@@ -518,12 +351,11 @@ impl<S: RunSink> RunBuilder<S> {
         }
     }
 
-    /// The sink, for a caller that counts what it closed.
     pub(crate) fn into_sink(self) -> S {
         self.out
     }
 
-    /// Ends the open run, if any, at `at`.
+    /// Ends the open run at `at`, if there is one.
     pub(crate) fn close(&mut self, at: Progress) {
         if let Some(start) = self.start.take() {
             self.out.run(Run {
@@ -535,9 +367,7 @@ impl<S: RunSink> RunBuilder<S> {
         self.len = 0;
     }
 
-    /// Takes the quad that begins at `at`, cut as `cut` within `snapped` on `surface`, whose
-    /// pieces can write `reach` (`None` for a NaN): the packer's and the cost model's one rule
-    /// for where a run ends.
+    /// Adds the quad at `at`, cut as `cut`. `reach` is what it can cover, `None` for NaN.
     pub(crate) fn quad(
         &mut self,
         at: Progress,
@@ -553,9 +383,8 @@ impl<S: RunSink> RunBuilder<S> {
         self.admit(at, cut.interior, &kept[..len]);
     }
 
-    /// Takes the quad that begins at `at`, whose interior is `interior` and whose pieces can
-    /// write `reach`: ends the run first when the interior overlaps a kept piece or the
-    /// pieces do not fit the list, then keeps the pieces.
+    /// Ends the run first when `interior` overlaps a kept piece or when `reach` does not fit the
+    /// list.
     fn admit(&mut self, at: Progress, interior: Option<PixelRect>, reach: &[PixelRect]) {
         let overlaps = |kept: &PixelRect| interior.is_some_and(|i| !intersect(*kept, i).is_empty());
         let ends =
@@ -569,28 +398,25 @@ impl<S: RunSink> RunBuilder<S> {
     }
 }
 
-/// Cuts a frame's quads as the packer writes them, in the scene's draw order. See the module
-/// doc.
+/// Cuts the quads while the packer writes them.
 pub(super) struct Splitter<'r> {
     surface: Size,
-    /// The opaque array is written back to front of the paint order: the quad drawn last is
-    /// the first in the array.
+    /// The quad drawn last comes first in the opaque array, so the depth test rejects what it
+    /// hides.
     front_to_back: bool,
-    /// The opaque array's first byte in the ring.
+    /// In bytes from the start of the ring.
     opaque_start: u64,
-    /// How many interiors the frame has, from [`count_pieces`].
+    /// From [`count_pieces`].
     interiors_total: u32,
-    /// Where the quads that a glass backdrop draws go whole.
+    /// Where the quads of glass backdrops go, uncut.
     whole: SceneArray,
     at: Progress,
     runs: RunBuilder<&'r mut Vec<Run>>,
 }
 
 impl<'r> Splitter<'r> {
-    /// A splitter for a frame of `interiors_total` interiors whose opaque array starts at
-    /// `opaque_start`, which writes the quads of `whole` uncut too. It writes the frame's runs into `runs` (emptied first), whatever the
-    /// ordering: under [`FrameOrdering::Runs`] they are what the frame is drawn by, under
-    /// [`FrameOrdering::Depth`] they only map each scene quad to its pieces.
+    /// `opaque_start` is the byte offset of the opaque array, and `interiors_total` its length.
+    /// Empties `runs`.
     pub(super) fn new(
         surface: Size,
         ordering: FrameOrdering,
@@ -610,20 +436,18 @@ impl<'r> Splitter<'r> {
         }
     }
 
-    /// An instance of another kind is next: the open run ends, since a run never spans a
-    /// batch of another kind.
+    /// Another kind follows, which ends the open run.
     pub(super) fn other_kind(&mut self) {
         self.runs.close(self.at);
     }
 
-    /// The walk is over: the last run ends.
+    /// Ends the last run.
     pub(super) fn finish(&mut self) {
         self.other_kind();
     }
 
-    /// Cuts `quad`, pushed under `clip` with the bounds `reach`, and writes its pieces: the
-    /// interior to the opaque array, the strips (or the quad whole) at `*quad_at` in the quad
-    /// array, each carrying `number`. A quad that a glass backdrop draws is written whole beside them.
+    /// Writes the pieces of `quad`, each with `number`: the interior into the opaque array and the
+    /// rest at `*quad_at`. A quad that a glass backdrop draws is also written whole.
     pub(super) fn quad(
         &mut self,
         quad: &QuadInstance,
@@ -652,7 +476,6 @@ impl<'r> Splitter<'r> {
         self.at.take(&cut);
     }
 
-    /// Writes an interior into its slot of the opaque array.
     fn put_interior(
         &mut self,
         interior: PixelRect,
@@ -661,7 +484,6 @@ impl<'r> Splitter<'r> {
         write: &mut impl FnMut(u64, &[u8]),
     ) {
         let slot = if self.front_to_back {
-            // The count came from the same cut of the same scene, so the slot exists.
             self.interiors_total.saturating_sub(self.at.interiors + 1)
         } else {
             self.at.interiors
@@ -674,7 +496,7 @@ impl<'r> Splitter<'r> {
     }
 }
 
-/// Writes a strip, or a whole quad, at `*quad_at` and moves it past.
+/// Writes a strip or a whole quad at `*quad_at` and moves that on.
 fn put_piece(
     mut piece: QuadInstance,
     number: u32,
@@ -686,26 +508,27 @@ fn put_piece(
     *quad_at += size_of::<QuadInstance>() as u64;
 }
 
-/// The geometry of a qualifying quad, in `f64` so the sums below are exact.
+/// A quad that can be cut, in `f64` so that sums are exact.
 struct Shape {
     left: f64,
     top: f64,
     right: f64,
     bottom: f64,
-    /// The border width; a negative width counts as 0.
+    /// A negative width counts as 0.
     border: f64,
-    /// The largest radius, each limited to half the shorter side.
+    /// The largest radius, limited to half the shorter side.
     corner: f64,
 }
 
 impl Shape {
-    /// The shape of `quad`, or `None` when the rule refuses it.
+    /// `None` unless the quad has an opaque fill, an opaque border or none, a positive size, edges
+    /// within [`MAX_OPAQUE_COORD_PX`], and valid radii.
     fn of(quad: &QuadInstance) -> Option<Self> {
         let opaque = quad.fill[3] == 1.0 && (quad.border_width == 0.0 || quad.border[3] == 1.0);
         let [x, y, w, h] = quad.bounds.map(f64::from);
         let (right, bottom) = (x + w, y + h);
         let limit = f64::from(MAX_OPAQUE_COORD_PX);
-        // Every comparison is false for NaN, so NaN is refused here.
+        // Every comparison is false for NaN.
         let in_range = [x, y, right, bottom].iter().all(|edge| edge.abs() <= limit);
         let sized = w > 0.0 && h > 0.0;
         let border = f64::from(quad.border_width);
@@ -729,8 +552,9 @@ impl Shape {
         })
     }
 
-    /// The larger of the two bands that avoid the corners, within `covered`, when it holds
-    /// at least [`MIN_INTERIOR_PIXELS`].
+    /// The larger of two bands that avoid the corners, one over the full width and one over the
+    /// full height. `None` when it has fewer than [`MIN_INTERIOR_PIXELS`]. The half pixel is the
+    /// distance from a pixel's edge to its centre.
     fn interior(&self, covered: PixelRect) -> Option<PixelRect> {
         let beside_corners = (self.corner - HALF_PX).max(self.border);
         let full_width = self.band(self.border, beside_corners, covered);
@@ -743,8 +567,7 @@ impl Shape {
         (area(best) >= u64::from(MIN_INTERIOR_PIXELS)).then_some(best)
     }
 
-    /// The whole pixels at least `inset_x` and `inset_y` plus the margin inside the sides,
-    /// within `covered`.
+    /// The whole pixels at least the inset and the margin inside the sides.
     fn band(&self, inset_x: f64, inset_y: f64, covered: PixelRect) -> PixelRect {
         let margin = f64::from(INTERIOR_MARGIN_PX);
         let columns = whole_pixels(
@@ -769,37 +592,16 @@ impl Shape {
     }
 }
 
-/// The pixels from `ceil(first)` to `floor(last)` (end excluded), held to `limit`.
+/// The pixels from `ceil(first)` to `floor(last)`, end excluded, within `limit`.
 fn whole_pixels(first: f64, last: f64, limit: Range<u32>) -> Range<u32> {
     let (low, high) = (f64::from(limit.start), f64::from(limit.end));
-    // The clamp keeps both values inside `u32`, and a float to integer `as` is exact there.
+    // In range of `u32` after the clamp.
     let start = first.ceil().clamp(low, high) as u32;
     let end = last.floor().clamp(low, high) as u32;
     start..end.max(start)
 }
 
-fn area(rect: PixelRect) -> u64 {
-    u64::from(rect.w) * u64::from(rect.h)
-}
-
-/// The pixels both rectangles hold; [`PixelRect::EMPTY`] when they share none.
-fn intersect(a: PixelRect, b: PixelRect) -> PixelRect {
-    let columns = a.columns().start.max(b.columns().start)..a.columns().end.min(b.columns().end);
-    let rows = a.rows().start.max(b.rows().start)..a.rows().end.min(b.rows().end);
-    if columns.is_empty() || rows.is_empty() {
-        return PixelRect::EMPTY;
-    }
-    PixelRect {
-        x: columns.start,
-        y: rows.start,
-        w: columns.end - columns.start,
-        h: rows.end - rows.start,
-    }
-}
-
-/// `covered` one pixel larger on every side, held to `limit` (the snapped clip within the
-/// surface). The grown rows and columns are outside `covered`: the quad's own geometry
-/// decides whether a pixel there is drawn.
+/// `covered` grown by one pixel on every side, within `limit`.
 fn grown_within(covered: PixelRect, limit: PixelRect) -> PixelRect {
     let first_x = covered.x.saturating_sub(1);
     let first_y = covered.y.saturating_sub(1);
@@ -814,8 +616,8 @@ fn grown_within(covered: PixelRect, limit: PixelRect) -> PixelRect {
     )
 }
 
-/// `reach` less `interior`, which lies inside it: top and bottom at the full width, then
-/// left and right at the interior's rows, each only when it holds a pixel.
+/// `reach` without `interior`: top and bottom at the full width, then left and right. Empty strips
+/// are left out.
 fn strips_around(reach: PixelRect, interior: PixelRect) -> ([PixelRect; MAX_STRIPS], u8) {
     let (reach_right, reach_bottom) = (reach.x + reach.w, reach.y + reach.h);
     let (interior_right, interior_bottom) = (interior.x + interior.w, interior.y + interior.h);

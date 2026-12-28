@@ -1,8 +1,4 @@
-//! What this crate's tests share: a C log callback that records into the calling thread, the
-//! fixture font, a font entry builder, the counting allocator, the gallery in an app, the
-//! elements an assistive technology reaches in a tree, and the accessibility glue's element port
-//! and hook.
-
+//! What the unit tests share.
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
@@ -23,22 +19,19 @@ use crate::codes::{EDITOR_NO_SUGGESTIONS, EDITOR_NO_WRITING_TOOLS, EDITOR_SECURE
 use crate::fonts::{Collected, FontEntry};
 use crate::log::{self, LogFn};
 
-/// The tests count heap operations over the system allocator.
 #[global_allocator]
 static COUNTING: Counting<std::alloc::System> = Counting::new(std::alloc::System);
 
-/// One frame at 60 Hz, in ns: the step the tests that run an `App` advance its clock by.
 pub const FRAME_NS: i64 = 16_666_667;
 
 const FONT: &[u8] = include_bytes!("../../framebind-text/tests/fixtures/MPLUS1p-Regular.ttf");
 
 thread_local! {
-    /// The lines the calling thread's log callback got, as `(level, text)`.
     static LINES: RefCell<Vec<(i32, String)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A C log callback that records into the calling thread's list: parallel tests do not see each
-/// other's lines, and a line logged on another thread (the render thread's) is not recorded here.
+/// Records on the calling thread, so parallel tests do not see each other's lines. Lines of the
+/// render thread are not recorded.
 pub extern "C" fn record(level: i32, utf8: *const u8, len: usize) {
     // SAFETY: the callers in this crate pass the pointer and length of a live `&str`.
     let bytes = unsafe { std::slice::from_raw_parts(utf8, len) };
@@ -46,22 +39,18 @@ pub extern "C" fn record(level: i32, utf8: *const u8, len: usize) {
     LINES.with(|lines| lines.borrow_mut().push((level, text)));
 }
 
-/// The recording callback, as the exports take it.
 pub fn recorder() -> Option<LogFn> {
     Some(record)
 }
 
-/// The lines recorded on this thread so far, and forgets them.
 pub fn take_lines() -> Vec<(i32, String)> {
     LINES.with(|lines| std::mem::take(&mut *lines.borrow_mut()))
 }
 
-/// A one-font collection from a Latin and Japanese font in the repository.
 pub fn fixture_fonts() -> FontCollection {
     FontCollection::single(Font::from_bytes(FONT.to_vec(), 0).expect("fixture font parses"))
 }
 
-/// [`fixture_fonts`] as `fonts::collection` hands it over: one face, none skipped.
 pub fn fixture_collected() -> Collected {
     Collected {
         fonts: fixture_fonts(),
@@ -72,12 +61,11 @@ pub fn fixture_collected() -> Collected {
     }
 }
 
-/// The turn every test takes before it reads or writes the process-wide log callback.
+/// Taken by every test that reads or writes the process's log callback.
 static SINK_TURN: Mutex<()> = Mutex::new(());
 
-/// Runs `body` in a process of its own: this test binary again, with `test` alone. For a test
-/// that reads the process's memory footprint, which every test running beside it moves. `test` is
-/// the calling test's path without the crate; a path that runs no test fails.
+/// Runs `body` in a process of its own, this test binary with `test` alone, for a test that reads
+/// the memory footprint. `test` is the calling test's path without the crate.
 pub fn in_own_process(test: &str, body: impl FnOnce()) {
     const ALONE: &str = "FRAMEBIND_APPLE_TEST_ALONE";
     if std::env::var(ALONE).is_ok_and(|alone| alone == test) {
@@ -98,19 +86,15 @@ pub fn in_own_process(test: &str, body: impl FnOnce()) {
     );
 }
 
-/// The address of the process-wide log callback, read in its turn, so a test that changes the
-/// callback does not move it under the read.
 pub fn process_sink_address() -> Option<usize> {
     let _turn = SINK_TURN.lock().unwrap_or_else(PoisonError::into_inner);
     log::process_sink_now().map(|sink| sink as usize)
 }
 
-/// Runs `body` with `sink` as the process-wide log callback, and puts the callback that was there
-/// back after. The callback is one global: tests that set it take turns.
+/// Runs `body` with `sink` as the process's log callback, then puts the old one back.
 pub fn with_process_sink<T>(sink: LogFn, body: impl FnOnce() -> T) -> T {
     let _turn = SINK_TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    // Puts the earlier sink back when the body returns or panics (a failing assert), so a
-    // failing test leaves no sink behind for the next one.
+    // Runs on a panic too, so a failing test leaves no sink behind.
     struct Restore(Option<LogFn>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -122,7 +106,6 @@ pub fn with_process_sink<T>(sink: LogFn, body: impl FnOnce() -> T) -> T {
     body()
 }
 
-/// A fresh folder under the system's temporary directory, removed on drop.
 pub struct TempDir(pub std::path::PathBuf);
 
 impl TempDir {
@@ -142,7 +125,6 @@ impl Drop for TempDir {
     }
 }
 
-/// An entry that points at `path` and names no PostScript font.
 pub fn entry(path: &[u8], kind: i32) -> FontEntry {
     FontEntry {
         path: path.as_ptr(),
@@ -153,7 +135,6 @@ pub fn entry(path: &[u8], kind: i32) -> FontEntry {
     }
 }
 
-/// An entry that points at `path` and names the PostScript font `name`.
 pub fn named_entry(path: &[u8], name: &[u8], kind: i32) -> FontEntry {
     FontEntry {
         postscript_name: name.as_ptr(),
@@ -162,11 +143,9 @@ pub fn named_entry(path: &[u8], name: &[u8], kind: i32) -> FontEntry {
     }
 }
 
-/// The system font the tests map, and whether this Mac has it.
 pub const SYSTEM_FONT: &str = "/System/Library/Fonts/SFNS.ttf";
 
-/// Whether the system font file is on this machine; a test that needs it prints a fixed line and
-/// returns when it is not.
+/// Prints a line when the system font is missing, for a test that then returns.
 pub fn system_font_present() -> bool {
     let present = std::path::Path::new(SYSTEM_FONT).exists();
     if !present {
@@ -175,26 +154,21 @@ pub fn system_font_present() -> bool {
     present
 }
 
-/// A keyboard config of kind `kind` that asks for suggestions and no capitals.
 pub fn input_config(kind: InputKind) -> InputConfig {
     InputConfig::new(kind, EnterAction::Default, true, Capitalize::None)
 }
 
-/// [`input_config`] of a secret, revealed or not.
 pub fn secret_config(revealed: bool) -> InputConfig {
     input_config(InputKind::Secret { revealed })
 }
 
-/// The editor flags every secret has, masked or revealed.
 pub const SECRET_FLAGS: u32 = EDITOR_SECURE | EDITOR_NO_SUGGESTIONS | EDITOR_NO_WRITING_TOOLS;
 
-/// `text` as the UTF-16 units the shell hands over.
 pub fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-/// The gallery in an app at `scale`, 400 points wide and `height` high, after its first frame
-/// and 90 more: on Home, at rest. Returns the app and the time of its last frame.
+/// The gallery at rest on Home, 400 points wide, and the time of its last frame.
 pub fn gallery_app(scale: f32, height: f32) -> (App, i64) {
     let painter = TextPainter::with_collection(fixture_fonts());
     let mut app = App::new(painter, framebind_gallery::gallery);
@@ -208,8 +182,7 @@ pub fn gallery_app(scale: f32, height: f32) -> (App, i64) {
     (app, now_ns)
 }
 
-/// Every element an assistive technology can reach from the root of `tree`, in reading order:
-/// its id, its rule and its label. The root is the view, not an element.
+/// Every element that can be reached from the root, in reading order. The root is the view.
 pub(crate) fn reachable(tree: &Tree) -> Vec<(NodeId, ElementRule, Option<String>)> {
     let mut found = Vec::new();
     let mut stack = vec![tree.state().root()];
@@ -228,7 +201,6 @@ pub(crate) fn reachable(tree: &Tree) -> Vec<(NodeId, ElementRule, Option<String>
     found
 }
 
-/// The first element of `tree` labelled `text` that an assistive technology can reach.
 pub(crate) fn find_labelled(tree: &Tree, text: &str) -> Option<NodeId> {
     reachable(tree)
         .into_iter()
@@ -236,32 +208,23 @@ pub(crate) fn find_labelled(tree: &Tree, text: &str) -> Option<NodeId> {
         .map(|(id, _, _)| id)
 }
 
-/// [`find_labelled`], for an element the test needs: panics when none is reachable.
 pub(crate) fn labelled(tree: &Tree, text: &str) -> NodeId {
     find_labelled(tree, text).unwrap_or_else(|| panic!("a reachable element labelled {text:?}"))
 }
 
-/// What [`FakePort`] and its elements did on this thread: counts and the last values only, so
-/// recording allocates nothing.
+/// What [`FakePort`] did on this thread. Recording allocates nothing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FakeLog {
     pub installs: u32,
-    /// `elements` calls.
     pub elements: u32,
-    /// `element` calls.
     pub targets: u32,
     pub last_target: Option<Target>,
     pub forgets: u32,
-    /// Updates posted.
     pub posts: usize,
-    /// Posts made while a borrow of `Shared` was held.
     pub posts_under_borrow: u32,
     pub last_layout: Option<Layout>,
-    /// Node ids the posted plans listed as gone.
     pub removed: usize,
-    /// Elements dropped.
     pub drops: u32,
-    /// Elements dropped while a borrow of `Shared` was held.
     pub drops_under_borrow: u32,
 }
 
@@ -286,8 +249,7 @@ thread_local! {
     static ON_POST: Cell<Option<fn()>> = const { Cell::new(None) };
 }
 
-/// What [`FakePort`] runs at each post on this thread, as UIKit may ask an element or the view
-/// while a notification is posted; `None` for nothing. The export tests of the Mac host set it.
+/// Sets what [`FakePort`] runs at each post, since the system may ask an element from inside one.
 #[cfg(not(target_os = "ios"))]
 pub fn on_post(act: Option<fn()>) {
     ON_POST.set(act);
@@ -301,12 +263,10 @@ fn note(change: impl FnOnce(&mut FakeLog)) {
     });
 }
 
-/// What the fake port did on this thread so far.
 pub fn fake_log() -> FakeLog {
     FAKE.with(Cell::get)
 }
 
-/// The tests' element: it records its drop, and whether a borrow of `Shared` was held then.
 pub struct FakeElement {
     shared: Weak<Shared<FakeElement>>,
 }
@@ -324,22 +284,19 @@ impl Drop for FakeElement {
     }
 }
 
-/// The tests' element port: it makes an element for every node but the root when the view's
-/// elements are asked for, and one for a hit, and records each call.
+/// Makes an element for every node when the view's elements are asked for, and one for a hit.
 #[derive(Default)]
 pub struct FakePort {
     shared: Weak<Shared<FakeElement>>,
 }
 
 impl FakePort {
-    /// An element of `shared`, kept nowhere yet.
     pub fn element(shared: &Rc<Shared<FakeElement>>, _node: NodeId) -> FakeElement {
         FakeElement {
             shared: Rc::downgrade(shared),
         }
     }
 
-    /// Keeps an element for `node` unless one is kept.
     fn make(shared: &Rc<Shared<FakeElement>>, node: NodeId) {
         if shared.read_elements(|map| map.contains_key(&node)) == Some(false) {
             shared.insert_element(node, FakePort::element(shared, node));
@@ -347,7 +304,6 @@ impl FakePort {
     }
 }
 
-/// A non-null stand-in for an Objective-C object.
 fn object(n: usize) -> *mut c_void {
     std::ptr::without_provenance_mut(n.max(1))
 }
@@ -359,10 +315,9 @@ impl ElementPort for FakePort {
 
     const TELLS_VALUES: bool = false;
 
-    /// As AppKit's, which the Mac host's tests stand in for.
+    /// As AppKit's.
     const TELLS_FOCUS_AFTER_DROP: bool = true;
 
-    /// Any object is a view to the stand-in, which reads nothing through it.
     unsafe fn is_view(_address: NonNull<c_void>) -> bool {
         true
     }
@@ -422,8 +377,7 @@ impl ElementPort for FakePort {
     }
 }
 
-/// [`FakePort`] with UIKit's answer to [`ElementPort::TELLS_FOCUS_AFTER_DROP`]: it passes every
-/// call on to the fake.
+/// [`FakePort`] with UIKit's [`ElementPort::TELLS_FOCUS_AFTER_DROP`].
 #[derive(Default)]
 pub struct QuietPort(FakePort);
 
@@ -434,10 +388,8 @@ impl ElementPort for QuietPort {
 
     const TELLS_VALUES: bool = FakePort::TELLS_VALUES;
 
-    /// As UIKit's.
     const TELLS_FOCUS_AFTER_DROP: bool = false;
 
-    /// As the fake's: any object is a view.
     unsafe fn is_view(_address: NonNull<c_void>) -> bool {
         true
     }
@@ -480,20 +432,18 @@ extern "C" fn count_other_hook(_context: *mut c_void) {
     OTHER_HOOK_CALLS.with(|calls| calls.set(calls.get() + 1));
 }
 
-/// A hook that counts its calls on this thread and notes a call made under a borrow of
-/// `shared`.
+/// Counts its calls on this thread and notes a call made under a borrow of `shared`.
 pub fn test_hook(shared: &Rc<Shared<FakeElement>>) -> Hook {
     HOOKED.with(|hooked| *hooked.borrow_mut() = Rc::downgrade(shared));
     Hook::new(count_hook, null_mut())
 }
 
-/// A second hook, which a refused attach must not install.
+/// The hook of a refused attach.
 pub fn other_hook() -> Hook {
     Hook::new(count_other_hook, null_mut())
 }
 
-/// The calls of [`test_hook`]'s hook on this thread. Panics when one ran under a borrow, or
-/// when [`other_hook`]'s ran.
+/// The calls of [`test_hook`]'s hook. Panics when one ran under a borrow or [`other_hook`]'s ran.
 pub fn hook_calls() -> u32 {
     assert_eq!(
         HOOKS_UNDER_BORROW.with(Cell::get),

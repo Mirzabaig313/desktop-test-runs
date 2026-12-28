@@ -1,15 +1,9 @@
-//! The lines an ended lab still owes the log. A lab ends when one of its frames fails (the
-//! backend destroys it, or strands it for its own drop), and a line that was due and not yet
-//! taken (a failing verdict of the readback check, a replay line) lived in the lab. The failure
-//! that ends the lab must not take the numbers with it, so the backend drains them into a
-//! [`KeptLines`] of its own before the lab goes, and `take_identity_line` and `take_replay_line`
-//! read it after the lab is gone. Both kinds of line use this one slot (a line each).
+//! The lines that were due when the lab ended. The failure that ends the lab must not lose them.
 
 use super::Lab;
 use super::readback::{IdentityState, Verdicts, lines_of};
 use super::replay::ReplayState;
 
-/// The replay line and the readback verdicts that were due when the lab ended.
 #[derive(Default)]
 pub(in crate::vulkan) struct KeptLines {
     replay: Option<String>,
@@ -17,8 +11,7 @@ pub(in crate::vulkan) struct KeptLines {
 }
 
 impl KeptLines {
-    /// Takes what the ending lab has due: its replay line and, when the check is on, its
-    /// verdict. The lab keeps nothing of them.
+    /// Takes the lines that are due from an ending lab.
     pub(super) fn keep_from(
         &mut self,
         replay: &mut ReplayState,
@@ -37,12 +30,12 @@ impl KeptLines {
         }
     }
 
-    /// The replay line that is due, once: the live `lab`'s first, else the kept one.
+    /// The line of the live `lab`, else the kept one.
     pub(in crate::vulkan) fn take_replay_line(&mut self, lab: Option<&mut Lab>) -> Option<String> {
         lab.and_then(Lab::take_line).or_else(|| self.replay.take())
     }
 
-    /// The readback line that is due, once: the live `lab`'s first, else the kept one.
+    /// The line of the live `lab`, else the kept one.
     pub(in crate::vulkan) fn take_identity_line(
         &mut self,
         lab: Option<&mut Lab>,

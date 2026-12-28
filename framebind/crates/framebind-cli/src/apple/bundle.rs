@@ -1,10 +1,7 @@
-//! What goes into an app bundle besides the executable: the `Info.plist`, the icon and the
-//! privacy manifest.
+//! The files of an app bundle beside the executable: `Info.plist`, icon and privacy manifest.
 //!
-//! The bundle identifier and the name come from `framebind-apple.properties` and nowhere else:
-//! the build writes them into the bundle's copy of the `Info.plist` (the file in `apple/App` is
-//! the template of the rest), so the two places that name an app cannot disagree in what ships.
-//! The iPhone keys are those `scripts/build-apple.sh` lists as `ios_plist_keys`.
+//! The bundle identifier and the name come from `framebind-apple.properties` only. The build writes
+//! them into the bundle's copy of the `Info.plist`.
 
 use std::path::Path;
 
@@ -13,7 +10,8 @@ use super::steps::Build;
 use crate::exit::Failure;
 use crate::project::apple::AppleSettings;
 
-/// The keys an Xcode build writes into an iPhone app's `Info.plist`, as key and JSON value.
+/// What Xcode would write into an iPhone app's `Info.plist`, as key and JSON value.
+/// `scripts/build-apple.sh` has the same list (`ios_plist_keys`).
 pub(super) const IOS_PLIST_KEYS: [(&str, &str); 9] = [
     ("UIDeviceFamily", "[1, 2]"),
     ("MinimumOSVersion", "\"16.0\""),
@@ -34,22 +32,20 @@ pub(super) const IOS_PLIST_KEYS: [(&str, &str); 9] = [
     ),
 ];
 
-/// The values the simulator build sets in place of the list's for the same keys.
+/// The simulator's values for keys of [`IOS_PLIST_KEYS`].
 pub(super) const SIMULATOR_PLIST_KEYS: [(&str, &str); 2] = [
     ("CFBundleSupportedPlatforms", "[\"iPhoneSimulator\"]"),
     ("DTPlatformName", "\"iphonesimulator\""),
 ];
 
-/// Where `actool` writes the icon's name: inside `CFBundleIcons` for an iPhone, at the top for a
-/// Mac.
+/// Where `actool` writes the icon's name, for the iPhone and the Mac.
 pub(super) const IPHONE_ICON_KEY: &str = "CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName";
 pub(super) const MAC_ICON_KEY: &str = "CFBundleIconName";
 
-/// The files `actool` and the merge leave behind in a bundle.
+/// The compiled asset catalog.
 const ASSET_CATALOG: &str = "Assets.car";
 
-/// Copies a small file (a plist, a manifest) through the port; a file the port refuses to read
-/// whole is a failed step naming the file by its place in the app.
+/// Copies a small file. `named` is how a message calls it.
 pub(super) fn copy_file(
     build: &Build<'_>,
     from: &Path,
@@ -66,7 +62,7 @@ pub(super) fn copy_file(
         .map_err(|_| Failure::step_failed(format!("{named} cannot be copied into the bundle")))
 }
 
-/// Sets `key` to the JSON `value` in the bundle's `Info.plist`.
+/// Sets `key` of a property list to a JSON value.
 fn replace_json(build: &Build<'_>, plist: &Path, key: &str, value: &str) -> Result<(), Failure> {
     let invocation = build
         .tool_invocation("plutil")
@@ -75,7 +71,7 @@ fn replace_json(build: &Build<'_>, plist: &Path, key: &str, value: &str) -> Resu
     build.run_tool("plutil", invocation).map(drop)
 }
 
-/// Sets `key` to the string `value` in the bundle's `Info.plist`; the value is one argument.
+/// Sets `key` of a property list to a string.
 fn replace_string(build: &Build<'_>, plist: &Path, key: &str, value: &str) -> Result<(), Failure> {
     let invocation = build
         .tool_invocation("plutil")
@@ -84,7 +80,6 @@ fn replace_string(build: &Build<'_>, plist: &Path, key: &str, value: &str) -> Re
     build.run_tool("plutil", invocation).map(drop)
 }
 
-/// Writes the bundle's name and identifier from the Apple settings.
 pub(super) fn write_identity(
     build: &Build<'_>,
     plist: &Path,
@@ -95,7 +90,7 @@ pub(super) fn write_identity(
     replace_string(build, plist, "CFBundleName", &settings.name)
 }
 
-/// Sets the iPhone keys, with the simulator's values for the keys it overrides.
+/// Writes [`IOS_PLIST_KEYS`], with the simulator's values when `simulator` is set.
 pub(super) fn write_iphone_keys(
     build: &Build<'_>,
     plist: &Path,
@@ -115,17 +110,15 @@ pub(super) fn write_iphone_keys(
     Ok(())
 }
 
-/// `plutil -lint` of a plist.
 pub(super) fn lint(build: &Build<'_>, plist: &Path) -> Result<(), Failure> {
     let invocation = build.tool_invocation("plutil").arg("-lint").arg(plist);
     build.run_tool("plutil", invocation).map(drop)
 }
 
-/// The app icon: `actool` compiles the asset catalog into `resources`, and the partial
-/// `Info.plist` it writes, which holds the icon's keys, is merged into the bundle's `plist`
-/// before signing. `actool` exits 0 when the catalog holds no image for the platform, writing no
-/// `Assets.car` and no keys, so both are checked after the merge. The partial plist is written
-/// to the route's folder, which is empty when the route starts.
+/// Compiles the icon into `resources` and merges its keys into `plist`.
+///
+/// `actool` exits with 0 and writes nothing when the catalog has no image for the platform, so the
+/// results are checked.
 pub(super) fn add_icon(
     build: &Build<'_>,
     catalog: &Path,
@@ -188,26 +181,19 @@ pub(super) fn add_icon(
     build.ok("icon")
 }
 
-/// The privacy manifest of an iPhone bundle: copied to the bundle's root, where Apple's page
-/// puts it, checked by `plutil`, and the executable checked against it. `slices` are the
-/// architectures of a universal executable, none for a thin one.
+/// Copies the privacy manifest to the root of an iPhone bundle and checks the executable against
+/// it.
 pub(super) fn add_privacy_manifest(
     build: &Build<'_>,
     source: &Path,
     bundle: &Path,
     executable: &Path,
-    slices: &[&str],
 ) -> Result<(), Failure> {
     let manifest = bundle.join("PrivacyInfo.xcprivacy");
     copy_file(build, source, &manifest, "apple/App/PrivacyInfo.xcprivacy")?;
     let invocation = build.tool_invocation("plutil").arg("-lint").arg(&manifest);
     build.run_tool("plutil", invocation)?;
     let declared = privacy::declared_categories(build, &manifest)?;
-    if slices.is_empty() {
-        privacy::check_required_reasons(build, executable, &declared, None)?;
-    }
-    for slice in slices {
-        privacy::check_required_reasons(build, executable, &declared, Some(slice))?;
-    }
+    privacy::check_required_reasons(build, executable, &declared)?;
     build.ok("privacy")
 }

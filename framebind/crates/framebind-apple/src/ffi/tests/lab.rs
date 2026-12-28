@@ -1,16 +1,13 @@
-//! The lab start through the exports: what `framebind_host_create_lab` takes and refuses, and what
-//! `framebind_host_lab_tick` answers, logs and flings.
+//! The lab start and its tick, through the exports.
 
 use super::*;
 use crate::codes::{DENSITY_COMPACT, LAB_FRAME, LAB_OFF, LAB_REST};
 use crate::lab::FLINGS;
 
 const REFUSED: &str = "lab_error=BadValue";
-/// The time between the shell's ticks (`HostSession.labPeriodSeconds`).
+/// `HostSession.labPeriodSeconds`.
 const PERIOD_NS: i64 = 4_000_000_000;
 
-/// What the create export's lab step made of `value` for the app of `mode`: the config, the
-/// run, and the lines it logged.
 fn started(mode: AppMode, value: &[u8]) -> (AppConfig, Option<LabRun>, Vec<(i32, String)>) {
     APP_MODE.set(mode);
     let config = __framebind_apple_app();
@@ -25,7 +22,6 @@ fn started(mode: AppMode, value: &[u8]) -> (AppConfig, Option<LabRun>, Vec<(i32,
     (config, run, take_lines())
 }
 
-/// A lab host on `value` drawing into a fake backend, its first frames settled.
 fn lab_host(value: &[u8]) -> (i64, Clock) {
     let (config, run, lines) = started(AppMode::Lab, value);
     assert!(run.is_some() && lines.is_empty(), "{lines:?}");
@@ -37,7 +33,6 @@ fn lab_host(value: &[u8]) -> (i64, Clock) {
     (host, clock)
 }
 
-/// The value of `key` in the one lab line logged since the last call.
 fn logged(key: &str) -> i64 {
     let lines: Vec<String> = lines_of(LOG_INFO)
         .into_iter()
@@ -67,7 +62,6 @@ fn lab_value_opens_page_with_report_off() {
     framebind_host_destroy(host);
 }
 
-/// The config of [`AppMode::Lab`].
 fn __framebind_apple_lab_app() -> AppConfig {
     APP_MODE.set(AppMode::Lab);
     let config = __framebind_apple_app();
@@ -111,7 +105,7 @@ fn a_length_past_the_limit_is_refused_unread() {
         (std::ptr::null(), 5),
     ] {
         let lab = Some(LabValue { utf8, len });
-        // SAFETY: a null pointer and a length past the limit are refused before a read.
+        // SAFETY: null and a length over the limit are refused unread.
         let (_, run) =
             unsafe { start_lab(__framebind_apple_lab_app(), lab, &error_log(Some(record))) };
         assert!(run.is_none());
@@ -137,7 +131,7 @@ fn create_lab_starts_a_lab_host() {
     APP_MODE.set(AppMode::Lab);
     let create = |value: &[u8]| {
         let entries = [entry(SYSTEM_FONT.as_bytes(), FONT_PRIMARY)];
-        // SAFETY: the arrays are live for the call; a null locale has a length of 0.
+        // SAFETY: the arrays are live for the call, and the null locale has a length of 0.
         unsafe {
             framebind_host_create_lab(
                 entries.as_ptr(),
@@ -231,7 +225,7 @@ fn no_fling_is_spent_on_a_hidden_app() {
 fn flings_scroll_the_list_in_compact_density() {
     let (host, mut clock) = lab_host(b"report=0,open=list_flings");
     assert!(framebind_host_set_density(host, DENSITY_COMPACT));
-    // A Mac window's size, wide enough for the sidebar.
+    // Wide enough for the sidebar.
     let (fake, _probe) = FakeBackend::new();
     host_of(host)
         .expect("a live host")
@@ -250,8 +244,7 @@ fn flings_scroll_the_list_in_compact_density() {
     framebind_host_destroy(host);
 }
 
-/// The longest gap a run logs when a fling's frames stop for `leave`, a minute passes and
-/// `come_back` brings the app back.
+/// The longest gap a run logs when its app is away for a minute during a fling.
 fn longest_after_a_minute_away(leave: fn(i64), come_back: fn(i64)) -> i64 {
     let (host, mut clock) = lab_host(b"report=0,open=list_flings");
     assert_eq!(framebind_host_lab_tick(host, clock.next()), LAB_FRAME);

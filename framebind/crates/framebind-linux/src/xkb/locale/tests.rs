@@ -1,5 +1,3 @@
-//! Which variable names the locale.
-
 use super::*;
 
 fn locale(set: &[(&str, &str)]) -> String {

@@ -1,37 +1,34 @@
-//! Framebind's own plugins, as `framebind add` tells a developer to register them: the Kotlin half
-//! of an Android app and the lines of the Apple and the desktop half. What each README of a plugin
-//! says by hand is said here for the tool.
+//! Framebind's own plugins, and what `framebind add` prints for each.
 //!
-//! This file uses nothing else of the tool: `tests/pins.rs` includes it by its path and compares it
-//! with the plugins of the workspace, so a published plugin that is missing here fails a test.
+//! `tests/pins.rs` includes this file by its path to compare it with the workspace, so it uses
+//! nothing else of the tool.
 
-/// One of Framebind's published plugins.
 pub(super) struct Plugin {
-    /// The crate of its Rust half; the other halves are named after it.
+    /// The crate of the Rust half. The other halves are named after it.
     pub(super) rust: &'static str,
     pub(super) kotlin: KotlinHalf,
-    /// None while no half for the iPhone and the Mac is published.
+    /// `None` when the plugin has no Apple half.
     pub(super) apple: Option<RustHalf>,
     pub(super) desktop: Option<RustHalf>,
 }
 
-/// The half of an Android app, a class of the library `dev.framebind:plugin-<name>`.
+/// The Android half, a class of the library `dev.framebind:plugin-<name>`.
 pub(super) struct KotlinHalf {
-    /// The class with its package.
+    /// With its package.
     pub(super) class: &'static str,
-    /// The arguments its constructor takes in the activity's list, brackets included.
+    /// The constructor's arguments, with the brackets.
     pub(super) arguments: &'static str,
-    /// The permissions its manifest requests; the build refuses an app without a key for each.
+    /// The permissions its manifest requests. The build fails without a key for each.
     pub(super) permissions: &'static [&'static str],
-    /// What the developer changes or adds beside the lines; empty for nothing.
+    /// What else the developer has to do. May be empty.
     pub(super) note: &'static str,
 }
 
-/// A half that is a Rust crate.
+/// The Apple or the desktop half.
 pub(super) struct RustHalf {
-    /// What `.platform_half` takes.
+    /// The argument of `.platform_half`.
     pub(super) value: &'static str,
-    /// What the developer changes or adds; empty for nothing.
+    /// What else the developer has to do. May be empty.
     pub(super) note: &'static str,
 }
 

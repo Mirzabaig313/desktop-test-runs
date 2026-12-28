@@ -1,4 +1,4 @@
-//! What a passed deadline does to the backend's waits, and how soon it finds a frame the system refused.
+//! The backend's waits past its deadline, and how soon it finds a frame the system refused.
 
 use std::time::Instant;
 
@@ -15,8 +15,6 @@ fn frame() -> FramePacket {
     FramePacket::new(every_kind_scene(), atlas_uploads(), CLEAR)
 }
 
-/// A frame that was committed and that the system then refused counts as presented all the same, and is
-/// found out by the draw the constant names.
 #[test]
 fn a_refused_frame_is_found_by_the_third() {
     let size = surface(64);
@@ -34,8 +32,6 @@ fn a_refused_frame_is_found_by_the_third() {
     assert_eq!(backend.presented_frames(), committed);
 }
 
-/// Past its deadline the backend asks for no drawable, commits no clear, and leaves what it holds to
-/// the next one, in no time.
 #[test]
 fn a_backend_past_its_deadline_waits_for_nothing() {
     let size = surface(64);

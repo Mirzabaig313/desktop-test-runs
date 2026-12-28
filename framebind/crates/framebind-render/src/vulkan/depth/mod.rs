@@ -1,21 +1,11 @@
-//! Depth mode, the depth images and the colour-plus-depth render pass (stage 2).
+//! The opaque path's depth images and the render pass that uses them.
 //!
-//! The opaque path keeps paint order by depth where the device can hold a depth image for free:
-//! on a tile-based GPU a transient depth attachment lives in tile memory and needs no physical
-//! memory when the image comes from a lazily allocated memory type. [`depth_mode`] chooses depth
-//! only then; otherwise the packer splits the frame into runs that keep painter's order and no
-//! depth image exists. No depth image is ever allocated from a memory type that is not lazily
-//! allocated: [`depth_memory_type`] refuses one, and every depth image ([`DepthImage`], the
-//! swapchain's and the lab's) allocates from the index it returns.
+//! A tile-based GPU keeps a transient depth attachment in tile memory, so an image from a lazily
+//! allocated memory type costs no memory. Depth is chosen only then ([`depth_mode`]). Otherwise the
+//! packer splits the frame into runs, and there is no depth image.
 //!
-//! The pass has the swapchain's colour attachment as attachment 0, as today's pass, and a D16
-//! depth attachment as attachment 1: cleared to 1.0 on load, not stored. A pipeline made for it
-//! is not compatible with today's pass, so the depth groups of `pipelines/groups/mod.rs` are made
-//! for it only. One depth image, view and framebuffer exist for each swapchain image, made with
-//! the swapchain and destroyed with it, which puts them on the retire path of stage 1
-//! (`Swapchain::destroy`). The lab's depth pass (`lab/depth/mod.rs`) is made from the same plan
-//! ([`depth_pass_plan_for`]) with the colour attachment ending in the lab pass's layout, and the
-//! lab's depth images from the same [`DepthImage`].
+//! The pass draws into the swapchain's colour attachment and a D16 one that is cleared to 1.0 and
+//! not stored. It is not compatible with the colour-only pass, so it has pipelines of its own.
 
 use ash::vk;
 
@@ -29,60 +19,51 @@ use crate::backend::RenderError;
 use crate::clip::PixelRect;
 use crate::color::{Rgba, to_linear_premul};
 
-/// The depth attachment's format: 16 bits, the one a paint-order number's `1 - 2n/65,535` steps
-/// fill (`sequence_depth` in `src/pack/opaque/mod.rs`).
+/// Each paint-order number has a depth of its own in 16 bits (`sequence_depth` in
+/// `src/pack/opaque/mod.rs`).
 pub(super) const DEPTH_FORMAT: vk::Format = vk::Format::D16_UNORM;
 
-/// What the depth attachment is cleared to on load: the far plane, which a depth test of LESS
-/// passes for every number of 1 or more.
+/// The far plane. Every number from 1 on passes a LESS test against it.
 pub(super) const DEPTH_CLEAR_VALUE: f32 = 1.0;
 
-/// How the opaque path keeps paint order on this device.
+/// How the opaque path keeps paint order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DepthMode {
-    /// A depth image for each swapchain image, from the lazily allocated memory type
-    /// `memory_type`: pass A writes interior depth, pass B tests it.
+    /// Pass A writes the depth of the interiors, and pass B tests against it.
     Depth {
-        /// The index of a memory type that has `LAZILY_ALLOCATED` and that a transient D16
-        /// image may use.
+        /// A lazily allocated type that a transient D16 image can use.
         memory_type: u32,
     },
-    /// No depth image: the packer splits the frame into runs.
+    /// The packer splits the frame into runs that are drawn in paint order.
     Runs,
 }
 
 impl DepthMode {
-    /// Whether this is [`DepthMode::Depth`].
     pub(super) fn is_depth(self) -> bool {
         matches!(self, DepthMode::Depth { .. })
     }
 }
 
-/// What the app or the lab asks of the mode: the device decides, or runs are forced (the lab key
-/// `depth=0`, on a device that has depth).
+/// What the lab asks of the mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DepthRequest {
     /// The device decides ([`depth_mode`]).
     Device,
-    /// Runs, whatever the device has.
+    /// Runs, whatever the device has (the lab key `depth=0`).
     ForceRuns,
-    /// The lab key `depth=1`: the device decides, as with [`DepthRequest::Device`], and a device
-    /// that has no depth ignores the key, which the backend counts ([`depth_ignored`]).
+    /// As [`DepthRequest::Device`], with a warning when the device has no depth (the lab key
+    /// `depth=1`).
     Depth,
 }
 
-/// Whether the backend counts one `DepthModeFailed` warning for a depth choice: `request` is
-/// [`DepthRequest::Depth`] and the device chose `mode`, which is not depth. A choice of the
-/// device's own, or of runs, counts nothing.
+/// Whether depth was asked for but the device has none.
 pub(super) fn depth_ignored(request: DepthRequest, mode: DepthMode) -> bool {
     request == DepthRequest::Depth && !mode.is_depth()
 }
 
-/// The mode of a device with `memory_types` (each type's `VkMemoryPropertyFlags` bits), whose
-/// transient D16 image may use the types in `image_type_bits` (its `memoryTypeBits`), and which
-/// has or lacks D16 as a depth attachment format (`d16_attachment`). Depth needs both D16 and a
-/// lazily allocated type among the image's: a lazy type the image cannot use does not count,
-/// because the image's memory must come from it.
+/// The mode of a device. `memory_types` are the `VkMemoryPropertyFlags` of each type,
+/// `image_type_bits` the `memoryTypeBits` of a transient D16 image, and `d16_attachment` is whether
+/// D16 can be a depth attachment.
 pub(super) fn depth_mode(
     memory_types: &[u32],
     image_type_bits: u32,
@@ -98,7 +79,7 @@ pub(super) fn depth_mode(
     }
 }
 
-/// [`depth_mode`], or [`DepthMode::Runs`] when `request` forces runs.
+/// [`depth_mode`], unless `request` forces runs.
 pub(super) fn choose_depth_mode(
     request: DepthRequest,
     memory_types: &[u32],
@@ -113,7 +94,6 @@ pub(super) fn choose_depth_mode(
     }
 }
 
-/// Whether memory type `index` of `memory_types` has `LAZILY_ALLOCATED`.
 pub(super) fn is_lazily_allocated(memory_types: &[u32], index: u32) -> bool {
     let lazily_allocated = vk::MemoryPropertyFlags::LAZILY_ALLOCATED.as_raw();
     memory_types
@@ -121,12 +101,8 @@ pub(super) fn is_lazily_allocated(memory_types: &[u32], index: u32) -> bool {
         .is_some_and(|flags| flags & lazily_allocated != 0)
 }
 
-/// The memory type to allocate a depth image from: `memory_type` when it is lazily allocated
-/// (`memory_flags` are the device's types) and the image may use it (`image_type_bits` is the
-/// image's `memoryTypeBits`). The one check before a depth allocation, which uses the returned
-/// index and no other, so depth memory never comes from a type this refuses: an index past the
-/// types, past the 32 bits of the mask, a type that is not lazily allocated and a type the image
-/// may not use.
+/// `memory_type`, when it is lazily allocated and the image can use it. Every depth allocation goes
+/// through this check, so depth never costs real memory.
 pub(super) fn depth_memory_type(
     memory_flags: &[u32],
     memory_type: u32,
@@ -142,18 +118,15 @@ pub(super) fn depth_memory_type(
     }
 }
 
-/// The colour-plus-depth pass as plain values: attachment 0 the swapchain's colour attachment,
-/// attachment 1 the depth attachment, and the pass's one external dependency. A test reads this,
-/// and [`create_depth_pass`] makes the pass from it.
+/// The render pass with colour and depth, as plain values.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct DepthPassPlan {
     /// Colour, then depth.
     pub(super) attachments: [AttachmentPlan; 2],
-    /// From the acquire to the colour and depth writes.
     pub(super) dependency: vk::SubpassDependency,
 }
 
-/// The pass for a swapchain of `colour_format`.
+/// The pass that draws into a swapchain of `colour_format`.
 pub(super) fn depth_pass_plan(colour_format: vk::Format) -> DepthPassPlan {
     depth_pass_plan_for(AttachmentPlan::colour(
         colour_format,
@@ -161,10 +134,8 @@ pub(super) fn depth_pass_plan(colour_format: vk::Format) -> DepthPassPlan {
     ))
 }
 
-/// The pass whose colour attachment is `colour`: the one creation path of every colour-plus-depth
-/// pass, the swapchain's ([`depth_pass_plan`]) and the lab's. A pass made from another colour plan
-/// is compatible with the pipelines and the framebuffers made for the swapchain's when the plans
-/// differ in the final layout only, which render pass compatibility allows.
+/// The pass with `colour` as its first attachment. Passes that differ only in the final layout
+/// share pipelines and framebuffers.
 pub(super) fn depth_pass_plan_for(colour: AttachmentPlan) -> DepthPassPlan {
     DepthPassPlan {
         attachments: [colour, depth_attachment()],
@@ -172,9 +143,7 @@ pub(super) fn depth_pass_plan_for(colour: AttachmentPlan) -> DepthPassPlan {
     }
 }
 
-/// D16, cleared to [`DEPTH_CLEAR_VALUE`] on load and not stored (what pass B reads is only what
-/// pass A and pass B wrote in the same pass, so nothing keeps it), in the layout the pass draws
-/// in at its end.
+/// Not stored, since only the pass itself reads the depth.
 fn depth_attachment() -> AttachmentPlan {
     AttachmentPlan {
         format: DEPTH_FORMAT,
@@ -188,14 +157,10 @@ fn depth_attachment() -> AttachmentPlan {
     }
 }
 
-/// The external dependency: the colour half is `colour`'s own (the acquire semaphore is waited
-/// at `COLOR_ATTACHMENT_OUTPUT`), and the early and late fragment-test stages join both sides
-/// with `DEPTH_STENCIL_ATTACHMENT_WRITE`. The depth clear happens in the early tests and the
-/// depth writes in the late ones. A depth image is reused by the next frame that draws into its
-/// swapchain image, whose clear must follow the last frame's writes: the source scope of an
-/// external dependency covers the commands submitted earlier on the queue, so the two frames
-/// are ordered by it and not by the acquire semaphore, which the submit waits for at
-/// `COLOR_ATTACHMENT_OUTPUT` only. The test reads what the writes stored.
+/// The colour half waits for the acquire semaphore at `COLOR_ATTACHMENT_OUTPUT`. The depth half
+/// makes this frame's clear wait for the depth writes of the last frame that used the same depth
+/// image, which the semaphore does not cover. The clear happens in the early fragment tests and the
+/// writes in the late ones.
 fn depth_dependency(colour: AttachmentPlan) -> vk::SubpassDependency {
     let colour = colour.dependency();
     let tests =
@@ -211,8 +176,6 @@ fn depth_dependency(colour: AttachmentPlan) -> vk::SubpassDependency {
     }
 }
 
-/// The colour-plus-depth render pass for a swapchain of `colour_format`.
-///
 /// # Safety
 /// `d` must be valid.
 pub(super) unsafe fn create_depth_pass(
@@ -223,8 +186,6 @@ pub(super) unsafe fn create_depth_pass(
     unsafe { create_depth_pass_from(d, depth_pass_plan(colour_format)) }
 }
 
-/// The colour-plus-depth render pass of `plan` ([`depth_pass_plan_for`]).
-///
 /// # Safety
 /// `d` must be valid.
 pub(super) unsafe fn create_depth_pass_from(
@@ -249,16 +210,11 @@ pub(super) unsafe fn create_depth_pass_from(
         .attachments(&attachments)
         .subpasses(&subpasses)
         .dependencies(&deps);
-    // SAFETY: valid device (caller); the arrays outlive the call.
+    // SAFETY: valid device (caller).
     unsafe { d.create_render_pass(&info, None) }.map_err(vk_err)
 }
 
-/// How many depth images each swapchain image has: one, because a framebuffer is made for each
-/// swapchain image and a frame draws into the image it acquired. The depth images of a swapchain
-/// are bounded by the swapchain's actual image count (`colour_views.len()` in
-/// [`DepthTargets::new`]), which the driver may make larger than the count asked for
-/// (`choose_image_count`). [`DepthTargets::new`] takes one image for each view, so the constant
-/// is the count of one and not a ratio that could be changed alone.
+/// A frame draws into the depth image of the swapchain image it acquired.
 pub(super) const DEPTH_IMAGES_PER_SWAPCHAIN_IMAGE: usize = 1;
 
 const _: () = assert!(
@@ -266,22 +222,17 @@ const _: () = assert!(
     "`DepthTargets::fill` makes one image for each colour view"
 );
 
-/// How many depth images a swapchain of `swapchain_images` images has. A lazily allocated image
-/// has no physical memory behind it, so one for each costs nothing where the mode is chosen.
 pub(super) fn depth_image_count(swapchain_images: usize) -> usize {
     swapchain_images.saturating_mul(DEPTH_IMAGES_PER_SWAPCHAIN_IMAGE)
 }
 
-/// The colour views that get a depth image, in order: every one, since each swapchain image has
-/// [`depth_image_count`] images. [`DepthTargets::new`] makes an image and a framebuffer for each.
+/// The colour views that get a depth image, which is all of them.
 fn views_with_depth(colour_views: &[vk::ImageView]) -> &[vk::ImageView] {
     let count = depth_image_count(colour_views.len()).min(colour_views.len());
     &colour_views[..count]
 }
 
-/// A depth image of `extent`: D16, `TRANSIENT_ATTACHMENT` (the contents live and die inside
-/// the pass) and `DEPTH_STENCIL_ATTACHMENT`, one sample, optimal tiling. Every depth image the
-/// backend makes has this create info: the swapchain's ([`DepthTargets`]) and the lab's.
+/// The create info of every depth image. `TRANSIENT_ATTACHMENT` allows lazily allocated memory.
 pub(super) fn depth_image_info(extent: vk::Extent2D) -> vk::ImageCreateInfo<'static> {
     vk::ImageCreateInfo::default()
         .image_type(vk::ImageType::TYPE_2D)
@@ -303,9 +254,7 @@ pub(super) fn depth_image_info(extent: vk::Extent2D) -> vk::ImageCreateInfo<'sta
         .initial_layout(vk::ImageLayout::UNDEFINED)
 }
 
-/// The device's depth mode under `request`, made once per device. Without a forced choice it
-/// makes a transient D16 image of `extent` to read the memory types such an image may use, and
-/// destroys it; with runs forced no image is made.
+/// Asks the device for its depth mode.
 ///
 /// # Safety
 /// `gpu` must be valid.
@@ -315,8 +264,6 @@ pub(super) unsafe fn probe_depth_mode(
     request: DepthRequest,
 ) -> Result<DepthMode, RenderError> {
     if request == DepthRequest::ForceRuns {
-        // No query of the device: the choice is runs, by the same function that chooses with
-        // them.
         return Ok(choose_depth_mode(request, &[], 0, false));
     }
     // SAFETY: valid instance and physical device (caller).
@@ -327,8 +274,7 @@ pub(super) unsafe fn probe_depth_mode(
     .optimal_tiling_features;
     let d16_attachment = features.contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT);
     let bits = if d16_attachment {
-        // SAFETY: valid device (caller); the image is never bound, used or submitted and is
-        // destroyed before the call returns.
+        // SAFETY: valid device (caller).
         unsafe { transient_image_type_bits(&gpu.device, extent) }?
     } else {
         0
@@ -341,8 +287,7 @@ pub(super) unsafe fn probe_depth_mode(
     ))
 }
 
-/// The `memoryTypeBits` of a transient D16 image of `extent`, from an image made for the
-/// question and destroyed.
+/// The `memoryTypeBits` of a transient D16 image, from an image made only to ask.
 ///
 /// # Safety
 /// `d` must be valid.
@@ -350,7 +295,7 @@ unsafe fn transient_image_type_bits(
     d: &ash::Device,
     extent: vk::Extent2D,
 ) -> Result<u32, RenderError> {
-    // SAFETY: valid device (caller); the image is queried and destroyed here, never bound.
+    // SAFETY: valid device (caller). The image is never bound or used.
     unsafe {
         let image = d
             .create_image(&depth_image_info(extent), None)
@@ -361,28 +306,24 @@ unsafe fn transient_image_type_bits(
     }
 }
 
-/// The memory a depth image is made from: the type asked for and the device's types, which
-/// [`depth_memory_type`] checks against the image.
+/// Where the memory of a depth image comes from.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct DepthMemory<'a> {
-    /// The memory type index asked for.
     pub(super) memory_type: u32,
     /// The property flags of each of the device's memory types.
     pub(super) flags: &'a [u32],
 }
 
 impl DepthMemory<'_> {
-    /// The index to allocate from for an image whose `memoryTypeBits` are `image_type_bits`: the
-    /// type asked for when it is lazily allocated and the image may use it, else an error. The
-    /// only way a depth image's memory type is chosen.
+    /// The type to allocate from, or an error when it does not suit the image
+    /// ([`depth_memory_type`]).
     pub(super) fn type_for(self, image_type_bits: u32) -> Result<u32, RenderError> {
         depth_memory_type(self.flags, self.memory_type, image_type_bits)
     }
 }
 
-/// A depth image with its memory and view, from lazily allocated memory only. The handles are
-/// null until [`DepthImage::create`] makes them, one at a time, so a failed call leaves what was
-/// made to [`DepthImage::destroy`], which ignores the null ones.
+/// A depth image with its memory and view. Null handles are allowed, so an image that was made only
+/// in part can be destroyed.
 pub(super) struct DepthImage {
     image: vk::Image,
     memory: vk::DeviceMemory,
@@ -390,7 +331,6 @@ pub(super) struct DepthImage {
 }
 
 impl DepthImage {
-    /// An image with no handles.
     pub(super) fn none() -> Self {
         Self {
             image: vk::Image::null(),
@@ -399,25 +339,22 @@ impl DepthImage {
         }
     }
 
-    /// The depth view.
     pub(super) fn view(&self) -> vk::ImageView {
         self.view
     }
 
-    /// Makes the image of `extent` ([`depth_image_info`]), its memory from `memory`
-    /// ([`DepthMemory::type_for`]: lazily allocated, nothing else) and its view.
+    /// Makes the image, its memory and its view. After an error, [`DepthImage::destroy`] frees what
+    /// was made.
     ///
     /// # Safety
-    /// `d` is valid, and `self` holds no handle (a fresh [`DepthImage::none`]).
+    /// `d` is valid, and `self` is a fresh [`DepthImage::none`].
     pub(super) unsafe fn create(
         &mut self,
         d: &ash::Device,
         extent: vk::Extent2D,
         memory: DepthMemory<'_>,
     ) -> Result<(), RenderError> {
-        // SAFETY: valid device (caller); each handle is stored as soon as it exists, so a later
-        // error leaves it to `destroy`. The memory's type index is what `type_for` returned for
-        // this image, so it is lazily allocated and one the image may use.
+        // SAFETY: valid device (caller). `type_for` returned a memory type that the image can use.
         unsafe {
             self.image = d
                 .create_image(&depth_image_info(extent), None)
@@ -440,16 +377,12 @@ impl DepthImage {
         Ok(())
     }
 
-    /// Destroys the view and the image and frees the memory.
-    ///
     /// # Safety
-    /// Every command that refers to the view or the image has completed execution
-    /// (`VUID-vkDestroyImageView-imageView-01026`, `VUID-vkDestroyImage-image-01000`), and so has
-    /// every command that uses the memory (`VUID-vkFreeMemory-memory-00677`), and no framebuffer
-    /// that names the view is used again.
+    /// Every command that uses the view, the image or its memory has completed
+    /// (`VUID-vkDestroyImageView-imageView-01026`, `VUID-vkDestroyImage-image-01000`,
+    /// `VUID-vkFreeMemory-memory-00677`), and no framebuffer with the view is used again.
     pub(super) unsafe fn destroy(&mut self, d: &ash::Device) {
-        // SAFETY: the caller's duty above; the view, then the image it views, then the memory
-        // the image was bound to; null handles are ignored.
+        // SAFETY: this function's contract. Null handles are ignored.
         unsafe {
             d.destroy_image_view(self.view, None);
             d.destroy_image(self.image, None);
@@ -459,11 +392,9 @@ impl DepthImage {
     }
 }
 
-/// A framebuffer of the depth `pass` over a colour view and a depth view of `extent`.
-///
 /// # Safety
-/// `d` is valid, `pass` was made by [`create_depth_pass`] or [`create_depth_pass_from`] on it, and
-/// both views are of `extent` and of the formats `pass` was made with.
+/// `d` is valid, `pass` was made on it by [`create_depth_pass`] or [`create_depth_pass_from`], and
+/// both views have `extent` and the formats of `pass`.
 pub(super) unsafe fn create_depth_framebuffer(
     d: &ash::Device,
     pass: vk::RenderPass,
@@ -477,34 +408,27 @@ pub(super) unsafe fn create_depth_framebuffer(
         .width(extent.width)
         .height(extent.height)
         .layers(1);
-    // SAFETY: valid device and a compatible pass and views (caller); `attachments` outlives the
-    // call.
+    // SAFETY: valid device, and the views match the pass (caller).
     unsafe { d.create_framebuffer(&info, None) }.map_err(vk_err)
 }
 
-/// The depth images of one swapchain, and the framebuffers of the depth pass (the swapchain's
-/// colour view and the depth view of each image).
+/// The depth images of a swapchain and the framebuffers of the depth pass.
 pub(super) struct DepthTargets {
     images: Vec<DepthImage>,
     framebuffers: Vec<vk::Framebuffer>,
 }
 
 impl DepthTargets {
-    /// The depth pass's framebuffer for swapchain image `image`; `None` for an index the
-    /// swapchain does not have.
+    /// The framebuffer for swapchain image `image`.
     pub(super) fn framebuffer(&self, image: u32) -> Option<vk::Framebuffer> {
         self.framebuffers.get(image as usize).copied()
     }
 
-    /// One depth image of `extent` for each of `colour_views` ([`depth_image_count`]), each with
-    /// memory from type `memory_type`, a view, and a framebuffer of `pass` over its colour view
-    /// and the depth view. Nothing is left behind on an error.
+    /// Makes a depth image and a framebuffer for each of `colour_views`.
     ///
     /// # Safety
-    /// `gpu` must be valid, `colour_views` the views of the swapchain's images (of `extent` and
-    /// of the format `pass` was made with), and `pass` a pass made by [`create_depth_pass`] on
-    /// this device. The caller keeps the swapchain, and so the views, until the returned
-    /// targets are destroyed.
+    /// `gpu` is valid, and `pass` was made on it by [`create_depth_pass`]. `colour_views` are the
+    /// swapchain's, of `extent` and of the pass's format, and they outlive the targets.
     pub(super) unsafe fn new(
         gpu: &Gpu,
         extent: vk::Extent2D,
@@ -516,13 +440,11 @@ impl DepthTargets {
             images: Vec::new(),
             framebuffers: Vec::new(),
         };
-        // SAFETY: the caller's contract; on an error everything made so far is destroyed by
-        // `destroy`, which touches only what was pushed.
+        // SAFETY: this function's contract.
         match unsafe { targets.fill(gpu, extent, colour_views, pass, memory_type) } {
             Ok(()) => Ok(targets),
             Err(e) => {
-                // SAFETY: the targets were just created: no command buffer refers to any of
-                // them, so no submission can be using them.
+                // SAFETY: no command refers to the new targets.
                 unsafe { targets.destroy(&gpu.device) };
                 Err(e)
             }
@@ -545,15 +467,12 @@ impl DepthTargets {
             flags: &flags,
         };
         for &colour in views_with_depth(colour_views) {
-            // SAFETY: the caller's contract.
+            // SAFETY: this function's contract.
             unsafe { self.add_image(gpu, extent, colour, (pass, memory)) }?;
         }
         Ok(())
     }
 
-    /// One depth image with its memory, view and framebuffer over `colour`; `pass_and_memory` is
-    /// the depth pass and where the image's memory comes from.
-    ///
     /// # Safety
     /// As [`Self::new`].
     unsafe fn add_image(
@@ -566,13 +485,8 @@ impl DepthTargets {
         let (pass, memory) = pass_and_memory;
         let d = &gpu.device;
         let mut image = DepthImage::none();
-        // SAFETY: valid device (caller); the image is pushed whether or not it was made whole,
-        // so an error leaves what exists to `destroy`. The framebuffer's pass is compatible with
-        // its two views (caller). The image is the swapchain image's own: the next frame to draw
-        // into it is ordered after the last one's depth writes by the pass's external dependency
-        // (source: the late fragment tests, depth writes), whose first scope covers the earlier
-        // submissions on the queue, so no two frames use it at once. The framebuffer is
-        // destroyed only by `destroy`, on the retire path of its swapchain.
+        // The image is pushed even when it was made only in part, so that `destroy` finds it.
+        // SAFETY: this function's contract.
         let framebuffer = unsafe {
             let made = image.create(d, extent, memory);
             let view = image.view();
@@ -584,19 +498,12 @@ impl DepthTargets {
         Ok(())
     }
 
-    /// Destroys the framebuffers, views, images and their memory.
-    ///
     /// # Safety
-    /// The duty of `Swapchain::destroy`, whose retire path calls this with it: every submitted
-    /// command that refers to a framebuffer, an image view or an image has completed execution
-    /// (`VUID-vkDestroyFramebuffer-framebuffer-00892`, `VUID-vkDestroyImageView-imageView-01026`,
-    /// `VUID-vkDestroyImage-image-01000`), and so has every command that uses the memory
-    /// (`VUID-vkFreeMemory-memory-00677`). A swapchain is replaced after `vkDeviceWaitIdle`, and
-    /// with present fences only after the fences of its own presents signalled
-    /// (`PresentFences::retire`).
+    /// As `Swapchain::destroy`: every command that uses a framebuffer, a view, an image or its
+    /// memory has completed.
     pub(super) unsafe fn destroy(&mut self, d: &ash::Device) {
-        // SAFETY: the caller's duty above. Every framebuffer goes first, as each names a view;
-        // then each image with its view and memory (`DepthImage::destroy`, view, image, memory).
+        // SAFETY: this function's contract. The framebuffers go first, since they refer to the
+        // views.
         unsafe {
             for framebuffer in self.framebuffers.drain(..) {
                 d.destroy_framebuffer(framebuffer, None);
@@ -608,20 +515,13 @@ impl DepthTargets {
     }
 }
 
-/// Begins the depth pass into `framebuffer`, over the whole of `extent`, and sets the viewport and
-/// the scissor to it; gives the viewport, which the batches' push constants read. The pass clears
-/// both attachments by its load operations, so the begin info carries a clear value for each:
-/// the colour `clear` and [`DEPTH_CLEAR_VALUE`].
+/// Begins the depth pass over the whole framebuffer and sets the viewport, which it returns, and
+/// the scissor.
 ///
 /// # Safety
-/// `cmd` is recording outside a render pass. `pass` was made by [`create_depth_pass`] or
-/// [`create_depth_pass_from`] and `framebuffer` is a framebuffer of a pass compatible with it, of
-/// `extent`: either one of the swapchain's depth framebuffers ([`DepthTargets`]) over the image
-/// acquired for this frame, whose submit waits for the acquire semaphore at
-/// `COLOR_ATTACHMENT_OUTPUT`, or a lab target's depth framebuffer (`lab/depth/mod.rs`), whose pass
-/// `pass` is the lab's depth pass. Both attachments start from `UNDEFINED`, as the pass says
-/// (nothing of the image or of the depth image is kept), and the pass's external dependency
-/// orders this frame's clears after the last use of the same depth image.
+/// `cmd` is recording outside a render pass. The pass was made by [`create_depth_pass`] or
+/// [`create_depth_pass_from`], and the framebuffer has `extent` and suits the pass. For a swapchain
+/// image, the submit waits for the acquire semaphore at `COLOR_ATTACHMENT_OUTPUT`.
 pub(super) unsafe fn begin_depth_pass(
     d: &ash::Device,
     cmd: vk::CommandBuffer,
@@ -653,9 +553,8 @@ pub(super) unsafe fn begin_depth_pass(
         .render_area(rect2d(&whole))
         .clear_values(&clear_values);
     let viewport = full_viewport(extent);
-    // SAFETY: the caller's duties; the pass is begun first, so `cmd` records inside it when the
-    // viewport and the scissor are set, and the clear values cover attachment 0 (colour) and
-    // attachment 1 (depth), the two the pass clears.
+    // SAFETY: this function's contract. The pass clears both attachments, and there is a clear
+    // value for each.
     unsafe {
         d.cmd_begin_render_pass(cmd, &begin, vk::SubpassContents::INLINE);
         d.cmd_set_viewport(cmd, 0, &[viewport]);
@@ -664,7 +563,6 @@ pub(super) unsafe fn begin_depth_pass(
     viewport
 }
 
-/// The whole depth image: one level, one layer, the depth aspect.
 fn depth_range() -> vk::ImageSubresourceRange {
     vk::ImageSubresourceRange {
         aspect_mask: vk::ImageAspectFlags::DEPTH,

@@ -1,8 +1,5 @@
-//! The exports, called as Rust functions. The tests run off the main thread, where the shell
-//! would not: the main-thread assert and the process-wide installs (the panic hook, the page
-//! lock) sit in the export shells under `cfg(not(test))`, and the Catalyst `--check` run
-//! covers them.
-
+//! The exports, called as Rust functions. The tests run off the main thread, so a test build has no
+//! check for it and installs neither the panic hook nor the page lock.
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
@@ -62,72 +59,63 @@ mod swipe;
 mod touch_down;
 mod wake;
 
-/// What the test binary's `app!` hands the create shell.
+/// What this binary's `app!` declares.
 #[derive(Clone, Copy)]
 enum AppMode {
-    /// The gallery, declared as the macro declares it.
+    /// The gallery, as the macro declares it.
     Declared,
-    /// [`AppMode::Declared`] that keeps its text in the background.
+    /// Keeps its text in the background.
     #[cfg(not(target_os = "ios"))]
     KeepsText,
-    /// A text the app marked as a secret, in an app that hides this in a capture (`capture.rs`).
+    /// A secret in an app that hides this in a capture.
     Hides(framebind_host::CaptureHiding),
-    /// [`AppMode::Hides`] whose own code panics on hearing of a capture.
+    /// [`AppMode::Hides`] whose own code panics on a capture.
     PanicsInCapture(framebind_host::CaptureHiding),
-    /// The gallery from `AppConfig::new`, which no `app!` line made.
+    /// The gallery without an `app!` line.
     NotDeclared,
-    /// [`AppMode::Declared`] that takes a lab start, with the gallery's own starts for the List
-    /// page and the plain gallery for any other screen.
+    /// Takes a lab start, with the gallery's own screens for the List page.
     Lab,
-    /// A root closure that panics.
     Panics,
-    /// The gallery on S6's spinner, declared as the macro declares it.
+    /// The gallery on its spinner page.
     Spinner,
-    /// A root that keeps `Env::fling`, with the fling curve the app chose, or none.
+    /// Keeps `Env::fling`.
     Fling(Option<FlingCurve>),
-    /// A root that keeps `Env::safe_area`.
+    /// Keeps `Env::safe_area`.
     SafeArea,
-    /// A root with an enabled back handler that records every event it gets.
+    /// Records its back events.
     BackRecorder,
-    /// A root with a back handler that is switched off and records every event it gets.
+    /// Its back handler is switched off, and records every event it gets.
     BackDisabled,
-    /// A root with an enabled back handler and, over its top half, a horizontal scroll handler
-    /// that models a scroller (`swipe.rs`).
+    /// A back handler and, over the top half, a horizontal scroller.
     SwipePages,
-    /// A root that shows this one line of text.
     Line(&'static str),
-    /// A root that keeps the `Env` signals the display exports write.
+    /// Keeps the `Env` signals of the display exports.
     Display,
-    /// The gallery with page colours of the app's own choice (`display.rs`).
+    /// The gallery with page colours of its own.
     PageColors,
-    /// A root with a 100 dp box at its top left that records its hover and asks for the text
-    /// cursor (`pointer.rs`).
+    /// A box of 100 dp at the top left that records its hover and asks for the text cursor.
     Hover,
-    /// A root with a 100 dp box at its top left that records its clicks, over a back handler that
-    /// records its events (`secondary_click.rs`).
+    /// A box of 100 dp at the top left that records its clicks, over a back handler.
     Clicks,
-    /// A root with a shortcut of Control-C (`menu.rs`).
+    /// Has a shortcut of Control-C.
     CopyShortcut,
-    /// A focused field whose menu shows and takes no key, over a back handler that records its
-    /// events (`keys.rs`).
+    /// A focused field whose menu takes no key, over a back handler.
     IdleMenu,
 }
 
-/// The `Env` signals `framebind_host_set_density`, `framebind_host_set_display`,
-/// `framebind_host_set_window_active` and `framebind_host_set_window_focused` write, and the caret
-/// handle's, which the host writes at its start.
 #[derive(Clone, Copy)]
 struct DisplaySignals {
     density: Signal<framebind_core::Density>,
     reduce_transparency: Signal<bool>,
     increase_contrast: Signal<bool>,
     power_saving: Signal<bool>,
+    reduce_motion: Signal<bool>,
+    font_scale: Signal<f32>,
     window_active: Signal<bool>,
     window_focused: Signal<bool>,
     caret_handle: Signal<bool>,
 }
 
-/// A click on the box of `AppMode::Clicks`: a tap, or a secondary click at a point in its dp.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum BoxClick {
     Tap,
@@ -136,32 +124,23 @@ enum BoxClick {
 
 thread_local! {
     static APP_MODE: Cell<AppMode> = const { Cell::new(AppMode::Declared) };
-    /// `Env::fling` of the app that `AppMode::Fling` built.
     static ENV_FLING: Cell<Option<Signal<FlingConfig>>> = const { Cell::new(None) };
-    /// What the hover box of `AppMode::Hover` saw: `true` for an entry, `false` for an exit.
+    /// True for an entry, false for an exit.
     static HOVER_LOG: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
-    /// The clicks the box of `AppMode::Clicks` got, in order.
     static CLICKS: RefCell<Vec<BoxClick>> = const { RefCell::new(Vec::new()) };
-    /// How often the shortcut of `AppMode::CopyShortcut` ran.
     static SHORTCUTS: Cell<u32> = const { Cell::new(0) };
-    /// The display signals of the app that `AppMode::Display` built.
     static ENV_DISPLAY: Cell<Option<DisplaySignals>> = const { Cell::new(None) };
-    /// `Env::safe_area` of the app that `AppMode::SafeArea` built.
     static ENV_SAFE_AREA: Cell<Option<Signal<Edges>>> = const { Cell::new(None) };
-    /// The back events the app of `AppMode::BackRecorder` got, in order.
     static BACK_EVENTS: RefCell<Vec<BackEvent>> = const { RefCell::new(Vec::new()) };
-    /// What the scroll handler of `AppMode::SwipePages` got, in order.
     static SCROLLER_EVENTS: RefCell<Vec<AxisScroll>> = const { RefCell::new(Vec::new()) };
-    /// How far the scroller of `AppMode::SwipePages` is scrolled, in dp: 0 is its start.
+    /// In dp, 0 at its start.
     static SCROLLER_OFFSET: Cell<f32> = const { Cell::new(0.0) };
-    /// Whether the back handler of `AppMode::SwipePages` is enabled when the app is built.
     static SWIPE_CAN_GO_BACK: Cell<bool> = const { Cell::new(true) };
-    /// A handle for the callback `destroy_then_record` to destroy, once.
+    /// The host that `destroy_then_record` destroys, once.
     static DESTROY_FROM_LOG: Cell<i64> = const { Cell::new(0) };
 }
 
-/// An app over one text it marked as a secret that hides `hiding` in a capture, and whose own effect
-/// panics on hearing of one when `panics`.
+/// A secret in an app that hides `hiding` in a capture.
 fn code_app(hiding: framebind_host::CaptureHiding, panics: bool) -> AppConfig {
     AppConfig::new(move || {
         move |cx: &mut BuildCx| {
@@ -179,7 +158,7 @@ fn code_app(hiding: framebind_host::CaptureHiding, panics: bool) -> AppConfig {
     .__declared_by_app(ZeroOnFreeChoice::On)
 }
 
-/// The test binary's own `app!`: the gallery as the app, in the form this thread's mode names.
+/// This binary's `app!`.
 #[unsafe(no_mangle)]
 pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
     match APP_MODE.get() {
@@ -237,6 +216,8 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
                     reduce_transparency: env.reduce_transparency,
                     increase_contrast: env.increase_contrast,
                     power_saving: env.power_saving,
+                    reduce_motion: env.reduce_motion,
+                    font_scale: env.font_scale,
                     window_active: env.window_active,
                     window_focused: env.window_focused,
                     caret_handle: env.caret_handle,
@@ -343,7 +324,6 @@ pub extern "Rust" fn __framebind_apple_app() -> AppConfig {
     }
 }
 
-/// The root of `AppMode::IdleMenu`.
 fn idle_menu(cx: &mut BuildCx) -> framebind_core::ElementId {
     let root = cx.element();
     cx.on_back(root, signal(true), |event| {
@@ -363,7 +343,6 @@ fn idle_menu(cx: &mut BuildCx) -> framebind_core::ElementId {
     root
 }
 
-/// The root of `AppMode::Clicks`.
 fn clickable_box(cx: &mut BuildCx) -> framebind_core::ElementId {
     let root = cx.element();
     cx.on_back(root, signal(true), |event| {
@@ -389,10 +368,9 @@ fn clickable_box(cx: &mut BuildCx) -> framebind_core::ElementId {
     root
 }
 
-/// The root of `AppMode::SwipePages`: a back handler on the root, and over the window's top
-/// half a horizontal scroll handler that models a scroller. It takes a begin that moves its
-/// content forward (a negative delta), one towards its start only while it is scrolled away from
-/// it, and the begin with no direction (the stretch at its start). The bottom half has none.
+/// Models a scroller over the top half of the window. It takes a begin that moves its content
+/// forward, one towards its start only while it is away from it, and one with no direction, which
+/// stretches it.
 fn swipe_pages(cx: &mut BuildCx, enabled: Signal<bool>) -> framebind_core::ElementId {
     let root = cx.element();
     cx.on_back(root, enabled, |event| {
@@ -422,8 +400,7 @@ fn swipe_pages(cx: &mut BuildCx, enabled: Signal<bool>) -> framebind_core::Eleme
     root
 }
 
-/// A log callback that destroys the host `DESTROY_FROM_LOG` names, then records the line: a host
-/// destroyed from inside a call that holds it.
+/// Destroys a host from inside a call that holds it.
 extern "C" fn destroy_then_record(level: i32, utf8: *const u8, len: usize) {
     let handle = DESTROY_FROM_LOG.replace(0);
     if handle != 0 {
@@ -432,7 +409,6 @@ extern "C" fn destroy_then_record(level: i32, utf8: *const u8, len: usize) {
     record(level, utf8, len);
 }
 
-/// A host made as the create shell makes it, past the font and config steps, and its handle.
 fn new_host() -> i64 {
     new_host_logging_to(record)
 }
@@ -441,7 +417,6 @@ fn new_host_logging_to(sink: crate::log::LogFn) -> i64 {
     new_host_of(__framebind_apple_app(), sink)
 }
 
-/// A host of `config`'s app, with no layer, logging to `sink`, and its handle.
 fn new_host_of(config: AppConfig, sink: crate::log::LogFn) -> i64 {
     let host = create_with(
         config,
@@ -461,13 +436,11 @@ fn as_ptr<T: Message>(object: &Retained<T>) -> *mut c_void {
     Retained::as_ptr(object).cast_mut().cast()
 }
 
-/// Attaches a fresh layer of `side` by `side` px and returns it with the answer, or `None` for a
-/// machine without a Metal device (the backend then refuses, and the test says so).
+/// `None` on a machine without a Metal device.
 fn attached(host: i64, side: u32) -> Option<Retained<CAMetalLayer>> {
     let layer = layer();
-    // SAFETY: `layer` is a live `CAMetalLayer`, and the test keeps it past every call that uses
-    // it. The thread is not the main thread; the duty names the main thread for a layer in a
-    // view, and a layer in no window has no thread of its own.
+    // SAFETY: a live `CAMetalLayer`, which the test keeps past every call that uses it. In no
+    // window, it belongs to no thread.
     let made = unsafe { framebind_host_attach_layer(host, as_ptr(&layer), side, side) };
     if !made {
         eprintln!("skipped: no Metal device");
@@ -479,7 +452,7 @@ fn attached(host: i64, side: u32) -> Option<Retained<CAMetalLayer>> {
 fn a_zero_handle_is_refused() {
     take_lines();
     let layer = layer();
-    // SAFETY: the pointer is a live layer; a zero handle refuses before it is read.
+    // SAFETY: a live layer.
     assert!(!unsafe { framebind_host_attach_layer(0, as_ptr(&layer), 64, 64) });
     assert!(!framebind_host_resize(0, 64, 64));
     framebind_host_detach_layer(0);
@@ -536,7 +509,6 @@ fn a_destroyed_handle_is_refused() {
     accessibility::refuses_a_handle_that_names_no_host(host);
     assert_eq!(framebind_host_next_deadline_ns(host), -1);
     framebind_host_foreground(host, false);
-    // A second destroy frees nothing and does not fault.
     framebind_host_destroy(host);
 }
 
@@ -550,10 +522,8 @@ fn handles_are_numbers_not_addresses() {
     framebind_host_destroy(second);
 }
 
-/// Calls the create export with `n` entries at `fonts` and no locale, on the recording log.
 fn create_with_entries(fonts: *const FontEntry, n: usize) -> i64 {
-    // SAFETY: each caller passes a pointer that is null with `n` 0 or 1 (refused unread) or the
-    // start of a live array of `n` entries.
+    // SAFETY: null, which is refused unread, or the start of a live array of `n` entries.
     unsafe { framebind_host_create(fonts, n, std::ptr::null(), 0, recorder()) }
 }
 
@@ -597,7 +567,7 @@ fn create_refuses_a_primary_outside_the_folder() {
 fn create_refuses_a_bad_locale() {
     take_lines();
     let entries = [entry(b"/System/Library/Fonts/SFNS.ttf", FONT_PRIMARY)];
-    // SAFETY: the font array is live; a null locale with a length is refused unread.
+    // SAFETY: the font array is live. Null with a length is refused unread.
     let made =
         unsafe { framebind_host_create(entries.as_ptr(), 1, std::ptr::null(), 5, recorder()) };
     assert_eq!(made, 0);
@@ -607,7 +577,7 @@ fn create_refuses_a_bad_locale() {
 #[test]
 fn attach_refuses_a_null_layer() {
     let host = new_host();
-    // SAFETY: a null layer is refused before it is read.
+    // SAFETY: a null layer is refused unread.
     assert!(!unsafe { framebind_host_attach_layer(host, std::ptr::null_mut(), 64, 64) });
     assert!(!framebind_host_resize(host, 64, 64), "nothing is attached");
     framebind_host_destroy(host);
@@ -618,8 +588,7 @@ fn attach_refuses_a_non_layer_object() {
     take_lines();
     let host = new_host();
     let object = NSObject::new();
-    // SAFETY: `object` is a live Objective-C object; the backend checks its class before it
-    // sends it a message.
+    // SAFETY: a live Objective-C object. The backend checks its class before it sends a message.
     assert!(!unsafe { framebind_host_attach_layer(host, as_ptr(&object), 64, 64) });
     assert_eq!(framebind_host_submitted_frames(host), 0);
     framebind_host_frame(host, 1_000);
@@ -662,7 +631,7 @@ fn sizes_outside_the_texture_are_refused() {
 #[test]
 fn config_refuses_bad_scales() {
     let host = new_host();
-    // `dark` changes with every bad call, so a call that reached the host would show.
+    // `dark` changes with every call, so one that reached the host would show.
     for (scale, font_scale) in [
         (f32::NAN, 1.0),
         (f32::INFINITY, 1.0),
@@ -692,7 +661,6 @@ fn a_negative_frame_time_is_refused() {
         framebind_host_destroy(host);
         return;
     };
-    // A fresh layer wants its first frame: a valid time draws it, a negative one does not.
     assert!(!framebind_host_frame(host, -1));
     assert!(!framebind_host_frame(host, i64::MIN));
     assert_eq!(framebind_host_submitted_frames(host), 0, "nothing is drawn");
@@ -720,7 +688,6 @@ fn a_panicking_export_returns_its_fallback() {
             lines_of(LOG_ERROR),
             vec!["panic=framebind_host_presented_frames"]
         );
-        // The seam fires once: the next call is a normal one.
         assert_eq!(framebind_host_submitted_frames(1), 0);
     });
     assert!(take_lines().is_empty());
@@ -752,7 +719,6 @@ fn a_layer_is_drawn_to_and_let_go() {
         "nothing draws now"
     );
     assert!(!framebind_host_resize(host, 64, 64), "no layer is attached");
-    // A second layer attaches after a detach; destroy drops the backend before the layer.
     drop(layer);
     let again = attached(host, 64).expect("the second layer attaches");
     framebind_host_destroy(host);
@@ -896,7 +862,6 @@ fn a_host_is_not_destroyed_from_another_thread() {
         lines,
         vec![(LOG_ERROR, "render_error=DestroyWrongThread".to_owned())]
     );
-    // The host is still here and still answers.
     assert!(framebind_host_config(host, 2.0, 1.0, 0, false));
     framebind_host_destroy(host);
 }
@@ -907,10 +872,10 @@ fn a_host_is_not_destroyed_while_a_call_holds_it() {
     let host = new_host_logging_to(destroy_then_record);
     let object = NSObject::new();
     with_process_sink(destroy_then_record, || {
-        // The refused attach logs `render_error=...` while it holds the host; that line's
-        // callback destroys the host, which is refused, and logs the refusal.
+        // The refused attach logs while it holds the host, and that line's callback destroys the
+        // host.
         DESTROY_FROM_LOG.set(host);
-        // SAFETY: `object` is a live Objective-C object; the backend checks its class first.
+        // SAFETY: a live Objective-C object. The backend checks its class first.
         assert!(!unsafe { framebind_host_attach_layer(host, as_ptr(&object), 64, 64) });
     });
     let errors = lines_of(LOG_ERROR);
@@ -920,20 +885,14 @@ fn a_host_is_not_destroyed_while_a_call_holds_it() {
             .any(|line| line == "render_error=DestroyInUse"),
         "{errors:?}"
     );
-    // The host survived the refused destroy and a later one frees it.
     assert!(framebind_host_config(host, 2.0, 1.0, 0, false));
     framebind_host_destroy(host);
     assert!(!framebind_host_config(host, 2.0, 1.0, 0, true));
 }
 
-// ---- Frames and deadlines, through a fake backend in the slot the layer export uses.
-
-/// The gallery's scale in these tests: physical pixels per point.
 const SCALE: f32 = 2.0;
-/// One 60 Hz frame, in ns.
 const FRAME_NS: i64 = 16_666_667;
 
-/// The frame clock of a test, in ns.
 struct Clock(i64);
 
 impl Clock {
@@ -943,15 +902,13 @@ impl Clock {
     }
 }
 
-/// The gallery drawing into `fake` at `w_px` by `h_px` and scale 2, its first frame settled.
-/// The window is no layer: the slot holds a dangling address that nothing reads.
+/// Its first frame is settled. The slot holds a dangling address that nothing reads.
 fn gallery_host(w_px: u32, h_px: u32, fake: FakeBackend) -> (i64, Clock) {
     let host = new_host();
     let clock = draw_into(host, Size { w: w_px, h: h_px }, fake);
     (host, clock)
 }
 
-/// Draws `host` into `fake` at `size` and scale 2 from now on, its first frame settled.
 fn draw_into(host: i64, size: Size, fake: FakeBackend) -> Clock {
     assert!(framebind_host_config(host, SCALE, 1.0, 0, false));
     host_of(host)
@@ -962,7 +919,6 @@ fn draw_into(host: i64, size: Size, fake: FakeBackend) -> Clock {
     clock
 }
 
-/// Draws frames until the app wants no more.
 fn settle(host: i64, clock: &mut Clock) {
     for _ in 0..600 {
         if !framebind_host_frame(host, clock.next()) {
@@ -972,8 +928,7 @@ fn settle(host: i64, clock: &mut Clock) {
     panic!("the app settles within 600 frames");
 }
 
-/// The gallery started on S6's spinner, which rests with only its steps scheduled (what the
-/// Catalyst app shows on its spinner page), drawing into a fake backend at 780 by 1688 px.
+/// The spinner page at rest, where only the spinner's steps are scheduled.
 fn spinning_host() -> (i64, Clock, Probe) {
     APP_MODE.set(AppMode::Spinner);
     let (fake, probe) = FakeBackend::new();
@@ -1000,7 +955,7 @@ fn deadline_is_minus_one_at_rest() {
 #[test]
 fn deadline_follows_a_ticker() {
     let (host, clock, _probe) = spinning_host();
-    // The spinner steps 8 times a second, so its next step is 125 ms after the step just drawn.
+    // The spinner steps 8 times a second.
     let step_ns = 125_000_000;
     let deadline = framebind_host_next_deadline_ns(host);
     assert!(deadline > 0, "a sleeping ticker has a deadline");
@@ -1010,7 +965,6 @@ fn deadline_follows_a_ticker() {
         "the next step is at most one step after the last frame: {} ns",
         deadline - drawn_at
     );
-    // A frame at the deadline draws the step and the ticker sleeps again, further on.
     assert!(!framebind_host_frame(host, deadline));
     let next = framebind_host_next_deadline_ns(host);
     assert!(next > deadline, "the next step comes later");
@@ -1060,9 +1014,7 @@ fn stale_redraws_stop_at_their_bound() {
     framebind_host_destroy(host);
 }
 
-// ---- Touches: a mouse click and drag, through the exports.
-
-/// Every label in the app's accessibility tree, and the node's middle in px.
+/// Every label of the accessibility tree, with the middle of its node in px.
 fn labelled_middles(host: i64) -> Vec<(String, (f32, f32))> {
     let tree = host_of(host)
         .expect("a live host")
@@ -1083,7 +1035,6 @@ fn labelled_middles(host: i64) -> Vec<(String, (f32, f32))> {
         .collect()
 }
 
-/// The middle, in px, of the node labelled `label`, if the tree has one.
 fn middle_px_of(host: i64, label: &str) -> Option<(f32, f32)> {
     labelled_middles(host)
         .into_iter()
@@ -1098,7 +1049,6 @@ fn shows(host: i64, label: &str) -> bool {
     middle_px_of(host, label).is_some()
 }
 
-/// The number of the first "Row n" the tree shows.
 fn first_row(host: i64) -> u32 {
     labelled_middles(host)
         .iter()
@@ -1107,9 +1057,7 @@ fn first_row(host: i64) -> u32 {
         .expect("the list shows a row")
 }
 
-/// Whether the List page's filter chip named `name` is the chosen one. A tap on a chip chooses
-/// it, which makes the chip the press these tests fire or cancel: a tap on a plain row has no
-/// visible effect.
+/// A tap on a chip chooses it, while a tap on a row changes nothing that shows.
 fn chip_is_chosen(host: i64, name: &str) -> bool {
     let tree = host_of(host)
         .expect("a live host")
@@ -1123,7 +1071,6 @@ fn chip_is_chosen(host: i64, name: &str) -> bool {
         .unwrap_or_else(|| panic!("a filter chip named {name}"))
 }
 
-/// The label of the element that has the focus, if it has one.
 fn focused_label(host: i64) -> Option<String> {
     let tree = host_of(host)
         .expect("a live host")
@@ -1137,7 +1084,6 @@ fn focused_label(host: i64) -> Option<String> {
         .and_then(|(_, node)| node.label().map(str::to_owned))
 }
 
-/// The gallery on its Fields page.
 fn fields_host() -> (i64, Clock) {
     let (host, mut clock) = home_host();
     click(host, &mut clock, "Fields");
@@ -1145,17 +1091,14 @@ fn fields_host() -> (i64, Clock) {
     (host, clock)
 }
 
-/// The Fields page with the Name field clicked, so the keyboard started for it, and the text
-/// input view holding the keyboard as the shell has it after the drain.
 fn name_focused() -> (i64, Clock) {
     let (host, mut clock) = fields_host();
     click(host, &mut clock, "Name");
-    // The shell makes the text input view first responder when it drains the start of input.
+    // As the shell does when it drains the start of input.
     framebind_host_text_view(host, true);
     (host, clock)
 }
 
-/// The text of the field labelled `label`, read from the accessibility tree.
 fn field_text(host: i64, label: &str) -> String {
     let tree = host_of(host)
         .expect("a live host")
@@ -1169,30 +1112,25 @@ fn field_text(host: i64, label: &str) -> String {
         .unwrap_or_else(|| panic!("a node labelled {label}"))
 }
 
-/// One touch of a mouse.
 fn mouse(host: i64, phase: i32, (x, y): (f32, f32), clock: &mut Clock, first: bool) -> bool {
     framebind_host_touch(host, phase, 0, POINTER_MOUSE, x, y, clock.next(), first)
 }
 
-/// A click at `at`: the button goes down and up, then the app settles.
 fn click_at(host: i64, clock: &mut Clock, at: (f32, f32)) {
     mouse(host, TOUCH_BEGAN, at, clock, true);
     mouse(host, TOUCH_ENDED, at, clock, false);
     settle(host, clock);
 }
 
-/// A click on the node labelled `label`.
 fn click(host: i64, clock: &mut Clock, label: &str) {
     click_at(host, clock, middle_px(host, label));
 }
 
-/// A gallery host on its Home screen, 780 by 1688 px.
 fn home_host() -> (i64, Clock) {
     let (fake, _probe) = FakeBackend::new();
     gallery_host(780, 1688, fake)
 }
 
-/// A gallery host on the List page.
 fn list_host() -> (i64, Clock) {
     let (host, mut clock) = home_host();
     click(host, &mut clock, "List");
@@ -1200,8 +1138,7 @@ fn list_host() -> (i64, Clock) {
     (host, clock)
 }
 
-/// Puts the mouse down on the list and drags it up 300 px in 15 moves, a frame after each, and
-/// leaves it down.
+/// Drags the list up 300 px in 15 moves and leaves the button down.
 fn drag_list_up(host: i64, clock: &mut Clock) {
     let (x, mut y) = (390.0, 1200.0);
     mouse(host, TOUCH_BEGAN, (x, y), clock, true);
@@ -1240,14 +1177,12 @@ fn every_kind_of_touch_clicks() {
 
 #[test]
 fn a_move_adds_no_heap_over_the_core() {
-    /// How many moves each path measures. A move that carries a row across the list's edge
-    /// builds or drops a row and allocates a few hundred times (the list is virtual), and which
-    /// move that is depends on the page's height; the least of several 2 px moves is the cost
-    /// of a plain move, since the rows here are about 140 px apart and at most one of the moves crosses.
+    /// Moves measured. One that carries a row across the list's edge allocates for it, so the
+    /// smallest count is that of a plain move.
     const MEASURED: usize = 6;
     let (host, mut clock) = list_host();
     mouse(host, TOUCH_BEGAN, (390.0, 1200.0), &mut clock, true);
-    // Warm up: the first moves start the pan and size its buffers.
+    // The first moves size the pan's buffers.
     let mut y = 1200.0;
     for _ in 0..4 {
         y -= 20.0;
@@ -1276,9 +1211,7 @@ fn a_move_adds_no_heap_over_the_core() {
         through_core = through_core.min(ops);
         framebind_host_frame(host, clock.next());
     }
-    // Both counts are the app's own signal writes, and they depend on the build profile and the
-    // gallery, so the test pins no number: it asserts the core does allocate, so the equality
-    // cannot hold at 0 against 0, and that the export adds nothing to it.
+    // The app allocates by itself, and the export adds nothing.
     assert!(
         through_core > 0,
         "a pan's move allocates, so the count can differ"
@@ -1290,9 +1223,8 @@ fn a_move_adds_no_heap_over_the_core() {
 #[test]
 fn a_new_click_ends_a_lost_one() {
     let (host, mut clock) = home_host();
-    // A button went down and its end never came, as when a window loses a click. The shell
-    // holds no id for it, so it calls the next click a first touch under another id; a cancel
-    // the shell sent with time 0 (a time that did not convert) does not end it either.
+    // The end of a press was lost, as when a window loses a click. The shell calls the next one a
+    // first touch under another id. A cancel at time 0 does not end the lost press.
     let lost = middle_px(host, "Gestures");
     mouse(host, TOUCH_BEGAN, lost, &mut clock, true);
     let (x, y) = middle_px(host, "List");
@@ -1348,8 +1280,7 @@ fn touch_refuses_non_finite_positions() {
         for phase in [TOUCH_BEGAN, TOUCH_MOVED] {
             assert!(!mouse(host, phase, bad, &mut clock, true), "case {case}");
         }
-        // A press open on the button: a move to a position that is not finite is refused, where
-        // a finite one would be taken.
+        // A press is open, so a finite move would be taken.
         let list = middle_px(host, "List");
         mouse(host, TOUCH_BEGAN, list, &mut clock, true);
         assert!(
@@ -1378,10 +1309,9 @@ fn an_ended_at_nan_is_taken_and_a_began_is_not() {
     mouse(host, TOUCH_BEGAN, list, &mut clock, true);
     let pressed_at = last_touch(host);
     let nan = (f32::NAN, f32::NAN);
-    // A began at NaN is refused before the host: even its last touch time stays.
     mouse(host, TOUCH_BEGAN, nan, &mut clock, true);
     assert_eq!(last_touch(host), pressed_at, "the began changed nothing");
-    // An ended at NaN reaches the host, which ends the press and taps nothing.
+    // An ended is taken at any position, and taps nothing.
     mouse(host, TOUCH_ENDED, nan, &mut clock, false);
     assert_eq!(last_touch(host), clock.0, "the ended was taken");
     settle(host, &mut clock);
@@ -1402,7 +1332,7 @@ fn touch_refuses_unknown_codes() {
     let (host, mut clock) = home_host();
     let (x, y) = middle_px(host, "List");
     let time = clock.next();
-    // A began each of these would be, were it taken, and its end would tap the button.
+    // If one of these were taken, its end would tap the button.
     for (phase, id, kind) in [
         (9, 0, POINTER_MOUSE),
         (-1, 0, POINTER_MOUSE),
@@ -1423,14 +1353,13 @@ fn touch_refuses_unknown_codes() {
         !shows(host, "Back"),
         "nothing was pressed, so nothing tapped"
     );
-    // The largest id and a pen are taken: a pen tap with id 31 opens the page.
     for phase in [TOUCH_BEGAN, TOUCH_ENDED] {
         let first = phase == TOUCH_BEGAN;
         framebind_host_touch(host, phase, 31, POINTER_PEN, x, y, clock.next(), first);
     }
     settle(host, &mut clock);
     assert!(shows(host, "Back"), "the pen's tap opened the page");
-    // With a press open, a phase the header does not name moves nothing: a move would be taken.
+    // A press is open, so a valid move would be taken.
     mouse(host, TOUCH_BEGAN, (390.0, 1200.0), &mut clock, true);
     mouse(host, TOUCH_MOVED, (390.0, 1180.0), &mut clock, false);
     for phase in [3, 9, -1, i32::MAX] {
@@ -1453,7 +1382,6 @@ fn cancel_ends_every_gesture() {
     click_at(host, &mut clock, list);
     assert!(shows(host, "Back"), "the next click works");
 
-    // A drag that ends flings; one that is cancelled stays where it is.
     drag_list_up(host, &mut clock);
     mouse(host, TOUCH_ENDED, (390.0, 900.0), &mut clock, false);
     let at_release = first_row(host);
@@ -1469,7 +1397,6 @@ fn cancel_ends_every_gesture() {
     let at_cancel = first_row(host);
     settle(host, &mut clock);
     assert_eq!(first_row(host), at_cancel, "a cancel starts no fling");
-    // A chip pressed and cancelled is not tapped.
     let chip = middle_px(host, "Starred");
     mouse(host, TOUCH_BEGAN, chip, &mut clock, true);
     framebind_host_cancel_touches(host, clock.next());
@@ -1492,7 +1419,7 @@ fn touch_times_go_through_touch_time() {
     };
     let at = (10.0, 10.0);
     let base = 100_000_000_000;
-    // A time, a step back inside the jitter bound, a clock reset, and no time at all.
+    // A time, a small step back, a clock reset, and no time.
     let mut last = 0;
     for (sent, expected) in [
         (base, base),
@@ -1539,12 +1466,9 @@ fn a_zero_handle_takes_no_touch() {
     assert!(!framebind_host_cancel_touches(host, 1_000));
 }
 
-// ---- Scroll input: a wheel and a trackpad, through the exports.
-
 /// Over the List page's rows, in px.
 const LIST_AT: (f32, f32) = (390.0, 1200.0);
 
-/// One scroll input at the clock's next frame time, over the list.
 fn scroll(
     host: i64,
     phase: i32,
@@ -1555,7 +1479,6 @@ fn scroll(
     scroll_over(host, LIST_AT, phase, delta, clock, velocity)
 }
 
-/// One scroll input at the clock's next frame time, over the point `at` (px).
 fn scroll_over(
     host: i64,
     at: (f32, f32),
@@ -1570,12 +1493,11 @@ fn scroll_over(
     )
 }
 
-/// A wheel step of `dy_px`.
 fn step(host: i64, dy_px: f32, clock: &mut Clock) -> bool {
     scroll(host, SCROLL_STEP, (0.0, dy_px), (0.0, 0.0), clock)
 }
 
-/// A trackpad scroll: a begin, `moves` updates of `dy_px` each a frame apart; it is left open.
+/// A begin and `moves` updates a frame apart, left open.
 fn trackpad_moves(host: i64, dy_px: f32, moves: u32, clock: &mut Clock) {
     scroll(host, SCROLL_BEGIN, (0.0, dy_px), (0.0, 0.0), clock);
     for _ in 0..moves {
@@ -1584,7 +1506,6 @@ fn trackpad_moves(host: i64, dy_px: f32, moves: u32, clock: &mut Clock) {
     }
 }
 
-/// The y, in px, of the node labelled `Row {row}`.
 fn row_y(host: i64, row: u32) -> f32 {
     middle_px(host, &format!("Row {row}")).1
 }
@@ -1602,7 +1523,7 @@ fn a_wheel_step_scrolls_the_list() {
     framebind_host_destroy(host);
 }
 
-/// A scroll input whose slot `slot` (x, y, dx, dy, vx, vy) holds `bad`.
+/// `slot` counts x, y, dx, dy, vx, vy.
 fn scroll_with(host: i64, phase: i32, slot: usize, bad: f32, clock: &mut Clock) -> bool {
     let mut values = [LIST_AT.0, LIST_AT.1, 0.0, -400.0, 0.0, 0.0];
     values[slot] = bad;
@@ -1632,7 +1553,7 @@ fn scroll_refuses_non_finite_values() {
     framebind_host_destroy(host);
 }
 
-/// Whether the host has a frame due: what it keeps for the next frame (`HostCore::frame_due`).
+/// Whether the host itself owes a frame.
 fn frame_due(host: i64) -> bool {
     host_of(host).expect("a live host").core_mut().frame_due
 }
@@ -1642,8 +1563,7 @@ fn a_scroll_nothing_takes_wants_no_frame() {
     let (host, mut clock) = list_host();
     settle(host, &mut clock);
     assert!(!frame_due(host), "the list is at rest");
-    // A step towards the top edge of a list at its top, and a begin and a step over the page's
-    // header, where no scroll view is: nothing takes them, nothing changes, no frame is due.
+    // The list is at its top, and the page's header does not scroll.
     let header = (390.0, 40.0);
     let nothing = (0.0, 0.0);
     let taken = [
@@ -1674,7 +1594,6 @@ fn a_scroll_nothing_takes_wants_no_frame() {
     ];
     assert_eq!(taken, [false; 3], "no frame is asked for");
     assert!(!frame_due(host), "and none is due");
-    // The same step the other way moves the list, and a frame is due.
     assert!(step(host, -400.0, &mut clock));
     assert!(frame_due(host), "a step the list takes wants a frame");
     framebind_host_destroy(host);
@@ -1695,8 +1614,7 @@ fn scroll_refuses_unknown_phases() {
 
 #[test]
 fn cancelled_maps_to_end_without_velocity() {
-    // The shell sends a cancelled or failed recognizer as an end with no velocity: a list pulled
-    // past its top springs back, and a list scrolled up stays where it is, with no fling.
+    // A cancel flings nothing. A list pulled past its top springs back.
     let (host, mut clock) = list_host();
     let top = first_row(host);
     let rest = row_y(host, top);
@@ -1719,7 +1637,6 @@ fn cancelled_maps_to_end_without_velocity() {
     assert!((row_y(host, row) - y).abs() < 0.5, "it does not fling");
     framebind_host_destroy(host);
 
-    // With a release velocity the same scroll flings on.
     let (host, mut clock) = list_host();
     trackpad_moves(host, -30.0, 10, &mut clock);
     framebind_host_frame(host, clock.next());
@@ -1735,8 +1652,7 @@ fn a_scroll_that_ends_leaves_no_frame_wanted() {
     let (host, mut clock) = list_host();
     trackpad_moves(host, -30.0, 10, &mut clock);
     settle(host, &mut clock);
-    // An end with no velocity moves nothing on: the call asks for no frame, no timer is set, and
-    // a frame asked for anyway draws nothing.
+    // Nothing moves on, and a frame that is drawn anyway changes nothing.
     let wanted = scroll(host, SCROLL_END, (0.0, 0.0), (0.0, 0.0), &mut clock);
     assert!(!wanted, "an end at rest wants no frame");
     assert_eq!(
@@ -1880,9 +1796,7 @@ fn a_zero_handle_takes_no_scroll() {
     ));
 }
 
-// ---- The fling curve the host sets at create.
-
-/// `Env::fling` of an app that chose `curve` (or none), after the host is made.
+/// `Env::fling` of an app that chose `curve`.
 fn fling_after_create(curve: Option<FlingCurve>) -> FlingConfig {
     APP_MODE.set(AppMode::Fling(curve));
     let host = new_host();

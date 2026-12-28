@@ -1,5 +1,5 @@
-//! The backdrop variants' source (`shaders/backdrop.rs`) and the map they hold: one function reads a
-//! fragment's position, the main pass's is the identity, and the backdrop's is the plan's page.
+//! The source of the backdrop variants (`shaders/backdrop.rs`): one function maps a fragment's
+//! position to the surface.
 
 use crate::clip::PixelRect;
 use crate::geometry::Size;
@@ -12,7 +12,6 @@ mod backdrop;
 
 const GLASS_WGSL: &str = include_str!("../../../../../shaders/glass.wgsl");
 
-/// The main-pass shader named `name`.
 fn main_pass_shader(name: &str) -> &'static str {
     match name {
         "shadow_position" => include_str!("../../../../../shaders/shadow_position.wgsl"),
@@ -27,8 +26,7 @@ fn main_pass_shader(name: &str) -> &'static str {
     }
 }
 
-/// The main-pass shader of each backdrop variant, the picture's once for its two colour forms, which share
-/// the file.
+/// The two colour forms of the picture share one shader, which is listed once.
 fn drawn_shaders() -> impl Iterator<Item = &'static str> {
     let [unorm, srgb] = backdrop::BACKDROP_PICTURES.map(|(_, shader)| shader);
     assert_eq!(srgb, format!("{unorm}_srgb"));
@@ -42,7 +40,7 @@ fn surface_px_is_identity_in_main_pass() {
         wgsl_function(COMMON_WGSL, "surface_px"),
         "fn surface_px(position: vec2<f32>) -> vec2<f32> { return position; }"
     );
-    // Every shader that computes from the position reads it there and nowhere else.
+    // Every shader reads the position through `surface_px` and nowhere else.
     let shaders = drawn_shaders().map(|base| (base, main_pass_shader(base)));
     for (name, source) in shaders.chain([("glass", GLASS_WGSL)]) {
         let fragment = wgsl_function(source, "fs_main");
@@ -53,7 +51,7 @@ fn surface_px_is_identity_in_main_pass() {
             "{name}"
         );
     }
-    // The replica's, bit for bit, the numbers no map would keep among them.
+    // Bit for bit, also for values that an addition would change.
     for value in [0.5, 1267.5, 8191.5, 1e-40, -0.0, 16_777_215.0, f32::MAX] {
         let [x, y] = SurfacePx::MainPass.of([value, -value]);
         assert_eq!(
@@ -100,7 +98,7 @@ fn backdrop_prelude_maps_the_page() {
     assert_eq!(page.of([41.5, 9.5]), [161.5, 15.5], "one pixel is one px");
 }
 
-/// The blur passes' shaders, which `run_pass` and `shrink` copy.
+/// The shaders that `run_pass` and `shrink` copy.
 const BLUR_WGSL: [(&str, &str); 3] = [
     (
         "shrink",
@@ -115,8 +113,8 @@ const BLUR_WGSL: [(&str, &str); 3] = [
 
 #[test]
 fn blur_shaders_hold_every_read() {
-    // The replicas read inside the surface's place, and `nothing_past_the_reach_shows` tests them: the
-    // shaders have to hold their reads the same way. Every read of a blur shader goes through `tap`.
+    // `nothing_past_the_reach_shows` tests the replicas only, so the shaders must hold their reads
+    // the same way. Every read of a blur shader goes through `tap`.
     let common = include_str!("../../../../../shaders/blur_common.wgsl");
     assert_eq!(
         wgsl_function(common, "tap"),
@@ -177,7 +175,7 @@ fn the_plan_places_page_and_region() {
     for (i, placed) in plan.surfaces().iter().enumerate() {
         let strip = plan.strip(i as u16, 0).expect("the page in one piece");
         let pass = SurfacePx::Page(strip.target_corner());
-        // The centre of a texel of the region, as the shrink maps it on the page, then on the surface.
+        // The centre of a texel of the region, mapped on the page and then on the surface.
         let on_surface = |x: u32, y: u32| {
             let [ox, oy] = strip.shrink_origin();
             pass.of([(x as f32 + 0.5) * 2.0 + ox, (y as f32 + 0.5) * 2.0 + oy])

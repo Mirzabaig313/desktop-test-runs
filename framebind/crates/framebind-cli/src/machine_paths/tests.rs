@@ -1,5 +1,3 @@
-//! The search for the builder's folders in a program.
-
 use std::path::Path;
 
 use super::{Folder, folders, holds_any};
@@ -23,7 +21,7 @@ fn holds(bytes: &[u8], paths: &[&str]) -> bool {
 #[test]
 fn a_path_across_two_pieces_is_found() {
     for (path, folder) in [("/home/dev/", "/home/dev"), ("/src/", "/src")] {
-        // Every place around the end of the first and of the second piece.
+        // Around the end of the first and the second piece.
         for end in [MAX_PIECE_BYTES, 2 * MAX_PIECE_BYTES] {
             for start in end - path.len() - 4..=end + 4 {
                 let mut bytes = vec![b' '; 2 * MAX_PIECE_BYTES + 100];
@@ -42,7 +40,7 @@ fn another_path_is_not_found() {
     assert!(!holds(bytes, &[]));
 }
 
-/// The standard library's own paths, and those `trim-paths` writes, hold `/src/` too.
+/// These paths hold `/src/` in every Rust program.
 #[test]
 fn a_short_folder_counts_only_as_a_paths_start() {
     let others = [
@@ -54,7 +52,6 @@ fn a_short_folder_counts_only_as_a_paths_start() {
         "x-/src/lib.rs",
     ];
     for path in others {
-        // Wherever the piece ends inside or before it.
         for before in [0, MAX_PIECE_BYTES - path.len(), MAX_PIECE_BYTES - 4] {
             for shift in 0..path.len() {
                 let mut bytes = vec![0; before + shift];
@@ -74,7 +71,6 @@ fn a_short_folder_counts_only_as_a_paths_start() {
     }
 }
 
-/// `.rs` before a one-part folder is seen wherever the piece ends.
 #[test]
 fn a_path_behind_a_file_name_is_found_across_pieces() {
     let text = b"path.rs/src/app";
@@ -103,7 +99,7 @@ fn the_folders_are_home_cargos_and_the_apps() {
         found,
         list(&["/home/dev", "/opt/cargo", "/opt/rustup", "/work/hello"])
     );
-    // The root folder is in every path, and a relative one names nothing.
+    // Every path holds the root folder.
     fake.variable("HOME", "/")
         .variable("CARGO_HOME", "cargo")
         .variable("RUSTUP_HOME", "");
@@ -117,7 +113,7 @@ fn the_folders_are_home_cargos_and_the_apps() {
     );
 }
 
-/// Rust writes a Windows path with either separator, and Windows compares names without case.
+/// Rust writes either separator, and Windows ignores the case.
 #[test]
 fn a_windows_folder_is_found_in_every_form() {
     let folders = list_on(Os::Windows, &[r"C:\Users\dev", r"D:\src\"]);
@@ -135,13 +131,12 @@ fn a_windows_folder_is_found_in_every_form() {
         let found = holds_any(text.as_bytes(), &folders).expect("read");
         assert_eq!(found, wanted, "{text}");
     }
-    // A drive's root is in every path.
     for root in [r"C:\", "C:/", "C:"] {
         assert_eq!(Folder::new(Os::Windows, Path::new(root)), None, "{root}");
     }
 }
 
-/// `cd` in PowerShell can give a tool its folder in the long form.
+/// `cd` in PowerShell can start a tool in the long form of its folder.
 #[test]
 fn a_long_windows_path_is_found_in_the_plain_form() {
     let long = [r"\\?\C:\work\hello", r"\\?\UNC\server\share\hello"];
@@ -161,7 +156,7 @@ fn a_windows_folder_across_two_pieces_is_found() {
     }
 }
 
-/// Cargo on Windows keeps its folder below `USERPROFILE`, also when a shell sets `HOME`.
+/// A shell may set `HOME` to another folder.
 #[test]
 fn the_windows_folders_are_both_homes() {
     let mut fake = FakeSystem::new(Os::Windows);
@@ -173,7 +168,6 @@ fn the_windows_folders_are_both_homes() {
     assert_eq!(found, list_on(Os::Windows, &wanted));
 }
 
-/// A tool may write the folder a link leads to, and a file URL writes a space as `%20`.
 #[test]
 fn a_linked_folder_and_a_space_count_in_both_forms() {
     let mut fake = FakeSystem::new(Os::MacOs);

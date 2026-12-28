@@ -4,7 +4,7 @@ fn filter() -> String {
     std::fs::read_to_string(FILTER_PATH).expect("the kernel says its mask")
 }
 
-/// One test, since the settings are the process's.
+/// One test, because the settings belong to the process.
 #[test]
 fn a_dump_holds_nothing_unless_allowed() {
     let (limit, mask) = (getrlimit(Resource::Core), filter());

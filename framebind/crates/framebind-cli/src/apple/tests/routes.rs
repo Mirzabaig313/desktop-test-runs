@@ -1,7 +1,5 @@
-//! Each route's calls equal the script's, what it prints, what it leaves, and each way it fails.
-
 use super::steps::{Step, cargo_report, find, ios_steps, mac_steps, simulator_steps, with_answer};
-use super::{APP, Mac, options, run_steps};
+use super::{APP, Mac, options, path, run_steps};
 use crate::arguments::{Platform, Profile};
 use crate::exit::Outcome;
 use crate::system::System;
@@ -74,7 +72,6 @@ fn a_release_build_adds_release_and_the_optimiser() {
     }
 }
 
-/// The release's program holds `text`, left there by the stand-in of `swiftc`.
 fn release_holding(platform: Platform, steps: &[Step], text: &str) -> (Mac, Option<String>) {
     let mut swiftc = find(steps, "xcrun", &["swiftc"]).clone();
     let program = swiftc.args.last().expect("the output").clone();
@@ -116,7 +113,6 @@ fn a_release_that_names_the_builder_is_not_signed() {
     }
 }
 
-/// A debug build keeps its paths, for the debugger.
 #[test]
 fn a_debug_build_is_not_searched() {
     let steps = mac_steps(false);
@@ -295,8 +291,7 @@ fn the_manifest_goes_to_an_iphone_only() {
     assert!(macos.ran().iter().all(|line| !line.contains("strings")));
 }
 
-/// A step that fails, by its program and first arguments, stops the route there: the exit code
-/// and the sentence, the log it keeps and the calls that never run.
+/// `program` fails: checks the message, the log and that nothing runs after it.
 fn stops_at(platform: Platform, steps: Vec<Step>, program: &str, first: &[&str], sentence: &str) {
     let broken = find(&steps, program, first).clone().fails();
     let changed = with_answer(&steps, broken.clone());
@@ -490,8 +485,8 @@ fn verbose_prints_every_call_on_standard_error() {
     mac.install(&steps);
     let (outcome, console) = mac.build(&options(Platform::Mac), true);
     assert_eq!(outcome, Ok(()));
-    // `\"` in a printed argument is an escaped quote, which the console's text cannot tell from
-    // Windows' separator, so both sides are read the same way.
+    // The console text cannot tell an escaped quote from a Windows separator, so both sides are
+    // converted.
     let expected = in_unix_form(&lines(&steps).join("\n"));
     assert_eq!(console.err(), expected + "\n");
 }
@@ -650,7 +645,6 @@ fn a_bad_signature_check_fails_each_route() {
 
 #[test]
 fn an_sdk_path_that_is_no_folder_fails() {
-    // The path goes to `swiftc -sdk` and `SDKROOT`: missing, relative and a plain file are refused.
     for printed in [
         "/Xcode/missing.sdk\n",
         "relative.sdk\n",
@@ -675,4 +669,67 @@ fn an_sdk_path_that_is_no_folder_fails() {
             "/work/hello/target/apple/mac/xcrun.log"
         )));
     }
+}
+
+#[test]
+fn the_assets_are_in_the_bundle_before_it_is_signed() {
+    for (platform, steps, resources, before) in [
+        (
+            Platform::Ios,
+            ios_steps(true),
+            "ios/Payload/hello.app",
+            "ok privacy",
+        ),
+        (
+            Platform::IosSim,
+            simulator_steps(true),
+            "ios-sim/hello.app",
+            "ok privacy",
+        ),
+        (
+            Platform::Mac,
+            mac_steps(true),
+            "mac/hello.app/Contents/Resources",
+            "ok plist",
+        ),
+    ] {
+        let mut mac = Mac::new();
+        mac.install(&steps);
+        let source = path(APP).join("assets/images/beach.jpg");
+        let shipped = path(APP)
+            .join("target/apple")
+            .join(resources)
+            .join("assets/images/beach.jpg");
+        mac.fake.file(&source, b"a beach").watch(&shipped);
+        let mut release = options(platform);
+        release.profile = Profile::Release;
+        let (outcome, console) = mac.build(&release, false);
+        assert_eq!(outcome, Ok(()), "{platform:?}");
+        let order = format!("\n{before}\nok assets\nok paths\nok codesign\n");
+        assert!(console.out().contains(&order), "{}", console.out());
+        assert_eq!(mac.fake.read(&shipped).expect("copied"), b"a beach");
+        let sign = find(&steps, "codesign", &["--force"]).line();
+        let at = mac.ran().iter().position(|line| *line == sign);
+        let held = &mac.fake.watched_at_runs()[at.expect("codesign ran")];
+        assert!(held[0].is_some(), "{platform:?}");
+
+        mac.fake.remove(&path(APP).join("assets"));
+        let (outcome, console) = mac.build(&release, false);
+        assert_eq!(outcome, Ok(()), "{platform:?}");
+        assert!(!console.out().contains("ok assets"));
+        assert!(!mac.fake.exists(&shipped), "left from the last build");
+    }
+}
+
+#[test]
+fn a_refused_asset_stops_before_any_tool() {
+    let mut mac = Mac::new();
+    let beach = path(APP).join("assets/beach.jpg");
+    mac.fake
+        .file(&beach, b"")
+        .link(&beach, &path("/home/dev/beach.jpg"));
+    let failure = mac.build(&options(Platform::Mac), false).0;
+    let failure = failure.expect_err("a link");
+    assert!(failure.to_string().starts_with("assets/beach.jpg is a"));
+    assert!(mac.ran().is_empty());
 }

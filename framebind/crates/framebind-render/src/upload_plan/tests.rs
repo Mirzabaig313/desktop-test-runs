@@ -92,14 +92,12 @@ fn an_invalid_resize_does_not_drop_the_queue() {
 
 #[test]
 fn a_clear_drops_the_regions_before_it() {
-    // On the current texture: the regions before the clear are not copied.
     let uploads = [region(0, 0, 2, 2), TextureUpload::Clear, region(1, 1, 2, 2)];
     let plan = plan_uploads(&uploads, Atlas::Grey, Some(64), 4096, 0);
     assert_eq!((plan.resize, plan.clear), (None, true));
     assert_eq!(plan.regions.len(), 1);
     assert_eq!((plan.regions[0].x, plan.regions[0].offset), (1, 0));
     assert_eq!(plan.staging_bytes, 4, "no bytes for the clear");
-    // A resize then a clear (an atlas shrunk and wiped): a new texture, cleared.
     let uploads = [
         region(0, 0, 2, 2),
         TextureUpload::Resize(16),
@@ -108,7 +106,6 @@ fn a_clear_drops_the_regions_before_it() {
     let plan = plan_uploads(&uploads, Atlas::Grey, Some(64), 4096, 0);
     assert_eq!((plan.resize, plan.clear), (Some(16), true));
     assert!(plan.regions.is_empty() && plan.warnings.is_empty());
-    // A resize after a clear replaces the texture it cleared.
     let uploads = [
         TextureUpload::Clear,
         TextureUpload::Resize(128),
@@ -117,11 +114,9 @@ fn a_clear_drops_the_regions_before_it() {
     let plan = plan_uploads(&uploads, Atlas::Grey, Some(64), 4096, 0);
     assert_eq!((plan.resize, plan.clear), (Some(128), false));
     assert_eq!(plan.regions.len(), 1);
-    // Each atlas reads its own clear.
     let uploads = [TextureUpload::ColorClear];
     assert!(!plan_uploads(&uploads, Atlas::Grey, Some(64), 4096, 0).clear);
     assert!(plan_uploads(&uploads, Atlas::Color, Some(64), 4096, 0).clear);
-    // With no texture there is nothing to clear.
     let uploads = [TextureUpload::Clear];
     let plan = plan_uploads(&uploads, Atlas::Grey, None, 4096, 0);
     assert!(!plan.clear);
@@ -130,8 +125,7 @@ fn a_clear_drops_the_regions_before_it() {
 
 #[test]
 fn queued_regions_before_a_clear_are_dropped() {
-    // Frames are being skipped when the atlas is wiped: what the clear overwrites goes at
-    // once, the resize before it stays (the backend learns the size only from it).
+    // The resize stays, since the backend learns the size only from it.
     let mut pending = vec![
         TextureUpload::Resize(256),
         region(0, 0, 256, 256),
@@ -176,7 +170,6 @@ fn last_resize_wins_and_drops_earlier_regions() {
     assert_eq!(plan.resize, Some(512));
     assert_eq!(plan.regions.len(), 2);
     assert_eq!(plan.regions[0].offset, 0);
-    // 512*512 is a multiple of 4; the next region starts right after it.
     assert_eq!(plan.regions[1].offset, 512 * 512);
     assert_eq!((plan.regions[1].x, plan.regions[1].w), (3, 5));
     assert_eq!(plan.staging_bytes, 512 * 512 + 30);
@@ -232,7 +225,6 @@ fn each_atlas_keeps_its_own_last_resize() {
         TextureUpload::ColorResize(32),
         color_region(0, 0, 2, 2),
     ];
-    // A new color resize drops only the color steps before it.
     queue_uploads(
         &mut pending,
         vec![TextureUpload::ColorResize(64), color_region(1, 1, 1, 1)],
@@ -247,7 +239,6 @@ fn each_atlas_keeps_its_own_last_resize() {
             color_region(1, 1, 1, 1),
         ]
     );
-    // And a grey resize only the grey ones.
     queue_uploads(&mut pending, vec![TextureUpload::Resize(128)], 4096);
     assert_eq!(
         pending,
@@ -266,7 +257,6 @@ fn plans_read_only_their_atlas() {
         region(0, 0, 3, 1),
         TextureUpload::ColorResize(8),
         color_region(0, 0, 2, 2),
-        // Grey-sized data is too short for a color region.
         TextureUpload::ColorRegion {
             x: 0,
             y: 0,
@@ -280,7 +270,7 @@ fn plans_read_only_their_atlas() {
     assert_eq!(grey.regions.len(), 1);
     assert_eq!(grey.staging_bytes, 3);
     assert!(grey.warnings.is_empty());
-    // The color regions go after the grey bytes in the same staging buffer.
+    // Both atlases share the staging buffer.
     let color = plan_uploads(&uploads, Atlas::Color, None, 4096, grey.staging_bytes);
     assert_eq!(color.resize, Some(8));
     assert_eq!(color.regions.len(), 1);
@@ -288,18 +278,16 @@ fn plans_read_only_their_atlas() {
     assert_eq!(color.regions[0].data.len(), 16);
     assert_eq!(color.staging_bytes, 20);
     assert_eq!(color.warnings, [WARN_REGION_INVALID]);
-    // No color steps at all: nothing to do, no warnings.
     let none = plan_uploads(&uploads[..2], Atlas::Color, None, 4096, 7);
     assert_eq!((none.resize, none.regions.len()), (None, 0));
     assert_eq!(none.staging_bytes, 7);
     assert!(none.warnings.is_empty());
 }
 
-/// A fixed sequence of numbers for the random streams (xorshift).
+/// Xorshift.
 struct Random(u64);
 
 impl Random {
-    /// A number below `limit`.
     fn below(&mut self, limit: u32) -> u32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -308,7 +296,7 @@ impl Random {
     }
 }
 
-/// An atlas texture as the stream describes it, step by step: what a plan must end with.
+/// An atlas texture, updated step by step.
 struct Model {
     atlas: Atlas,
     side: u32,
@@ -331,7 +319,7 @@ impl Model {
         self.texels = vec![0; texels];
     }
 
-    /// The model with `plan` applied, the regions of a copy last to first: their order is open.
+    /// Copies the regions of each command in reverse, since their order is not defined.
     fn planned(&self, plan: &UploadPlan<'_>) -> Model {
         let mut planned = Model {
             texels: self.texels.clone(),
@@ -348,7 +336,7 @@ impl Model {
         planned
     }
 
-    /// A random step a glyph atlas can send, and any region besides, applied to the model.
+    /// A step an atlas could send, or any region, applied to the model.
     fn step(&mut self, random: &mut Random) -> Vec<TextureUpload> {
         let (atlas, side) = (self.atlas, self.side);
         match random.below(24) {
@@ -356,7 +344,7 @@ impl Model {
                 self.restart(1 + random.below(80));
                 vec![TextureUpload::resize(atlas, self.side)]
             }
-            // A grow: the new side, then the old pixels.
+            // A larger atlas, then its old pixels.
             1 if side <= 80 => {
                 let old = std::mem::take(&mut self.texels);
                 self.restart(side * 2);
@@ -368,7 +356,7 @@ impl Model {
                 self.restart(side);
                 vec![TextureUpload::clear(atlas)]
             }
-            // A repack: every pixel again, some moved.
+            // Every pixel again, some of them moved.
             3 => {
                 self.texels.rotate_left(side as usize);
                 let all = self.texels.clone();
@@ -387,8 +375,6 @@ impl Model {
     }
 }
 
-/// Whatever comes after what, no copy has two regions that overlap, and the texture ends with what
-/// the steps say, in whatever order the regions of a copy are written.
 #[test]
 fn no_copy_writes_a_texel_twice() {
     let mut random = Random(0x9E37_79B9_7F4A_7C15);
@@ -428,8 +414,6 @@ fn no_copy_writes_a_texel_twice() {
     assert!(overlapping_plans > 1_000, "only {overlapping_plans}");
 }
 
-/// The first page of new text after a grow is two copies: the old square, then all the glyphs,
-/// which only touch each other.
 #[test]
 fn glyphs_side_by_side_share_a_copy() {
     let mut uploads = vec![TextureUpload::Resize(2048), region(0, 0, 1024, 1024)];
@@ -438,6 +422,5 @@ fn glyphs_side_by_side_share_a_copy() {
     let plan = plan_uploads(&uploads, Atlas::Grey, Some(1024), 4096, 0);
     let copies: Vec<usize> = plan.copies().map(<[_]>::len).collect();
     assert_eq!(copies, [1, 800]);
-    // No region, no copy.
     assert_eq!(UploadPlan::default().copies().count(), 0);
 }

@@ -1,17 +1,16 @@
-//! The text of a dead key, or of a Compose key's sequence, that waits for its next key.
+//! The text of an unfinished dead key or Compose sequence.
 
 use framebind_core::image::Zeroizing;
 
-/// The longest sequence whose text is kept, in keys: the longest libxkbcommon takes
-/// (`MAX_LHS_LEN` in its `compose/parser.h`).
+/// The longest sequence libxkbcommon takes (`MAX_LHS_LEN` in its `compose/parser.h`).
 pub(crate) const MAX_WAITING_KEYS: usize = 10;
 
-/// The room of the text: each key gives at most one character, of at most four bytes.
+/// Each key adds at most one character.
 pub(super) const MAX_WAITING_BYTES: usize = 4 * MAX_WAITING_KEYS;
 
-/// What waits, in place and never on the heap.
+/// The keys typed so far, kept off the heap.
 ///
-/// No `Debug`: it may be part of a password. The bytes are wiped when the wait ends and on drop.
+/// No `Debug`, because it may be part of a password. The bytes are wiped on drop.
 pub(super) struct Waiting {
     open: bool,
     bytes: Zeroizing<[u8; MAX_WAITING_BYTES]>,
@@ -29,13 +28,12 @@ impl Default for Waiting {
 }
 
 impl Waiting {
-    /// Whether a sequence waits, also one with no text.
+    /// True also for a sequence without any text.
     pub(super) fn is_open(&self) -> bool {
         self.open
     }
 
-    /// Adds the key that shows `character`, or nothing. False, with nothing added, at
-    /// [`MAX_WAITING_KEYS`] characters.
+    /// Adds a key, which may show no character. False if there is no room.
     pub(super) fn push(&mut self, character: Option<char>) -> bool {
         self.open = true;
         let Some(character) = character else {
@@ -50,13 +48,12 @@ impl Waiting {
         true
     }
 
-    /// The text so far.
     pub(super) fn text(&self) -> &str {
-        // Only whole characters were written.
+        // Only whole characters are written.
         std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
     }
 
-    /// Ends the wait and wipes the text: the old value wipes itself as it drops.
+    /// Ends the sequence. The old value is wiped as it drops.
     pub(super) fn clear(&mut self) {
         *self = Waiting::default();
     }

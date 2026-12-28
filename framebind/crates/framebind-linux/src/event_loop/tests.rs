@@ -54,10 +54,7 @@ fn a_tick_or_rest_cancels_the_timer() {
     assert_eq!(TimerSetting::of(NextWake::Unchanged), TimerSetting::Keep);
 }
 
-// The descriptors themselves, on Linux: what `poll` reports after a wake, a timer and a
-// cancel. Each wait has something ready, so none blocks.
-
-/// A descriptor that is never readable, in the display's place.
+/// A stand-in for the display that is never readable.
 #[cfg(target_os = "linux")]
 fn quiet_display() -> std::os::fd::OwnedFd {
     use rustix::event::{EventfdFlags, eventfd};
@@ -119,8 +116,7 @@ fn a_cancelled_timer_never_fires() {
 #[test]
 fn a_blocked_flush_waits_for_room() {
     let descriptors = super::Descriptors::new(false).expect("the descriptors");
-    // An `eventfd` has room for a write and nothing to read: without the wait for room this
-    // poll would not return.
+    // An `eventfd` has room for a write and nothing to read.
     let display = quiet_display();
     let ready = descriptors
         .wait(std::os::fd::AsFd::as_fd(&display), true)

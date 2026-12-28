@@ -1,5 +1,3 @@
-//! One test per `fail` row with its fix line, the warnings, and the report's exit.
-
 use super::{Machine, SERIAL, assert_fails_with};
 use crate::arguments::DoctorOptions;
 use crate::doctor::checks::{cargo_ndk_version, jdk_major};
@@ -142,7 +140,6 @@ fn a_path_or_option_channel_is_not_read() {
             report.row(Check::Toolchain),
             "Set channel = \"1.101.0\" in the app's rust-toolchain.toml",
         );
-        // No rustup run carries the value.
         let carried = machine.fake.invocations().iter().any(|invocation| {
             invocation.arguments().iter().any(|word| word == channel)
                 || invocation
@@ -974,8 +971,6 @@ fn rustup_channel_names_are_read() {
     }
 }
 
-/// `machine` in an app whose `rust-toolchain.toml` holds `line`, with `listed` as
-/// `rustup toolchain list`'s output.
 fn app_channel(line: &str, listed: &str) -> Machine {
     let mut machine = Machine::healthy(Os::MacOs);
     let app = machine.enter_app();
@@ -1058,9 +1053,8 @@ fn cargo_ndk_runs_on_the_checked_toolchain() {
     );
 }
 
-/// A project somebody else wrote can hold a cargo alias named `ndk`, a compiler in its cargo
-/// settings and a toolchain file that names a folder of programs. cargo and rustup read them from the
-/// folder they run in, so nothing runs there but `cargo pkgid`, which is given its toolchain by name.
+/// cargo and rustup read their settings from the folder they run in: an alias `ndk`, a compiler, or
+/// a toolchain that is a folder of programs.
 #[test]
 fn no_file_of_the_app_decides_what_runs() {
     for os in Os::ALL {
@@ -1093,7 +1087,7 @@ fn no_file_of_the_app_decides_what_runs() {
     }
 }
 
-/// `sdk.dir` is a line of the app's folder: its adb is not run, one of the developer's own is.
+/// `sdk.dir` is a file of the app.
 #[test]
 fn an_adb_only_the_app_names_is_not_run() {
     let mut machine = Machine::healthy(Os::MacOs);
@@ -1332,9 +1326,7 @@ fn several_failing_rows_name_their_count() {
     );
 }
 
-/// `machine`'s app with the plugin applied without a version, as the framework's own apps do,
-/// and `settings` as its Gradle root's settings file; the build at `../../plugin-src` (from the
-/// root) declares the plugin.
+/// The plugin has no version and comes from the build in `../../plugin-src`.
 fn app_with_settings(settings: &str) -> Machine {
     let mut machine = Machine::healthy(Os::MacOs);
     let app = machine.enter_app();

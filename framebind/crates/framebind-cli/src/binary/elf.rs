@@ -1,16 +1,12 @@
-//! The ELF reader: the dynamic loader a Linux binary names, the libraries it needs, and whether it
-//! names a folder to search for them or an audit or filter library, read as the kernel and the
-//! dynamic loader read them, from the program headers, the `PT_INTERP` segment and the
-//! `PT_DYNAMIC` segment, never from the section headers (which the loader ignores and a strip may
-//! remove).
+//! The ELF reader: the dynamic loader, the needed libraries, search paths, audit and filter
+//! libraries.
 //!
-//! Only 64-bit little-endian files are read, of type `ET_EXEC` or `ET_DYN` (a position-independent
-//! executable). The source of the layout is the System V gABI (<https://gabi.xinuos.com/>: the
-//! ELF header, the program header, the dynamic section and the machine values). The values of
-//! `DT_VERNEED`, `DT_VERNEEDNUM`, `DT_AUDIT`, `DT_DEPAUDIT`, `DT_AUXILIARY` and `DT_FILTER` are
-//! GNU and Sun additions that the gABI does not list, and they were not compared with a
-//! specification. The readings are also checked against `llvm-readelf -h -l -d` of real ELF files
-//! on a Mac.
+//! Reads the program headers and their segments, as the kernel and the dynamic loader do. Section
+//! headers are ignored, since the loader ignores them too and a strip may remove them. Takes 64-bit
+//! little-endian executables only.
+//!
+//! Layout: System V gABI, <https://gabi.xinuos.com/>. `DT_VERNEED`, `DT_VERNEEDNUM`, `DT_AUDIT`,
+//! `DT_DEPAUDIT`, `DT_AUXILIARY` and `DT_FILTER` are GNU and Sun additions that are not in it.
 
 use super::elf_versions::newest_glibc;
 use super::{
@@ -18,23 +14,19 @@ use super::{
     u16_at, u32_at, u64_at,
 };
 
-/// The most program headers read. A linker writes about a dozen; `0xFFFF` (`PN_XNUM`, a count
-/// kept elsewhere) is refused with any count over this.
+/// A linker writes about a dozen. The limit also refuses `PN_XNUM` (`0xFFFF`), a count that is kept
+/// elsewhere.
 pub(crate) const MAX_PROGRAM_HEADERS: u16 = 256;
 
-/// The most entries of the dynamic segment read, its ending `DT_NULL` included. A linker writes
-/// a few dozen.
+/// With the `DT_NULL` at the end. A linker writes a few dozen.
 pub(crate) const MAX_DYNAMIC_ENTRIES: usize = 4_096;
 
-/// The most bytes of the `PT_INTERP` segment read, its ending zero byte included: the loader's
-/// path. A linker writes about 30.
+/// With the zero byte at the end.
 pub(crate) const MAX_INTERPRETER_BYTES: usize = 4_096;
 
-/// The ELF header's length in a 64-bit file.
 const HEADER_BYTES: usize = 64;
-/// One program header's length in a 64-bit file.
 const PROGRAM_HEADER_BYTES: usize = 56;
-/// One dynamic entry's length in a 64-bit file: its tag and its value.
+/// A tag and a value.
 const DYNAMIC_ENTRY_BYTES: usize = 16;
 
 const MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
@@ -54,22 +46,21 @@ const TAG_STRING_TABLE: u64 = 5;
 const TAG_STRING_TABLE_BYTES: u64 = 10;
 const TAG_RPATH: u64 = 15;
 const TAG_RUNPATH: u64 = 29;
-/// `DT_VERNEED` and `DT_VERNEEDNUM`: the versions of the libraries' symbols the binary was linked with.
+/// `DT_VERNEED` and `DT_VERNEEDNUM`: the symbol versions the binary needs.
 const TAG_VERSIONS: u64 = 0x6FFF_FFFE;
 const TAG_VERSION_FILES: u64 = 0x6FFF_FFFF;
-/// `DT_DEPAUDIT` and `DT_AUDIT`: audit libraries the loader loads before every other one.
+/// `DT_DEPAUDIT` and `DT_AUDIT`: libraries the loader loads before any other.
 const TAG_DEPENDENCY_AUDIT: u64 = 0x6FFF_FEFB;
 const TAG_AUDIT: u64 = 0x6FFF_FEFC;
-/// `DT_AUXILIARY` and `DT_FILTER`: libraries whose symbols stand in for this one's.
+/// `DT_AUXILIARY` and `DT_FILTER`: libraries whose symbols replace this one's.
 const TAG_AUXILIARY: u64 = 0x7FFF_FFFD;
 const TAG_FILTER: u64 = 0x7FFF_FFFF;
 
-/// The processors a Linux build targets, by their `e_machine` value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ElfMachine {
-    /// `EM_X86_64`, 62.
+    /// `EM_X86_64`.
     X86_64,
-    /// `EM_AARCH64`, 183.
+    /// `EM_AARCH64`.
     Aarch64,
 }
 
@@ -81,8 +72,7 @@ impl ElfMachine {
         }
     }
 
-    /// The largest page the processor's Linux kernels map with: 4 KiB on x86-64, 64 KiB on
-    /// AArch64 (whose kernels run with 4, 16 or 64 KiB pages).
+    /// The largest page size of the processor's Linux kernels. AArch64 kernels use 4, 16 or 64 KiB.
     const fn page_bytes(self) -> u64 {
         match self {
             Self::X86_64 => 0x1000,
@@ -91,28 +81,26 @@ impl ElfMachine {
     }
 }
 
-/// What a Linux binary asks of the dynamic loader. A binary with no `PT_DYNAMIC` segment (a
-/// static one) needs nothing and names no folder.
+/// What a binary asks of the dynamic loader. A static binary asks for nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ElfLinks {
-    /// The `PT_INTERP` path, the dynamic loader the kernel starts; none in a binary without one.
+    /// The dynamic loader, from `PT_INTERP`.
     pub(crate) interpreter: Option<String>,
-    /// Every `DT_NEEDED` name, in the order of the dynamic segment.
+    /// The `DT_NEEDED` names, in the file's order.
     pub(crate) needed: Vec<String>,
-    /// Whether a `DT_RPATH` entry is present.
+    /// `DT_RPATH`.
     pub(crate) has_rpath: bool,
-    /// Whether a `DT_RUNPATH` entry is present.
+    /// `DT_RUNPATH`.
     pub(crate) has_runpath: bool,
-    /// Whether a `DT_AUDIT` or `DT_DEPAUDIT` entry is present.
+    /// `DT_AUDIT` or `DT_DEPAUDIT`.
     pub(crate) has_audit: bool,
-    /// Whether a `DT_FILTER` or `DT_AUXILIARY` entry is present.
+    /// `DT_FILTER` or `DT_AUXILIARY`.
     pub(crate) has_filter: bool,
-    /// The newest version of glibc a symbol the binary uses came with, as `(major, minor)`: the
-    /// binary starts on no older one. None when it names no version.
+    /// The oldest glibc the binary starts on, as `(major, minor)`. `None` when it names no version.
     pub(crate) glibc: Option<(u32, u32)>,
 }
 
-/// One segment's place in the file and in memory.
+/// Where a segment is in the file and in memory.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Segment {
     offset: u64,
@@ -121,7 +109,7 @@ pub(super) struct Segment {
     memory_bytes: u64,
 }
 
-/// The segments the reader uses.
+/// The segments that are read.
 #[derive(Debug, Default)]
 struct Segments {
     loads: Vec<Segment>,
@@ -129,10 +117,10 @@ struct Segments {
     interpreter: Option<Segment>,
 }
 
-/// The entries of the dynamic segment the checks need, before their names are read.
+/// The entries of the dynamic segment that are used.
 #[derive(Debug, Default)]
 pub(super) struct Dynamic {
-    /// `DT_VERNEED` and `DT_VERNEEDNUM`: where the table of needed versions is, and its length.
+    /// `DT_VERNEED`, the address of the version table.
     pub(super) versions: Option<u64>,
     pub(super) version_files: Option<u64>,
     needed: Vec<u64>,
@@ -144,7 +132,7 @@ pub(super) struct Dynamic {
     has_filter: bool,
 }
 
-/// What the binary in `source`, built for `machine`, asks of the dynamic loader.
+/// Reads a binary that was built for `machine`.
 pub(crate) fn read<S: ByteSource + ?Sized>(
     source: &S,
     machine: ElfMachine,
@@ -176,7 +164,7 @@ pub(crate) fn read<S: ByteSource + ?Sized>(
     })
 }
 
-/// The ELF header's checks; answers the program header table's offset and count.
+/// Checks the ELF header. Returns the offset and the length of the program header table.
 fn read_header<S: ByteSource + ?Sized>(
     source: &S,
     machine: ElfMachine,
@@ -221,8 +209,7 @@ fn read_header<S: ByteSource + ?Sized>(
     Ok((u64_at(&header, 32, FIELD)?, count))
 }
 
-/// The `PT_LOAD` segments, and the one `PT_DYNAMIC` and one `PT_INTERP` segment if there are; a
-/// second of either is refused, since the loader would read only one of them.
+/// A second `PT_DYNAMIC` or `PT_INTERP` is refused, since the loader would read only one of them.
 fn read_segments<S: ByteSource + ?Sized>(
     source: &S,
     offset: u64,
@@ -264,7 +251,7 @@ fn read_segments<S: ByteSource + ?Sized>(
     Ok(segments)
 }
 
-/// Sets `slot` to `segment`, refusing a second segment of the same kind.
+/// Refuses a second segment of the same kind.
 fn set_segment(
     slot: &mut Option<Segment>,
     segment: Segment,
@@ -276,10 +263,11 @@ fn set_segment(
     Ok(())
 }
 
-/// The `PT_LOAD` segments come in address order, and two that share a page of `page_bytes` map
-/// the same file bytes there (their offset minus address is equal). The loader maps a later
-/// segment over an earlier one's last page, so without this the bytes `file_offset` finds for an
-/// address could differ from the bytes the process holds there.
+/// Checks that the `PT_LOAD` segments are in address order, and that two on the same page map the
+/// same file bytes there.
+///
+/// The loader maps a later segment over the last page of an earlier one. Without this check, the
+/// bytes [`file_offset`] finds could differ from those in memory.
 fn check_loads(loads: &[Segment], page_bytes: u64) -> Result<(), BinaryError> {
     let pages = loads
         .iter()
@@ -303,15 +291,15 @@ fn check_loads(loads: &[Segment], page_bytes: u64) -> Result<(), BinaryError> {
     Ok(())
 }
 
-/// The pages a `PT_LOAD` segment covers in memory, and what it maps there.
+/// The pages a `PT_LOAD` segment covers.
 struct LoadPages {
     address: u64,
-    /// The first page's index.
+    /// The index of the first page.
     first: u64,
     /// The index after the last page.
     end: u64,
-    /// The offset minus the address, wrapped: equal for two segments that map the same file
-    /// bytes at the same addresses.
+    /// Offset minus address, wrapped. Equal for segments that map the same file bytes to the same
+    /// addresses.
     shift: u64,
 }
 
@@ -332,8 +320,7 @@ impl LoadPages {
     }
 }
 
-/// The `PT_INTERP` path: at most [`MAX_INTERPRETER_BYTES`], read from the segment's file bytes as
-/// the kernel reads it, printable ASCII ending in one zero byte.
+/// Reads the path in `PT_INTERP`, which ends in one zero byte.
 fn read_interpreter<S: ByteSource + ?Sized>(
     source: &S,
     segment: Segment,
@@ -354,8 +341,7 @@ fn read_interpreter<S: ByteSource + ?Sized>(
     printable_name(path, FIELD)
 }
 
-/// The file offset of the `length` bytes at memory `address`: the `PT_LOAD` segment whose file
-/// bytes hold all of them, as the loader maps them. An address no segment holds is refused.
+/// The file offset of `length` bytes at memory `address`. One `PT_LOAD` segment must hold them all.
 pub(super) fn file_offset(
     loads: &[Segment],
     address: u64,
@@ -375,9 +361,8 @@ pub(super) fn file_offset(
     Err(BinaryError::Malformed { field })
 }
 
-/// The dynamic segment's entries up to `DT_NULL`. The segment must be whole entries, at most
-/// [`MAX_DYNAMIC_ENTRIES`] of them, and mapped where its header says, so the entries read here
-/// are the ones the loader reads in memory.
+/// Reads the entries up to `DT_NULL`. The segment must be mapped where its header says, so that the
+/// loader reads the same entries.
 fn read_dynamic<S: ByteSource + ?Sized>(
     source: &S,
     loads: &[Segment],
@@ -439,7 +424,7 @@ fn read_dynamic<S: ByteSource + ?Sized>(
     })
 }
 
-/// Sets `slot` to `value`, refusing a second entry of the same tag.
+/// Refuses a second entry of the same tag.
 fn set_once(slot: &mut Option<u64>, value: u64, field: &'static str) -> Result<(), BinaryError> {
     if slot.replace(value).is_some() {
         return Err(BinaryError::Malformed { field });
@@ -447,7 +432,7 @@ fn set_once(slot: &mut Option<u64>, value: u64, field: &'static str) -> Result<(
     Ok(())
 }
 
-/// The `DT_NEEDED` names, each inside the string table that `DT_STRTAB` and `DT_STRSZ` give.
+/// The `DT_NEEDED` names from the string table.
 fn read_needed<S: ByteSource + ?Sized>(
     source: &S,
     loads: &[Segment],
@@ -465,14 +450,14 @@ fn read_needed<S: ByteSource + ?Sized>(
         .collect()
 }
 
-/// The string table's place in the file.
+/// Where the string table is in the file.
 pub(super) struct StringTable {
     offset: u64,
     bytes: u64,
 }
 
 impl StringTable {
-    /// The name that starts `offset` bytes into the table and ends inside it.
+    /// The name at `offset` in the table. It must end inside the table.
     pub(super) fn name<S: ByteSource + ?Sized>(
         &self,
         source: &S,
@@ -488,7 +473,7 @@ impl StringTable {
     }
 }
 
-/// The table `DT_STRTAB` and `DT_STRSZ` give, inside the file.
+/// The table `DT_STRTAB` and `DT_STRSZ` name.
 pub(super) fn string_table<S: ByteSource + ?Sized>(
     source: &S,
     loads: &[Segment],

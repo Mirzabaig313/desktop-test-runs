@@ -1,6 +1,5 @@
-//! Stage 0b's position variants (`shaders/*_position.wgsl`): the source snapshots their replicas
-//! are guarded by, the replicas' exact maths against the interpolation they replace, and the
-//! bound on how far the two routings of a scene may differ.
+//! The position shaders (`shaders/*_position.wgsl`): their replicas, and how far they may differ
+//! from the interpolating shaders.
 
 use super::*;
 use crate::identity::{MAX_REFERENCE_CHANNEL_DELTA, MAX_REFERENCE_DIFFERING_PIXELS_PER_MILLE};
@@ -24,9 +23,8 @@ const COLOR_GLYPH_POSITION_WGSL: &str =
 const QUAD_WGSL: &str = include_str!("../../../../shaders/quad.wgsl");
 const SHADOW_WGSL: &str = include_str!("../../../../shaders/shadow.wgsl");
 
-/// The functions of each variant its replica copies: `(shader, function, source text)`. A
-/// helper function the variant shares with its base is not here: the test after this one holds
-/// it equal to the base's, which `shaders.rs` replicates.
+/// The functions the replicas copy: `(shader, function, text)`. The next test covers the helpers
+/// shared with the base shader.
 const POSITION_REPLICATED_WGSL: [(&str, &str, &str); 8] = [
     (
         "quad_position",
@@ -194,15 +192,13 @@ fn the_position_replicas_match_the_variant_sources() {
 
 #[test]
 fn the_variants_keep_their_bases_helper_functions() {
-    // The quads keep no copy: build.rs prepends the one `rounded_rect.wgsl` to them, and none
-    // defines a second.
+    // `build.rs` prepends the one `rounded_rect.wgsl`.
     for quad in [QUAD_WGSL, QUAD_POSITION_WGSL] {
         for helper in ["corner_radius", "rounded_rect_distance"] {
             assert!(!quad.contains(&format!("fn {helper}")), "a second {helper}");
         }
     }
-    // WGSL has no includes, so a shadow variant carries its own copy of the maths functions it
-    // calls; the replicas copy them once, so each copy must equal the base's.
+    // The replicas copy the helpers once, so the variant's must equal the base's.
     for (base, variant, helpers) in [(
         SHADOW_WGSL,
         SHADOW_POSITION_WGSL,
@@ -233,13 +229,10 @@ fn the_variants_keep_their_bases_helper_functions() {
     }
 }
 
-// ---- The replicas' maths against the interpolation they replace, in f64 -------------------
-
-/// The four corners of a triangle strip's quad, as `unit_corner` gives them.
+/// As `unit_corner` gives them.
 const STRIP: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
 
-/// The value of a varying at `p` as linear interpolation across the strip's two triangles gives
-/// it, in `f64`: the quad's corners sit at `origin + corner * size` and carry `values`.
+/// Linear interpolation across the strip's two triangles, in `f64`.
 fn interpolated_f64(
     origin: [f64; 2],
     size: [f64; 2],
@@ -249,7 +242,6 @@ fn interpolated_f64(
     let at = STRIP.map(|c| [origin[0] + c[0] * size[0], origin[1] + c[1] * size[1]]);
     let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
     let sub = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
-    // The strip's triangles: (0, 1, 2) and (1, 3, 2).
     for [i, j, k] in [[0, 1, 2], [1, 3, 2]] {
         let (a, b, c) = (at[i], at[j], at[k]);
         let area = cross(sub(b, a), sub(c, a));
@@ -263,16 +255,13 @@ fn interpolated_f64(
     panic!("{p:?} is outside the strip");
 }
 
-/// A multiple of 1/8 in `[lo, hi)`: such values, their halves and their sums stay exact in
-/// `f32`, so a replica's result equals the `f64` one to the last bit and the 1e-9 bound below
-/// tests the formula, not the rounding.
+/// A multiple of 1/8 in `[lo, hi)`: exact in `f32`, so the bound below tests the formula and not
+/// the rounding.
 fn eighths(rng: &mut SplitMix64, lo: i32, hi: i32) -> f32 {
     let steps = (hi - lo) as u64 * 8;
     (lo as f32) + (rng.next_u64() % steps) as f32 / 8.0
 }
 
-/// A quad and a shadow from the scene's own conversion, with dyadic bounds, so each is a real
-/// instance of its kind.
 fn dyadic_instances(seed: u64) -> (QuadInstance, ShadowInstance) {
     let mut rng = SplitMix64::new(seed);
     let bounds = rect(
@@ -305,7 +294,6 @@ fn position_derived_local_equals_interpolated_local_in_f64() {
     for seed in 0..60 {
         let (quad, shadow) = dyadic_instances(seed);
 
-        // A quad's `local` at a corner is `(corner - 0.5) * size`.
         let [x, y, w, h] = f64s(quad.bounds);
         let quad_values = STRIP.map(|c| [(c[0] - 0.5) * w, (c[1] - 0.5) * h]);
         let varying = quad_vs_main(&quad);
@@ -319,7 +307,6 @@ fn position_derived_local_equals_interpolated_local_in_f64() {
             checked += 1;
         });
 
-        // A shadow's `local` at a corner is the corner's pixel less the unblurred centre.
         let grown = shadow_vs_main(&shadow);
         let [gx, gy, gw, gh] = f64s([grown.x, grown.y, grown.w, grown.h]);
         let [bx, by, bw, bh] = f64s(shadow.bounds);
@@ -339,8 +326,7 @@ fn position_derived_local_equals_interpolated_local_in_f64() {
     assert!(checked > 10_000, "only {checked} pixels were compared");
 }
 
-/// A grey and a colour glyph instance of power-of-two size at a dyadic origin, reading a dyadic
-/// source rectangle of a 256 texel atlas: every step of the variant's formula is exact in `f32`.
+/// Of power-of-two size, so every step of the formula is exact in `f32`.
 fn dyadic_glyphs(seed: u64) -> (GlyphInstance, ColorGlyphInstance, f32) {
     let mut rng = SplitMix64::new(seed);
     let side = [1.0, 2.0, 4.0, 8.0, 16.0][(rng.next_u64() % 5) as usize];
@@ -371,8 +357,7 @@ fn dyadic_glyphs(seed: u64) -> (GlyphInstance, ColorGlyphInstance, f32) {
     (data.glyphs[0], data.color_glyphs[0], 256.0)
 }
 
-/// The texel coordinates the strip's four corners carry in today's `glyph.wgsl`: the source
-/// rectangle's corners.
+/// The corners of the source rectangle.
 fn corner_texels(uv: [f64; 4]) -> [[f64; 2]; 4] {
     STRIP.map(|c| [uv[0] + c[0] * uv[2], uv[1] + c[1] * uv[3]])
 }
@@ -401,12 +386,9 @@ fn position_derived_uv_equals_interpolated_uv_in_f64() {
     assert!(checked > 2_000, "only {checked} pixels were compared");
 }
 
-// ---- The interpolation model ----------------------------------------------------------------
-
 #[test]
 fn the_interpolation_model_is_close_to_f64() {
-    // At phone-sized coordinates the f32 model is within a thousandth of a pixel of the exact
-    // value; a wrong triangle or a swapped corner is off by whole pixels.
+    // A wrong triangle or a swapped corner would be off by whole pixels.
     for seed in 0..40 {
         let mut rng = SplitMix64::new(seed);
         let (x, y) = (
@@ -421,7 +403,7 @@ fn the_interpolation_model_is_close_to_f64() {
         let positions = STRIP.map(|c| [(x + c[0] * w) as f32, (y + c[1] * h) as f32]);
         let values32 = values.map(|v| [v[0] as f32, v[1] as f32]);
         for step in 0..50 {
-            // Pixel centres across the whole quad, on both sides of the diagonal.
+            // On both sides of the diagonal.
             let p = [
                 x + w * f64::from(step) / 50.0,
                 y + h * f64::from(49 - step) / 50.0,
@@ -440,12 +422,8 @@ fn the_interpolation_model_is_close_to_f64() {
     }
 }
 
-// ---- The bound ------------------------------------------------------------------------------
-
-/// A feed of rounded, bordered cards over soft shadows with a row of grey glyphs and a colour
-/// glyph on each, scrolled `offset` px, drawn on a `surface`: the kinds the scene set draws.
-/// Cards and shadows sit at fractional positions, where an interpolated and a computed
-/// coordinate can round differently; glyphs sit where the text layout puts them.
+/// Rounded cards over soft shadows with glyphs on them, scrolled by `offset` px. Cards and shadows
+/// are at fractional positions, where the two routings can round differently.
 fn card_feed(surface: Size, offset: f32) -> (Scene, ReferenceAtlases) {
     let mut atlases = ReferenceAtlases::new();
     let grey: Vec<u8> = (0..16 * 16).map(|i| (i * 7 % 251) as u8).collect();
@@ -475,9 +453,7 @@ fn card_feed(surface: Size, offset: f32) -> (Scene, ReferenceAtlases) {
             border_width: 1.0,
             border: Rgba(70, 70, 84, 255),
         });
-        // Glyphs as `framebind-text` places them: a whole-pixel origin (`push_glyphs` floors the
-        // pen position and adds whole-pixel bearings; the icon path rounds) and a size equal to
-        // the source rectangle's, so each pixel centre is in the middle of a texel.
+        // As `framebind-text` places them: at a whole pixel and at the size of their source.
         for k in 0..12 {
             s.push_glyph(Glyph {
                 bounds: rect(
@@ -500,9 +476,8 @@ fn card_feed(surface: Size, offset: f32) -> (Scene, ReferenceAtlases) {
     (s, atlases)
 }
 
-/// Whether `difference` over an image of `pixels` pixels is within stage 0b's bound: at most
-/// one level in any channel, on at most `MAX_REFERENCE_DIFFERING_PIXELS_PER_MILLE` pixels of a
-/// thousand.
+/// At most one level in any channel, on at most `MAX_REFERENCE_DIFFERING_PIXELS_PER_MILLE` of the
+/// pixels.
 fn within_bound(difference: ImageDifference, pixels: u64) -> bool {
     difference.max_channel_delta <= MAX_REFERENCE_CHANNEL_DELTA
         && difference.differing_pixels * 1000 <= MAX_REFERENCE_DIFFERING_PIXELS_PER_MILLE * pixels
@@ -542,14 +517,13 @@ fn position_coordinates_stay_within_the_bound() {
         );
         differing += difference.differing_pixels;
     }
-    // The two routings do differ in the model (the offsets that are not on the sub-pixel grid
-    // move a few edge pixels by one level), so the bound is not met by two equal images.
+    // The two routings do differ in the model.
     assert!(differing > 0, "the model changed no pixel at any offset");
 }
 
 #[test]
 fn the_default_render_is_the_position_one() {
-    // An offset off the sub-pixel grid, so the two routings give different images.
+    // Off the sub-pixel grid, so the two routings differ.
     let surface = Size { w: 360, h: 780 };
     let (scene, atlases) = card_feed(surface, 0.3);
     let clear = Rgba(14, 14, 18, 255);

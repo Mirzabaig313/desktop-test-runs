@@ -1,20 +1,12 @@
-//! `run linux` and `run windows`: builds the app and starts the program that ships, in the app's folder,
-//! with its log on the terminal and the developer's own environment, which the tool neither changes nor
-//! prints.
+//! `run linux` and `run windows`: builds the app and starts it with its log on the terminal.
 //!
-//! On Linux the program runs under the port's guard (`System::supervise`): it ends with the tool,
-//! whether Ctrl-C or a signal to the tool alone, as an editor's stop button sends, ended that.
+//! On Linux the app ends with the tool, even when only the tool is killed ([`System::supervise`]).
+//! On Windows that would take a job object, whose calls need `unsafe`, so an app can outlive a tool
+//! that is killed. Ctrl-C ends a debug program there, but not a release program, which has no
+//! console.
 //!
-//! On Windows there is no such guard. Ctrl-C reaches a debug program, which shares the terminal's
-//! console, and not a release program, which has none. A tool that is ended alone leaves either
-//! running: what would end the program with it is a job object, whose calls need `unsafe`, which this
-//! crate forbids. The framework drops a log line nobody reads, but an app's own `println!` panics then,
-//! so an app that prints does not outlive the tool for long. The program's lines come through a pipe there, not through the terminal's own
-//! handles, which a program without a console may not be able to write to.
-//!
-//! With `--check` the program ends by itself, once it presented a frame and came to rest. Two of its
-//! lines are read, and only their numbers, by the rules of `read_check_verdict` in
-//! `scripts/build-desktop.sh`.
+//! With `--check` the app ends by itself once it has drawn a frame and come to rest. The rules for
+//! its lines are those of `read_check_verdict` in `scripts/build-desktop.sh`.
 
 use super::route::{Built, Purpose, Request};
 use crate::arguments::{Platform, RunOptions};
@@ -22,7 +14,7 @@ use crate::exit::Failure;
 use crate::output::Console;
 use crate::system::{Invocation, MAX_CHECK_RUN_MS, Status, System, announce};
 
-/// The most digits of a count in a check run's lines, so each fits a `u64`.
+/// Keeps a count within a `u64`.
 const MAX_COUNT_DIGITS: usize = 18;
 
 pub(super) fn run(
@@ -64,20 +56,23 @@ fn cannot_start() -> Failure {
     Failure::step_failed("the app cannot be started")
 }
 
-/// The result of a run from how the app ended: 0 is done, and each code of the two hosts
-/// (`framebind_linux::run`, `framebind_windows::run`) has its sentence.
+/// Turns the app's exit status into a result. The codes are those of `framebind_linux::run` and
+/// `framebind_windows::run`.
 pub(super) fn ended(platform: Platform, status: Status) -> Result<(), Failure> {
     let sentence = match status.code {
         Some(0) => return Ok(()),
         Some(2) => "the app refused to start; its line above says why".to_owned(),
+        Some(3) if platform == Platform::Windows => {
+            "neither Direct3D 11 nor Vulkan started; framebind doctor checks both".to_owned()
+        }
         Some(3) => "no Vulkan device draws here; framebind doctor checks the driver".to_owned(),
         Some(4) if platform == Platform::Windows => {
             "the app's window or its event loop failed; its line above says why".to_owned()
         }
         Some(4) => "no Wayland display; X11 sessions do not run 0.1.0 apps".to_owned(),
         Some(101) => "the app panicked".to_owned(),
-        // Windows' own codes, such as that of a DLL that is not there, are over 31 bits, and its
-        // pages give them so.
+        // Windows' own error codes, such as the one for a missing DLL, are negative here. They are
+        // documented in hexadecimal.
         Some(code) if code < 0 => {
             format!(
                 "the app ended with Windows' error {:#010X}",
@@ -90,7 +85,7 @@ pub(super) fn ended(platform: Platform, status: Status) -> Result<(), Failure> {
     Err(Failure::step_failed(sentence))
 }
 
-/// The check run: every line of the app goes on to standard error as it comes.
+/// Runs the app with `--check` and passes its lines on.
 fn check(request: &Request<'_>, app: Invocation) -> Result<(), Failure> {
     announce(&app, request.verbose);
     let mut verdict = Verdict::default();
@@ -121,18 +116,18 @@ fn check(request: &Request<'_>, app: Invocation) -> Result<(), Failure> {
     request.say("ok check")
 }
 
-/// What a check run's lines say so far.
+/// What the lines of a check run say so far.
 #[derive(Debug, Default)]
 pub(super) struct Verdict {
-    /// The frames presented since the start.
+    /// Frames presented since the start.
     presented: u64,
-    /// Set by the first line that decides: passed, or why not.
+    /// Set by the first line that decides.
     pub(super) outcome: Option<Result<(), &'static str>>,
 }
 
 impl Verdict {
-    /// Reads one line: `presented=<n>`, or `rest_frames=<n> rest_cpu_ticks=<n>`, which decides. Either
-    /// in another form fails the check, so a count that is not there never reads as zero.
+    /// Reads `presented=<n>` and `rest_frames=<n> rest_cpu_ticks=<n>`. The second one decides. A
+    /// malformed line fails the check, so a missing count never reads as zero.
     pub(super) fn read(&mut self, line: &str) {
         if self.outcome.is_some() {
             return;
@@ -156,8 +151,8 @@ impl Verdict {
             None => Err("the line about rest is malformed"),
             Some(_) if self.presented == 0 => Err("no frame was presented"),
             Some((frames, _)) if frames != 0 => Err("the app drew at rest"),
-            // The clock interrupt books a whole tick to what it finds running, so one alone can be
-            // chance (`framebind_host::driver::check`). The rule stays 0; the developer hears of it.
+            // The clock charges a whole tick to whatever runs when it fires, so one tick can be
+            // chance.
             Some((_, 1)) => Err(
                 "the app used the processor at rest, for one tick of the system's clock; on a busy \
                  machine that can be chance, so run the check once more",
@@ -168,7 +163,7 @@ impl Verdict {
     }
 }
 
-/// `text` as a count: 1 to [`MAX_COUNT_DIGITS`] digits and nothing else.
+/// At most [`MAX_COUNT_DIGITS`] digits and nothing else.
 fn count(text: &str) -> Option<u64> {
     let is_count = (1..=MAX_COUNT_DIGITS).contains(&text.len())
         && text.bytes().all(|byte| byte.is_ascii_digit());

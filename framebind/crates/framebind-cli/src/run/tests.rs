@@ -1,7 +1,3 @@
-//! `run` through the fake system: the device choice, the build for its ABI, install, launch,
-//! the process id and the log, with every exit code and the parsers' refusals. No test touches
-//! a device; every adb answer is a fixture.
-
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -30,14 +26,13 @@ const RESOLVE: [&str; 7] = [
     "android.intent.category.LAUNCHER",
 ];
 
-/// What a run said, each text with the number of tool runs made before it was said.
+/// Each text with the number of runs before it.
 type Said = Vec<(String, usize)>;
 
 fn exited(code: i32, output: &str) -> Captured {
     Captured::exited(code, output, "")
 }
 
-/// Answers `adb` with `arguments` on device `serial` (`-s <serial>` first).
 fn on_device(machine: &mut Machine, serial: &str, rest: &[&str], answer: Captured) {
     let mut arguments = vec!["-s", serial];
     arguments.extend_from_slice(rest);
@@ -49,7 +44,7 @@ fn devices(machine: &mut Machine, listing: &str) {
     machine.answer_adb(&["devices"], listing);
 }
 
-/// Everything a good run on device `serial` of `abi` asks, with process id 4242.
+/// Every answer a run needs, with the process id 4242.
 fn answer_device(machine: &mut Machine, serial: &str, abi: &str, profile: &str) {
     let line = format!("-Pframebind.abis={abi}");
     let task = if profile == "release" {
@@ -103,7 +98,6 @@ fn answer_device(machine: &mut Machine, serial: &str, abi: &str, profile: &str) 
     );
 }
 
-/// One attached device, `SERIAL` on `abi`, and a good run.
 fn one_device(os: Os, abi: &str) -> Machine {
     let mut machine = Machine::new(os);
     devices(&mut machine, LISTED);
@@ -135,7 +129,6 @@ fn assert_failure(result: Result<(), Failure>, outcome: Outcome, message: &str) 
     assert_eq!(failure.message(), Some(message));
 }
 
-/// The arguments of every adb run, after the program name.
 fn adb_runs(machine: &Machine) -> Vec<Vec<String>> {
     machine
         .runs()

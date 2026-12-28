@@ -1,57 +1,12 @@
-//! How a frame is drawn, as plain values: which layout the packer gave the ring, and the steps
-//! that bind, push and draw it, in order. [`plan_draws`] makes the steps without a device, so the
-//! order of pass A and pass B, the runs, the glyph numbers and the overflow frame are tested
-//! without one; `frame.rs` carries each step out with the matching Vulkan call.
+//! Turns a packed frame into the steps that bind, push and draw it, in order ([`plan_draws`]).
+//! Backends carry out the steps.
 //!
-//! **Three layouts.** The recorder branches on [`Packed::split`] first
-//! ([`FrameLayout::of`]):
-//!
-//! - not split (the opaque path is off, or the full-ring rule packed the frame unsplit, the
-//!   overflow frame): [`FrameLayout::Plain`], drawn in the colour-only pass, batch by batch, as
-//!   every frame was drawn before the opaque path;
-//! - split and sequenced: [`FrameLayout::Depth`], one render pass with a depth attachment. Pass A
-//!   draws the whole opaque array in one instanced draw, nearest first, with depth test and
-//!   write; pass B draws every batch in the scene's order with the depth-testing variants of the
-//!   pipelines, which never write depth, so a blended primitive under a later interior fails the
-//!   test and is never shaded;
-//! - split and not sequenced (the device has no depth, or the frame's numbers pass
-//!   `MAX_DEPTH_SEQUENCE`): [`FrameLayout::Runs`], the colour-only pass again. Each run draws its
-//!   interiors, then its pieces, which is painter's order because the packer ended the run where
-//!   a new interior would overlap a piece.
-//!
-//! **The lab.** Replay draws a plain or runs frame in the lab's colour-only pass and a depth
-//! frame in the lab's depth pass, which exists only in depth mode; the partial check and the
-//! readback checks draw plain and runs frames only (a depth frame takes the whole surface, so
-//! the partial check would compare a full redraw with a full redraw). The opaque check packs
-//! three frames of its own, so it runs on any app frame (`lab.rs`, in a build with the lab).
-//!
-//! **A split frame's quad batch.** In a split frame `batch.range` indexes the scene's quads, not
-//! the quad array, which holds from none to four pieces for each. The plan maps through
-//! [`Run::source`] and [`Run::pieces`]: a quad batch draws the runs that begin among its quads,
-//! and a run that reaches into the next quad batch (nothing of another kind lies between them)
-//! draws once, at the first.
-//!
-//! **Glass.** How a frame's glass surfaces are drawn is an input ([`GlassForm`]), which a backend
-//! chooses for each frame. A surface is drawn as glass, from the ring's placed array with the glass
-//! pipeline, reading its glass layer's backdrop target; or as its fallback quad, from the glass array
-//! with the quad pipeline of the frame's pass. A glass batch is split where the one turns to the
-//! other and where the layer changes, since each layer has a target to bind. The packer never cuts a
-//! fallback quad: in a split frame it draws whole, as a quad with no interior does, with depth under
-//! its own number, and in runs after a run that the glass batch ended. Glass is never opaque: it has no
-//! interior, so nothing under it is hidden by it. In the depth pass it draws with a pipeline of its own,
-//! under its number too: its instance feeds the 16 attributes every device takes, so the number is no
-//! attribute, and each run of surfaces pushes the number its slot 0 would have ([`Step::GlassBase`]).
-//!
-//! **Glyph numbers.** A grey glyph instance has no room for its paint-order number, so each glyph
-//! batch pushes its own (`sequence_base`) in pass B. The numbers come from the same
-//! [`Sequencer`] the packer numbered the instances with, advanced by every batch of the frame,
-//! first, before the batch can be skipped for a missing atlas or an empty range: a skipped batch
-//! still used its numbers, and every later batch's depends on them.
+//! In a split frame a batch's range indexes the scene's quads, while the quad array holds pieces.
+//! The [`Run`]s map one to the other: a quad batch draws the runs that begin in it.
 
 use std::ops::Range;
 
-use crate::backend::Atlas;
-use crate::backend::{SlotSet, TextureSlot};
+use crate::backend::{Atlas, SlotSet, TextureSlot};
 use crate::clip::PixelRect;
 #[cfg(any(test, feature = "lab"))]
 use crate::damage::Damage;
@@ -66,8 +21,7 @@ use crate::pack::{
     pack_split, pack_with,
 };
 use crate::pipelines::{PipelineSet, RenderPassUse};
-use crate::scene::{Batch, Kind, Scene, kind_index};
-use crate::scene::{Clipped, Picture};
+use crate::scene::{Batch, Clipped, Kind, Picture, Scene, kind_index};
 
 #[cfg(any(test, feature = "glass"))]
 pub(crate) mod glass;
@@ -93,14 +47,12 @@ pub(crate) use self::lab::{
     LabFeatures, SkippedFrame, lab_users_run, replay_skip_counts_warning, skip_counts_warning,
 };
 
-/// How a frame's glass surfaces are drawn: an input of the packer, the damage walk, the draw plan and
-/// the cost model, which a backend chooses for each frame.
+/// How a frame's glass surfaces are drawn.
 #[derive(Clone, Copy)]
 pub(crate) enum GlassForm<'a> {
-    /// Each as its fallback quad: a backend that does not run the glass pass.
+    /// Every surface as its fallback quad.
     Fallback,
-    /// As glass each surface that the frame's glass plan gives a backdrop, and every other one as its
-    /// fallback quad.
+    /// The surfaces that the plan gives a backdrop as glass, and the others as their fallback.
     #[cfg_attr(
         not(any(test, feature = "glass")),
         expect(dead_code, reason = "a build with no glass pass has no plan to give")
@@ -108,19 +60,19 @@ pub(crate) enum GlassForm<'a> {
     Pass(&'a GlassPlan),
 }
 
-/// Surfaces of one glass batch that one draw draws.
+/// Consecutive glass surfaces that one draw can cover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GlassRun {
-    /// The first one's index in the scene's glass list; the others follow it.
+    /// The first surface's index in the scene's glass list.
     pub(crate) first: u32,
-    /// The glass layer whose target they read; `None` when they are fallback quads.
+    /// The glass layer they sample. `None` for fallback quads.
     pub(crate) layer: Option<u8>,
-    /// Their slots: in the placed array, or in the glass array for fallback quads.
+    /// Slots of the placed array, or of the glass array for fallback quads.
     pub(crate) slots: Range<u32>,
 }
 
 impl<'a> GlassForm<'a> {
-    /// How many slots the placed array has.
+    /// The length of the placed array.
     pub(crate) fn placed_count(self) -> u32 {
         match self {
             GlassForm::Fallback => 0,
@@ -128,7 +80,7 @@ impl<'a> GlassForm<'a> {
         }
     }
 
-    /// The placed array's instances of `scene`, in order.
+    /// The instances of the placed array.
     pub(crate) fn placed_instances(
         self,
         scene: &'a Scene,
@@ -141,8 +93,7 @@ impl<'a> GlassForm<'a> {
             .flat_map(move |plan| plan.placed_instances(scene))
     }
 
-    /// The scene's quads that the frame's backdrops draw, from the first one to the last; empty when it
-    /// draws none.
+    /// The range of scene quads that the backdrops draw, with gaps included.
     pub(crate) fn backdrop_quads(self) -> Range<u32> {
         match self {
             GlassForm::Fallback => 0..0,
@@ -150,8 +101,7 @@ impl<'a> GlassForm<'a> {
         }
     }
 
-    /// Glass surface `glass`'s slot in the placed array and its glass layer; `None` when it is drawn
-    /// as its fallback quad.
+    /// The slot of `glass` in the placed array, and its glass layer. `None` for a fallback.
     pub(crate) fn placed(self, glass: usize) -> Option<(u32, u8)> {
         match self {
             GlassForm::Fallback => None,
@@ -159,7 +109,7 @@ impl<'a> GlassForm<'a> {
         }
     }
 
-    /// The reach of the surface in slot `slot` of the placed array.
+    /// The reach of the surface in `slot` of the placed array.
     pub(crate) fn placed_reach(self, slot: u32) -> PixelRect {
         match self {
             GlassForm::Fallback => PixelRect::EMPTY,
@@ -167,7 +117,7 @@ impl<'a> GlassForm<'a> {
         }
     }
 
-    /// `damage`, a frame's own, with the pixels of each surface drawn as glass whose reach it meets.
+    /// Adds the pixels of each glass surface whose reach `damage` meets.
     #[cfg(any(test, feature = "lab"))]
     #[cfg_attr(
         all(not(test), target_os = "ios"),
@@ -183,7 +133,7 @@ impl<'a> GlassForm<'a> {
         }
     }
 
-    /// The surfaces drawn as glass from the last frame's blur.
+    /// How many surfaces draw with the last frame's blur.
     pub(crate) fn reused_surfaces(self) -> usize {
         match self {
             GlassForm::Fallback => 0,
@@ -191,9 +141,8 @@ impl<'a> GlassForm<'a> {
         }
     }
 
-    /// The draws of the glass batch `batch` (a range of the scene's glass list), in order, with the
-    /// first `kept` slots of the placed array in the ring. A surface whose slot the ring dropped is
-    /// drawn as its fallback.
+    /// The draws of a glass batch, in order. A surface whose slot is not among the first `kept`,
+    /// because the ring was full, draws its fallback.
     pub(crate) fn runs(
         self,
         batch: Range<u32>,
@@ -224,8 +173,7 @@ impl<'a> GlassForm<'a> {
     }
 }
 
-/// The byte offset of `sequence_base` in the push constant block of `common.wgsl`: after the
-/// viewport and the atlas size, 2 `f32` each.
+/// The offset of `sequence_base` in the push constants of `common.wgsl`.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -235,14 +183,16 @@ impl<'a> GlassForm<'a> {
 )]
 pub(crate) const SEQUENCE_BASE_OFFSET: u32 = 16;
 
-/// How the packer laid out a frame's instances in the ring, which decides how it is drawn.
+/// How the instances lie in the ring, which decides how the frame is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameLayout {
-    /// Each scene instance is one ring instance and the opaque array is empty.
+    /// One ring instance per scene instance.
     Plain,
-    /// Split, with no numbers: interiors and pieces drawn run by run in the colour-only pass.
+    /// Split, without numbers. Each run draws its interiors, then its pieces, in the colour-only
+    /// pass.
     Runs,
-    /// Split and numbered: pass A and pass B in the depth pass.
+    /// Split and numbered, in the depth pass. Pass A draws all interiors, nearest first, with depth
+    /// write. Pass B draws everything else in scene order with the depth test only.
     Depth,
 }
 
@@ -254,9 +204,7 @@ pub(crate) enum FrameLayout {
     )
 )]
 impl FrameLayout {
-    /// The layout of a packed frame. `split` decides first: a frame that is not split is plain
-    /// whatever else the packer says, which keeps the overflow frame (`split_skipped`) in the
-    /// colour-only pass.
+    /// The layout the packer chose.
     pub(crate) fn of(packed: &Packed) -> Self {
         match (packed.split, packed.sequenced) {
             (false, _) => FrameLayout::Plain,
@@ -265,7 +213,7 @@ impl FrameLayout {
         }
     }
 
-    /// The render pass the layout is drawn in.
+    /// The render pass that draws it.
     pub(crate) fn pass(self) -> RenderPassUse {
         match self {
             FrameLayout::Depth => RenderPassUse::ColourDepth,
@@ -273,13 +221,8 @@ impl FrameLayout {
         }
     }
 
-    /// What a frame of this layout redraws, given what its image's damage asks for. A depth frame
-    /// takes the whole surface: the region pass loads the image and has no depth attachment, so
-    /// it cannot draw the depth pipelines, and a pass of its own would have to clear depth over
-    /// the render area and keep pass A's order inside it. The frame's damage hashes are those of
-    /// the unsplit frame (the packer hashes the scene's instances, not the pieces), so the history
-    /// stays sound only if a split frame's pixels equal the unsplit frame's: the device readback
-    /// checks that.
+    /// What to redraw when the damage asks for `plan`. The pass that loads the image has no depth
+    /// attachment, so a depth frame is always redrawn in full.
     #[cfg(any(test, feature = "lab"))]
     pub(crate) fn pass_plan(self, plan: PassPlan) -> PassPlan {
         match self {
@@ -289,11 +232,8 @@ impl FrameLayout {
     }
 }
 
-/// Whether the opaque path is started on this device: the config's numbering is on
-/// (`sequence_numbers`, which the path's start sets and a failed flat pipeline clears), the flat
-/// pipeline exists, and stage 1's clamped set draws (a strip is a quad drawn by its clamped
-/// shader). It is what lets a frame be cut (`VulkanBackend::split_surface`) and what the opaque
-/// check needs before it can compare stage 2's own packings.
+/// Whether the backend can draw split frames: numbering is on, the flat pipeline exists, and the
+/// clamped shaders, which draw the strips, are in use.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -309,7 +249,7 @@ pub(crate) fn opaque_path_ready(
     sequence_numbers && has_opaque_runs && pipeline_set == PipelineSet::Clamped
 }
 
-/// How the frame about to be packed is to be packed.
+/// How to pack a frame.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -319,13 +259,13 @@ pub(crate) fn opaque_path_ready(
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Packing {
-    /// As before the opaque path: one ring instance for each scene instance, no numbers.
+    /// One ring instance per scene instance, without numbers.
     Plain,
-    /// Cut into interiors and pieces, in the given ordering.
+    /// Quads cut into interiors and strips.
     Split(FrameOrdering),
 }
 
-/// What the backend knows when it picks the packing.
+/// What [`choose_packing`] needs to know.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -337,18 +277,14 @@ pub(crate) enum Packing {
 pub(crate) struct PackingAsk {
     /// The config asked for paint-order numbers.
     pub(crate) sequence_numbers: bool,
-    /// The frame may be cut: the opaque path is on, this is the app's own frame, and the pipelines
-    /// and the swapchain the cut needs exist.
+    /// The frame may be split.
     pub(crate) split: bool,
-    /// A split frame is drawn with depth on this device.
+    /// The device can draw a split frame with depth.
     pub(crate) depth: bool,
 }
 
-/// The packing for a frame. Numbers are wanted only for a split frame drawn with depth: a split
-/// frame drawn in runs has no use for them, and a frame that is not split (the retention check's
-/// marker, held and copy frames, or the path not in use) draws plain, which reads none. `numbers_fit`
-/// says whether the frame's numbers are within the depth convention (and counts the frame's
-/// warning when they are not), so it runs at most once, and only when numbers are wanted.
+/// The packing for a frame. `numbers_fit` is called only when the frame would be drawn with depth,
+/// since it also counts a warning.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -368,7 +304,7 @@ pub(crate) fn choose_packing(ask: PackingAsk, numbers_fit: impl FnOnce() -> bool
     })
 }
 
-/// What [`pack_frame`] packs, and how.
+/// The input of [`pack_frame`].
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -378,19 +314,16 @@ pub(crate) fn choose_packing(ask: PackingAsk, numbers_fit: impl FnOnce() -> bool
 )]
 pub(crate) struct PackRequest<'a> {
     pub(crate) ring: &'a Ring,
-    /// The frame in flight whose ring slice is written.
+    /// The index of the frame in flight, which picks its region of the ring.
     pub(crate) frame: u32,
     pub(crate) scene: &'a Scene,
-    /// How its glass surfaces are drawn.
     pub(crate) glass: GlassForm<'a>,
     pub(crate) packing: Packing,
-    /// The surface a split frame is cut for.
+    /// The surface that clips are snapped to.
     pub(crate) surface: Size,
 }
 
-/// Packs the frame the way `request.packing` says, with the damage `tracking` when there is one.
-/// A split frame writes its runs into `runs`; every other packing leaves `runs` as it is, and the
-/// plan reads it only for a split layout.
+/// Packs a frame. `runs` is written only when it is split.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -429,36 +362,31 @@ pub(crate) fn pack_frame(
     }
 }
 
-/// A pipeline a step binds, named by what it draws and where, not by its handle.
+/// A pipeline, named by what it draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PipelineRef {
-    /// The pipeline of `kind` in the colour-only pass, from the set the frame draws with.
+    /// The pipeline of a kind in the colour-only pass.
     Kind(PipelineSet, Kind),
-    /// The pipeline of a line of `route` in the given pass.
+    /// A line pipeline.
     Line(LineRoute, RenderPassUse),
-    /// The glass pipeline in the colour-only pass, reading the backdrop target of glass layer `layer`.
+    /// The glass pipeline of the colour-only pass, reading the target of `layer`.
     Glass { layer: u8 },
-    /// Pass B's depth-testing glass pipeline, reading the backdrop target of glass layer `layer`.
+    /// The glass pipeline of pass B, reading the target of `layer`.
     GlassPassB { layer: u8 },
-    /// Pass B's depth-testing pipeline of `kind` (not a line).
+    /// Another pipeline of pass B. Lines have their own.
     PassB(Kind),
-    /// The flat opaque pipeline of the pass: depth test and write in the depth pass (pass A), no
-    /// depth in the colour-only pass (runs).
+    /// The flat pipeline for interiors. Tests and writes depth in the depth pass.
     Opaque(RenderPassUse),
 }
 
-/// The pipeline layout a bind uses: the plain one has no descriptor set, the glyph one has the
-/// set of one atlas.
+/// `Plain` has no descriptor set, and `Glyph` has one texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BindLayout {
     Plain,
     Glyph,
 }
 
-/// What binding a pipeline carries besides the pipeline: which layout it was made with, whose
-/// atlas size its push constants hold, and which atlas's descriptor set it binds. The glass pipeline
-/// samples no atlas: the backend that draws it binds its layer's target and pushes that target's size
-/// in their place.
+/// What a pipeline needs bound besides the instances.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Binding {
     pub(crate) layout: BindLayout,
@@ -467,13 +395,9 @@ pub(crate) struct Binding {
 }
 
 impl PipelineRef {
-    /// The layout, push constants and descriptor set of this pipeline's bind. They follow the
-    /// scene kind the pipeline draws: a glyph kind samples its own atlas through the glyph
-    /// layout; every other pipeline, the flat opaque ones included, samples nothing, uses the
-    /// plain layout and pushes the viewport only (its atlas size is the grey one, unread). A
-    /// picture samples its slot's texture through the glyph layout with no atlas set: each
-    /// [`Step::Texture`] binds the slot's set and pushes the texture's size, so the grey atlas
-    /// size the bind pushes is unread.
+    /// A picture uses the glyph layout but no atlas: [`Step::Texture`] binds its slot. Glass uses
+    /// neither: the backend binds the layer's target. A pipeline that samples no atlas ignores the
+    /// pushed size.
     pub(crate) fn binding(self) -> Binding {
         let kind = match self {
             PipelineRef::Kind(_, kind) | PipelineRef::PassB(kind) => Some(kind),
@@ -501,30 +425,23 @@ impl PipelineRef {
     }
 }
 
-/// One thing a frame's recording does with the ring, in order.
+/// One step of recording a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
-    /// Bind `pipeline` with its push constants and descriptor set, and ring array `array` as the
-    /// instance buffer.
+    /// Binds a pipeline with its push constants and descriptor set, and ring array `array`.
     Bind { pipeline: PipelineRef, array: usize },
-    /// Push the paint-order number of the grey glyph batch about to be drawn.
+    /// Pushes the paint-order number of the next grey glyph batch.
     GlyphBase(u32),
-    /// Push, for the bound pass B glass pipeline, what the slot of each surface of the next draw adds to
-    /// for its paint-order number, wrapping: the number stamped into it at `PLACED_GLASS_SEQUENCE`.
+    /// Pushes, for pass B's glass, the number to add to a slot to get its paint-order number.
+    /// Wraps.
     GlassBase(u32),
-    /// Bind the texture of picture slot `slot` for the bound picture pipeline, and push its width
-    /// and height as the atlas size, for the draws that follow until the next step of this kind.
-    /// It comes after the bind and before each run of pictures of one slot.
+    /// Binds a picture slot's texture and pushes its size, for the draws until the next such step.
     Texture(TextureSlot),
-    /// Draw `count` instances of the bound array from instance `first`.
+    /// Draws `count` instances of the bound array, starting at `first`.
     Draw { first: u32, count: u32 },
 }
 
-/// What the packer made of the frame a draw walk draws: the ring offsets and counts of its
-/// arrays, the layout it gave them, and its runs (empty unless the layout is split). The walk
-/// reads no backend state for these, so a caller may draw a packing that is not the backend's
-/// own frame. The walk does read the backend's `line_routes`, filled for the app frame's kept lines, which
-/// every packing of the same scene shares.
+/// A packed frame, which need not be the backend's own: the lab packs others.
 #[cfg_attr(
     target_os = "ios",
     expect(
@@ -534,70 +451,60 @@ pub(crate) enum Step {
 )]
 #[derive(Clone, Copy)]
 pub(crate) struct PackedFrame<'a> {
-    /// Where each ring array starts and how many instances it holds.
+    /// `(byte offset, count)` per ring array.
     pub(crate) offsets: [(u64, u32); ARRAYS],
-    /// How the packer laid out the ring.
     pub(crate) layout: FrameLayout,
-    /// The frame's runs; empty unless the layout is split.
+    /// Empty unless the layout is split.
     pub(crate) runs: &'a [Run],
 }
 
-/// What a frame's steps are made from.
+/// The input of [`plan_draws`].
 pub(crate) struct DrawPlan<'a> {
-    /// How the packer laid out the ring.
     pub(crate) layout: FrameLayout,
-    /// The pipeline set the colour-only kinds draw with.
+    /// The pipelines of the colour-only pass.
     pub(crate) set: PipelineSet,
-    /// The atlases a glyph batch may sample.
+    /// The atlases that may be sampled.
     pub(crate) atlases: AtlasUse,
-    /// How the frame's glass surfaces are drawn, as the packer was told.
+    /// As the packer was told.
     pub(crate) glass: GlassForm<'a>,
-    /// How many instances each ring array kept.
+    /// The instances kept in each ring array.
     pub(crate) counts: [u32; ARRAYS],
-    /// The frame's runs; empty unless the layout is split.
+    /// Empty unless the layout is split.
     pub(crate) runs: &'a [Run],
-    /// The routes of the frame's lines, when the clamped set routes them.
+    /// The routes of the lines, for the clamped set and the depth pass.
     pub(crate) routes: &'a LineRoutes,
-    /// The slots of the frame's pictures, and which of them hold a texture.
     pub(crate) textures: PictureTextures<'a>,
 }
 
-/// Counted once for a frame in which a picture's slot holds no texture: nothing is drawn for that
-/// picture, and its slot is one of [`PlannedFrame::missing_pictures`].
+/// A picture was not drawn because its slot has no texture. Counted once per frame.
 pub(crate) const WARN_PICTURE_MISSING: &str = "PictureMissing";
 
-/// Where a frame's pictures take their texels from, as the draw plan reads it.
+/// The pictures of a frame and their textures.
 #[derive(Clone, Copy)]
 pub(crate) struct PictureTextures<'a> {
-    /// The scene's pictures in push order: a picture batch's range indexes them. A picture past
-    /// the list draws nothing.
+    /// The scene's pictures, in push order.
     pub(crate) pictures: &'a [Clipped<Picture>],
-    /// The slots that hold a texture the backend can bind. A picture of any other slot draws
-    /// nothing.
+    /// The slots that have a texture.
     pub(crate) held: SlotSet,
 }
 
-/// What [`plan_draws`] found besides the steps it gave.
+/// The pictures that [`plan_draws`] left out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PlannedFrame {
-    /// The slots of the pictures that drew nothing because their slot holds no texture: the slots
-    /// the frame marks failed. A slot at or past [`crate::backend::MAX_PICTURE_TEXTURES`] has no
-    /// place in the set; [`Self::any_missing`] still counts it.
+    /// Slots that a picture used but that have no texture.
     pub(crate) missing_pictures: SlotSet,
-    /// Whether any picture drew nothing for want of a texture, its slot in the set or not.
+    /// Also set for a slot that is out of range and so not in the set.
     pub(crate) any_missing: bool,
 }
 
 impl PlannedFrame {
-    /// The frame's one warning for its missing pictures, however many pictures and slots it
-    /// has; `None` when every picture found its texture.
+    /// The warning to count for the frame, if any.
     pub(crate) fn warning(self) -> Option<&'static str> {
         self.any_missing.then_some(WARN_PICTURE_MISSING)
     }
 }
 
-/// The runs of `range` (a picture batch's range of `pictures`) whose pictures share one slot, each
-/// with that slot, in order. A picture past `pictures` ends the runs.
+/// Splits a picture batch into runs that share a slot.
 pub(crate) fn picture_runs(
     pictures: &[Clipped<Picture>],
     range: Range<u32>,
@@ -605,23 +512,31 @@ pub(crate) fn picture_runs(
     let end = range
         .end
         .min(u32::try_from(pictures.len()).unwrap_or(u32::MAX));
-    let slot_of = move |i: u32| pictures[i as usize].item.texture;
+    runs_by(range.start..end, |i| pictures[i as usize].item.texture)
+}
+
+/// Splits `range` into runs for which `key` returns the same value, in order.
+pub(crate) fn runs_by<K: Copy + PartialEq>(
+    range: Range<u32>,
+    key: impl Fn(u32) -> K,
+) -> impl Iterator<Item = (K, Range<u32>)> {
+    let end = range.end;
     let mut next = range.start;
     std::iter::from_fn(move || {
         if next >= end {
             return None;
         }
-        let (slot, first) = (slot_of(next), next);
+        let start = next;
+        let this = key(start);
         next += 1;
-        while next < end && slot_of(next) == slot {
+        while next < end && key(next) == this {
             next += 1;
         }
-        Some((slot, first..next))
+        Some((this, start..next))
     })
 }
 
-/// Gives each step of the frame to `emit`, in order: pass A for a depth frame, then every batch
-/// of `batches`. It allocates nothing. It returns the slots of the pictures it drew nothing for.
+/// Gives `emit` the steps that draw the frame: pass A for a depth frame, then every batch.
 pub(crate) fn plan_draws(
     plan: &DrawPlan<'_>,
     batches: &[Batch],
@@ -647,24 +562,22 @@ pub(crate) fn plan_draws(
     }
 }
 
-/// The state of one walk over a frame's batches.
 struct Walk<'a, F> {
     plan: &'a DrawPlan<'a>,
     emit: &'a mut F,
-    /// The pipeline and array bound last: a step binds only when they change.
+    /// The pipeline and array bound last, so that they are not bound again.
     bound: Option<(PipelineRef, usize)>,
-    /// The frame's numbers, for a depth frame.
+    /// `Some` for a depth frame.
     sequencer: Option<Sequencer>,
-    /// The first run no quad batch has drawn.
+    /// The first run not drawn yet.
     next_run: usize,
-    /// The slots of the pictures drawn as nothing, for want of a texture.
     missing: SlotSet,
-    /// Whether any picture was drawn as nothing, a slot past the set's bound included.
+    /// Also set for a slot that is out of range and so not in `missing`.
     any_missing: bool,
 }
 
 impl<F: FnMut(Step)> Walk<'_, F> {
-    /// Pass A: every interior in one instanced draw, nearest first.
+    /// Draws every interior at once, nearest first.
     fn pass_a(&mut self) {
         if self.plan.layout != FrameLayout::Depth {
             return;
@@ -673,10 +586,8 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         self.draw_slots(opaque, OPAQUE_ARRAY, 0..self.plan.counts[OPAQUE_ARRAY]);
     }
 
-    /// One batch of the scene, in draw order.
     fn batch(&mut self, batch: &Batch) {
-        // First, before any return below: a skipped batch still used its numbers, and the
-        // numbers of every later batch count from them.
+        // First of all, since a skipped batch uses up its numbers too.
         let base = self.sequencer.as_mut().map(|s| s.batch(batch));
         if !self.has_atlas(batch.kind) {
             return;
@@ -691,18 +602,17 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         }
     }
 
-    /// Whether a batch of `kind` has an atlas to sample, or needs none.
+    /// Whether the atlas of `kind` is ready, if it needs one.
     fn has_atlas(&self, kind: Kind) -> bool {
         match kind {
             Kind::Glyph => self.plan.atlases.grey,
             Kind::ColorGlyph => self.plan.atlases.color,
-            // A picture's texture is its slot's, which each run checks for itself.
+            // Pictures check their slot's texture later.
             Kind::Shadow | Kind::Glass | Kind::Quad | Kind::Picture | Kind::Line => true,
         }
     }
 
-    /// The pipeline that draws the ring array of `kind`: pass B's in a depth frame, else the set's.
-    /// Glass takes the quad's: its array holds its fallback quads.
+    /// Glass uses the quad pipeline: its array holds the fallback quads.
     fn pipeline_of(&self, kind: Kind) -> PipelineRef {
         let kind = match kind {
             Kind::Glass => Kind::Quad,
@@ -714,15 +624,13 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         }
     }
 
-    /// The part of `batch` the ring kept: instances past the ring's budget were dropped.
+    /// The part of `batch` that the ring kept.
     fn kept(&self, batch: &Batch) -> Option<Range<u32>> {
         let count = self.plan.counts[kind_index(batch.kind)];
         let end = batch.range.end.min(count);
         (end > batch.range.start).then_some(batch.range.start..end)
     }
 
-    /// A batch of shadows, glyphs or colour glyphs, or of quads in a plain frame: one draw. A grey glyph batch of a depth frame pushes its number first, whether or not its
-    /// pipeline was already bound.
     fn instances(&mut self, batch: &Batch, base: Option<u32>) {
         let Some(range) = self.kept(batch) else {
             return;
@@ -735,8 +643,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         self.draw(range);
     }
 
-    /// A batch of pictures: for each run of one slot, the slot's texture, then one draw. A run
-    /// whose slot holds no texture draws nothing and its slot is marked missing.
+    /// One draw per run of one slot.
     fn pictures(&mut self, batch: &Batch) {
         let Some(range) = self.kept(batch) else {
             return;
@@ -754,9 +661,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         }
     }
 
-    /// A batch of glass: one draw for each run of surfaces drawn as glass from one layer's target, and
-    /// one for each run of fallback quads. `base` is the number of the batch's first surface in a depth
-    /// frame, in which each run of the first sort pushes its own.
+    /// One draw per run of surfaces that share a target, or that are all fallback quads.
     fn glass(&mut self, batch: &Batch, base: Option<u32>) {
         let kept = self.plan.counts[PLACED_GLASS_ARRAY];
         for run in self.plan.glass.runs(batch.range.clone(), kept) {
@@ -768,7 +673,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
                     let number = base + (run.first - batch.range.start);
                     self.bind(PipelineRef::GlassPassB { layer }, PLACED_GLASS_ARRAY);
                     (self.emit)(Step::GlassBase(number.wrapping_sub(run.slots.start)));
-                    // Every slot is one the ring kept: a surface of one it dropped is in no such run.
+                    // `runs` only gives slots that the ring kept.
                     self.draw(run.slots);
                 }
                 (None, _) => {
@@ -779,8 +684,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         }
     }
 
-    /// A batch of lines. Under the clamped set, and in the depth pass, each run of lines with one
-    /// route is one draw with its route's pipeline; otherwise the batch is one draw.
+    /// One draw per run of one route, or one in all when lines are not routed.
     fn lines(&mut self, batch: &Batch) {
         let Some(range) = self.kept(batch) else {
             return;
@@ -799,7 +703,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         }
     }
 
-    /// A quad batch of a split frame: the runs that begin among its quads.
+    /// Draws the runs that begin in `batch`.
     fn quad_runs(&mut self, batch: &Batch) {
         if batch.range.end <= batch.range.start {
             return;
@@ -814,8 +718,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         }
     }
 
-    /// One run: its interiors, in paint order, when the frame is drawn in runs (a depth frame
-    /// drew them all in pass A), then its pieces.
+    /// A depth frame has drawn the interiors in pass A.
     fn run(&mut self, run: &Run) {
         if self.plan.layout == FrameLayout::Runs {
             let opaque = PipelineRef::Opaque(RenderPassUse::ColourOnly);
@@ -825,9 +728,7 @@ impl<F: FnMut(Step)> Walk<'_, F> {
         self.draw_slots(quads, kind_index(Kind::Quad), run.pieces.clone());
     }
 
-    /// `slots` of ring array `array` with `pipeline`, held to the instances the ring kept, as
-    /// [`Self::kept`] holds a batch: a step never draws past `counts`, whatever the runs say.
-    /// Nothing for no slot.
+    /// Draws `slots`, cut to what the ring kept.
     fn draw_slots(&mut self, pipeline: PipelineRef, array: usize, slots: Range<u32>) {
         let end = slots.end.min(self.plan.counts[array]);
         if end <= slots.start {

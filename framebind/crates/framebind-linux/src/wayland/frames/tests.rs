@@ -1,5 +1,4 @@
-//! The frame source over a recording surface and the fake backend: which requests reach the
-//! surface, between which backend calls, and on which thread.
+//! The frame source over a recording surface and the fake backend.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -16,7 +15,6 @@ use framebind_render::scene::Scene;
 use super::{FrameSource, FrameSurface};
 use crate::test_support::fonts;
 
-/// A request on the surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sent {
     Frame,
@@ -25,15 +23,15 @@ enum Sent {
     Destination(i32, i32),
 }
 
-/// Sends each request, with how many backend calls came before it and the thread it was made on.
+/// Records each request with the number of backend calls before it and its thread.
 struct RecordingSurface {
     sent: Sender<(Sent, usize, String)>,
     calls: Arc<Mutex<Vec<Call>>>,
-    /// Whether the compositor showed every commit; true unless a test says otherwise.
+    /// Whether the compositor has shown every commit.
     shown: AtomicBool,
-    /// How many callbacks were asked for that are no tick.
+    /// The number of callbacks requested that are not ticks.
     shown_asked: AtomicUsize,
-    /// How many ticks were asked for that no present carries.
+    /// The number of ticks requested without a present.
     alone_asked: AtomicUsize,
 }
 
@@ -76,15 +74,13 @@ impl FrameSurface for RecordingSurface {
     }
 }
 
-/// The backends' size in these tests.
 const SIZE: Size = Size { w: 400, h: 300 };
 
-/// Another buffer size.
 const LARGER: Size = Size { w: 800, h: 600 };
 
 type SentRequests = Receiver<(Sent, usize, String)>;
 
-/// A frame source over a recording surface that numbers its requests by `probe`'s calls.
+/// A frame source over a recording surface that counts the calls of `probe`.
 fn frames(probe: &Probe) -> (FrameSource<RecordingSurface>, SentRequests) {
     let (sent, requests) = channel();
     let surface = RecordingSurface {
@@ -97,7 +93,7 @@ fn frames(probe: &Probe) -> (FrameSource<RecordingSurface>, SentRequests) {
     (FrameSource::new(surface), requests)
 }
 
-/// The requests so far, each with how many backend calls came before it.
+/// The requests so far, each with the number of backend calls before it.
 fn sent(requests: &SentRequests) -> Vec<(Sent, usize)> {
     requests.try_iter().map(|(sent, n, _)| (sent, n)).collect()
 }
@@ -106,7 +102,7 @@ fn packet() -> FramePacket {
     FramePacket::new(Scene::default(), Vec::new(), Rgba(0, 0, 0, 255))
 }
 
-/// Marks a tick as wanted, as `FrameSource::ask` does, without a render thread.
+/// Marks a tick as wanted, without a render thread.
 fn want(frames: &FrameSource<RecordingSurface>) {
     let want = &frames.requests.wanted;
     want.store(true, std::sync::atomic::Ordering::Release);
@@ -126,7 +122,7 @@ fn the_present_carries_a_wanted_tick() {
     assert_eq!(sent(&requests), [(Sent::Flush, 2)], "none was wanted");
 }
 
-/// What the background's rule counts on: the tick, or a callback of its own.
+/// The tick, or a callback of its own.
 #[test]
 fn every_present_asks_for_one_callback() {
     let (fake, probe) = FakeBackend::new();
@@ -155,8 +151,7 @@ fn every_present_asks_for_one_callback() {
     );
 }
 
-/// A purge presents up to twice, and its callback goes with the first: a commit after it asks about
-/// the last.
+/// A purge presents up to twice, and its callback comes with the first.
 #[test]
 fn a_purge_of_two_presents_asks_about_its_last() {
     let (fake, probe) = FakeBackend::new();
@@ -175,7 +170,7 @@ fn a_purge_of_two_presents_asks_about_its_last() {
     assert_eq!(surface.shown_asked.load(Ordering::SeqCst), 2);
 }
 
-/// Mesa's present would wait for the frame before, and the close for the render thread.
+/// Mesa's present would wait for the frame before.
 #[test]
 fn an_unshown_background_window_gets_no_present() {
     let (fake, probe) = FakeBackend::new();
@@ -219,7 +214,7 @@ fn an_unshown_background_window_gets_no_present() {
     assert_eq!(calls(), [nothing_kept]);
     assert!(sent(&requests).is_empty(), "nothing reached the surface");
 
-    // The frame before was shown after all: this one waits for nothing.
+    // The frame before was shown after all.
     shown.store(true, Ordering::SeqCst);
     backend.draw(with_upload()).expect("drawn");
     assert!(matches!(calls().as_slice(), [Call::Draw { .. }]));
@@ -311,7 +306,7 @@ fn every_answer_of_the_backend_is_passed_on() {
     assert_eq!(backend.take_retention_line().as_deref(), Some("retention"));
 }
 
-/// A host drawing through the frame source's backend over `fake`, with no frame drawn.
+/// A host that draws through the frame source over `fake`.
 fn host(fake: FakeBackend, frames: &FrameSource<RecordingSurface>) -> HostCore {
     let (_, log) = recording_log();
     let config = AppConfig::new(framebind_gallery::gallery);
@@ -323,8 +318,7 @@ fn host(fake: FakeBackend, frames: &FrameSource<RecordingSurface>) -> HostCore {
     core
 }
 
-/// The requests that come until `n` did, each with how many backend calls came before it. Every
-/// one is made on the render thread.
+/// Waits for `n` requests, which must all come from the render thread.
 fn wait_for(requests: &SentRequests, n: usize) -> Vec<(Sent, usize)> {
     (0..n)
         .map(|_| {
@@ -342,7 +336,7 @@ fn a_tick_asked_mid_draw_follows_the_present() {
     let mut core = host(fake.gated(), &frames);
     core.frame(0, &mut NoAccessibility);
     probe.entered.recv_timeout(WAIT).expect("the draw started");
-    // The UI thread goes on while the draw holds the render thread, and touches no surface.
+    // The draw holds the render thread, and the UI thread does not touch the surface.
     frames.ask(&core);
     assert!(sent(&requests).is_empty());
     probe.go.send(()).expect("release the draw");

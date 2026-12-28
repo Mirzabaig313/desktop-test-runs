@@ -1,8 +1,6 @@
-//! A scene darkened by `Scene::set_darken` against the same scene drawn undarkened with a black
-//! quad of the same alpha over it, on the reference, through each of its routings: flat pixels
-//! are equal, and a pixel that a translucent write landed on is at most two levels off, since the
-//! two forms round at different points. And the colour glyph's colour, not its alpha, is
-//! darkened.
+//! A scene darkened by `Scene::set_darken` against the same scene under a black quad of the same
+//! alpha. A pixel with a translucent write may be two levels off, since the two round at different
+//! points.
 
 use super::*;
 use crate::testing::reference::{OpaqueOrdering, render_clamped, render_ordered};
@@ -11,13 +9,12 @@ const SURFACE: Size = Size { w: 64, h: 64 };
 const CLEAR: Rgba = Rgba(16, 20, 30, 255);
 const PAGE: Rgba = Rgba(238, 238, 242, 255);
 const CARD: Rgba = Rgba(250, 240, 120, 255);
-/// The alpha bytes of the black quad: a first step, a middle, and the navigator's two ends
-/// (`round(0.3 * 0.75 * 255)` and `round(0.3 * 255)`).
+/// A first step, a middle, and `round(0.3 * 0.75 * 255)` and `round(0.3 * 255)`, a navigator's two
+/// ends.
 const BYTES: [u8; 4] = [1, 20, 58, 77];
-/// Most levels two pixels of one frame may differ by.
 const MOST_LEVELS: u8 = 2;
 
-/// A grey coverage of 200 and a colour texel with an alpha of 200, in 8 texel atlases.
+/// A grey coverage of 200 and a colour texel with an alpha of 200.
 fn atlases() -> ReferenceAtlases {
     let mut atlases = ReferenceAtlases::new();
     atlases.apply(&[
@@ -28,9 +25,7 @@ fn atlases() -> ReferenceAtlases {
     atlases
 }
 
-/// A page over the whole surface, then a black shadow with a translucent fill over part of it,
-/// an opaque card, a glyph, a colour glyph, a line, and a rounded card with a border. At most
-/// two translucent writes land on one pixel.
+/// At most two translucent writes land on one pixel.
 fn content(s: &mut Scene) {
     s.push_quad(quad(rect(0.0, 0.0, 64.0, 64.0), PAGE));
     s.push_shadow(Shadow {
@@ -66,8 +61,7 @@ fn content(s: &mut Scene) {
     });
 }
 
-/// The content under a black quad of alpha `byte` over the whole surface: the form of today's
-/// shield.
+/// The content under a black quad of alpha `byte`.
 fn under_a_black_quad(byte: u8) -> Scene {
     let mut s = Scene::default();
     s.set_clear_color(CLEAR);
@@ -76,7 +70,7 @@ fn under_a_black_quad(byte: u8) -> Scene {
     s
 }
 
-/// The content drawn under the darken of `byte` 1/255 steps, with no black quad.
+/// The content under a darken of `byte` steps of 1/255.
 fn darkened(byte: u8) -> Scene {
     let mut s = Scene::default();
     s.set_clear_color(CLEAR);
@@ -85,8 +79,7 @@ fn darkened(byte: u8) -> Scene {
     s
 }
 
-/// The images of `scene` through each routing: the position coordinates, the clamped routing,
-/// and the opaque path with depth and in runs.
+/// The image of `scene` through each routing.
 fn routings(scene: &Scene, atlases: &ReferenceAtlases) -> [(&'static str, Image); 4] {
     let ordered = |ordering| render_ordered(scene, CLEAR, SURFACE, atlases, ordering).image;
     [
@@ -100,7 +93,7 @@ fn routings(scene: &Scene, atlases: &ReferenceAtlases) -> [(&'static str, Image)
     ]
 }
 
-/// Pixels inside flat areas: the page, and the opaque card.
+/// The page and the opaque card.
 const FLAT: [(u32, u32); 6] = [(2, 2), (62, 30), (50, 30), (45, 10), (55, 20), (2, 40)];
 
 #[test]
@@ -128,7 +121,7 @@ fn a_darken_matches_the_black_quad_it_replaces() {
 
 #[test]
 fn the_darkened_frame_is_not_the_undarkened_one() {
-    // The comparison above is not vacuous: the darken moves flat pixels a long way.
+    // The darken moves flat pixels a long way.
     let atlases = atlases();
     let plain = render(&under_a_black_quad(0), CLEAR, SURFACE, &atlases).image;
     let dark = render(&darkened(77), CLEAR, SURFACE, &atlases).image;
@@ -138,8 +131,7 @@ fn the_darkened_frame_is_not_the_undarkened_one() {
 
 #[test]
 fn darken_scales_colour_glyph_rgb_but_not_alpha() {
-    // The texels of `colour_glyphs_decode_srgb_and_scale_by_opacity`, darkened by byte 77: the
-    // premultiplied colour is scaled by the factor and the alpha is not.
+    // The colour is scaled by the factor, the alpha is not.
     let mut atlases = ReferenceAtlases::new();
     atlases.apply(&[
         TextureUpload::ColorResize(2),
@@ -173,8 +165,7 @@ fn darken_scales_colour_glyph_rgb_but_not_alpha() {
             255
         ]
     );
-    // Opaque white at opacity 200, darkened: the alpha is `opacity`, so blue shows through by
-    // `1 - opacity` all the same.
+    // At opacity 200, blue shows through by `1 - opacity` all the same.
     assert_eq!(
         image.pixel(1, 0),
         [

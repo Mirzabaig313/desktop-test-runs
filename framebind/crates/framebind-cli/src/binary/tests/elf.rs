@@ -1,6 +1,6 @@
-//! The ELF reader on files built here: a header, a `PT_LOAD` segment over the whole file, a
-//! `PT_DYNAMIC` segment, a third program header (`PT_INTERP` or unused), a string table, the
-//! dynamic entries and the interpreter's path; each refusal by one changed field.
+//! The files are built here: a header, a `PT_LOAD` segment over the whole file, a `PT_DYNAMIC`
+//! segment, a third program header, the string table and the dynamic entries. Most tests change one
+//! field.
 
 use super::super::elf::{
     ElfLinks, ElfMachine, MAX_DYNAMIC_ENTRIES, MAX_INTERPRETER_BYTES, MAX_PROGRAM_HEADERS, read,
@@ -24,36 +24,30 @@ const VERSION_FILES: u64 = 0x6FFF_FFFF;
 const LOAD: u32 = 1;
 const INTERPRETER: u32 = 3;
 const LOADER: &str = "/lib64/ld-linux-x86-64.so.2";
-/// The memory address the fixture's one `PT_LOAD` segment starts at.
+/// Where the `PT_LOAD` segment starts in memory.
 const BASE: u64 = 0x40_0000;
 const PROGRAM_HEADERS_AT: usize = 64;
-/// The second program header, the `PT_DYNAMIC` one.
 const DYNAMIC_HEADER_AT: usize = PROGRAM_HEADERS_AT + 56;
-/// The third program header: `PT_INTERP`, or type 0 (unused) when the file names no loader.
+/// `PT_INTERP`, or type 0 when the file names no loader.
 const THIRD_HEADER_AT: usize = PROGRAM_HEADERS_AT + 2 * 56;
 const TABLE_AT: usize = PROGRAM_HEADERS_AT + 3 * 56;
 
-/// A built file and where its parts start.
 struct Fixture {
     bytes: Vec<u8>,
     dynamic_at: usize,
     interpreter_at: usize,
 }
 
-/// An `ET_DYN` file for `machine` that needs `needed`, with an entry of each tag in `extra`
-/// (its value the first name's offset), and the string table, the dynamic entries and their
-/// `DT_NULL` in that order.
+/// A file for `machine` that needs `needed`, with an entry for each tag in `extra`.
 fn build(machine: u16, needed: &[&str], extra: &[u64]) -> Fixture {
     build_with(machine, needed, extra, None)
 }
 
-/// A program for x86-64 that needs `needed` and starts with `interpreter`, with an entry of each tag
-/// in `extra`, for the tests of the Linux build.
+/// An x86-64 program, for the tests of the Linux build.
 pub(crate) fn linux_program(needed: &[&str], extra: &[u64], interpreter: Option<&str>) -> Vec<u8> {
     build_with(X86_64, needed, extra, interpreter).bytes
 }
 
-/// [`linux_program`] linked with the symbol versions `versions` of its first library.
 pub(crate) fn versioned_program(
     needed: &[&str],
     versions: &[&str],
@@ -62,11 +56,10 @@ pub(crate) fn versioned_program(
     versioned(needed, versions, interpreter).0
 }
 
-/// A program with a version table, and where the table starts: one library's record, then one record
-/// for each version.
+/// Also returns where the version table starts.
 fn versioned(needed: &[&str], versions: &[&str], interpreter: Option<&str>) -> (Vec<u8>, usize) {
-    // The names join the string table as needed libraries do, and their entries are then made ones
-    // the reader passes over.
+    // The version names are added as needed libraries. Their entries then get a tag the reader
+    // skips.
     let names = [needed, versions].concat();
     let fixture = build_with(X86_64, &names, &[VERSIONS, VERSION_FILES], interpreter);
     let mut bytes = fixture.bytes;
@@ -100,7 +93,6 @@ fn versioned(needed: &[&str], versions: &[&str], interpreter: Option<&str>) -> (
     (bytes, table_at)
 }
 
-/// [`build`], with `interpreter` as the `PT_INTERP` path after the dynamic entries.
 fn build_with(machine: u16, needed: &[&str], extra: &[u64], interpreter: Option<&str>) -> Fixture {
     let mut table = vec![0_u8];
     let mut offsets = Vec::new();
@@ -160,7 +152,6 @@ fn build_with(machine: u16, needed: &[&str], extra: &[u64], interpreter: Option<
     }
 }
 
-/// A program header of `kind` at `at`, its file offset `offset` mapped at `BASE + offset`.
 fn program_header(bytes: &mut [u8], at: usize, kind: u32, offset: u64, length: u64) {
     put_u32(bytes, at, kind);
     put_u64(bytes, at + 8, offset);
@@ -170,7 +161,6 @@ fn program_header(bytes: &mut [u8], at: usize, kind: u32, offset: u64, length: u
     put_u64(bytes, at + 40, length);
 }
 
-/// The template app's needs on x86-64.
 fn usual() -> Fixture {
     build(
         X86_64,
@@ -184,13 +174,11 @@ fn usual() -> Fixture {
     )
 }
 
-/// The template app's needs on x86-64, with the loader's path.
 fn with_loader() -> Fixture {
     build_with(X86_64, &["libc.so.6"], &[], Some(LOADER))
 }
 
-/// Makes the third program header a `PT_LOAD` of `length` bytes from file offset `offset`,
-/// mapped at `address`.
+/// Turns the third program header into another `PT_LOAD`.
 fn third_load(bytes: &mut [u8], offset: u64, address: u64, length: u64) {
     program_header(bytes, THIRD_HEADER_AT, LOAD, offset, length);
     put_u64(bytes, THIRD_HEADER_AT + 16, address);
@@ -249,8 +237,7 @@ fn a_static_binary_needs_nothing() {
 fn a_truncated_dynamic_segment_is_refused() {
     let fixture = usual();
     let cut = &fixture.bytes[..fixture.bytes.len() - 8];
-    // The `PT_LOAD` segment still claims the whole file, so the map check passes and the read
-    // of the segment's bytes is what fails.
+    // `PT_LOAD` still covers the whole file, so only the read of the dynamic segment can fail.
     assert_eq!(
         read_x86(cut),
         Err(BinaryError::PastEnd {
@@ -416,7 +403,7 @@ fn a_second_string_table_is_refused() {
 fn a_missing_string_table_is_refused() {
     let fixture = usual();
     let mut bytes = fixture.bytes;
-    // The string table's entry follows the four `DT_NEEDED` entries.
+    // The entry of the string table comes after the four `DT_NEEDED`.
     put_u64(&mut bytes, fixture.dynamic_at + 4 * 16, 0x6FFF_FFFB);
     assert_eq!(refused_field(&bytes), "string table");
 }
@@ -443,7 +430,7 @@ fn an_oversized_string_table_is_refused() {
 fn a_string_table_past_the_end_is_refused() {
     let fixture = usual();
     let mut bytes = fixture.bytes;
-    // The `PT_LOAD` segment claims more than the file holds, and so does `DT_STRSZ`.
+    // Both `PT_LOAD` and `DT_STRSZ` go past the end of the file.
     put_u64(&mut bytes, PROGRAM_HEADERS_AT + 32, 1 << 32);
     put_u64(&mut bytes, fixture.dynamic_at + 5 * 16 + 8, 1 << 20);
     assert_eq!(
@@ -468,7 +455,7 @@ fn a_name_past_the_string_table_is_refused() {
 fn a_name_cut_by_the_table_is_refused() {
     let fixture = build(X86_64, &["libc.so.6"], &[]);
     let mut bytes = fixture.bytes;
-    // `DT_STRSZ` of 5 ends the table inside "libc.so.6".
+    // A size of 5 ends the table inside "libc.so.6".
     put_u64(&mut bytes, fixture.dynamic_at + 2 * 16 + 8, 5);
     assert_eq!(refused_field(&bytes), "needed library name");
 }
@@ -584,7 +571,7 @@ fn loads_out_of_address_order_are_refused() {
 fn loads_sharing_a_page_differently_are_refused() {
     let mut bytes = usual().bytes;
     let end = BASE + bytes.len() as u64;
-    // The next bytes of the same page, mapped from file offset 0 instead of the first load's.
+    // The next bytes of the same page, mapped from another offset.
     third_load(&mut bytes, 0, end, 0x10);
     assert_eq!(
         read_x86(&bytes),
@@ -664,7 +651,8 @@ fn a_broken_version_table_is_refused() {
     let (good, at) = versioned(&["libc.so.6"], &["GLIBC_2.34", "GLIBC_2.2"], Some(LOADER));
     assert!(read_x86(&good).is_ok());
     for (place, value) in [
-        // A next record inside this one, a name past the string table, a record past the file.
+        // A next record inside this one, a name past the string table and a record past the end of
+        // the file.
         (at + 16 + 12, 8),
         (at + 16 + 8, 0x00FF_FFFF),
         (at + 8, 0x00FF_FFFF),

@@ -290,6 +290,20 @@ fn the_track_is_the_looks_height_and_grows_with_the_font() {
 }
 
 #[test]
+fn the_thumb_fills_the_track_at_a_large_font() {
+    let mut f = fixture();
+    f.app.app_mut().set_font_scale(2.0);
+    f.app.settle();
+    let track = f.app.node(&Finder::label("Theme")).bounds_dp;
+    let fill = premul(default_theme(false).colors.segment_thumb);
+    let scene = testing::instances(f.app.scene());
+    let thumb = scene.quads.iter().find(|q| q.fill == fill);
+    let height = thumb.expect("the thumb").bounds[3] / SCALE;
+    // The line and the inset of the track, above and below.
+    assert_eq!(height, (track.y1 - track.y0) as f32 - 2.0 * 4.0);
+}
+
+#[test]
 fn soft_draws_a_sunken_track_and_a_lifted_thumb() {
     for dark in [false, true] {
         let mut f = fixture();

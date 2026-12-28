@@ -3,14 +3,13 @@ import XCTest
 
 @testable import LiveActivityParts
 
-/// Which apps are built for Live Activities. The others get a notification.
 final class SupportTests: XCTestCase {
     private let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("framebind-live-support-\(UUID().uuidString)")
 
     override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
-    /// An app as an iPhone has it, with the key and with extensions of these kinds.
+    /// An app bundle with the Info.plist key and extensions of these kinds.
     private func app(key: Any?, extensions: [(kind: String, mark: Any?)]) throws -> Bundle {
         let app = folder.appendingPathComponent("\(UUID().uuidString).app")
         var info: [String: Any] = ["CFBundleIdentifier": "dev.framebind.test"]

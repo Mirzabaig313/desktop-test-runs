@@ -1,23 +1,15 @@
-//! `framebind doctor --fix`: the commands that install what a failed row found missing, of three
-//! kinds only, in this order: the pinned Rust toolchain and the missing Rust targets, Android's
-//! on a Mac Apple's and on Windows the MSVC one, in one `rustup target add` (`rustup`), cargo-ndk at its pin (`cargo
-//! install`), and the missing SDK packages (the `sdkmanager` in the
-//! SDK's `cmdline-tools/latest/bin`, which installs into its own SDK, so no `--sdk_root`). Every
-//! argument is one of the tool's pins or a fixed word, never a value read from a file or a tool,
-//! so nothing the machine holds can put another program or option into a command; only the
-//! program's path comes from the machine, and the name of the toolchain that builds cargo-ndk, in
-//! `RUSTUP_TOOLCHAIN`, from the app. Each command runs in its program's own folder, so no cargo or
-//! rustup setting of the app's folder reaches it.
+//! `framebind doctor --fix`: installs what failed rows found missing.
 //!
-//! The tool lists every command, with a line naming the setting its SDK came from when it runs
-//! `sdkmanager`, and a line saying to accept the licences first when the licence row holds the
-//! SDK packages back. It asks once, and runs the commands only after `y` or `Y` (a line's `\r`
-//! is dropped); any other answer, the end of input and an input that cannot be read run nothing.
-//! Each command runs on the terminal with no standard input, so none of them reads what was
-//! typed or piped to the tool, a licence prompt's answer included. The first command that fails
-//! stops the rest (exit 1); once all succeed, every check runs again and the run ends as
-//! `doctor` does. A licence, a JDK, the SDK, its command-line tools, rustup, cargo and a device
-//! are never acted on: their rows keep their printed steps.
+//! It installs three kinds of things, in this order: the pinned Rust toolchain and targets,
+//! cargo-ndk, and SDK packages. It never accepts a licence and never installs a JDK, an SDK or
+//! rustup.
+//!
+//! Every argument is a pin or a fixed word. From the machine come only the path of the program and
+//! the toolchain that builds cargo-ndk. Commands run in their program's own folder, so no cargo or
+//! rustup setting of the app applies.
+//!
+//! The commands are listed first and run only after `y`. They get no standard input, so none of
+//! them can read an answer meant for another prompt. The first failure stops the rest.
 
 use std::path::{Path, PathBuf};
 
@@ -29,34 +21,26 @@ use crate::project::SdkSource;
 use crate::system::{Invocation, Os, System, announce};
 use crate::tools::{check_batch_argument, own_folder, rust_probe};
 
-/// Where a line the tool prints goes: standard output, or a test's buffer.
+/// Takes each text to print: standard output, or a test's buffer.
 pub(super) type Printer<'a> = &'a mut dyn FnMut(&str) -> Result<(), Failure>;
 
-/// What `--fix` installs for one failed row, with the tool that installs it, as the checks found
-/// it. The checks set one only when that tool was found, the
-/// toolchain and its targets only for the tool's pin (an app's channel of another name keeps
-/// its printed step), cargo-ndk only on a toolchain that is installed or is the pin and with
-/// cargo in `<home>/.cargo/bin`, and the SDK packages only while the licence row passes.
+/// What `--fix` can install for a row. The checks set one only when the tool that installs it was
+/// found and can succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Install {
-    /// The pinned toolchain is missing. The targets of the app's platforms (Android's, and on a
-    /// Mac Apple's) are installed with it, since a toolchain installed by name has none of them.
+    /// The pinned toolchain, with the targets of the app's platforms.
     Toolchain {
         rustup: PathBuf,
         targets: Vec<&'static str>,
     },
-    /// These targets of the pinned toolchain (Android's, on a Mac Apple's, on Windows the MSVC
-    /// one) are missing.
+    /// Targets of the pinned toolchain.
     Targets {
         rustup: PathBuf,
         missing: Vec<&'static str>,
     },
-    /// cargo-ndk is missing beside cargo or of another version. `cargo install` runs on the
-    /// toolchain the Rust rows checked (`RUSTUP_TOOLCHAIN`), as the cargo-ndk row's probe did, so a
-    /// machine with no default toolchain still builds it after the toolchain's own install.
+    /// `toolchain` builds it. A machine may have no default toolchain.
     CargoNdk { cargo: PathBuf, toolchain: String },
-    /// These SDK packages, `sdkmanager`'s names built from the pins, are missing or of another
-    /// revision. `source` says which setting named the SDK, for the line under the listing.
+    /// SDK packages by `sdkmanager`'s names. `source` is the setting that named the SDK.
     Packages {
         sdkmanager: PathBuf,
         source: SdkSource,
@@ -75,14 +59,13 @@ const FROM_SDK_DIR: &str =
 const LICENCES_FIRST: &str = "the missing SDK packages need the licences first: run sdkmanager \
                               --licenses, then framebind doctor --fix again\n";
 
-/// One command: what runs, and the line the listing shows.
+/// A command, and how the listing shows it.
 struct Step {
     invocation: Invocation,
     shown: String,
 }
 
-/// Offers, asks for and runs the commands that install what `report`'s rows found missing,
-/// then runs every check again. With nothing to install it says so and ends as `doctor` does.
+/// Lists the commands, asks, runs them and checks again.
 pub(super) fn run(
     report: &Report,
     options: &DoctorOptions,
@@ -103,7 +86,7 @@ pub(super) fn run(
             print(NOT_RUN)?;
             return report.verdict();
         }
-        // No answer: the next line starts after the question.
+        // There was no answer, so the cursor is still behind the question.
         Ok(None) | Err(_) => {
             print(&format!("\n{NOT_RUN}"))?;
             return report.verdict();
@@ -118,9 +101,7 @@ pub(super) fn run(
     again.verdict()
 }
 
-/// The lines under the listing, or under "nothing doctor --fix can install": which SDK's
-/// `sdkmanager` the listing runs, named by its setting and never by its path, and, when the
-/// licence row holds the missing SDK packages back, what to do first.
+/// The lines below the listing: which `sdkmanager` runs, and that the licences come first.
 fn notes(report: &Report) -> String {
     let mut text = String::new();
     let source = report.rows.iter().find_map(|row| match &row.install {
@@ -145,16 +126,12 @@ fn failed(report: &Report, check: Check) -> bool {
         .any(|row| row.check == check && row.level == Level::Fail)
 }
 
-/// `y` or `Y` alone; `read_answer` has dropped the line ending, `\r` included.
 fn is_yes(answer: &str) -> bool {
     matches!(answer, "y" | "Y")
 }
 
-/// The commands for every row with an [`Install`], in the order of the three kinds, whatever the
-/// order of the rows (the Apple rows come after the Android ones): the toolchain and the
-/// targets of every row as one `rustup target add`, then cargo-ndk, then the SDK packages, so a
-/// failed `sdkmanager` never holds back a Rust target. An `sdkmanager.bat` whose path a batch
-/// file cannot take is refused here, before anything is listed (exit 2).
+/// The commands for the whole report, by kind and not by row. SDK packages come last, so a failure
+/// there does not stop a Rust target.
 fn plan(system: &dyn System, report: &Report) -> Result<Vec<Step>, Failure> {
     let mut steps = Vec::new();
     for install in by_kind(report) {
@@ -169,8 +146,7 @@ fn plan(system: &dyn System, report: &Report) -> Result<Vec<Step>, Failure> {
     Ok(steps)
 }
 
-/// The report's installs, a stable sort on their kind (rustup, cargo-ndk, `sdkmanager`), with
-/// the `Targets` of every row joined into the first.
+/// Sorted by kind, with the targets of all rows in one command.
 fn by_kind(report: &Report) -> Vec<Install> {
     let mut installs: Vec<Install> = report
         .rows
@@ -212,8 +188,8 @@ fn invocations(system: &dyn System, install: &Install) -> Result<Vec<Invocation>
     Ok(invocations)
 }
 
-/// A Rust tool's command with the probes' environment (`rust_probe`): its `RUSTUP_AUTO_INSTALL=0`
-/// keeps `cargo install` from downloading a toolchain the listing does not show.
+/// [`rust_probe`] keeps `cargo install` from downloading a toolchain that the listing does not
+/// show.
 fn rust_command(system: &dyn System, program: &Path, arguments: &[&str]) -> Invocation {
     rust_probe(system, program, own_folder(program)).args(arguments.iter().copied())
 }
@@ -233,7 +209,7 @@ fn cargo_ndk_install(system: &dyn System, cargo: &Path, toolchain: &str) -> Invo
     .set("RUSTUP_TOOLCHAIN", toolchain)
 }
 
-/// The pinned toolchain, then `targets` (those of the app's platforms) when there are any.
+/// The pinned toolchain, then `targets`.
 fn toolchain_install(system: &dyn System, rustup: &Path, targets: &[&str]) -> Vec<Invocation> {
     let mut commands = vec![rust_command(
         system,
@@ -255,10 +231,8 @@ fn target_add(system: &dyn System, rustup: &Path, targets: &[&str]) -> Invocatio
     .args(targets.iter().copied())
 }
 
-/// `sdkmanager <names>`. On Windows it is `sdkmanager.bat`, so its path, which comes from the
-/// machine, and every name pass the batch-file check before anything is listed (exit 2). The
-/// names are the pins' (`platforms;android-36`), whose `;` the check allows; the port checks the
-/// run again.
+/// On Windows `sdkmanager` is a batch file, so its path and its arguments are checked before
+/// anything is listed.
 pub(super) fn package_install(
     system: &dyn System,
     sdkmanager: &Path,
@@ -278,9 +252,7 @@ pub(super) fn package_install(
     Ok(Invocation::new(sdkmanager, own_folder(sdkmanager)).args(names))
 }
 
-/// The listing's form of `invocation`: the program's file name and its arguments, an argument
-/// that holds a `;` or a blank in double quotes, as the fix lines print `sdkmanager`'s names. No
-/// folder of this machine is shown; `-v` prints each whole command line before it runs.
+/// The command without the program's folder. An argument with `;` or a blank is quoted.
 fn shown(invocation: &Invocation) -> String {
     let mut line = invocation
         .program()
@@ -309,8 +281,7 @@ fn listing(steps: &[Step]) -> String {
     text
 }
 
-/// Streams one command; a failure, or a command that cannot start, stops the rest (exit 1),
-/// the tool's own error being on the terminal.
+/// Runs one command on the terminal.
 fn run_step(
     system: &dyn System,
     verbose: bool,

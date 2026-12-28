@@ -1,7 +1,4 @@
-//! AutoFill on the iPhone, read from the
-//! Swift shell as text, so it runs on any host: the hint of the focused field becomes its content
-//! type, a field with no hint says nothing, and a window that only becomes inactive keeps its
-//! page, since Face ID makes it inactive in the middle of a fill.
+//! AutoFill in the iPhone's Swift shell, read as text.
 
 mod shell_code;
 
@@ -10,7 +7,7 @@ use shell_code::{body_of, code_of, comes_before, squeezed};
 const INPUT_VIEW: &str = "iOS/KeyInputView.swift";
 const SCENE: &str = "iOS/HostSceneDelegate.swift";
 
-/// The header's names after `FRAMEBIND_CONTENT_`, each with Apple's `UITextContentType`.
+/// The header's names after `FRAMEBIND_CONTENT_`, with Apple's `UITextContentType`.
 const TYPES: [(&str, &str); 13] = [
     ("USERNAME", "username"),
     ("PASSWORD", "password"),
@@ -58,10 +55,9 @@ fn the_traits_carry_the_content_type() {
 #[test]
 fn an_inactive_window_keeps_its_page() {
     let code = code_of(SCENE);
-    // Everything becoming inactive does: it covers the app, ends touches and held keys. A line added
-    // here is looked at with a fill in mind: the cover is never the key window and tells the app
-    // nothing, so the field keeps its focus under it. `syncCapture` does nothing unless a capture
-    // started or ended meanwhile, and then masks a shown secret and moves no focus.
+    // Face ID makes the window inactive in the middle of a fill, so nothing here may move the
+    // focus. `syncCapture` masks a shown secret if a capture started meanwhile, and moves no focus
+    // either.
     assert_eq!(
         squeezed(body_of(&code, "func sceneWillResignActive(")),
         "{ _ = tellCover(Int32(FRAMEBIND_COVER_EVENT_INACTIVE)) \

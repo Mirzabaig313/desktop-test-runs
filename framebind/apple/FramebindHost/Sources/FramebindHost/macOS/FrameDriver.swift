@@ -2,27 +2,17 @@
 import Foundation
 import QuartzCore
 
-/// Asks the host for frames and nothing else: one display link from the host view
-/// (`NSView.displayLink`, which follows the screen the view is on) that runs only while the app
-/// wants a frame, and one timer for the next deadline while it does not. At rest the link is
-/// paused and no timer is armed, so nothing wakes the process.
+/// Draws frames while the app wants them: a display link runs until a frame wants no other, and
+/// then one timer waits for the app's next deadline. At rest nothing wakes the process.
 ///
-/// `scheduleFrame(wanted)` runs after every call into the host. A wanted frame unpauses the link
-/// and cancels the timer. A frame that wants nothing pauses the link, and then, when the app has
-/// a deadline (a stepped animation's next step, a timer), one timer fires then and unpauses the
-/// link. A wake the cap cut short, or one that comes before the deadline, draws nothing and asks
-/// again.
-///
-/// Every method runs on the main thread. The owner calls `stop()` before it ends the session.
-/// There is no `deinit` that invalidates the link: the link holds a weak proxy, so a driver the
-/// owner drops without `stop()` is released and its link keeps firing into nothing.
+/// Call `stop()` before the session ends. A driver released without it leaves a display link that
+/// fires into nothing.
 final class FrameDriver {
-    /// The longest a deadline timer waits; a wake at the cap asks the host again.
+    /// The driver asks the host again after this time.
     private static let longestWaitMilliseconds: Int64 = 60_000
     private static let nanosecondsPerMillisecond: Int64 = 1_000_000
 
-    /// Called after every frame, so the owner can follow what the frame changed (the page's
-    /// colour). Returns true when what it did wants a frame.
+    /// Runs after every frame. True when another frame is wanted.
     var onFrame: (() -> Bool)?
 
     private let session: HostSession
@@ -30,21 +20,17 @@ final class FrameDriver {
     private var timer: DispatchSourceTimer?
     private var lastFrameNanoseconds: Int64 = 0
 
-    /// A driver whose link comes from `view`, so its ticks follow that view's screen.
     init(session: HostSession, view: HostView) {
         self.session = session
         let link = view.displayLink(target: LinkTarget(self), selector: #selector(LinkTarget.tick(_:)))
         link.isPaused = true
-        // `.common`, so frames keep coming while a live window resize is tracked.
+        // `.common`, so that frames keep coming during a live resize.
         link.add(to: .main, forMode: .common)
         self.link = link
     }
 
-    /// Chooses what wakes the app next, from what the last call into the host returned.
-    ///
-    /// Only a frame's own answer pauses the link (`drawFrame`). A call that wants nothing leaves a
-    /// running link running: the frame still owed may be for a reason such a call does not report
-    /// (fonts still owed, a colour change, plugin work), and the next tick decides.
+    /// Starts the link when a frame is wanted. Otherwise a running link keeps running until its
+    /// next frame, since a frame can be owed for a reason that this call does not know of.
     func scheduleFrame(_ wanted: Bool) {
         guard let link else { return }
         if wanted {
@@ -56,19 +42,18 @@ final class FrameDriver {
         armTimer()
     }
 
-    /// Ends the frames that are owed and the timer, for an app that is hidden and draws nothing.
+    /// Stops the frames and the timer of a hidden app.
     func pause() {
         cancelTimer()
         link?.isPaused = true
     }
 
-    /// Draws one frame now, for a change the link did not announce (the layer's first show and
-    /// each resize), and schedules what follows.
+    /// Draws one frame now, for the first show and for a resize.
     func drawNow() {
         drawFrame(at: Self.currentNanoseconds())
     }
 
-    /// Ends the link and the timer. No frame is drawn after this.
+    /// Ends the link and the timer for good.
     func stop() {
         cancelTimer()
         link?.invalidate()
@@ -82,11 +67,11 @@ final class FrameDriver {
     }
 
     private func drawFrame(at nanoseconds: Int64) {
-        // Times only move forward: a manual frame and the link's clock may differ by a little.
+        // `drawNow` and the link's clock can differ a little, and time never goes back.
         lastFrameNanoseconds = max(lastFrameNanoseconds, nanoseconds)
         let wanted = session.frame(nowNanoseconds: lastFrameNanoseconds)
         let followUp = onFrame?() ?? false
-        // A frame's answer is the whole answer: pause first, and a wanted frame unpauses.
+        // Only a frame's own answer pauses the link.
         link?.isPaused = true
         scheduleFrame(wanted || followUp)
     }
@@ -95,7 +80,7 @@ final class FrameDriver {
         cancelTimer()
         guard let deadline = session.nextDeadlineNanoseconds else { return }
         let wait = max(deadline - Self.currentNanoseconds(), 0)
-        // Rounded up to whole milliseconds, so the wake is never before the deadline.
+        // Rounded up, so the timer never fires before the deadline.
         let milliseconds = min(
             (wait + Self.nanosecondsPerMillisecond - 1) / Self.nanosecondsPerMillisecond,
             Self.longestWaitMilliseconds)
@@ -114,8 +99,7 @@ final class FrameDriver {
         timer = nil
     }
 
-    /// A time in seconds on the media clock (`CACurrentMediaTime`, the link's timestamps) as whole
-    /// nanoseconds, or nil for one that is not a time the host takes.
+    /// Nil for a time the host does not take.
     static func nanoseconds(ofSeconds seconds: TimeInterval) -> Int64? {
         let value = seconds * 1_000_000_000
         guard value.isFinite, value >= 0, value < Double(Int64.max) else { return nil }
@@ -127,8 +111,7 @@ final class FrameDriver {
     }
 }
 
-/// What the display link holds: it retains its target, so the driver is reached through a weak
-/// reference and can be released.
+/// A display link retains its target. This one holds the driver weakly.
 private final class LinkTarget: NSObject {
     private weak var driver: FrameDriver?
 

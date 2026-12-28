@@ -1,26 +1,18 @@
-//! The numbers of replay mode: the passes' timestamps become one median per frame, a fixed
-//! window of the last [`REPLAY_WINDOW_FRAMES`] frames' medians becomes the reported median and
-//! percentiles, and a line of numbers says so once for each window's worth of frames.
-//!
-//! All of it is pure over fixed arrays: nothing here allocates on the frame path (rule 11),
-//! and the only heap use is the text of a line, made when one is taken. The Vulkan calls that
-//! produce the timestamps are in [`super`].
+//! The numbers of replay mode. The times of a frame's passes give one median, and a line reports
+//! the last [`REPLAY_WINDOW_FRAMES`] of them. Only the text of a line allocates.
 
 use ash::vk;
 
 use crate::renderer_config::MAX_REPLAY_PASSES;
 use crate::vulkan::timing::TimestampClock;
 
-/// Frames whose medians the window keeps. The reported median and percentiles are over these,
-/// and a line is made once for every this many frames.
+/// A line is due each time this many frames were added.
 pub(super) const REPLAY_WINDOW_FRAMES: usize = 20;
 
-/// Size of the replay query pool: a start and an end timestamp for each of
-/// [`MAX_REPLAY_PASSES`] passes.
+/// A start and an end for each pass.
 pub(super) const MAX_REPLAY_QUERIES: usize = 2 * MAX_REPLAY_PASSES as usize;
 
-/// The passes replay may draw: `passes` when the config allows the lab override and the count
-/// is in `1..=MAX_REPLAY_PASSES`, else 0 (replay off).
+/// `passes`, or 0 when the lab is not allowed or the count is out of range.
 pub(in crate::vulkan) fn allowed_replay_passes(lab_override: bool, passes: u8) -> u8 {
     if lab_override && (1..=MAX_REPLAY_PASSES).contains(&passes) {
         passes
@@ -29,7 +21,7 @@ pub(in crate::vulkan) fn allowed_replay_passes(lab_override: bool, passes: u8) -
     }
 }
 
-/// The median, 10th and 90th percentile of a set of frame medians, in nanoseconds.
+/// The median and two percentiles of a window, in nanoseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct WindowStats {
     pub median_ns: u64,
@@ -38,10 +30,8 @@ pub(super) struct WindowStats {
 }
 
 impl WindowStats {
-    /// The statistics of `values`, in any order; `None` for no values or more than
-    /// [`REPLAY_WINDOW_FRAMES`]. The median of an even count is the mean of the two middle
-    /// values, a half rounded up; a percentile is the nearest rank (the value at rank
-    /// `ceil(percent * n / 100)` of the sorted set).
+    /// `None` for no values or more than [`REPLAY_WINDOW_FRAMES`]. The percentiles are nearest
+    /// ranks.
     pub(super) fn of(values: &[u64]) -> Option<Self> {
         let n = values.len();
         if n == 0 || n > REPLAY_WINDOW_FRAMES {
@@ -59,8 +49,7 @@ impl WindowStats {
     }
 }
 
-/// The median of `sorted`: the middle value, or the mean of the two middle ones with a half
-/// rounded up. `None` for an empty set.
+/// The mean of the two middle values for an even count, rounded up.
 fn median_of_sorted(sorted: &[u64]) -> Option<u64> {
     let n = sorted.len();
     if n == 0 {
@@ -70,21 +59,20 @@ fn median_of_sorted(sorted: &[u64]) -> Option<u64> {
         return Some(sorted[n / 2]);
     }
     let (low, high) = (u128::from(sorted[n / 2 - 1]), u128::from(sorted[n / 2]));
-    // The mean of two u64 values fits a u64.
     u64::try_from((low + high).div_ceil(2)).ok()
 }
 
-/// The value at the nearest rank of `percent` in `sorted` (at least rank 1).
+/// The value at rank `ceil(percent * n / 100)`, at least the first.
 fn nearest_rank(sorted: &[u64], percent: usize) -> Option<u64> {
     let rank = (percent * sorted.len()).div_ceil(100).max(1);
     sorted.get(rank - 1).copied()
 }
 
-/// The last [`REPLAY_WINDOW_FRAMES`] frame medians, as a ring.
+/// The medians of the last frames.
 #[derive(Debug)]
 pub(super) struct ReplayWindow {
     frames: [u64; REPLAY_WINDOW_FRAMES],
-    /// How many frames were pushed, saturating; the ring's next slot is this modulo the size.
+    /// The next slot is this modulo the size.
     pushed: u64,
     stats: Option<WindowStats>,
 }
@@ -98,10 +86,7 @@ impl ReplayWindow {
         }
     }
 
-    /// Adds a frame's median, dropping the oldest once the window is full. True when a line is
-    /// due: the number of frames pushed so far is a multiple of [`REPLAY_WINDOW_FRAMES`], so
-    /// the first line comes when the window first fills and one more for every window's worth
-    /// of frames after.
+    /// Adds a frame's median. Returns whether a line is due.
     pub(super) fn push(&mut self, frame_median_ns: u64) -> bool {
         let slot = usize::try_from(self.pushed % REPLAY_WINDOW_FRAMES as u64).unwrap_or(0);
         self.frames[slot] = frame_median_ns;
@@ -115,15 +100,14 @@ impl ReplayWindow {
         full && self.pushed.is_multiple_of(REPLAY_WINDOW_FRAMES as u64)
     }
 
-    /// The statistics of the window; `None` until it is full.
+    /// `None` until the window is full.
     pub(super) fn stats(&self) -> Option<WindowStats> {
         self.stats
     }
 }
 
-/// The pass times in nanoseconds from `stamps`, a start and an end timestamp for each pass in
-/// order, written to the front of `times`. The number of passes; `None` for no stamps, an odd
-/// count (a read that failed halfway) or more passes than `times` has room for.
+/// Writes the time of each pass to `times` and returns how many there are. `stamps` has a start and
+/// an end for each pass. `None` for an odd count, or more passes than fit.
 pub(super) fn pass_times_ns(
     clock: TimestampClock,
     stamps: &[u64],
@@ -139,10 +123,8 @@ pub(super) fn pass_times_ns(
     Some(pairs.len())
 }
 
-/// The median pass time of one frame of `passes` passes, in nanoseconds. `read` fills the
-/// timestamps (two for each pass, a start then an end); a result that is not ready or a read
-/// that fails gives no number, never 0. `None` too for 0 passes or more than
-/// [`MAX_REPLAY_PASSES`].
+/// The median time of a frame's passes in nanoseconds. `read` fills in the timestamps, two for each
+/// pass. `None` when they are not ready.
 pub(super) fn frame_median_ns(
     clock: TimestampClock,
     passes: u8,
@@ -161,8 +143,8 @@ pub(super) fn frame_median_ns(
     median_of_sorted(times)
 }
 
-/// The times of the glass pass since the last line, when the lab draws every backdrop again in every frame
-/// ([`RendererConfig::with_glass_drawn_again`](crate::renderer_config::RendererConfig::with_glass_drawn_again)).
+/// The glass pass's times since the last line, with
+/// [`RendererConfig::with_glass_drawn_again`](crate::renderer_config::RendererConfig::with_glass_drawn_again).
 #[derive(Debug, Default)]
 struct GlassTimes {
     times: [u64; REPLAY_WINDOW_FRAMES],
@@ -170,7 +152,7 @@ struct GlassTimes {
 }
 
 impl GlassTimes {
-    /// Adds a frame's time; one past a line's worth is dropped.
+    /// A time past the end of the window is dropped.
     fn push(&mut self, gpu_ns: u64) {
         if let Some(slot) = self.times.get_mut(self.count) {
             *slot = gpu_ns;
@@ -178,9 +160,7 @@ impl GlassTimes {
         }
     }
 
-    /// The statistics of the times since the last call, which start again. `None` when a frame of them gave
-    /// no time (the first frames, whose times come two draws late, and a session whose glass ended), so a
-    /// line never holds old times.
+    /// Starts over. `None` when a frame gave no time.
     fn take(&mut self) -> Option<WindowStats> {
         let count = std::mem::take(&mut self.count);
         (count == REPLAY_WINDOW_FRAMES)
@@ -189,8 +169,7 @@ impl GlassTimes {
     }
 }
 
-/// What a replay line says of the glass pass: ` glass_median_ns=<n> glass_p10_ns=<n> glass_p90_ns=<n>`, `--`
-/// for a number there is not.
+/// The part of a line about the glass pass, `--` for each number when there is none.
 fn glass_part(stats: Option<WindowStats>) -> String {
     match stats {
         Some(s) => format!(
@@ -201,7 +180,6 @@ fn glass_part(stats: Option<WindowStats>) -> String {
     }
 }
 
-/// The line replay logs: fixed keys and numbers only (rule 7).
 pub(super) fn replay_line(passes: u8, stats: WindowStats, surface_px: u64) -> String {
     format!(
         "replay passes={passes} frames={REPLAY_WINDOW_FRAMES} median_ns={} p10_ns={} p90_ns={} \
@@ -210,18 +188,16 @@ pub(super) fn replay_line(passes: u8, stats: WindowStats, surface_px: u64) -> St
     )
 }
 
-/// What replay mode knows: how many passes it draws, the window of frame medians, the glass pass's times
-/// when the lab asks for them, and the line that is due. No Vulkan object: [`super::Lab`] holds those.
+/// The state of replay mode.
 #[derive(Debug)]
 pub(super) struct ReplayState {
     passes: u8,
     window: ReplayWindow,
-    /// The numbers of the line that is due and not yet taken, with the surface it was
-    /// measured on.
+    /// The statistics of the line that is due, and the size of the surface in pixels.
     line_due: Option<(WindowStats, u64)>,
-    /// `Some` when the lab draws every glass backdrop again in every frame.
+    /// `Some` when the lines have the glass pass's times.
     glass: Option<GlassTimes>,
-    /// What the due line says of the glass pass.
+    /// What the line that is due says of the glass pass.
     glass_due: Option<WindowStats>,
 }
 
@@ -236,25 +212,24 @@ impl ReplayState {
         }
     }
 
-    /// With the glass pass's times in each line, or not.
     pub(super) fn with_glass_times(mut self, on: bool) -> Self {
         self.glass = on.then(GlassTimes::default);
         self
     }
 
-    /// Takes the GPU time of a frame's glass pass; nothing without [`ReplayState::with_glass_times`].
+    /// Does nothing without [`ReplayState::with_glass_times`].
     pub(super) fn note_glass(&mut self, gpu_ns: u64) {
         if let Some(glass) = &mut self.glass {
             glass.push(gpu_ns);
         }
     }
 
-    /// The passes drawn for each frame.
+    /// The passes for each frame.
     pub(super) fn passes(&self) -> u8 {
         self.passes
     }
 
-    /// Takes a frame's median pass time, measured on a surface of `surface_px` pixels.
+    /// Adds a frame's median, measured on a surface of `surface_px` pixels.
     pub(super) fn note(&mut self, frame_median_ns: u64, surface_px: u64) {
         if self.window.push(frame_median_ns)
             && let Some(stats) = self.window.stats()
@@ -264,12 +239,12 @@ impl ReplayState {
         }
     }
 
-    /// The median of the window, once it is full; the report's `replay_median_ns`.
+    /// `None` until the window is full.
     pub(super) fn median_ns(&self) -> Option<u64> {
         self.window.stats().map(|stats| stats.median_ns)
     }
 
-    /// The line that is due, once; `None` when none is. The text is the only allocation.
+    /// The line that is due, once.
     pub(super) fn take_line(&mut self) -> Option<String> {
         let (stats, surface_px) = self.line_due.take()?;
         let mut line = replay_line(self.passes, stats, surface_px);

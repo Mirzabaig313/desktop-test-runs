@@ -1,5 +1,4 @@
-//! Which frames the lab's passes run for, as plain values: each user of them ([`LabUser`]) by the
-//! layout it can draw, and the warnings of a frame they skip.
+//! Which frames the lab's passes can draw, and the warnings for those they cannot.
 
 use super::FrameLayout;
 
@@ -11,16 +10,9 @@ use super::FrameLayout;
     )
 )]
 impl FrameLayout {
-    /// Whether the lab's `user` can draw a frame of this layout when the lab has (`lab_depth`) or
-    /// lacks a depth pass. A plain or runs frame is drawn by the colour-only pass, as the backend
-    /// draws it, through [`plan_draws`](super::plan_draws) and the frame's runs. A depth frame needs the lab's depth
-    /// pass; the readback checks, which compare two colour-only pipeline sets that have no depth
-    /// variants, never draw one; and the partial check never does either, because a depth frame
-    /// takes the whole surface ([`FrameLayout::pass_plan`]), so the frame the backend drew is
-    /// already a full redraw and comparing it with one would always pass. Only replay draws a
-    /// depth frame. The opaque check packs its own frames, so the layout of the backend's own
-    /// frame is none of its concern: it runs on any layout, and a lab without a depth pass leaves
-    /// it only the comparison in runs.
+    /// Only replay draws a depth frame, and only with a depth pass (`lab_depth`). The readback
+    /// checks compare colour-only pipelines, and the partial check would compare two full redraws.
+    /// The opaque check packs its own frames, so any layout will do.
     fn lab_can_draw(self, user: LabUser, lab_depth: bool) -> bool {
         match (self, user) {
             (_, LabUser::Opaque) | (FrameLayout::Plain | FrameLayout::Runs, _) => true,
@@ -29,7 +21,7 @@ impl FrameLayout {
     }
 }
 
-/// The lab's users of its passes.
+/// What the lab's passes are used for.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -39,9 +31,8 @@ impl FrameLayout {
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LabUser {
-    /// Replay mode.
     Replay,
-    /// The readback checks `identity=coordinates|self|clamp`.
+    /// `identity=coordinates`, `self` or `clamp`.
     Readback,
     /// `identity=partial`.
     Partial,
@@ -49,15 +40,7 @@ pub(super) enum LabUser {
     Opaque,
 }
 
-/// Whether the lab's passes run for a frame, for `user`: only the app's own frame, and only a
-/// layout `user` can draw ([`FrameLayout::lab_can_draw`]). The partial check is never armed for a
-/// depth frame.
-///
-/// This is the one place that decides. The lab is made after the depth mode is chosen, so a lab
-/// in depth mode always has its depth pass and `lab_depth` is true for every depth frame; the
-/// refusal of a depth frame by replay without a lab depth pass is a defensive fallback that keeps
-/// a depth frame from being drawn with a pass that has no depth attachment. The checks' refusal of
-/// a depth frame is live.
+/// Whether `user` runs for a frame. The lab only looks at the app's own frames.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -74,7 +57,7 @@ pub(super) fn lab_passes_run(
     app_frame && layout.lab_can_draw(user, lab_depth)
 }
 
-/// Which of the lab's users run for a frame ([`lab_users_run`]).
+/// The result of [`lab_users_run`].
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -84,17 +67,13 @@ pub(super) fn lab_passes_run(
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LabUsers {
-    /// Replay mode draws the frame.
     pub(crate) replay: bool,
-    /// The readback checks draw the frame.
     pub(crate) readback: bool,
-    /// The partial check records the frame.
     pub(crate) partial: bool,
-    /// The opaque check packs and draws the scene its own ways.
     pub(crate) opaque: bool,
 }
 
-/// The lab's users that run for a frame, each by its own gate ([`lab_passes_run`]).
+/// Which users run for a frame.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -111,7 +90,7 @@ pub(crate) fn lab_users_run(app_frame: bool, layout: FrameLayout, lab_depth: boo
     }
 }
 
-/// What the lab is made of, as the skip warnings read it.
+/// What the lab was made with.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -121,17 +100,17 @@ pub(crate) fn lab_users_run(app_frame: bool, layout: FrameLayout, lab_depth: boo
 )]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LabFeatures {
-    /// A readback check (`coordinates`, `self` or `clamp`) is live.
+    /// A readback check (`coordinates`, `self` or `clamp`) is on.
     pub(crate) readback: bool,
-    /// The partial check is live.
+    /// The partial check is on.
     pub(crate) partial: bool,
-    /// The lab draws replay passes.
+    /// Replay is on.
     pub(crate) replay: bool,
     /// The lab has a depth pass.
     pub(crate) depth: bool,
 }
 
-/// What the lab knows when a frame is skipped.
+/// A frame that some user skipped.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -145,13 +124,13 @@ pub(crate) struct SkippedFrame {
     pub(crate) app_frame: bool,
     pub(crate) layout: FrameLayout,
     pub(crate) lab: LabFeatures,
-    /// `IdentityUnavailable` was counted already.
+    /// `IdentityUnavailable` was already counted.
     pub(crate) noted: bool,
-    /// `ReplayUnavailable` was counted already.
+    /// `ReplayUnavailable` was already counted.
     pub(crate) replay_noted: bool,
 }
 
-/// Whether an app frame is skipped by `user` of the lab's passes for its layout.
+/// Whether `user` skips an app frame because of its layout.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -163,11 +142,8 @@ pub(super) fn skipped_for_layout(frame: SkippedFrame, user: LabUser) -> bool {
     frame.app_frame && !frame.layout.lab_can_draw(user, frame.lab.depth)
 }
 
-/// Whether a frame the lab's passes skip counts `IdentityUnavailable`: the first app frame that a
-/// live check cannot read for its layout, once. Neither a readback check nor the partial check
-/// reads a depth frame, which is the live case on a device with depth under the opaque path's
-/// default: the check is skipped and counted, never silently trivial. A lab that only replays has
-/// no check to refuse, and counts [`replay_skip_counts_warning`] instead.
+/// Whether to count `IdentityUnavailable`: once, when a check that is on cannot read the frame's
+/// layout. Otherwise a check that never runs would look like one that passes.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(
@@ -181,10 +157,8 @@ pub(crate) fn skip_counts_warning(frame: SkippedFrame) -> bool {
     refused && !frame.noted
 }
 
-/// Whether a frame the lab's passes skip counts `ReplayUnavailable`: the first app frame that is
-/// skipped for its layout while the lab replays, once. It is the defensive fallback of
-/// [`lab_passes_run`] for a lab with no depth pass, counted so that a skipped replay is never
-/// silent.
+/// Whether to count `ReplayUnavailable`: once, when replay is on but cannot draw the frame's
+/// layout.
 #[cfg_attr(
     all(not(test), target_os = "ios"),
     expect(

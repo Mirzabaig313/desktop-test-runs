@@ -1,5 +1,3 @@
-//! The template's rendering: the file list, the placeholders, the pins and the defaults.
-
 use std::path::{Path, PathBuf};
 
 use crate::create::render::{Rendered, Values, fill, render};
@@ -11,7 +9,6 @@ use crate::project::platforms::Platforms;
 use crate::project::properties::parse;
 use crate::system::fake::in_unix_form;
 
-/// The app `framebind create hello-app --name "Hello App"` writes.
 fn hello() -> Vec<Rendered> {
     render(&Values::new(
         "hello-app",
@@ -21,7 +18,6 @@ fn hello() -> Vec<Rendered> {
     .expect("rendered")
 }
 
-/// The text of the rendered file at `path`.
 fn text_of<'a>(files: &'a [Rendered], path: &str) -> &'a str {
     let file = files
         .iter()
@@ -30,9 +26,7 @@ fn text_of<'a>(files: &'a [Rendered], path: &str) -> &'a str {
     std::str::from_utf8(&file.bytes).expect("a text file")
 }
 
-/// Whether `file` is copied byte for byte: one of the four Gradle wrapper files (the JAR is not
-/// text, and `gradlew.bat` has CRLF lines), a file of the Apple shell (Swift code may hold `{{`)
-/// or a placeholder icon (PNG or ICO).
+/// Copied without filling in: the Gradle wrapper, the Apple shell and the icons.
 fn is_wrapper(file: &Rendered) -> bool {
     let path = in_unix_form(&file.path.to_string_lossy());
     path == "android/gradlew"
@@ -43,7 +37,6 @@ fn is_wrapper(file: &Rendered) -> bool {
         || path.ends_with(".ico")
 }
 
-/// The rendered files that hold text with placeholders, as `(path, text)`.
 fn text_files(files: Vec<Rendered>) -> Vec<(String, String)> {
     files
         .into_iter()
@@ -146,8 +139,7 @@ fn every_framework_part_is_pinned_exactly() {
     let workspace = text_of(&files, "Cargo.toml");
     let pinned = format!("\"={FRAMEWORK_VERSION}\"");
     let mut named = Vec::new();
-    // Dependency lines are in the manifests; a comment of another file may start with
-    // `framebind-`.
+    // Only manifests, since a comment elsewhere may start with `framebind-`.
     for file in files
         .iter()
         .filter(|file| file.path.file_name() == Some("Cargo.toml".as_ref()))
@@ -279,7 +271,6 @@ fn every_text_file_has_lf_lines() {
 const MARKER_BEGIN: &str = "// framebind add: plugins begin";
 const MARKER_END: &str = "// framebind add: plugins end";
 
-/// `xml` with its comments removed, so a rule that only a comment names never passes a check.
 fn without_comments(xml: &str) -> String {
     let mut live = String::new();
     let mut rest = xml;
@@ -292,7 +283,6 @@ fn without_comments(xml: &str) -> String {
     live
 }
 
-/// The value of attribute `android:<name>` in `xml`, at its first place.
 fn android_attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let key = format!("android:{name}=\"");
     let start = xml.find(&key)? + key.len();
@@ -320,8 +310,8 @@ fn the_manifest_keeps_every_security_default() {
     ] {
         assert_eq!(android_attribute(&manifest, name), Some(value), "{name}");
     }
-    // The host fails a debuggable build's start without the first four of these, and every
-    // other one keeps a rotation, a theme switch or a keyboard from recreating the activity.
+    // The host refuses to start a debuggable build without the first four. The others keep a
+    // rotation or a theme change from recreating the activity.
     assert_eq!(
         android_attribute(&manifest, "configChanges"),
         Some(
@@ -330,7 +320,6 @@ fn the_manifest_keeps_every_security_default() {
         )
     );
     assert!(manifest.contains("<uses-feature"));
-    // The launcher activity is the only exported component, and the template has no other.
     assert_eq!(manifest.matches("android:exported=").count(), 1);
     for component in ["<service", "<receiver", "<provider"] {
         assert!(!manifest.contains(component), "{component}");
@@ -467,6 +456,17 @@ fn the_activity_sits_in_the_id_path() {
 }
 
 #[test]
+fn the_app_has_one_assets_folder() {
+    let files = hello();
+    let build = text_of(&files, "android/app/build.gradle.kts");
+    let line = "sourceSets.getByName(\"main\").assets.srcDir(\"../../assets\")";
+    assert!(build.lines().any(|text| text.trim() == line), "{build}");
+    assert!(text_of(&files, "README.md").contains("a folder `assets` beside this file"));
+    let is_asset = |file: &Rendered| file.path.starts_with("assets");
+    assert!(!files.iter().any(is_asset), "the app makes it");
+}
+
+#[test]
 fn the_versions_follow_the_tool() {
     let files = hello();
     let root = text_of(&files, "android/build.gradle.kts");
@@ -547,8 +547,7 @@ fn the_gradle_root_names_no_framework_folder() {
     }
 }
 
-/// Maven Central comes before the Plugin Portal: Gradle stops at a repository that does not
-/// answer, and the framework's plugin is on both. Google's repository is asked for its own groups.
+/// Gradle stops at a repository that does not answer, and the plugin is on both.
 #[test]
 fn plugins_come_from_google_and_central_before_the_portal() {
     let files = hello();
@@ -586,7 +585,7 @@ fn a_label_with_percent_signs_is_written_unformatted() {
         strings.lines().any(|found| found.trim() == line),
         "{strings}"
     );
-    // Elsewhere the label could end a Kotlin comment or break a string or an XML comment.
+    // Elsewhere the label could end a comment or a string.
     let mut holding: Vec<String> = text_files(files)
         .into_iter()
         .filter(|(_, text)| text.contains(label))

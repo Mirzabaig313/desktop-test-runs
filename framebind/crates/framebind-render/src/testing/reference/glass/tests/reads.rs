@@ -1,11 +1,11 @@
-//! The two reads of a surface in the whole pass: what a sharp read of each length shows, how it mixes
-//! with the blurred one, which of them the lens bends, and that no length changes the glass with a
-//! step.
+//! The two reads of a glass surface: what each shows, how they mix, which one the lens bends, and
+//! that no length changes the glass with a step.
 
 use super::super::pass::render_glass;
+use super::{NO_RIM, quad};
 use crate::color::Rgba;
 use crate::geometry::{Rect, Size};
-use crate::scene::{Glass, GlassLens, GlassRim, Quad, Scene};
+use crate::scene::{Glass, GlassLens, Scene};
 use crate::test_support::{glass_at, lens_of, rect};
 use crate::testing::reference::{Image, ReferenceAtlases};
 
@@ -14,18 +14,7 @@ const BLACK: Rgba = Rgba(0, 0, 0, 255);
 const WHITE: Rgba = Rgba(255, 255, 255, 255);
 const BAR: Rect = rect(40.0, 30.0, 120.0, 60.0);
 
-/// A rim that draws nothing.
-const NO_RIM: GlassRim = GlassRim {
-    line: [0.0; 2],
-    glow: [0.0; 2],
-    line_px: 0.0,
-    glow_px: 0.0,
-    side_power: 0.0,
-    floor: 0.0,
-};
-
-/// Glass over [`BAR`] with the identity tone, no lens, rim or border, and the given blur, sharp read
-/// and mix.
+/// The identity tone, no lens, rim or border.
 fn plain(blur_px: f32, sharp_px: f32, mix: [f32; 2]) -> Glass {
     Glass {
         radii: [0.0; 4],
@@ -41,22 +30,12 @@ fn plain(blur_px: f32, sharp_px: f32, mix: [f32; 2]) -> Glass {
     }
 }
 
-fn quad(bounds: Rect, fill: Rgba) -> Quad {
-    Quad {
-        bounds,
-        radii: [0.0; 4],
-        fill,
-        border_width: 0.0,
-        border: fill,
-    }
-}
-
-/// White and black stripes `width` px wide over the surface, then `g`.
+/// White and black stripes `width` px wide, then `g`.
 fn over_stripes(g: Glass, width: f32) -> Image {
     over_stripes_from(g, width, 0.0)
 }
 
-/// [`over_stripes`] with the stripes moved right by `by`, less than two of them.
+/// [`over_stripes`] with the stripes moved right by `by`.
 fn over_stripes_from(g: Glass, width: f32, by: f32) -> Image {
     let mut scene = Scene::default();
     scene.push_quad(quad(rect(0.0, 0.0, 240.0, 120.0), BLACK));
@@ -69,7 +48,7 @@ fn over_stripes_from(g: Glass, width: f32, by: f32) -> Image {
     render_glass(&scene, BLACK, SURFACE, &ReferenceAtlases::new())
 }
 
-/// The largest difference, in levels of any channel, between two images over the bar's pixels.
+/// In levels of any channel, over the bar's pixels.
 fn largest_change(a: &Image, b: &Image) -> u8 {
     let mut most = 0;
     for y in 30..90 {
@@ -83,7 +62,7 @@ fn largest_change(a: &Image, b: &Image) -> u8 {
     most
 }
 
-/// How far the bar's brightest pixel lies above its darkest on its middle row, in levels.
+/// On the bar's middle row, in levels.
 fn contrast(image: &Image) -> u8 {
     let row = (40..160).map(|x| image.pixel(x, 60)[0]);
     let (low, high) = row.fold((255, 0), |(low, high), v| (low.min(v), high.max(v)));
@@ -92,10 +71,9 @@ fn contrast(image: &Image) -> u8 {
 
 #[test]
 fn a_wider_sharp_read_shows_less() {
-    // Lines 4 px wide, 8 px apart, as the strokes of text. The half-size backdrop as it is keeps them
-    // whole; each wider read shows them weaker, and none is left at the sigma of a large surface at 2x.
-    // Two half-size texels a stripe is the finest pattern the first smaller level holds: how much of it
-    // is left there depends on where it lies, so each read counts at its strongest place.
+    // Lines 4 px wide, 8 px apart, as the strokes of text: whole in the backdrop, weaker with each
+    // wider read. That is close to the finest pattern the first smaller level holds, and what is
+    // left depends on where it lies, so each read counts at its strongest place.
     let shown: Vec<u8> = [1.0, 2.0, 3.0, 5.2, 8.0, 10.6]
         .into_iter()
         .map(|sharp_px| {
@@ -112,10 +90,8 @@ fn a_wider_sharp_read_shows_less() {
 
 #[test]
 fn sharp_and_blur_mix_in_srgb() {
-    // The sharp read (1 px) and the blurred one (24 px) of stripes 6 px wide differ by most of the
-    // range: the blurred one is near the middle byte. Mixed half and half on encoded values, the glass
-    // is their mean in bytes, one level for the rounding of each; mixed in linear light it would lie
-    // far above (0 and 255 meet at 188).
+    // Mixed half and half, the glass is the mean of the two reads in bytes. In linear light it
+    // would be far above.
     let only_s = over_stripes(plain(24.0, 1.0, [1.0; 2]), 6.0);
     let only_w = over_stripes(plain(24.0, 1.0, [0.0; 2]), 6.0);
     let half = over_stripes(plain(24.0, 1.0, [0.5; 2]), 6.0);
@@ -138,9 +114,8 @@ fn sharp_and_blur_mix_in_srgb() {
 
 #[test]
 fn lens_bends_the_blur_by_its_share() {
-    // A white band just outside the bar's left edge and black everywhere else, under a lens that reads
-    // 40 px further in at the edge. Read straight, the wide blur carries the band's light into the
-    // bar's edge; bent, it reads the dark further in.
+    // A white band just outside the bar's left edge. The lens reads 40 px further in, so a bent
+    // blur loses the band's light, and a straight one does not.
     let edge = |blur_share: f32| {
         let mut scene = Scene::default();
         scene.push_quad(quad(rect(0.0, 0.0, 240.0, 120.0), BLACK));
@@ -162,8 +137,7 @@ fn lens_bends_the_blur_by_its_share() {
     assert!((bent + 10..straight - 10).contains(&half), "{half}");
 }
 
-/// The values at slider `t` between two anchors: each number linear in `t`, as the Glass look mixes
-/// them.
+/// The values at slider `t` between two anchors.
 fn between(t: f32, (blur, sharp, mix): (f32, f32, [f32; 2]), to: (f32, f32, [f32; 2])) -> Glass {
     let at = |a: f32, b: f32| a + (b - a) * t;
     plain(
@@ -173,19 +147,16 @@ fn between(t: f32, (blur, sharp, mix): (f32, f32, [f32; 2]), to: (f32, f32, [f32
     )
 }
 
-/// The most two neighbouring slider values may differ by anywhere on the glass, over the mean of such
-/// a step in the same sweep.
+/// The largest step between two neighbouring slider values, over the mean step of the sweep.
 const MAX_STEP_RATIO: f32 = 3.0;
 
-/// The levels the bound allows past the ratio, for the 8-bit rounding of each pass.
+/// For the 8-bit rounding of each pass.
 const MAX_STEP_SLACK: f32 = 3.0;
 
 #[test]
 fn neighbouring_slider_values_differ_little() {
-    // The two sweeps that move a length across rungs, in slider steps of 0.05 (px at 2x): Clear from
-    // the middle to 0.75, whose sharp read goes from 1 to 4 px and its blur from 5.2 to 34; and a
-    // surface that grows from a bar to a sheet at Regular's clear end, whose sharp read goes from 1 to
-    // 10.6 px and its blur from 32 to 68.
+    // The two sweeps that move a length across rungs: Clear from the middle to 0.75, and a surface
+    // that grows from a bar to a sheet.
     let sweeps = [
         ((5.2, 1.0, [0.48; 2]), (34.0, 4.0, [0.54; 2])),
         ((32.0, 1.0, [1.0, 0.34]), (68.0, 10.6, [0.67, 0.53])),
@@ -211,8 +182,8 @@ fn neighbouring_slider_values_differ_little() {
 
 #[test]
 fn a_length_crosses_a_rung_with_no_step() {
-    // Just under and just over each rung's sigma, and where the first mix starts, the glass reads other
-    // rungs: it differs by the rounding of the passes at most.
+    // Just under and over each rung's sigma the glass reads other rungs, which may show the
+    // rounding of the passes at most.
     for sigma in [2.0, 5.228, 10.599, 21.268, 42.572] {
         for (sharp, mix) in [(false, [0.0; 2]), (true, [1.0; 2])] {
             let image = |sigma: f32| {

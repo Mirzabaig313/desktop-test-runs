@@ -229,8 +229,8 @@ one, from another program, and not a mouse. Whether the window was in front afte
 | Windows Server 2022 | yes | no |
 | Windows 11 on Arm | no | no |
 
-**What nobody has looked at:** a Windows 10, a Windows 11 on x64, a banner of this half and what it
-looks like, a locked screen, "do not disturb", a real click and whether the window comes to the front
+**A person has seen a notification of the gallery on a Windows 10 PC** (2026-12-28). **What nobody has
+looked at:** a Windows 11 on x64, a locked screen, "do not disturb", a real click and whether the window comes to the front
 for it, and how a text looks that gets a character in front (below). A probe that made the same calls
 showed one banner on Windows Server 2022, with the name from the registry and a general icon. Windows
 took the probe's calls for an app id with no key in the registry too, so whether the keys below are

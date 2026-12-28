@@ -2,8 +2,7 @@
 import AppKit
 import FramebindHostFFI
 
-/// An item of the Edit menu: its bit of `framebind_host_menu_enabled`, its code for
-/// `FRAMEBIND_EDIT_MENU`, and the letter of its Command key.
+/// An item of the Edit menu: its enabled bit, its code for Rust and the letter of its Command key.
 enum EditItem {
     case cut, copy, paste, selectAll
 
@@ -35,9 +34,8 @@ enum EditItem {
     }
 }
 
-/// The menu bar's items that the host view answers (`MainMenu.swift`). Rust says which do something
-/// now, and an item does nothing without its word, whoever sends the action. A password's Cut and
-/// Copy are never among them (D-SEC-21).
+/// The menu bar items that the host view answers. Rust says which of them do something now, and a
+/// secret field has neither Cut nor Copy.
 extension HostView: NSMenuItemValidation {
     @objc func cut(_ sender: Any?) { perform(.cut) }
 
@@ -45,20 +43,19 @@ extension HostView: NSMenuItemValidation {
 
     override func selectAll(_ sender: Any?) { perform(.selectAll) }
 
-    /// Hides or shows the app's sidebar: the key Control-Command-S, sent as the keyboard sends it.
+    /// Sent to the app as Control-Command-S.
     @objc func toggleSidebar(_ sender: Any?) {
         guard isEnabled(Int32(FRAMEBIND_MENU_ENABLED_SIDEBAR)) else { return NSSound.beep() }
         sendKey("s", modifiers: Int32(FRAMEBIND_MOD_CONTROL) | Int32(FRAMEBIND_MOD_COMMAND))
     }
 
-    /// Goes back as Command-[ does, while the app has a page to go back from.
+    /// Sent to the app as Command-[.
     @objc func goBack(_ sender: Any?) {
         guard isEnabled(Int32(FRAMEBIND_MENU_ENABLED_BACK)) else { return NSSound.beep() }
         sendKey("[", modifiers: Int32(FRAMEBIND_MOD_COMMAND))
     }
 
-    /// Carries out an Edit item: on the focused field, or, with no field focused, as the app's own
-    /// shortcut. One call to Rust, never both.
+    /// Runs an Edit item on the focused field, or without one as the app's own Command shortcut.
     func perform(_ item: EditItem) {
         guard isEnabled(item.bit), let session else { return NSSound.beep() }
         if session.editorInfo() != nil {
@@ -68,24 +65,21 @@ extension HostView: NSMenuItemValidation {
         }
     }
 
-    /// `NSResponder`'s action of macOS 15.2, named so that an older system has no such item.
+    /// An action of macOS 15.2, by name for older systems.
     private static let showWritingTools = NSSelectorFromString("showWritingTools:")
 
-    /// Whether this view has the keys: the first responder of the key window. AppKit looks for an
-    /// action in the main window too, so without this an item would act on a field behind the
-    /// About panel.
+    /// AppKit looks for an action in the main window too. Without this check an item would act on a
+    /// field behind the About panel.
     private var holdsTheKeys: Bool {
         window?.isKeyWindow == true && window?.firstResponder === self
     }
 
-    /// Whether the item with `bit` does something now.
     func isEnabled(_ bit: Int32) -> Bool {
         guard holdsTheKeys, let session else { return false }
         return session.menuEnabled & UInt32(bit) != 0
     }
 
-    /// The items of the menu bar this view answers; any other item it is asked about stays as
-    /// AppKit has it.
+    /// Any item that is not the app's stays as AppKit has it.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let bit: Int32
         switch menuItem.action {
@@ -101,23 +95,20 @@ extension HostView: NSMenuItemValidation {
         return isEnabled(bit)
     }
 
-    /// Whether Writing Tools may be offered: AppKit adds their items to a menu titled Edit, with an
-    /// action every responder has. Only for a focused field that does not refuse them (a secret and
-    /// a field that allows no copy do, D-SEC-22).
+    /// AppKit adds the Writing Tools items to the Edit menu by itself. They are enabled only for a
+    /// focused field that allows them.
     private var takesWritingTools: Bool {
         guard holdsTheKeys, let info = session?.editorInfo() else { return false }
         return !info.has(Int32(FRAMEBIND_EDITOR_NO_WRITING_TOOLS))
     }
 
-    /// Whether the item was chosen by a key that is held down: AppKit sends the item again for each
-    /// of the system's repeats, and only the event says so.
+    /// AppKit runs an item again for each repeat of a held key.
     private var isHeldKey: Bool {
         guard let event = NSApplication.shared.currentEvent, event.type == .keyDown else { return false }
         return event.isARepeat
     }
 
-    /// Sends a Command key as the keyboard would, a repeat as a repeat: the app's shortcuts run once
-    /// for a held key. A first press nothing takes beeps.
+    /// Sends a Command key as the keyboard would. A first press that nothing takes beeps.
     private func sendKey(_ letter: Unicode.Scalar, modifiers: Int32) {
         let held = isHeldKey
         let taken = onKey?(

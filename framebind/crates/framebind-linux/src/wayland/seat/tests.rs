@@ -1,6 +1,3 @@
-//! Which seat the host takes, the devices in its capabilities, and which window a device's
-//! events go to.
-
 use super::*;
 use crate::wayland::keyboard::ModifierMasks;
 

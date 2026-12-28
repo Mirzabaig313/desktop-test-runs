@@ -1,47 +1,43 @@
-//! The repeat of a held key. On Wayland it is the client's: the compositor says how fast
-//! (`wl_keyboard.repeat_info`), and the host times it with a timer that runs only while a key is
-//! held.
+//! The repeat of a held key. On Wayland the client does it, at the pace of
+//! `wl_keyboard.repeat_info`.
 
 use framebind_core::image::Zeroizing;
 
 use crate::event_loop::TimerSetting;
 
-/// The fastest repeat, in repeats a second; a compositor that asks for more gets this.
+/// A faster pace is slowed to this.
 pub(crate) const MAX_REPEATS_PER_SECOND: i32 = 100;
 
-/// The shortest and the longest wait before a held key repeats; a compositor's delay is held
-/// between them.
+/// The delay before the first repeat is clamped to this range.
 pub(crate) const MIN_REPEAT_DELAY_MS: i32 = 100;
 pub(crate) const MAX_REPEAT_DELAY_MS: i32 = 5_000;
 
 const NS_PER_S: i64 = 1_000_000_000;
 const NS_PER_MS: i64 = 1_000_000;
 
-/// How a held key repeats, within the limits above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RepeatPace {
-    /// The wait before the first repeat.
+    /// Before the first repeat.
     delay_ns: i64,
-    /// The wait between two repeats.
+    /// Between two repeats.
     period_ns: i64,
 }
 
-/// The held key that repeats, and what its timer does next.
-///
-/// No `Debug`: which key is held tells what is typed. The key is wiped when the repeat ends.
+/// The held key and its timer. No `Debug`, because it tells what is typed. The key is wiped when
+/// the repeat ends.
 #[derive(Default)]
 pub(super) struct Repeat {
-    /// `None` until the compositor has said, and when it turned repeating off.
+    /// `None` until the compositor sends it, and when repeating is off.
     pace: Option<RepeatPace>,
-    /// The evdev code of the key.
+    /// An evdev code.
     held: Zeroizing<Option<u32>>,
-    /// The change of the timer the shell has not made yet.
+    /// The timer change the shell has not applied yet.
     change: Option<TimerSetting>,
 }
 
 impl Repeat {
-    /// Takes a `wl_keyboard.repeat_info`: from the next wait on. A rate of 0 turns repeating off.
-    /// A negative number, which the protocol does not allow, changes nothing.
+    /// Handles `wl_keyboard.repeat_info`. A rate of 0 turns repeating off. Negative values, which
+    /// the protocol does not allow, are ignored.
     pub(super) fn set_pace(&mut self, rate: i32, delay_ms: i32) {
         if rate < 0 || delay_ms < 0 {
             return;
@@ -58,7 +54,7 @@ impl Repeat {
         });
     }
 
-    /// The key `code` went down and repeats after the delay, in place of the one held before.
+    /// Starts repeating `code` after the delay, instead of the key held before.
     pub(super) fn start(&mut self, code: u32) {
         self.stop();
         if let Some(pace) = self.pace {
@@ -67,23 +63,23 @@ impl Repeat {
         }
     }
 
-    /// Ends the repeat: the timer is cancelled and the key wiped.
+    /// Cancels the timer and wipes the key.
     pub(super) fn stop(&mut self) {
         if self.is_running() {
-            // The old value wipes itself as it drops.
+            // The old value is wiped as it drops.
             self.held = Zeroizing::new(None);
             self.change = Some(TimerSetting::Cancel);
         }
     }
 
-    /// The key `code` went up. Another key's repeat goes on.
+    /// The release of another key changes nothing.
     pub(super) fn release(&mut self, code: u32) {
         if *self.held == Some(code) {
             self.stop();
         }
     }
 
-    /// The timer fired: the key to repeat, with the timer set for the next one.
+    /// Returns the key to repeat and sets the timer for the next time.
     pub(super) fn fired(&mut self) -> Option<u32> {
         let code = (*self.held)?;
         let pace = self.pace?;
@@ -100,7 +96,7 @@ impl Repeat {
         self.held.is_none()
     }
 
-    /// What to do with the timer, once for each change.
+    /// The change to make to the timer, if any.
     pub(super) fn take_change(&mut self) -> Option<TimerSetting> {
         self.change.take()
     }

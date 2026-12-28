@@ -1,6 +1,7 @@
-//! Swapchain, its image views and framebuffers, and one "render finished"
-//! semaphore per image (a present may still be waiting on the semaphore of
-//! an image until that image is acquired again).
+//! The swapchain with what belongs to each of its images.
+//!
+//! The "render finished" semaphores are per image, since a present may wait on one until its image
+//! is acquired again.
 
 use ash::vk;
 
@@ -18,7 +19,7 @@ use super::vk_err;
 use crate::backend::RenderError;
 use crate::geometry::Size;
 
-/// The sRGB format the render pass and every swapchain use.
+/// The sRGB format of the render pass and of every swapchain.
 ///
 /// # Safety
 /// `gpu` must be valid.
@@ -49,47 +50,35 @@ pub(crate) struct Swapchain {
     views: Vec<vk::ImageView>,
     pub framebuffers: Vec<vk::Framebuffer>,
     pub render_finished: Vec<vk::Semaphore>,
-    /// The surface's `supportedUsageFlags` when the swapchain was made, as a number.
+    /// The surface's `supportedUsageFlags`.
     #[cfg(any(test, feature = "lab"))]
     pub supported_usage: u32,
-    /// Whether the images have `TRANSFER_SRC` usage: only when the lab's retention check asked
-    /// for it and the surface allows it.
+    /// Whether the images have `TRANSFER_SRC` usage.
     #[cfg(any(test, feature = "lab"))]
     pub transfer_src: bool,
-    /// The swapchain's images, listed once when it was made: the partial redraw path needs an
-    /// image's handle in every frame, and the driver's list allocates on each call.
+    /// Listed once, since asking the driver allocates each time.
     #[cfg(any(test, feature = "lab"))]
     images: Vec<vk::Image>,
-    /// The frame each image was last drawn with, for partial redraw. Empty with the path off,
-    /// and made again with each swapchain, so a new swapchain starts with every image unknown
-    /// (`PartialRedraw::new_swapchain`).
+    /// The frame each image was last drawn with. Empty without partial redraw.
     #[cfg(any(test, feature = "lab"))]
     pub history: ImageHistory,
-    /// The pre-transform the swapchain was made with ([`choose_pre_transform`]). An incremental
-    /// present passes a region only under `IDENTITY` (`present_region::select_present_region`).
+    /// A present may name a region only under `IDENTITY`.
     #[cfg(any(test, feature = "lab"))]
     pub pre_transform: vk::SurfaceTransformFlagsKHR,
-    /// What this swapchain's acquires and presents returned, which is how a rotation of the
-    /// window shows. A new swapchain starts with none, so its first present passes no region.
+    /// What acquires and presents returned, which tells whether the window was rotated.
     #[cfg(any(test, feature = "lab"))]
     pub present_signal: PresentSignal,
-    /// The depth images, views and the depth pass's framebuffers, one for each image; `None`
-    /// unless the opaque path is in depth mode ([`Swapchain::add_depth`]). They live and die with
-    /// the swapchain and are destroyed on its retire path ([`Swapchain::destroy`]).
+    /// `None` unless the opaque path is in depth mode.
     depth: Option<DepthTargets>,
 }
 
 impl Swapchain {
-    /// Creates a FIFO swapchain for the surface's current size, retiring
-    /// `old` (the caller still destroys `old`). `Ok(None)` when the surface
-    /// has no area (e.g. while the window is being torn down). The images are used as colour
-    /// attachments, and also as transfer sources when `wants_transfer_src` is set and the
-    /// surface allows it (the lab's retention check); with it unset the swapchain is made as it
-    /// always was.
+    /// Creates a FIFO swapchain for the surface's current size, or `None` when the surface has no
+    /// area. The caller still destroys `old`. With `wants_transfer_src` the images can also be
+    /// copied from, if the surface allows it.
     ///
     /// # Safety
-    /// `gpu`, `render_pass` (compatible with `format`) and `old` (or null)
-    /// must be valid.
+    /// `gpu`, `render_pass` (compatible with `format`) and `old` (or null) must be valid.
     pub unsafe fn new(
         gpu: &Gpu,
         format: vk::SurfaceFormatKHR,
@@ -121,17 +110,14 @@ impl Swapchain {
             .ok_or(RenderError::Unsupported("composite alpha"))?;
         let supported_usage = caps.supported_usage_flags.as_raw();
         let usage = choose_image_usage(wants_transfer_src, supported_usage);
-        // The backend does no pre-rotation: prefer IDENTITY so the compositor
-        // rotates our upright output.
+        // The backend does no pre-rotation. With `IDENTITY` the compositor rotates the output.
         let pre_transform = vk::SurfaceTransformFlagsKHR::from_raw(choose_pre_transform(
             caps.supported_transforms.as_raw(),
             caps.current_transform.as_raw(),
         ));
-        // Nothing is chained onto this create info, and never a request for present scaling
-        // (`VK_EXT_swapchain_maintenance1`): on Wayland the Linux host owns the surface's
-        // `wp_viewport`, and a WSI that made its own for present scaling would end the
-        // connection with `viewport_exists`. Mesa's Wayland WSI makes none and reports no
-        // present scaling; `tests.rs` holds this file to it.
+        // Never ask for present scaling here (`VK_EXT_swapchain_maintenance1`). The Linux host owns
+        // the surface's `wp_viewport`, and a driver that made its own would end the Wayland
+        // connection with `viewport_exists`.
         let info = vk::SwapchainCreateInfoKHR::default()
             .surface(gpu.surface)
             .min_image_count(choose_image_count(
@@ -149,7 +135,7 @@ impl Swapchain {
             .present_mode(vk::PresentModeKHR::FIFO)
             .clipped(true)
             .old_swapchain(old);
-        // SAFETY: valid create info (caller guarantees the handles).
+        // SAFETY: valid create info (caller).
         let handle = unsafe { gpu.swapchain_fn.create_swapchain(&info, None) }.map_err(vk_err)?;
         let mut sc = Self {
             handle,
@@ -171,27 +157,22 @@ impl Swapchain {
             present_signal: PresentSignal::default(),
             depth: None,
         };
-        // SAFETY: `sc.handle` is valid; on error everything made so far is
-        // destroyed by `sc.destroy` (it only touches what was pushed).
+        // SAFETY: `sc.handle` is valid.
         match unsafe { sc.fill(gpu, format.format, render_pass) } {
             Ok(()) => Ok(Some(sc)),
             Err(e) => {
-                // SAFETY: the swapchain was just created: none of its images was acquired,
-                // submitted or presented.
+                // SAFETY: no image of the new swapchain was acquired, submitted or presented.
                 unsafe { sc.destroy(gpu) };
                 Err(e)
             }
         }
     }
 
-    /// Makes the depth images and the depth pass's framebuffers for the swapchain's images, from
-    /// the lazily allocated memory type `memory_type`; nothing when they exist already.
+    /// Makes the depth images and the depth pass's framebuffers, unless they exist.
     ///
     /// # Safety
-    /// `gpu` is the swapchain's device, `depth_pass` was made by `create_depth_pass` for the
-    /// swapchain's format on it, and `memory_type` is lazily allocated (`DepthTargets::new`
-    /// refuses a type that is not). Nothing is recorded or submitted against the swapchain's
-    /// framebuffers that this call replaces: it only adds.
+    /// `gpu` is the swapchain's device, `depth_pass` was made on it by `create_depth_pass` for the
+    /// swapchain's format, and `memory_type` is lazily allocated.
     pub unsafe fn add_depth(
         &mut self,
         gpu: &Gpu,
@@ -201,43 +182,34 @@ impl Swapchain {
         if self.depth.is_some() {
             return Ok(());
         }
-        // SAFETY: the caller's contract; the views are this swapchain's, of `self.extent` and of
-        // the format `depth_pass` was made with, and they outlive the targets: `destroy` takes
-        // the targets first.
+        // SAFETY: the caller's contract. The views have `self.extent` and the pass's format, and
+        // `destroy` destroys the targets before them.
         self.depth = Some(unsafe {
             DepthTargets::new(gpu, self.extent, &self.views, depth_pass, memory_type)
         }?);
         Ok(())
     }
 
-    /// The depth pass's framebuffer for image `index`; `None` when the swapchain has no depth
-    /// targets (the opaque path is not in depth mode) or no such image.
+    /// The depth pass's framebuffer for image `index`. `None` without depth targets.
     pub fn depth_framebuffer(&self, index: u32) -> Option<vk::Framebuffer> {
         self.depth.as_ref()?.framebuffer(index)
     }
 
-    /// How many images the swapchain has.
     #[cfg(any(test, feature = "lab"))]
     pub fn image_count(&self) -> u32 {
         u32::try_from(self.framebuffers.len()).unwrap_or(u32::MAX)
     }
 
-    /// The handle of image `index`, from the list made with the swapchain: no call to the driver
-    /// and no allocation. `None` for an index the swapchain does not have.
     #[cfg(any(test, feature = "lab"))]
     pub fn image_handle(&self, index: u32) -> Option<vk::Image> {
         self.images.get(index as usize).copied()
     }
 
-    /// The swapchain's image `index`, for the lab's retention check, which copies or holds one:
-    /// `Ok(None)` when the driver's list has no such index, an error when the list cannot be had.
-    /// Asks the driver for the list each time: it runs a few times for each check, which can
-    /// pay for an allocation. [`Swapchain::image_handle`] reads the list made with the
-    /// swapchain instead, for a path that runs in every frame.
+    /// The swapchain's image `index`, asked from the driver, which allocates. Use
+    /// [`Swapchain::image_handle`] in every frame.
     ///
     /// # Safety
-    /// `gpu` is the swapchain's device and the swapchain is not destroyed while the image is
-    /// used.
+    /// `gpu` is the swapchain's device, and the swapchain outlives the use of the image.
     #[cfg(any(test, feature = "lab"))]
     pub unsafe fn image(&self, gpu: &Gpu, index: u32) -> Result<Option<vk::Image>, vk::Result> {
         // SAFETY: valid swapchain (caller).
@@ -273,17 +245,15 @@ impl Swapchain {
                 .width(self.extent.width)
                 .height(self.extent.height)
                 .layers(1);
-            // SAFETY: render pass is compatible with the view's format.
+            // SAFETY: the render pass is compatible with the view's format.
             self.framebuffers
                 .push(unsafe { d.create_framebuffer(&fb_info, None) }.map_err(vk_err)?);
-            // SAFETY: plain object creation on a valid device.
+            // SAFETY: the device is valid.
             self.render_finished.push(
                 unsafe { d.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
                     .map_err(vk_err)?,
             );
         }
-        // Kept as the driver gave them: the list the loop read is the one that is stored, so
-        // listing the images costs no allocation the swapchain did not already make.
         #[cfg(any(test, feature = "lab"))]
         {
             self.images = images;
@@ -292,51 +262,24 @@ impl Swapchain {
     }
 
     /// # Safety
-    /// As the Vulkan specification gives it: every submitted batch that refers to a
-    /// `render_finished` semaphore has completed execution
-    /// (`VUID-vkDestroySemaphore-semaphore-05149`), every submitted command that refers to a
-    /// framebuffer or an image view has completed execution
-    /// (`VUID-vkDestroyFramebuffer-framebuffer-00892`, `VUID-vkDestroyImageView-imageView-01026`;
-    /// the depth images, their views, framebuffers and memory are destroyed on the same
-    /// condition, `DepthTargets::destroy`), and every use of a presentable image acquired from
-    /// the swapchain has completed execution (`VUID-vkDestroySwapchainKHR-swapchain-01282`).
+    /// Every submitted batch that refers to a `render_finished` semaphore, a framebuffer, an image
+    /// view or an acquired image has completed (`VUID-vkDestroySemaphore-semaphore-05149`,
+    /// `VUID-vkDestroyFramebuffer-framebuffer-00892`, `VUID-vkDestroyImageView-imageView-01026`,
+    /// `VUID-vkDestroySwapchainKHR-swapchain-01282`).
     ///
-    /// The callers that ran frames (`recreate_swapchain` and the backend's drop) meet the
-    /// queue half with `vkDeviceWaitIdle`, which waits for every queue command that accepts a
-    /// fence (`vkQueueSubmit`, even with a null fence). `vkQueuePresentKHR` accepts one only
-    /// through a present fence of the swapchain maintenance extension. Two cases:
-    ///
-    /// - **With present fences** (`VulkanBackend::present_fences` is `Some`): every present of
-    ///   this swapchain carried a fence, and the caller destroys it only after each of those
-    ///   fences signalled (`PresentFences`), so the presentation engine is done with the
-    ///   swapchain's images and the semaphores its presents waited on. An image acquired by a
-    ///   frame whose submit failed had its acquire semaphore consumed and was then put back
-    ///   (`vkReleaseSwapchainImagesEXT`), before the swapchain or the semaphore is destroyed,
-    ///   when every step of `release_unpresented` succeeded (the empty batch, its wait and the
-    ///   release). When a step failed (`AcquiredImageReleaseFailed` counted), destroying after
-    ///   such a frame rests on the same assumption as the case without fences, below.
-    /// - **Without present fences** (the extension is off, or a present of this swapchain went
-    ///   without a fence): the device wait does not prove the presentation engine is done with a
-    ///   present's wait semaphore or its image, and the caller assumes it is, which the
-    ///   specification does not settle. An image acquired by a frame whose submit failed is never
-    ///   presented, and the acquire's pending signal on that frame's `image_available`
-    ///   semaphore is in the same state: destroying after such a frame relies on the same
-    ///   assumption.
-    ///
-    /// `Swapchain::new`'s call after a failed `fill` needs no wait: nothing was acquired,
-    /// submitted or presented.
+    /// `vkDeviceWaitIdle` covers the queue, but not the presentation engine, which may still hold a
+    /// present's semaphore and image. With present fences the caller waits for the fence of every
+    /// present. Without them, or when `release_unpresented` failed for an image that was acquired
+    /// but never presented, the caller assumes that the presentation engine is done after the
+    /// device wait. The specification does not settle that.
     pub unsafe fn destroy(&mut self, gpu: &Gpu) {
         let d = &gpu.device;
-        // SAFETY: the caller's duty above, in reverse creation order. With present fences the
-        // fences the caller waited for cover the presents; without them the semaphores and
-        // images a present still holds, and an image acquired but never presented, rest on the
-        // assumption stated there.
+        // SAFETY: this function's contract.
         unsafe {
             for s in self.render_finished.drain(..) {
                 d.destroy_semaphore(s, None);
             }
-            // The depth framebuffers refer to the colour views destroyed below, so they go
-            // first; the duty is the same as for the colour framebuffers (`DepthTargets::destroy`).
+            // The depth framebuffers refer to the colour views, so they go first.
             if let Some(mut depth) = self.depth.take() {
                 depth.destroy(d);
             }
@@ -349,7 +292,6 @@ impl Swapchain {
             gpu.swapchain_fn.destroy_swapchain(self.handle, None);
         }
         self.handle = vk::SwapchainKHR::null();
-        // The images went with the swapchain.
         #[cfg(any(test, feature = "lab"))]
         self.images.clear();
     }

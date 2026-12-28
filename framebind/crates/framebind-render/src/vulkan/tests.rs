@@ -36,10 +36,9 @@ fn backend_can_move_to_the_render_thread() {
     assert_send::<VulkanBackend>();
 }
 
-/// A surface that answers only what the trait asks; `create` is never called here.
 struct NoWindow;
 
-// SAFETY: `create` returns no surface, so it makes none of another instance or window.
+// SAFETY: `create` returns no surface.
 unsafe impl PlatformSurface for NoWindow {
     fn instance_extensions(&self) -> &'static [&'static std::ffi::CStr] {
         &[]
@@ -62,8 +61,6 @@ fn the_default_region_origin_is_top_left() {
 
 #[test]
 fn an_idle_wait_that_succeeded_or_lost_the_device_lets_the_drop_destroy() {
-    // A lost device counts no resource as in use: the specification treats
-    // `ERROR_DEVICE_LOST` as `SUCCESS` for that question.
     assert_eq!(teardown_after(Ok(())), Teardown::Destroy);
     assert_eq!(
         teardown_after(Err(vk::Result::ERROR_DEVICE_LOST)),
@@ -71,8 +68,7 @@ fn an_idle_wait_that_succeeded_or_lost_the_device_lets_the_drop_destroy() {
     );
 }
 
-/// The backend's drop as scripted results: what the present fences and the atlas clear return,
-/// and which calls were made, in order.
+/// A device whose waits end as the test says. Records the calls.
 struct FakeDrop {
     fences: Teardown,
     clear: Result<(), vk::Result>,
@@ -101,9 +97,8 @@ impl DropOps for FakeDrop {
     }
 }
 
-/// The steps `drop_steps` returns for an idle wait and a fake, with the calls it made.
 fn plan(idle: Result<(), vk::Result>, fake: &mut FakeDrop) -> Vec<DropStep> {
-    // SAFETY: `idle` is the scripted result of the fake's idle wait, which has no device.
+    // SAFETY: `idle` is a made-up result, and the fake has no device.
     let steps = unsafe { drop_steps(idle, fake) };
     steps.into_iter().flatten().collect()
 }
@@ -111,12 +106,9 @@ fn plan(idle: Result<(), vk::Result>, fake: &mut FakeDrop) -> Vec<DropStep> {
 #[test]
 fn the_atlases_clear_after_every_successful_idle_wait() {
     use DropStep::*;
-    // The present fences signalled: the fences, then the clear, then the destroy.
     let mut fake = FakeDrop::new(Teardown::Destroy, Ok(()));
     assert_eq!(plan(Ok(()), &mut fake), [DestroyAll]);
     assert_eq!(fake.calls, ["fences", "clear"]);
-    // A present fence did not signal: the objects are leaked, but the device is idle, so the
-    // atlases are cleared and the mappings wiped first.
     let mut fake = FakeDrop::new(Teardown::Leak, Ok(()));
     assert_eq!(plan(Ok(()), &mut fake), [WipeRingAndStaging, Leak]);
     assert_eq!(fake.calls, ["fences", "clear"]);
@@ -139,7 +131,7 @@ fn a_failed_idle_wait_skips_the_fence_wait() {
     let mut fake = FakeDrop::new(Teardown::Destroy, Ok(()));
     let steps = plan(Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY), &mut fake);
     assert_eq!(steps, [DropStep::Leak]);
-    // A submission may still run: no fence wait, no clear.
+    // A submission may still run, so nothing is waited for or cleared.
     assert!(fake.calls.is_empty(), "{:?}", fake.calls);
 }
 
@@ -148,7 +140,7 @@ fn the_drop_plan_allocates_nothing() {
     let mut fake = FakeDrop::new(Teardown::Leak, Ok(()));
     fake.calls = Vec::with_capacity(8);
     let ops = crate::alloc_count::heap_ops(|| {
-        // SAFETY: the idle result is scripted; the fake has no device.
+        // SAFETY: the idle result is made up, and the fake has no device.
         let steps = unsafe { drop_steps(Ok(()), &mut fake) };
         assert_eq!(steps.into_iter().flatten().count(), 2);
     });
@@ -158,8 +150,7 @@ fn the_drop_plan_allocates_nothing() {
 #[test]
 fn a_failed_atlas_clear_never_destroys() {
     use DropStep::*;
-    // The clear's own idle wait failed: it may still use the atlases, so the drop leaks. The
-    // ring and staging, which it does not read, are still wiped.
+    // The failed clear may still use the atlases, but it never reads the ring or staging.
     for error in [
         vk::Result::ERROR_OUT_OF_HOST_MEMORY,
         vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
@@ -172,14 +163,12 @@ fn a_failed_atlas_clear_never_destroys() {
             "{error:?}"
         );
     }
-    // A lost device during the clear counts no resource as in use.
     let mut fake = FakeDrop::new(Teardown::Destroy, Err(vk::Result::ERROR_DEVICE_LOST));
     assert_eq!(plan(Ok(()), &mut fake), [DestroyAll]);
 }
 
 #[test]
 fn any_other_failed_idle_wait_makes_the_drop_leak() {
-    // A submission may still run after these: nothing may be wiped or destroyed under it.
     for error in [
         vk::Result::ERROR_OUT_OF_HOST_MEMORY,
         vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,

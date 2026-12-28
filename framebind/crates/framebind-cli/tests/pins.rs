@@ -1,13 +1,11 @@
-//! The drift test: each pin `framebind --version` prints against the file of the framework that
-//! holds the same value. A failure names the file. The sources are not part of the published
-//! crate, so this test runs in the repository only.
+//! Compares the pins of `framebind --version` and the template with the files of the framework.
+//! Runs only in the repository.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The tool's own list, which has no other way out of a program.
 #[path = "../src/add/plugins.rs"]
 mod plugins;
 mod support;
@@ -17,13 +15,11 @@ use plugins::{PLUGINS, Plugin};
 use support::TempFolder;
 use version::pin;
 
-/// The framework's root folder, two folders above this crate.
 fn framework_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// A text source of the framework, with `\r` removed so a Windows checkout reads the same, and
-/// with its comment lines removed (see [`live_lines`]).
+/// A file of the framework, without `\r` and comment lines.
 fn source(relative: &str) -> String {
     let path = framework_root().join(relative);
     match std::fs::read_to_string(&path) {
@@ -32,10 +28,7 @@ fn source(relative: &str) -> String {
     }
 }
 
-/// The lines of `text` that are not comments, so a pin left behind in a comment (a commented-out
-/// dependency line, a `#` entry of the toolchain's targets) never passes a check. A line is a
-/// comment when it starts, after its indent, with `//`, `/*`, `*` (Java, Kotlin) or `#`
-/// (TOML, shell, properties).
+/// A pin in a comment must not count.
 fn live_lines(text: &str) -> String {
     let mut live = String::with_capacity(text.len());
     for line in text.lines() {
@@ -52,7 +45,7 @@ fn live_lines(text: &str) -> String {
     live
 }
 
-/// The text between `before` and `after` on the one line of `text` that holds `before`.
+/// The text between `before` and `after` on the one line that holds `before`.
 fn between(file: &str, text: &str, before: &str, after: &str) -> Result<String, String> {
     let mut lines = text.lines().filter(|line| line.contains(before));
     let (Some(line), None) = (lines.next(), lines.next()) else {
@@ -66,7 +59,6 @@ fn between(file: &str, text: &str, before: &str, after: &str) -> Result<String, 
     Ok(rest[..end].to_owned())
 }
 
-/// Fails naming `file` when the value found there differs from the pin.
 fn expect_equal(file: &str, what: &str, found: Result<String, String>, pinned: &str) {
     match found {
         Ok(found) => assert_eq!(found, pinned, "{file}: {what} differs from the tool's pin"),
@@ -74,7 +66,6 @@ fn expect_equal(file: &str, what: &str, found: Result<String, String>, pinned: &
     }
 }
 
-/// The quoted strings of the `targets = [ ... ]` list of a toolchain file.
 fn toolchain_targets(file: &str, text: &str) -> Result<Vec<String>, String> {
     let start = text
         .find("targets = [")
@@ -173,7 +164,7 @@ fn sdk_levels_match_the_host_module() {
     );
 }
 
-/// The rest of the one line of `text` that starts, after its indent, with `key`.
+/// The rest of the one line that starts with `key`.
 fn line_value(file: &str, text: &str, key: &str) -> Result<String, String> {
     let mut lines = text
         .lines()
@@ -219,7 +210,6 @@ fn agp_matches_the_plugin_build() {
     );
 }
 
-/// `[workspace.package] version` of a workspace manifest.
 fn workspace_version(file: &str, text: &str) -> Result<String, String> {
     let mut in_section = false;
     for line in text.lines().map(str::trim) {
@@ -247,9 +237,8 @@ fn version_matches_the_workspace() {
     );
 }
 
-/// The dependencies whose exact version was checked for something a newer one can change
-/// (D-PROC-19): any other exact version would keep an app from building beside a crate that needs a
-/// newer patch.
+/// Dependencies that rely on something a newer patch may change. An exact version of any other
+/// crate would keep an app from using a crate that needs a newer patch.
 const EXACT: [&str; 6] = [
     "accesskit_windows",
     "harfrust",
@@ -275,8 +264,7 @@ fn only_dependencies_with_a_reason_are_exact() {
     assert_eq!(exact, EXACT);
 }
 
-/// Our crates are released together, so each asks for the others' exact version: with a looser one
-/// an update could mix two releases.
+/// The crates are released together. A looser version could mix two releases.
 #[test]
 fn our_crates_ask_for_each_others_exact_version() {
     let version = pin("framebind");
@@ -297,7 +285,7 @@ fn our_crates_ask_for_each_others_exact_version() {
     assert!(seen > 40, "{seen} dependencies between our crates");
 }
 
-/// The `Cargo.toml` files below `folder`, up to three folders deep, build output left out.
+/// At most three folders deep, without build output.
 fn manifests(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![(folder.to_path_buf(), 0)];
@@ -330,10 +318,8 @@ fn publishing_reads_the_workspace_version() {
         has_line(&text, "version = workspaceVersion()"),
         "{file}: no line `version = workspaceVersion()`"
     );
-    // The script reads the nearest `Cargo.toml` above the project that applies it, which is
-    // the workspace manifest from each of the three projects that publish: the host and the
-    // Gradle plugin in `android/<name>/`, and the HTTPS plugin's Kotlin half in
-    // `plugins/https/android/`.
+    // The script reads the nearest `Cargo.toml` above the project, which is the workspace's for all
+    // three.
     for (project, apply) in [
         ("android/host", "../gradle/publishing.gradle.kts"),
         ("android/build-logic", "../gradle/publishing.gradle.kts"),
@@ -350,13 +336,16 @@ fn publishing_reads_the_workspace_version() {
     }
 }
 
-/// The limits of a window title and an app id, which `framebind-desktop.properties` is read with,
-/// against the ones the desktop hosts check at start and `app!` checks at compile time.
 #[test]
-fn identity_limits_match_the_desktop_hosts() {
+fn limits_match_the_framework() {
     let host = "crates/framebind-host/src/app_config/identity/mod.rs";
+    let core = "crates/framebind-core/src/image/mod.rs";
     let tool = "crates/framebind-cli/src/pins/mod.rs";
-    for name in ["MAX_WINDOW_TITLE_BYTES", "MAX_APP_ID_BYTES"] {
+    for (host, name) in [
+        (host, "MAX_WINDOW_TITLE_BYTES"),
+        (host, "MAX_APP_ID_BYTES"),
+        (core, "MAX_ASSET_PATH_BYTES"),
+    ] {
         let line = format!("const {name}: usize = ");
         let pinned = between(tool, &source(tool), &line, ";").unwrap_or_else(|why| panic!("{why}"));
         expect_equal(
@@ -368,8 +357,6 @@ fn identity_limits_match_the_desktop_hosts() {
     }
 }
 
-/// The libraries a Linux program may need: the tool's list and the one of the script that builds the
-/// gallery.
 #[test]
 fn linux_libraries_match_the_desktop_script() {
     let script = "scripts/build-desktop.sh";
@@ -393,13 +380,11 @@ fn linux_libraries_match_the_desktop_script() {
     assert_eq!(sorted(&listed, &[' ']), sorted(pinned, &[',']));
 }
 
-/// Whether one line of `text`, without its indent, is exactly `wanted`.
 fn has_line(text: &str, wanted: &str) -> bool {
     text.lines().any(|line| line.trim() == wanted)
 }
 
-/// The lines of section `[header]` of a manifest: from its header to the next header, trimmed,
-/// blank lines left out (the caller's `source` has removed the comments).
+/// The lines from a header to the next one.
 fn section(file: &str, text: &str, header: &str) -> Result<Vec<String>, String> {
     let mut lines = text.lines().map(str::trim);
     if !lines.any(|line| line == header) {
@@ -407,14 +392,14 @@ fn section(file: &str, text: &str, header: &str) -> Result<Vec<String>, String> 
     }
     Ok(lines
         .take_while(|line| !line.starts_with('['))
-        // The template's platform block markers are not part of a manifest.
+        // The template's block markers are not part of a manifest.
         .filter(|line| !line.is_empty() && !line.starts_with("{{"))
         .map(str::to_owned)
         .collect())
 }
 
-/// The template's profiles against the workspace's: the Gradle plugin builds debug variants
-/// with `--profile android-dev`, and profiles apply from the app's own workspace only.
+/// The Gradle plugin builds debug variants with `--profile android-dev`, and a profile counts only
+/// in the app's own workspace.
 #[test]
 fn template_profiles_match_the_workspace() {
     let template = "crates/framebind-cli/src/create/templates/Cargo.toml.in";
@@ -433,8 +418,7 @@ fn template_profiles_match_the_workspace() {
     }
 }
 
-/// The crates the workspace builds for size that no new app holds: the gallery and its example, the
-/// Glass look, the motion helpers and the plugins. An app that takes one adds its line by hand.
+/// Crates built for size that no new app uses. An app that adds one adds its profile by hand.
 const SIZED_CRATES_NOT_IN_A_NEW_APP: [&str; 10] = [
     "framebind-gallery",
     "framebind-gallery-android",
@@ -448,7 +432,6 @@ const SIZED_CRATES_NOT_IN_A_NEW_APP: [&str; 10] = [
     "framebind-widget-pack-example",
 ];
 
-/// The crates with a release profile of their own in manifest `text`, sorted.
 fn sized_crates(text: &str) -> Vec<&str> {
     let mut names: Vec<&str> = text
         .lines()
@@ -462,9 +445,6 @@ fn sized_crates(text: &str) -> Vec<&str> {
     names
 }
 
-/// The crates built for size: every one of the workspace is in the template with the same lines, or
-/// is named above as one no new app holds. `tests/template.rs` proves that a new app holds each
-/// crate the template names.
 #[test]
 fn template_sizes_the_crates_the_workspace_does() {
     let template = "crates/framebind-cli/src/create/templates/Cargo.toml.in";
@@ -490,8 +470,6 @@ fn template_sizes_the_crates_the_workspace_does() {
     }
 }
 
-/// `doctor`'s Windows rows say that an app draws with Direct3D 11 first, as the Windows host's order
-/// does.
 #[test]
 fn doctor_names_the_windows_renderers() {
     let host = source("crates/framebind-windows/src/backend_choice/mod.rs");
@@ -513,8 +491,7 @@ fn doctor_names_the_windows_renderers() {
     );
 }
 
-/// The app `framebind create app --offline` writes into a new temporary folder, so a test reads
-/// the bytes the binary embeds. The folder is removed when the first value drops.
+/// The template as the binary writes it.
 fn written_app(name: &str) -> (TempFolder, PathBuf) {
     let folder = TempFolder::new(name);
     let output = Command::new(env!("CARGO_BIN_EXE_framebind"))
@@ -528,7 +505,6 @@ fn written_app(name: &str) -> (TempFolder, PathBuf) {
     (folder, app)
 }
 
-/// The bytes of `relative` in the folder `root`, naming the file when it cannot be read.
 fn bytes_of(root: &Path, relative: &str) -> Vec<u8> {
     let path = root.join(relative);
     match std::fs::read(&path) {
@@ -537,8 +513,7 @@ fn bytes_of(root: &Path, relative: &str) -> Vec<u8> {
     }
 }
 
-/// The template's four Gradle wrapper files are copies of the framework's own: a wrapper
-/// upgraded in `android/` and not in the template fails here, naming the file.
+/// The Gradle wrapper must be upgraded in both places.
 #[test]
 fn wrapper_files_are_byte_equal() {
     let (_folder, app) = written_app("pins-wrapper");
@@ -584,8 +559,7 @@ fn embedded_gradlew_bat_lines_end_crlf() {
     }
 }
 
-/// `.gitattributes` keeps the template's bytes as they are on every checkout: later lines win
-/// in Git, so the `.bat` and `.jar` lines come after the folder's `eol=lf`.
+/// Later lines of the file win in Git.
 #[test]
 fn repository_attributes_keep_the_template_bytes() {
     let attributes = std::fs::read_to_string(framework_root().join(".gitattributes"))
@@ -618,28 +592,17 @@ fn repository_attributes_keep_the_template_bytes() {
     }
 }
 
-// --- The Apple shell's copy -----------------------------------------------------------------
-// `apple/FramebindHost/` is the shell every Apple app compiles in. The tool carries a copy of it
-// (`framebind create` writes it into a new app), and the copy is the same bytes: a change to the
-// shell that is not copied fails here, naming the file.
-
-/// The shell, below the framework's root.
 const SHELL_SOURCE: &str = "apple/FramebindHost";
 
-/// The copy of the shell inside the tool's templates, below the framework's root.
 const SHELL_COPY: &str = "crates/framebind-cli/src/create/templates/apple/FramebindHost";
 
-/// The one file of the copy with no counterpart in the shell: the stamp that holds the tool's
-/// version, which `create` writes beside the shell and `build` compares with its own version.
+/// Only the copy has it. `build` compares it with the tool's version.
 const SHELL_STAMP: &str = "VERSION";
 
-/// The shell's files are the same bytes in both places; this is what a failure tells the one who
-/// changed the shell.
 const SHELL_ADVICE: &str = "copy apple/FramebindHost into the template when you change it \
      (crates/framebind-cli/src/create/templates/apple/FramebindHost)";
 
-/// Every file below `root`, by its path relative to `root` with `/` between the names, and its
-/// bytes. A Mac's `.DS_Store` is not part of the shell and is left out.
+/// Without the `.DS_Store` of a Mac.
 fn files_under(root: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
     collect_files(root, "", &mut files);
@@ -667,9 +630,7 @@ fn collect_files(folder: &Path, prefix: &str, files: &mut BTreeMap<String, Vec<u
     }
 }
 
-/// One line for each file that is not the same in the shell at `source` and its copy at `copy`:
-/// a file whose bytes differ, a file only the shell has and a file only the copy has. The stamp
-/// is the copy's own file and is left out of the comparison.
+/// One line for each file that differs or is missing on one side.
 fn shell_drift(source: &Path, copy: &Path) -> Vec<String> {
     let source = files_under(source);
     let mut copy = files_under(copy);
@@ -690,7 +651,6 @@ fn shell_drift(source: &Path, copy: &Path) -> Vec<String> {
     lines
 }
 
-/// The failure text for the lines of [`shell_drift`].
 fn shell_drift_message(lines: &[String]) -> String {
     format!("{}\n{SHELL_ADVICE}", lines.join("\n"))
 }
@@ -713,7 +673,6 @@ fn the_shell_stamp_holds_the_workspace_version() {
     );
 }
 
-/// Two folders, `shell` and `copy`, each holding the files `(name, bytes)` of its list.
 fn shell_folders(
     name: &str,
     shell: &[(&str, &[u8])],
@@ -788,8 +747,7 @@ fn only_the_copys_stamp_is_exempt() {
         &[("Sources/A.swift", b"a"), (SHELL_STAMP, b"0.1.0\n")],
     );
     assert_eq!(shell_drift(&shell, &copy), Vec::<String>::new());
-    // A stamp in the shell is no stamp: it is a file the copy lacks, and another file named the
-    // same in a folder is not the stamp either.
+    // A `VERSION` in the shell, or in another folder, is an ordinary file.
     let (_folder, shell, copy) = shell_folders(
         "drift-stamp-shell",
         &[("Sources/A.swift", b"a"), (SHELL_STAMP, b"0.1.0\n")],
@@ -833,12 +791,6 @@ fn a_drift_failure_tells_what_to_do() {
     );
 }
 
-// --- The Apple app's files copied from the gallery -------------------------------------------
-// `create` writes the asset catalog and the privacy manifest of the gallery as the app's own
-// starting point: the catalog's `Contents.json` files as they are, and the manifest with the
-// framework's entries between two marker comments.
-
-/// The gallery's copy of an Apple app file.
 fn gallery_file(relative: &str) -> String {
     fs::read_to_string(framework_root().join("apple/Gallery").join(relative))
         .unwrap_or_else(|error| panic!("apple/Gallery/{relative}: cannot be read: {error}"))
@@ -892,8 +844,7 @@ fn the_privacy_manifest_holds_the_gallerys_entries() {
     );
 }
 
-/// The folders of `plugins/` that the workspace names as members, each with its crate's name, but
-/// for the crates that are not published.
+/// The plugins of the workspace that are published, by folder.
 fn published_plugin_crates() -> BTreeMap<String, String> {
     let workspace = source("Cargo.toml");
     let mut found = BTreeMap::new();
@@ -917,7 +868,6 @@ fn published_plugin_crates() -> BTreeMap<String, String> {
     found
 }
 
-/// The crates `add` knows a plugin by.
 fn crates_of(plugin: &Plugin) -> Vec<String> {
     let mut crates = vec![plugin.rust.to_owned()];
     for (half, suffix) in [(&plugin.apple, "apple"), (&plugin.desktop, "desktop")] {
@@ -967,7 +917,7 @@ fn add_names_each_kotlin_half_as_its_module_and_readme_do() {
             .collect();
         assert_eq!(half.permissions, requested, "{rust}: its permissions");
         assert!(half.note.is_empty() || half.note.ends_with('\n'), "{rust}");
-        // Not through `source`: a heading's `#` is no comment here.
+        // Not through `source`, which would drop the headings.
         let readme = fs::read_to_string(framework_root().join(format!("{folder}/rust/README.md")))
             .expect("the plugin's README is read");
         let library = rust.strip_prefix("framebind-").expect("our own name");

@@ -1,7 +1,5 @@
-//! `MetalBackend` over a `CAMetalLayer` that is in no window: such a layer hands out drawables
-//! (also to another thread), so the first draw, the stale check, the purge and the steady frame
-//! run here. A late drawable cannot be made without a window (the layer hands out a third
-//! drawable at once), so that path is tested with the fake device calls of `flow/tests.rs`.
+//! `MetalBackend` over a `CAMetalLayer` in no window. Such a layer hands out drawables at once, so
+//! a late one is tested in `flow/tests.rs`.
 
 use std::ffi::c_void;
 
@@ -12,10 +10,10 @@ use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::CAMetalLayer;
 
 use super::super::Renderer;
-use super::super::atlas::Atlases;
 use super::super::backend::MetalBackend;
 use super::super::layer::dropped_by;
 use super::super::{MAX_TEXTURE_SIDE_PX, METAL_ALLOCATION_FAILED};
+use super::wipe::staged_bytes;
 use super::{CLEAR, atlas_uploads, cost_with_glass, every_kind_scene, metal_or_skip, surface};
 use crate::alloc_count::heap_ops;
 use crate::backend::{
@@ -28,8 +26,7 @@ use crate::purge::PurgeOps;
 use crate::renderer_config::{RendererConfig, RendererStage, StageChoice};
 use crate::warnings::WARN_STAGE_NEEDS;
 
-/// `CGSize`, for the layer's `drawableSize`, which the bindings give only with a crate the
-/// backend does not use.
+/// `CGSize`, which the bindings have only with a crate the backend does not use.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct DrawableSize {
@@ -47,7 +44,7 @@ unsafe impl RefEncode for DrawableSize {
     const ENCODING_REF: Encoding = Encoding::Pointer(&<Self as Encode>::ENCODING);
 }
 
-/// Sets the drawable size, as the view does on the main thread before it calls `resize`.
+/// The view does this on the main thread before it calls `resize`.
 fn set_drawable_size(layer: &CAMetalLayer, size: Size) {
     let size = DrawableSize {
         width: f64::from(size.w),
@@ -57,8 +54,6 @@ fn set_drawable_size(layer: &CAMetalLayer, size: Size) {
     unsafe { msg_send![layer, setDrawableSize: size] }
 }
 
-/// A layer in no window with its drawable size set, and a backend over it. `None` without a
-/// Metal device and `FRAMEBIND_METAL_TESTS=skip`.
 pub(super) fn backend_over(
     drawable: Size,
     wanted: Size,
@@ -67,8 +62,8 @@ pub(super) fn backend_over(
     let layer = CAMetalLayer::new();
     set_drawable_size(&layer, drawable);
     let pointer = Retained::as_ptr(&layer).cast_mut().cast::<c_void>();
-    // SAFETY: `pointer` is the live layer held by `layer` for the call. The call is not on the
-    // main thread, which only matters for a layer in a view: nothing else touches this layer.
+    // SAFETY: `layer` holds the object for the call. The main thread matters only for a layer in a
+    // view, and nothing else touches this one.
     let backend = metal_or_skip(|| unsafe { MetalBackend::open(pointer, wanted, config) })?;
     Some((layer, backend))
 }
@@ -93,7 +88,6 @@ fn the_first_layer_draw_presents() {
     assert_eq!(backend.presented_frames(), 1);
     assert!(backend.take_warnings().is_empty());
     assert!(!backend.stale());
-    // The family is the highest the device supports: an Apple silicon Mac has one.
     assert!(backend.gpu_family() <= 10);
     #[cfg(target_arch = "aarch64")]
     assert!(backend.gpu_family() >= 1);
@@ -149,7 +143,7 @@ fn a_changed_drawable_size_marks_stale() {
         "a stale drawable still presents"
     );
     assert!(backend.stale());
-    // The drawable size follows the wanted size: the redraw clears it, and the next does nothing.
+    // The redraw at the wanted size clears it.
     set_drawable_size(&layer, wanted);
     backend.redraw().expect("the redraw draws");
     assert_eq!(backend.presented_frames(), 2);
@@ -168,7 +162,7 @@ fn a_resize_changes_what_is_wanted() {
         .draw(packet(atlas_uploads()))
         .expect("the frame draws");
     assert!(!backend.stale());
-    // The host sets the layer's size, then the backend's: a size apart marks the frame stale.
+    // The backend's size differs from the layer's.
     backend
         .resize(Size { w: 32, h: 32 })
         .expect("a usable size");
@@ -177,7 +171,6 @@ fn a_resize_changes_what_is_wanted() {
     set_drawable_size(&layer, Size { w: 32, h: 32 });
     backend.redraw().expect("the redraw draws");
     assert!(!backend.stale());
-    // A size without area draws nothing, and is not stale.
     backend
         .resize(Size { w: 0, h: 32 })
         .expect("a size without area");
@@ -196,7 +189,7 @@ fn an_oversized_surface_is_refused() {
     let layer = CAMetalLayer::new();
     let pointer = Retained::as_ptr(&layer).cast_mut().cast::<c_void>();
     let config = RendererConfig::new();
-    // SAFETY: `pointer` is the live layer held by `layer` for the call.
+    // SAFETY: `layer` holds the object for the call.
     let refused = unsafe { MetalBackend::open(pointer, too_big, &config) };
     assert!(matches!(
         refused,
@@ -235,11 +228,6 @@ fn a_stage_choice_metal_lacks_is_one_warning() {
     assert!(backend.take_warnings().is_empty(), "counted once");
 }
 
-/// The bytes the staging of `uploads` takes.
-fn staged_bytes(uploads: &[TextureUpload]) -> u64 {
-    Atlases::new().plans(uploads)[1].staging_bytes
-}
-
 #[test]
 fn purge_presents_and_wipes() {
     let size = surface(64);
@@ -257,11 +245,10 @@ fn purge_presents_and_wipes() {
         off_screen: false,
     };
     let wiped = wiped_by(|| backend.purge(purge).expect("the purge runs"));
-    // The whole ring and the one staging slot that holds the atlas upload.
+    // The whole ring, and the one staging slot with the upload.
     assert_eq!(wiped as u64, RING_BYTES + staged);
-    // Asked for 5: one present, since a layer has two drawables and one shows the scene.
+    // Asked for 5, but one of the layer's two drawables shows the scene already.
     assert_eq!(backend.presented_frames(), 2);
-    // `keep_last` was off: nothing is kept to redraw.
     assert!(!backend.stale());
     assert!(backend.take_spare_scene().is_none());
     backend.redraw().expect("nothing kept");
@@ -284,9 +271,9 @@ fn purge_wipes_glass_targets() {
     backend
         .draw(packet(atlas_uploads()))
         .expect("the frame draws");
-    // Asked to keep the scene and to present: the purge draws it again, over a new target.
+    // Presenting the kept scene draws over a new target.
     for presents in [1, 0] {
-        // The reader has a command queue of its own, which does not wait for this one's frame.
+        // The reader's command queue does not wait for this one's frame.
         backend.wait_idle().expect("the frame ends");
         let targets = backend.glass_textures();
         assert!(holds_pixels(&targets[0]), "a blurred backdrop");
@@ -321,7 +308,7 @@ fn the_layer_backend_keeps_to_the_budget() {
     assert!(backend.glass_textures().is_empty(), "the glass went");
     let kinds: Vec<_> = backend.flush_warnings().iter().map(|w| w.kind).collect();
     assert_eq!(kinds, [WARN_GLASS_BUDGET]);
-    // The host drops its backend with a lost surface and makes another: the session goes on.
+    // The host drops a lost backend and makes another in the same session.
     let Some((_layer, mut next)) = backend_over(size, size, &RendererConfig::new()) else {
         return;
     };
@@ -347,15 +334,13 @@ fn a_purge_keeps_the_last_scene_on_request() {
         1,
         "nothing asked, nothing waits"
     );
-    // The scene is still there: a stale frame redraws it.
     set_drawable_size(&layer, Size { w: 32, h: 32 });
     backend.draw(packet(Vec::new())).expect("the frame draws");
     assert!(backend.stale());
 }
 
-/// Rule 11: a steady frame makes no Rust heap operation. objc2's debug-build message checks
-/// allocate on every Metal call that takes a struct argument, so the count is 0 only in a
-/// release build: the test runs with `--release`.
+/// In a debug build objc2's message checks allocate on every call that takes a struct, so this
+/// needs `--release`.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -367,7 +352,7 @@ fn a_steady_layer_frame_allocates_nothing() {
         return;
     };
     backend.draw(packet(atlas_uploads())).expect("first frame");
-    // The render thread takes the scene a draw lets go of and builds the next frame in it.
+    // The render thread builds the next frame in the scene a draw lets go of.
     let mut spare = None;
     for _ in 0..3 {
         let next = packet(Vec::new());
@@ -385,8 +370,7 @@ fn a_steady_layer_frame_allocates_nothing() {
 #[test]
 fn a_busy_drop_does_not_leak_the_layer() {
     let size = surface(64);
-    // The idle drop releases the layer output; the drop after a failed wait does too, since the
-    // layer is a retained object the running frames do not use.
+    // The running frames do not use the layer object, so it goes after a failed wait too.
     for busy in [false, true] {
         let Some((_layer, backend)) = backend_over(size, size, &RendererConfig::new()) else {
             return;

@@ -22,7 +22,7 @@ use crate::vulkan::choices::BackendChoices;
 
 mod purge;
 
-/// One call the slots made on the device, with the fake's number for each texture.
+/// The numbers are the fake's textures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     Create {
@@ -49,15 +49,13 @@ enum Call {
     },
 }
 
-/// A device that numbers its textures and records every call. Its log has room for every call a
-/// test makes, so a steady frame's calls (none) allocate nothing either way.
+/// Numbers its textures and records every call. The log has room for all of them, so it never
+/// allocates.
 struct Fake {
     next: u32,
     calls: Vec<Call>,
     refuse_creates: bool,
-    /// A one-off clear fails (out of device memory), after recording nothing.
     refuse_clear: bool,
-    /// A frame's fence does not signal in time.
     refuse_wait: bool,
 }
 
@@ -72,7 +70,6 @@ impl Fake {
         }
     }
 
-    /// The set each create of texture `id` was given.
     fn set_of(&self, id: u32) -> Option<u64> {
         self.calls.iter().find_map(|call| match *call {
             Call::Create { id: of, set, .. } if of == id => Some(set),
@@ -80,13 +77,12 @@ impl Fake {
         })
     }
 
-    /// The textures made and not destroyed, which each hold one set.
     fn alive(&self) -> usize {
         self.count(|c| matches!(c, Call::Create { .. }))
             - self.count(|c| matches!(c, Call::Destroy { .. }))
     }
 
-    /// The calls that name texture `id`, in order.
+    /// The calls that name texture `id`.
     fn of(&self, id: u32) -> Vec<Call> {
         self.calls
             .iter()
@@ -169,7 +165,7 @@ impl PictureGpu for Fake {
     }
 }
 
-/// Slots in `form` with every set of the pool, each a distinct fake handle.
+/// With every set of the pool.
 fn slots(form: PictureForm) -> PictureSlots<u32> {
     let mut slots = PictureSlots::new(form);
     let sets: Vec<vk::DescriptorSet> = (1..=u64::from(PICTURE_DESCRIPTOR_SETS))
@@ -195,8 +191,7 @@ fn release(slot: u32) -> TextureUpload {
     })
 }
 
-/// One frame of the backend's picture path: the steps queued through the plan, the frame's
-/// fence settled, the steps applied with their staging regions. Returns the warnings.
+/// What the backend does with the pictures of a frame. Returns the warnings.
 fn frame(
     slots: &mut PictureSlots<u32>,
     gpu: &mut Fake,
@@ -208,7 +203,6 @@ fn frame(
     warnings
 }
 
-/// [`frame`], with what `apply` returned.
 fn try_frame(
     slots: &mut PictureSlots<u32>,
     gpu: &mut Fake,
@@ -219,7 +213,7 @@ fn try_frame(
     let mut pending = Vec::new();
     slots.queue_with_atlases(&mut pending, steps, 4096, &mut |kind| warnings.push(kind));
     let copies = picture_copies(&pending, 0);
-    // SAFETY: no device; the fake records the calls.
+    // SAFETY: there is no device.
     let applied = unsafe {
         slots.settle(gpu, fi);
         slots.apply(gpu, fi, &pending, &copies, &mut |kind| warnings.push(kind))
@@ -233,7 +227,7 @@ fn held(slots: &PictureSlots<u32>) -> Vec<u32> {
 
 #[test]
 fn a_create_records_a_copy_from_staging() {
-    // A grey atlas region of 3 bytes goes first in the frame's staging buffer, then the picture.
+    // A grey atlas region goes first in the staging buffer.
     let mut pending = Vec::new();
     let mut slots = slots(PictureForm::Unorm);
     let mut warn = |kind| panic!("no warning: {kind}");
@@ -249,9 +243,9 @@ fn a_create_records_a_copy_from_staging() {
 
     let mut memory = vec![0x5A_u8; 64];
     let mut staging = Staging::default();
-    // SAFETY: the memory outlives the slot, which only this test reads and writes.
+    // SAFETY: `memory` outlives the buffer, and nothing else uses it.
     let mut buffer = Some(unsafe { HostBuffer::over(&mut memory) });
-    // SAFETY: no device; the memory stands in for a mapping nothing else reads.
+    // SAFETY: no GPU reads the memory.
     unsafe {
         stage_frame(&mut staging, [&grey, &color], &copies, |slot, _, _| {
             *slot = buffer.take();
@@ -260,7 +254,7 @@ fn a_create_records_a_copy_from_staging() {
     }
     .expect("staged");
     let mut gpu = Fake::new();
-    // SAFETY: no device; the fake records the calls.
+    // SAFETY: there is no device.
     unsafe { slots.apply(&mut gpu, 0, &pending, &copies, &mut warn) }.expect("applied");
     let [
         Call::Create {
@@ -285,10 +279,9 @@ fn a_create_records_a_copy_from_staging() {
         staged(&staging)[picture.clone()].iter().all(|&b| b == 0xC7),
         "the picture is staged"
     );
-    // The slot's next use, a frame with no upload, wipes every byte the last one wrote.
     let empty = plan_uploads(&[], Atlas::Grey, None, 4096, 0);
     let none = picture_copies(&[], 0);
-    // SAFETY: no device; the buffer over `memory` is the slot's from the first stage.
+    // SAFETY: no GPU reads the memory.
     unsafe {
         stage_frame(&mut staging, [&empty, &empty], &none, |_, _, _| {
             panic!("no new buffer for no bytes")
@@ -301,7 +294,6 @@ fn a_create_records_a_copy_from_staging() {
     );
 }
 
-/// The bytes of `staging`'s buffer, read through it.
 fn staged(staging: &Staging<HostBuffer>) -> &[u8] {
     staging.buffer.as_ref().expect("a buffer").bytes()
 }
@@ -318,11 +310,11 @@ fn a_release_clears_then_frees_after_the_fence() {
         Some(&Call::Clear { id: 0 }),
         "cleared, not freed"
     );
-    // Frame 0's fence says nothing of frame 1, which recorded the clear.
-    // SAFETY: no device.
+    // Frame 1 recorded the clear, so frame 0's fence says nothing about it.
+    // SAFETY: there is no device.
     unsafe { slots.settle(&mut gpu, 0) };
     assert_eq!(gpu.count(|c| matches!(c, Call::Destroy { .. })), 0);
-    // SAFETY: no device.
+    // SAFETY: there is no device.
     unsafe { slots.settle(&mut gpu, 1) };
     let calls = gpu.of(0);
     assert_eq!(
@@ -330,7 +322,7 @@ fn a_release_clears_then_frees_after_the_fence() {
         [Call::Clear { id: 0 }, Call::Destroy { id: 0 }],
         "{calls:?}"
     );
-    // Its set is free again: the next create takes it (the free sets are a stack).
+    // The free sets are a stack.
     frame(&mut slots, &mut gpu, 0, vec![create(4, 1, 1, 9)]);
     assert_eq!(gpu.set_of(1), gpu.set_of(0), "its set is back");
     assert_eq!(gpu.alive(), 1);
@@ -347,8 +339,8 @@ fn the_deferred_list_never_grows_past_its_bound() {
         0,
         all().map(|s| create(s, 1, 1, 1)).collect(),
     );
-    // Frame 1 releases every slot and fills it again; frame 2 releases every slot once more,
-    // while frame 1's 128 textures still wait for frame 1's fence.
+    // Frame 1 releases every slot and fills it again. Frame 2 releases every slot once more while
+    // frame 1's textures still wait.
     let replace: Vec<_> = all()
         .map(release)
         .chain(all().map(|s| create(s, 1, 1, 2)))
@@ -359,13 +351,12 @@ fn the_deferred_list_never_grows_past_its_bound() {
         256,
         "128 live and 128 waiting, every set in use"
     );
-    // The second round, applied with its plan made outside the count: the list, made once,
-    // never grows, so applying it allocates nothing.
+    // The plan is made outside the count. Applying it must not allocate.
     let mut pending = Vec::new();
     slots.queue(&mut pending, all().map(release).collect(), &mut |_| {});
     let copies = picture_copies(&pending, 0);
     let ops = crate::alloc_count::heap_ops(|| {
-        // SAFETY: no device; the fake records the calls in room it holds.
+        // SAFETY: there is no device.
         unsafe {
             slots.settle(&mut gpu, 0);
             slots
@@ -374,8 +365,7 @@ fn the_deferred_list_never_grows_past_its_bound() {
         }
     });
     assert_eq!(ops, 0, "the deferred list never grew");
-    // The first release of the second round found the list full and waited for frame 1 once,
-    // which freed frame 1's 128 textures before any of the second round was deferred.
+    // It waited for frame 1 once, which freed all of its textures.
     let waits: Vec<usize> = gpu
         .calls
         .iter()
@@ -395,8 +385,7 @@ fn the_deferred_list_never_grows_past_its_bound() {
         .count();
     assert_eq!(destroyed_after, MAX_PICTURE_TEXTURES as usize);
     assert_eq!(gpu.alive(), MAX_DEFERRED_PICTURES, "frame 0's own 128 wait");
-    // They are frame 0's: its fence frees exactly them.
-    // SAFETY: no device.
+    // SAFETY: there is no device.
     unsafe { slots.settle(&mut gpu, 0) };
     assert_eq!(gpu.alive(), 0);
 }
@@ -411,9 +400,9 @@ fn the_drop_clears_every_slot() {
         0,
         (0..4).map(|s| create(s, 1, 1, 1)).collect(),
     );
-    // Slot 2 released: its texture waits for frame 1's fence, which the drop does not wait for.
+    // It waits for frame 1's fence, which the drop does not wait for.
     frame(&mut slots, &mut gpu, 1, vec![release(2)]);
-    // SAFETY: no device; the drop's idle wait stands before these.
+    // SAFETY: there is no device.
     unsafe {
         slots.clear_all(&mut gpu).expect("cleared");
         slots.destroy_all(&mut gpu);
@@ -444,7 +433,7 @@ fn a_lost_device_frees_without_the_clear() {
     );
     frame(&mut slots, &mut gpu, 1, vec![release(1)]);
     gpu.calls.clear();
-    // SAFETY: no device; a lost device lets the drop destroy with no submission.
+    // SAFETY: there is no device.
     unsafe { slots.destroy_all(&mut gpu) };
     assert_eq!(gpu.count(|c| matches!(c, Call::Destroy { .. })), 3);
     assert_eq!(gpu.count(|c| matches!(c, Call::ClearNow { .. })), 0);
@@ -461,15 +450,13 @@ fn a_failed_create_is_marked_in_the_frame() {
     let failed: Vec<u32> = slots.take_failed().iter().map(TextureSlot::index).collect();
     assert_eq!(failed, [7]);
     assert!(slots.take_failed().is_empty(), "taken once");
-    // The cache takes a failed slot back with no release, and creates into it again.
+    // A failed slot can be filled again without a release.
     gpu.refuse_creates = false;
     let warnings = frame(&mut slots, &mut gpu, 1, vec![create(7, 2, 1, 3)]);
     assert_eq!(warnings, [] as [&str; 0]);
     assert_eq!(held(&slots), [7]);
-    // The refused create gave its set back: the create that worked took the same one, the top
-    // of the stack, the pool's last.
+    // The refused create gave its set back.
     assert_eq!(gpu.set_of(0), Some(u64::from(PICTURE_DESCRIPTOR_SETS)));
-    // A picture drawn of a slot never created marks it failed too, and the frame warns once.
     let mut missing = SlotSet::new();
     missing.insert(TextureSlot::new(9));
     let planned = PlannedFrame {
@@ -529,7 +516,6 @@ fn the_srgb_stage_makes_srgb_textures() {
 
 #[test]
 fn the_depth_picture_layout_adds_only_the_sequence() {
-    // `picture_depth.wgsl` reads the number as location 6, after the base's six inputs.
     let (last, rest) = PICTURE_DEPTH_LAYOUT.attrs.split_last().expect("attributes");
     assert_eq!(rest, PICTURE_LAYOUT.attrs);
     assert_eq!(*last, (U1, 68));
@@ -544,7 +530,6 @@ fn the_depth_picture_layout_adds_only_the_sequence() {
     );
 }
 
-/// Three pictures of slots 0, 1 and 0 side by side.
 fn pictured_scene() -> Scene {
     let mut scene = Scene::default();
     for (i, slot) in [0, 1, 0].into_iter().enumerate() {
@@ -562,8 +547,6 @@ fn pictured_scene() -> Scene {
     scene
 }
 
-/// What the draw plan finds when it draws `scene` with the slots `slots` holds, as the app frame
-/// draws it.
 fn planned_for(slots: &PictureSlots<u32>, scene: &Scene) -> PlannedFrame {
     let routes = LineRoutes::new();
     let plan = DrawPlan {
@@ -592,12 +575,8 @@ fn a_steady_frame_with_pictures_allocates_nothing() {
     }
 }
 
-/// Draws steady frames of a pictured scene in `form`: the backend's per-frame picture path with
-/// no upload, pinned at 0 heap operations. It runs what the backend runs that needs no device:
-/// the queue of `queue_frame_uploads` (`queue_with_atlases`), the fence's settle, the staging
-/// regions and the apply, the draw plan with the slots held, and for each texture step the
-/// lookup and the push `carry_out` makes (`texture_push`). `carry_out`'s own Vulkan calls
-/// (`vkCmdPushConstants`, `vkCmdBindDescriptorSets`) need a device and are not run.
+/// What the backend does for the pictures of a steady frame, without the Vulkan calls, must not
+/// allocate.
 fn steady_frames_in(form: PictureForm) {
     let mut slots = slots(form);
     let mut gpu = Fake::new();
@@ -616,7 +595,7 @@ fn steady_frames_in(form: PictureForm) {
         for fi in [1, 0, 1, 0] {
             slots.queue_with_atlases(&mut pending, Vec::new(), 4096, &mut |_| {});
             let copies = picture_copies(&pending, 0);
-            // SAFETY: no device; the fake records the calls.
+            // SAFETY: there is no device.
             unsafe {
                 slots.settle(&mut gpu, fi);
                 slots
@@ -668,8 +647,8 @@ fn steady_frames_in(form: PictureForm) {
     );
 }
 
-/// A frame still in flight samples a released photo, on the screen or under glass, in the fragment stage.
-/// No other test fails without this wait, and the validation layer is silent.
+/// Without this wait a frame in flight could sample a cleared picture. No other test would fail,
+/// and the validation layer does not report it.
 #[test]
 fn the_clear_of_a_released_picture_waits_for_its_readers() {
     let [reads, clear] = super::gpu::clear_scopes();

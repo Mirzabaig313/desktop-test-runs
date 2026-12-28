@@ -1,5 +1,3 @@
-//! `run linux` on a fake machine: the start, the exit codes and the check run's verdict.
-
 use super::super::launch::{Verdict, ended};
 use super::{Machine, TAR, good_program};
 use crate::arguments::{Platform, Profile, RunOptions};
@@ -18,7 +16,6 @@ fn run_options(check: bool) -> RunOptions {
     }
 }
 
-/// A machine whose app ends with `answer`.
 fn machine(check: bool, answer: Captured) -> Machine {
     let mut machine = Machine::new();
     let arguments: &[&str] = if check { &["--check"] } else { &[] };
@@ -26,7 +23,6 @@ fn machine(check: bool, answer: Captured) -> Machine {
     machine
 }
 
-/// The sentence of a check run that ended with `code` after `log`.
 fn check_failure(code: i32, log: &str) -> String {
     let machine = machine(true, Captured::exited(code, "", log));
     let failure = machine.runs(&run_options(true)).0.expect_err("failed");

@@ -1,6 +1,3 @@
-//! The readers of tool output (the header, cargo's report, `nm`, `otool`), the required-reason
-//! check and its `_fstat` exception on recorded disassembly, and the tables against the script's.
-
 use std::path::{Path, PathBuf};
 
 use super::steps::{Step, find, ios_steps, with_answer};
@@ -62,12 +59,10 @@ fn the_template_header_is_read() {
     let names = declared_functions(&std::fs::read_to_string(header).expect("the header"));
     assert!(names.len() > 40, "{}", names.len());
     assert!(names.contains(&"framebind_host_abi_version".to_owned()));
-    // A declaration whose type is a framebind_host_ name too (`framebind_host_t`).
+    // The return type of this function starts with `framebind_host_` too.
     assert!(names.contains(&"framebind_host_create".to_owned()));
 }
 
-/// The host exports a function for the lab under its feature alone. One that is not in
-/// [`LAB_FUNCTIONS`] would refuse every app's build.
 #[test]
 fn the_labs_functions_are_those_behind_the_feature() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -139,7 +134,6 @@ fn cargo_report_lines_give_the_static_library() {
         )),
         None
     );
-    // Another crate's library, even a static one, is not the app's.
     assert_eq!(
         found(line("\"staticlib\"", "other_crate", archive, artifact)),
         None
@@ -311,8 +305,8 @@ fn a_third_code_section_is_found() {
     assert_eq!(data.unknown, None);
 }
 
-/// The route's calls with the nm table of undefined symbols and the strings changed, and the
-/// extra `otool` calls the `_fstat` check makes, answered with `text` for the code section.
+/// The route's steps with other tables of the executable. `text` is the disassembly for the
+/// `_fstat` check.
 fn steps_with_tables(undefined: &str, strings: &str, text: Option<&str>) -> Vec<Step> {
     let steps = ios_steps(false);
     let exe = "/work/hello/target/apple/ios/Payload/hello.app/hello";
@@ -364,6 +358,11 @@ fn outcome_of(steps: &[Step]) -> (Result<(), crate::exit::Failure>, super::Recor
     mac.build(&options(Platform::Ios), false)
 }
 
+const DECLARE: &str = "Declare the category in apple/App/PrivacyInfo.xcprivacy with a reason of \
+                       Apple's list that fits what the app does";
+const TIMESTAMP: &str = ": for NSPrivacyAccessedAPICategoryFileTimestamp, C617.1 is the one for \
+                         files inside the app's own container. Check that it fits";
+
 #[test]
 fn an_undeclared_required_reason_api_fails_naming_each() {
     let steps = steps_with_tables(
@@ -376,8 +375,11 @@ fn an_undeclared_required_reason_api_fails_naming_each() {
     assert_eq!(failure.outcome(), Outcome::StepFailed);
     assert_eq!(
         failure.to_string(),
-        "PrivacyInfo.xcprivacy: _stat needs NSPrivacyAccessedAPICategoryFileTimestamp, \
-         NSUserDefaults needs NSPrivacyAccessedAPICategoryUserDefaults"
+        format!(
+            "PrivacyInfo.xcprivacy: _stat needs NSPrivacyAccessedAPICategoryFileTimestamp, \
+             NSUserDefaults needs NSPrivacyAccessedAPICategoryUserDefaults. \
+             {DECLARE}{TIMESTAMP}"
+        )
     );
     assert!(!console.out().contains("ok privacy"));
 }
@@ -388,8 +390,10 @@ fn an_api_with_two_categories_names_both() {
     let failure = outcome_of(&steps).0.expect_err("undeclared");
     assert_eq!(
         failure.to_string(),
-        "PrivacyInfo.xcprivacy: _getattrlist needs NSPrivacyAccessedAPICategoryFileTimestamp or \
-         NSPrivacyAccessedAPICategoryDiskSpace"
+        format!(
+            "PrivacyInfo.xcprivacy: _getattrlist needs NSPrivacyAccessedAPICategoryFileTimestamp or \
+             NSPrivacyAccessedAPICategoryDiskSpace. {DECLARE}{TIMESTAMP}"
+        )
     );
 }
 
@@ -421,41 +425,51 @@ fn a_declared_category_covers_what_it_names() {
         .expect_err("boot time is not declared now");
     assert_eq!(
         failure.to_string(),
-        "PrivacyInfo.xcprivacy: _mach_absolute_time needs NSPrivacyAccessedAPICategorySystemBootTime"
+        format!(
+            "PrivacyInfo.xcprivacy: _mach_absolute_time needs \
+             NSPrivacyAccessedAPICategorySystemBootTime. {DECLARE}"
+        )
     );
 }
 
+/// `steps` with the manifest's one entry replaced. No `reason` leaves the entry without one.
+fn declaring(steps: &[Step], category: &str, reason: Option<&str>) -> Vec<Step> {
+    let entry = "NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPIType";
+    let extract = |key: &str| find(steps, "plutil", &["-extract", key]).clone();
+    let named = extract(entry).out(&format!("NSPrivacyAccessedAPICategory{category}\n"));
+    let given = extract(&format!("{entry}Reasons.0"));
+    let given = match reason {
+        Some(reason) => given.out(&format!("{reason}\n")),
+        None => given.fails(),
+    };
+    with_answer(&with_answer(steps, named), given)
+}
+
 #[test]
-fn file_timestamp_declared_does_not_cover_a_stat() {
+fn a_declared_file_timestamp_covers_each_of_its_apis() {
+    let named = "_stat\n_fstat\n_fstatat\n_lstat\n_getattrlist\n_NSURLCreationDateKey\n";
+    let steps = steps_with_tables(named, "fileModificationDate\n", None);
+    for reason in ["C617.1", "DDA9.1", "3B52.1", "0A2A.1"] {
+        let declared = declaring(&steps, "FileTimestamp", Some(reason));
+        let (outcome, console) = outcome_of(&declared);
+        assert_eq!(outcome, Ok(()), "{reason}");
+        assert!(console.out().contains("\nok privacy\n"));
+        assert!(!console.out().contains("kept undeclared"));
+    }
+}
+
+#[test]
+fn a_file_timestamp_with_no_reason_of_apples_is_refused() {
     let steps = steps_with_tables("_stat\n", "timestamp\n", None);
-    let category = find(
-        &steps,
-        "plutil",
-        &[
-            "-extract",
-            "NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPIType",
-        ],
-    )
-    .clone();
-    let declared = with_answer(
-        &steps,
-        category.out("NSPrivacyAccessedAPICategoryFileTimestamp\n"),
-    );
-    let reason = find(
-        &declared,
-        "plutil",
-        &[
-            "-extract",
-            "NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPITypeReasons.0",
-        ],
-    )
-    .clone();
-    let declared = with_answer(&declared, reason.out("C617.1\n"));
-    let failure = outcome_of(&declared).0.expect_err("refused");
+    let failure = |reason| {
+        let declared = declaring(&steps, "FileTimestamp", reason);
+        outcome_of(&declared).0.expect_err("refused").to_string()
+    };
     assert_eq!(
-        failure.to_string(),
-        "PrivacyInfo.xcprivacy: _stat is refused even with NSPrivacyAccessedAPICategoryFileTimestamp declared"
+        failure(Some("35F9.1")),
+        "PrivacyInfo.xcprivacy holds a reason that Apple's list does not give for FileTimestamp"
     );
+    assert!(failure(None).starts_with("PrivacyInfo.xcprivacy: _stat needs "));
 }
 
 #[test]
@@ -540,7 +554,10 @@ fn fstat_from_another_caller_is_refused() {
     let failure = outcome_of(&steps).0.expect_err("an unknown caller");
     assert_eq!(
         failure.to_string(),
-        "PrivacyInfo.xcprivacy: _fstat needs NSPrivacyAccessedAPICategoryFileTimestamp"
+        format!(
+            "PrivacyInfo.xcprivacy: _fstat needs NSPrivacyAccessedAPICategoryFileTimestamp. \
+             {DECLARE}{TIMESTAMP}"
+        )
     );
 }
 

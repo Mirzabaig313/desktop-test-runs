@@ -1,8 +1,7 @@
-//! The Metal backend of the renderer (Apple targets only). [`MetalBackend`] draws the scenes of
-//! the position-coordinate shader set on a Metal device and presents them to a `CAMetalLayer`.
-//! The shaders are the Vulkan backend's WGSL: `build.rs` translates it to MSL with naga, and the
-//! library is compiled from that text when a device opens. An off-screen renderer that reads its
-//! frames back serves tests and the public test handle `testing::metal`.
+//! The Metal backend, for Apple targets. [`MetalBackend`] draws scenes and presents them to a
+//! `CAMetalLayer`. `build.rs` translates the Vulkan backend's WGSL to MSL with naga, and Metal
+//! compiles that text when a device opens. An off-screen renderer that reads its frames back serves
+//! the tests and `testing::metal`.
 #![cfg_attr(
     not(test),
     expect(
@@ -60,32 +59,27 @@ use crate::report::FrameReport;
 use crate::scene::Scene;
 use crate::testing::reference::Image;
 
-/// The `Device` code for a buffer, texture, command buffer, encoder or function Metal did not
-/// make. It lies outside every `VkResult` and every `NSError` code Metal documents.
+/// The `Device` code for an object Metal did not make. Outside every `VkResult` and documented
+/// `NSError` code, like the two below.
 pub(crate) const METAL_ALLOCATION_FAILED: i32 = i32::MIN;
 
-/// The `Device` code for a wait on the last frame that ended before it finished (the readback's
-/// wait). Outside every `VkResult` and `NSError` code, like [`METAL_ALLOCATION_FAILED`].
+/// The `Device` code for a wait that timed out.
 pub(crate) const METAL_WAIT_TIMED_OUT: i32 = i32::MIN + 1;
 
-/// The `Device` code for a command buffer that ended in the error status with no `NSError`.
+/// The `Device` code for a command buffer that failed without an `NSError`.
 pub(crate) const METAL_COMMAND_FAILED: i32 = i32::MIN + 2;
 
-/// The `Unsupported` text of a read with no unread frame: no frame was committed, or the last one
-/// was read already, or a later frame was skipped.
+/// The `Unsupported` text of a read when no frame was committed since the last read.
 pub(crate) const NO_UNREAD_FRAME: &str = "metal no unread frame";
 
-/// The variable that lets device tests skip on a machine without a Metal device.
+/// Set to `skip`, it lets device tests pass on a machine without a Metal device.
 pub(crate) const SKIP_VARIABLE: &str = "FRAMEBIND_METAL_TESTS";
 
-/// Whether `value` of [`SKIP_VARIABLE`] asks to skip: only the exact text `skip` does.
 fn skips_metal(value: Option<&str>) -> bool {
     value == Some("skip")
 }
 
-/// `Some(made)` when `made` is `Ok`; `None` after one printed line when there is no Metal device
-/// and `value` of [`SKIP_VARIABLE`] asks to skip; every other error as it is, so a machine
-/// without a device fails a test that does not opt out.
+/// `None` when there is no Metal device and `value` of [`SKIP_VARIABLE`] is `skip`.
 pub(crate) fn skip_missing_device<T>(
     value: Option<&str>,
     made: Result<T, RenderError>,
@@ -100,43 +94,33 @@ pub(crate) fn skip_missing_device<T>(
     }
 }
 
-/// How long a wait for a frame's event lasts, in milliseconds: the `u64` of
-/// `waitUntilSignaledValue:timeoutMS:`. The twin of `vulkan::WAIT_TIMEOUT_NS`.
+/// The longest wait for a frame's event. The twin of `vulkan::WAIT_TIMEOUT_NS`.
 pub(crate) const WAIT_TIMEOUT_MS: u64 = 1_000;
 
-/// The largest side of a 2D texture the target and the atlases may have. Every GPU family an
-/// iOS 16 device has, and the Apple silicon Macs, allow 16,384. `framebind-apple` checks a
-/// layer's size against the same number (`MAX_SURFACE_SIDE_PX` in `framebind-host`'s
-/// `host/viewport.rs`, which `framebind-apple` re-exports).
+/// The largest side of a 2D texture on every iOS 16 device and every Apple silicon Mac. The same
+/// number as `MAX_SURFACE_SIDE_PX` in `framebind-host`.
 pub(crate) const MAX_TEXTURE_SIDE_PX: u32 = 16_384;
 
-/// The code of `error` as the `Device` code: never its text, which can quote the shader source.
 fn error_code(error: &NSError) -> i32 {
     i32::try_from(error.code()).unwrap_or(i32::MAX)
 }
 
-/// The `Device` error for a failure Metal reported: its `NSError` code, never its text, which
-/// can quote the shader source.
+/// Only the code of `error`: its text can quote the shader source.
 pub(crate) fn device_error(error: &NSError) -> RenderError {
     RenderError::Device(error_code(error))
 }
 
-/// The renderer: a core that draws into the texture of an [`Output`], and the drop that wipes
-/// what the frames left. `Renderer` is the off-screen one, which tests and the public test
-/// handle use and which reads the frame back; [`MetalBackend`] holds one over a layer.
+/// Draws into the texture of an [`Output`] and wipes what the frames left when it is dropped. With
+/// [`Offscreen`] it can read a frame back, and [`MetalBackend`] holds one over a layer.
 pub(crate) struct Renderer<O: Output = Offscreen> {
     core: RenderCore,
-    // The output's buffers hold drawn pixels and are wiped when dropped, which is sound only
-    // once the GPU is done with them; `release(true, ..)` drops them then, and
-    // `release(false, ..)` leaves them alone otherwise.
+    // Dropping the output wipes its buffers, so it goes only in `release`, once the GPU is done.
     output: ManuallyDrop<O>,
-    /// Whether [`Renderer::release`] ran: it runs once.
     released: bool,
 }
 
 impl Renderer {
-    /// A renderer for a surface of `surface`. A side of 0 or above [`MAX_TEXTURE_SIDE_PX`] is
-    /// `Device(METAL_ALLOCATION_FAILED)`, before Metal is asked for anything.
+    /// A side of 0 or above [`MAX_TEXTURE_SIDE_PX`] is `Device(METAL_ALLOCATION_FAILED)`.
     pub(crate) fn new(surface: Size) -> Result<Renderer, RenderError> {
         let usable = |side: u32| (1..=MAX_TEXTURE_SIDE_PX).contains(&side);
         if !usable(surface.w) || !usable(surface.h) {
@@ -156,12 +140,8 @@ impl Renderer {
         ))
     }
 
-    /// The last committed frame's pixels, once its command buffer is done: waits at most
-    /// [`WAIT_TIMEOUT_MS`] (`Device(METAL_WAIT_TIMED_OUT)` past it), reads the command buffer's
-    /// status, copies the readback buffer into an image, then zeroes the readback buffer. A frame
-    /// is read once: with no committed frame, or none since the last read (a frame that was
-    /// skipped is not committed), it is `Unsupported(NO_UNREAD_FRAME)`, since the readback
-    /// buffer holds zeros then.
+    /// Waits for the last committed frame, returns its pixels and zeroes the readback buffer. A
+    /// frame can be read once. After that, or with no frame, it is `Unsupported(NO_UNREAD_FRAME)`.
     pub(crate) fn read_image(&mut self) -> Result<Image, RenderError> {
         let slot = match self.core.last {
             Some(slot) if self.core.flow.committed() > self.output.frames_read => slot,
@@ -171,9 +151,8 @@ impl Renderer {
             if !wait_for_slot(&self.core.gpu, &self.core.slots[slot], Until::Signalled)? {
                 return Err(RenderError::Device(METAL_WAIT_TIMED_OUT));
             }
-            // SAFETY: `wait_for_slot` saw the last committed frame done, and the queue runs
-            // frames in order, so no later frame's copy is pending: this renderer committed none
-            // after it.
+            // SAFETY: `wait_for_slot` saw the last committed frame done, and the queue runs frames
+            // in order, so no copy into the buffer is pending.
             let image = unsafe { self.output.read() };
             self.output.frames_read = self.core.flow.committed();
             Ok(image)
@@ -182,7 +161,6 @@ impl Renderer {
 }
 
 impl<O: Output> Renderer<O> {
-    /// A renderer of `core` drawing into `output`.
     fn assemble(core: RenderCore, output: O) -> Renderer<O> {
         Renderer {
             core,
@@ -191,8 +169,8 @@ impl<O: Output> Renderer<O> {
         }
     }
 
-    /// Draws `scene` over `clear`. A frame whose slot is late is skipped with `FenceTimeout`
-    /// and keeps its uploads for the next frame.
+    /// A frame whose slot is late is skipped with a `FenceTimeout` warning, and its uploads wait
+    /// for the next frame.
     pub(crate) fn draw(
         &mut self,
         scene: &Scene,
@@ -202,42 +180,31 @@ impl<O: Output> Renderer<O> {
         self.core.draw(&mut *self.output, scene, uploads, clear)
     }
 
-    /// Turns the frame report on or off.
     pub(crate) fn set_report(&mut self, on: bool) {
         self.core.set_report(on);
     }
 
-    /// Forgets every glass backdrop's key, so the next frame draws and blurs each again.
+    /// The next frame draws and blurs every backdrop again.
     pub(crate) fn forget_glass_backdrops(&mut self) {
         self.core.glass.forget_backdrops();
     }
 
-    /// The warnings due since the last call.
     pub(crate) fn take_warnings(&mut self) -> Vec<Warning> {
         self.core.warnings.take()
     }
 
-    /// The picture slots marked failed since the last call, for the statistics of a frame the host
-    /// drew: a purge's present leaves them for the next one.
+    /// The picture slots that failed since the last call. Not taken by a purge's present, so the
+    /// next frame the host draws reports them.
     fn take_failed_pictures(&mut self) -> SlotSet {
         self.core.pictures.record().take_failed()
     }
 
-    /// How many frames were committed.
     pub(crate) fn committed_frames(&self) -> u64 {
         self.core.flow.committed()
     }
 
-    /// The renderer's part of a [`FrameReport`], or `None` when the app did not ask for one:
-    /// then nothing is computed. `kept` is the last scene handed over, costed on the output's
-    /// size as Metal draws it (every fragment shader tests its pixel against the clip, the
-    /// pricing of [`Scene::cost`]); with none the cost is empty. `render_ns` is the last
-    /// committed draw's CPU time to record and commit, and `gpu_ns` the GPU time of a draw two or
-    /// three before the latest (a slot's buffer is taken when the slot is used again and read
-    /// once its status is `Completed`), `None` before one was read. The numbers are not all of
-    /// one frame. `glass_gpu_ns` is the same for the glass pass's command buffer, of the last frame
-    /// that had one and no upload. A surface the last frame drew as glass is priced so. `ui_ns`
-    /// is 0: the host sets it.
+    /// `None` when the app asked for no report. The numbers are not all of one frame, see
+    /// [`MetalBackend`]'s `frame_report`. `kept` is the last scene handed over.
     pub(crate) fn frame_report(&self, kept: Option<&Scene>) -> Option<FrameReport> {
         let timing = &self.core.timing;
         let mut report = FrameReport::of_kept_frame(
@@ -253,46 +220,38 @@ impl<O: Output> Renderer<O> {
         Some(report)
     }
 
-    /// Every texture of the core and of the output.
     fn textures(&self) -> Vec<Texture> {
         let mut textures = self.core.textures();
         self.output.add_textures(&mut textures);
         textures
     }
 
-    /// Zeroes every texture in one command buffer and waits for it: whether it completed without an
-    /// error, so that they may be freed. A buffer that could not be made, that failed (a system that
-    /// refuses GPU work to an app in the background) or that did not end in time cleared nothing for
-    /// sure.
+    /// Zeroes every texture and waits. `true` only when the clear completed without an error, so
+    /// that the textures may be freed.
     fn clear_textures_and_wait(&mut self) -> bool {
         let textures = self.textures();
         self.core.clear_now(&textures).is_ok()
     }
 
-    /// The second half of the drop. With `idle` (the GPU is done with every committed frame) it
-    /// drops the staging, ring and target buffers, which wipes them; without it they go to `owed.rs`,
-    /// which wipes them once the frames have ended, except the output, which stays alive and unwiped
-    /// unless it `drops_while_busy` (the layer's does). Without `cleared` (every texture was seen
-    /// cleared) all textures go to `owed.rs` too, for the next renderer to clear: none is freed
-    /// uncleared. Runs once; the drop does nothing after it.
+    /// Drops what the renderer owns, once. With `idle` the buffers are wiped and freed here.
+    /// Without it they go to `owed.rs`, which wipes them once the frames have ended, and the output
+    /// is leaked unless it `drops_while_busy`. Without `cleared` the textures go to `owed.rs` too.
     ///
     /// # Safety
-    /// `idle` is true only after the wait on every slot that keeps a command buffer saw the GPU
-    /// done with it, and `cleared` only after [`RenderCore::clear_now`] returned `Ok` for every
-    /// texture; and no field this drops (`staging`, `ring`, `output`, `atlases`, `pictures`, `glass`
-    /// and `released`) is used afterwards: only `Drop::drop` and a test seam that drops the renderer
-    /// call it, and both use only other fields after it.
+    /// `idle` is true only when the GPU is done with every slot that keeps a command buffer, and
+    /// `cleared` only when [`RenderCore::clear_now`] returned `Ok` for every texture. No field
+    /// dropped here (`staging`, `ring`, `output`, `atlases`, `pictures`, `glass`, `released`) is
+    /// used afterwards.
     unsafe fn release(&mut self, idle: bool, cleared: bool) {
         if std::mem::replace(&mut self.released, true) {
             return;
         }
         let textures = if cleared { Vec::new() } else { self.textures() };
-        // SAFETY: `released` was false, so no field was taken out before and none is dropped or taken
-        // twice; no field is read once it is dropped (this function's contract). With `idle` the GPU
-        // is done with the buffers dropped here; without it they are moved into `Owed`, which drops
-        // them only once the command buffers beside them have ended, and the output is dropped only
-        // when it says that the running frames need nothing it owns. Dropping the texture tables lets
-        // go of references alone: `textures` holds each texture that was not cleared.
+        // SAFETY: `released` was false, so nothing here was taken or dropped before, and the caller
+        // uses none of these fields afterwards. With `idle` the GPU is done with the buffers.
+        // Without it `Owed` drops them once the command buffers beside them have ended. An output
+        // that `drops_while_busy` owns nothing a running frame needs. `textures` keeps a reference
+        // to each texture that was not cleared.
         let buffers = unsafe {
             let ring = ManuallyDrop::take(&mut self.core.ring);
             let staging = ManuallyDrop::take(&mut self.core.staging);
@@ -326,22 +285,18 @@ impl<O: Output> Drop for Renderer<O> {
     fn drop(&mut self) {
         autoreleasepool(|_| {
             if !self.released {
-                // The textures are zeroed after the last frame, so the zeroing queues behind it.
+                // After the last frame, so that no frame draws into a cleared texture.
                 let idle = self.core.gpu_is_idle();
                 let cleared = idle && self.clear_textures_and_wait();
-                // SAFETY: `idle` comes from the waits on every slot that keeps a command buffer,
-                // `cleared` from the end of the clear, and this is the renderer's drop: no field
-                // `release` drops is used after it (the code below uses `slots`, `pipelines` and
-                // `gpu`).
+                // SAFETY: `idle` comes from the waits on every slot, `cleared` from the end of the
+                // clear, and the code below uses none of the fields that `release` drops.
                 unsafe { self.release(idle, cleared) };
             }
-            // Metal retains what a running command buffer uses, so these go whether or not the
-            // GPU is idle.
+            // Metal retains what a running command buffer uses, so these may go while the GPU is
+            // busy.
             self.core.slots = Default::default();
-            // The timing may keep a command buffer too.
             self.core.timing = Default::default();
-            // SAFETY: this is the renderer's drop, which runs once, and no field is used after
-            // it: `gpu` and `pipelines` are dropped here and nowhere else.
+            // SAFETY: a drop runs once, and `gpu` and `pipelines` are dropped nowhere else.
             unsafe {
                 ManuallyDrop::drop(&mut self.core.pipelines);
                 ManuallyDrop::drop(&mut self.core.gpu);

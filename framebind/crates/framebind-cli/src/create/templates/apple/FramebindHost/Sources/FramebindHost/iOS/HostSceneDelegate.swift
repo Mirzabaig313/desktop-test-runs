@@ -3,86 +3,37 @@ import FramebindHostFFI
 import Foundation
 import UIKit
 
-/// The scene delegate of an app that shows one Framebind host in one window. An app subclasses it
-/// (the gallery's `SceneDelegate` does) and names the subclass in `Info.plist`.
+/// The scene delegate of an app with one Framebind host in one window. Subclass it and name the
+/// subclass in Info.plist. A subclass can override `coversWhenInactive` and `captureCoverText`. One
+/// that overrides a delegate method of this class has to call `super`.
 ///
-/// It makes the window, the view, the session and the frame driver, and sends the display config.
-/// It attaches the layer on the first layout that has an area, and draws a frame after the attach
-/// and after each resize; the driver draws the rest. The view's touches and scrolls go to the
-/// session, and `sceneWillResignActive` cancels the touches. The view's safe area goes to the
-/// session as it changes, so the page starts below the Catalyst title bar and inside an iPhone's
-/// bars; the host converts it with the scale `config` sets, whichever call came first.
+/// Every call into the host ends with `afterCall`, which carries out what the app asked for and
+/// schedules the next frame.
 ///
-/// The view is the first responder, so hardware key presses reach it (`KeyPresses.swift`): the
-/// host says which ones the app takes, and the rest go on to UIKit. While a field has the focus
-/// the view's `keyInputView` (`KeyInputView.swift`) is first responder instead, and the after-call
-/// step first carries out the platform requests the call or frame queued (`RequestDrain.swift`).
-///
-/// The control density follows the idiom: `Compact` for a Mac window, `Touch` otherwise, sent at
-/// connect, before any frame, and when the view's traits change. The page colour the layer shows
-/// before a frame is Rust's (`HostView.pageColor`). Reduce Transparency, Increase Contrast and
-/// Low Power Mode are read at connect and again on their notifications (`DisplaySettings.swift`).
-///
-/// On Mac Catalyst the host is told once, at connect, that a two-finger horizontal swipe may go
-/// back (`setTrackpadBack`); a scroll that no scroll view takes with its direction then goes back
-/// as the edge pan does, over the same back events.
-///
-/// A hover recognizer and a pointer interaction (`PointerInput.swift`) send the pointer's
-/// position to the host and draw the cursor it asks for.
-///
-/// After every call into the host and after every frame it reads whether Back is possible
-/// (`afterCall`, `syncBack`), and the view's left-edge pan is on only then. The pan and the
-/// VoiceOver escape go to the host as back events.
-/// A delivery posted by the host's wake hook (a channel value, a `spawn` result or a
-/// picture that came from another thread at rest) ends with the same after-call step
-/// (`HostSession.onWake`).
-///
-/// The app's accessibility elements hang under the view (`connectAccessibility`): the view's two
-/// questions go to the session, and the after-call step begins with the flush that runs what the
-/// elements queued and posts UIKit's notifications.
-///
-/// `sceneDidEnterBackground` hides the app and `sceneWillEnterForeground` shows it. An iPhone refuses
-/// GPU work in the background, so there the layer is let go too (`HostSession.enterBackground`) and no
-/// layout attaches one before the return. The return first puts a fresh layer in the place of the old
-/// one, which may hold an old picture (`HostView.replaceMetalView`), then attaches it and draws at once.
-/// A renderer that stopped is replaced while the scene is active, once for each time. A Mac Catalyst
-/// window keeps its layer: it may draw while it is hidden.
-///
-/// On an iPhone the privacy cover (`PrivacyCover.swift`) is over the app whenever the scene is not
-/// active: in the app switcher, under Control Centre and a system alert, and in the background. An app
-/// turns that off with `coversWhenInactive`.
-///
-/// Whether the screen is recorded, mirrored or shared goes to Rust at connect, on each change
-/// (`CaptureWatch.swift`), and once more on a return and when the scene is active, since the system is
-/// reported to miss some changes. Rust then leaves the app's secrets out of every frame it makes, or
-/// says that the cover is up, as the app chose in `AppConfig::hide_in_capture`.
-///
-/// On `sceneDidDisconnect` it stops the driver and ends the host first and releases the view after.
+/// iOS refuses GPU work in the background, so an iPhone lets go of the layer there and gets a new
+/// one on the return. A Mac Catalyst window keeps its layer. The order of the steps in the
+/// background and foreground methods keeps old pictures of the page off the screen.
 class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
-    /// Whether the privacy cover is over the app while its scene is not active: true, so the app
-    /// switcher, and the picture iOS keeps of the app, show the page's colour and nothing of the page.
+    /// Whether the privacy cover is up while the scene is not active, so that the app switcher
+    /// shows nothing of the page. True by default.
     ///
-    /// A subclass that answers false keeps the page in sight while the scene is only inactive, a revealed
-    /// secret included: nothing is hidden in the live card of the app switcher, under Control Centre and
-    /// under a system alert. The picture iOS keeps then shows the page, its texts and pictures too,
-    /// or an empty page when iOS takes it while the renderer lets go. Only when a secret is on the page as
-    /// the app goes to the background, or was a moment before, is the cover up all the same, until the
-    /// return: a secret field, masked or not, sensitive text, or what the app marked with `mark_secret`. It is up as well when the last frame was not completed in time.
+    /// With false the page can be seen in the app switcher and under Control Center, a revealed
+    /// secret too, and iOS keeps a picture of it. In the background the cover is still up when the
+    /// page shows a secret or has just shown one: a secret field, sensitive text or what the app
+    /// marked with `mark_secret`. The same holds when the last frame did not complete in time.
     var coversWhenInactive: Bool { true }
 
-    /// What the cover says while it is up because the screen is recorded, mirrored or shared, in the app's
-    /// own words: nil, so it is empty. It shows only in an app that hides all of itself then
-    /// (`CaptureHiding::App`), and VoiceOver speaks it, as the cover itself is no accessibility element.
+    /// What the cover says while the screen is recorded, mirrored or shared, in an app that hides
+    /// all of itself then (`CaptureHiding::App`). VoiceOver speaks it. Nil shows an empty cover.
     var captureCoverText: String? { nil }
 
     private var captureWatch: CaptureWatch?
-    /// `captureCoverText` was spoken since the scene was active and the cover of a capture was up.
+    /// Whether VoiceOver has spoken `captureCoverText` for this capture.
     private var hasSpoken = false
 
-    /// The cover; none on Mac Catalyst and for an iPhone app on a Mac, where a window is not active
-    /// whenever another one is.
+    /// Nil on a Mac, where a window is inactive whenever another one is in front.
     private var privacyCover: PrivacyCover?
 
     private var session: HostSession?
@@ -90,25 +41,22 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var hostView: HostView?
     private var displaySettings: DisplaySettings?
     private var assistiveTechnology: AssistiveTechnology?
-    /// The context of Rust's accessibility hook, which keeps only its address: it goes after the
-    /// host ends.
+    /// Rust keeps only its address, so it is released after the host has ended.
     private var accessibilityHook: AccessibilityHook?
     private var layerAttached = false
-    /// Whether a layer was attached before: what the first one starts is not started again.
+    /// Whether a layer was attached before.
     private var hasShown = false
-    /// The last layout's size in physical pixels and scale, for the attach on a return.
+    /// In physical pixels, for the attach on a return.
     private var lastLayout: (width: UInt32, height: UInt32, scale: CGFloat)?
-    /// Whether the app is in the background, where no layer is attached. An iPhone's scene starts so:
-    /// UIKit calls `sceneWillEnterForeground` for a new scene too, and not for one it connects in the
-    /// background. A Mac Catalyst window is never away.
+    /// Whether the app is in the background, where no layer is attached. An iPhone's scene starts
+    /// there, since UIKit calls `sceneWillEnterForeground` for a new scene too.
     private var isAway = HostSceneDelegate.startsAway
     #if targetEnvironment(macCatalyst)
     private static let startsAway = false
     #else
     private static let startsAway = true
     #endif
-    /// The display scale the last `config` call sent, so a later layout sends it again only when
-    /// the scale changed (a window moved to a screen of another density).
+    /// What the last `config` call sent.
     private var configuredScale: CGFloat = 0
 
     func scene(
@@ -121,13 +69,11 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         let controller = UIViewController()
         if session.hasHost {
             let view = HostView(frame: .zero)
-            // The density first: the page colour is asked for at once, and a Mac window's page is
-            // not the phone's. It is also before the first frame, so the first layout has the
-            // density's sizes.
+            // The density first: the page colour and the first layout depend on it.
             session.setDensity(code: Self.densityCode(windowScene.traitCollection))
             #if targetEnvironment(macCatalyst)
-            // The two-finger swipe goes back on a Mac, as in Safari. It is always on: nothing reads
-            // the "Swipe between pages" setting, and the iPhone build never turns it on.
+            // The two-finger swipe goes back as in Safari. The user's "Swipe between pages" setting
+            // is not read here.
             session.setTrackpadBack(true)
             #endif
             view.pageColor = { [weak self] dark in self?.session?.pageColor(dark: dark) ?? 0 }
@@ -135,17 +81,14 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
             view.onTraitChange = { [weak self, weak view] in
                 guard let self, let session = self.session, let view else { return }
                 self.afterCall(session.setDensity(code: Self.densityCode(view.traitCollection)))
-                // Light or dark. Away, iOS turns both on in turn for the switcher's pictures; the next
-                // attach sends the one that holds then.
-                if self.layerAttached {
-                    self.afterCall(self.sendConfig(session, view, scale: self.configuredScale))
-                }
+                self.resendConfig()
             }
             let settings = DisplaySettings()
             session.setDisplay(flags: DisplaySettings.flags)
             settings.start { [weak self] in
                 guard let self, let session = self.session else { return }
                 self.afterCall(session.setDisplay(flags: DisplaySettings.flags))
+                self.resendConfig()
             }
             displaySettings = settings
             let driver = FrameDriver(session: session)
@@ -155,8 +98,6 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
                 return self.afterFrame()
             }
             self.driver = driver
-            // A value from another thread at rest: the delivery its wake posted ends with the
-            // after-call step, as a touch does, so a wanted frame unpauses the link.
             session.onWake = { [weak self] wanted in self?.afterCall(wanted) }
             view.onTouch = { [weak self] sample in
                 guard let session = self?.session else { return }
@@ -181,8 +122,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
             }
             view.onBackSwipe = { [weak self] phase, dxPixels, vxPixelsPerSecond in
                 guard let session = self?.session else { return }
-                // A frame is wanted whatever the answer: a back the app did not handle may still
-                // have cancelled a press, and its frame is owed (Android's `sendBack` does the same).
+                // A back that the app did not handle can still have cancelled a press, which needs
+                // a frame.
                 _ = session.backSwipe(phase: phase, dxPixels: dxPixels, vxPixelsPerSecond: vxPixelsPerSecond)
                 self?.afterCall(true)
             }
@@ -221,7 +162,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
                 }
             }
             #endif
-            // Before the first frame: a recording may run already.
+            // Before the first frame, since a recording may already run.
             captureWatch = CaptureWatch(scene: windowScene) { [weak self] in self?.syncCapture() }
             syncCapture()
         } else {
@@ -234,8 +175,6 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
     }
 
-    /// The host view takes the keyboard back when the scene becomes active, unless it or the
-    /// text input view has it already: a field that holds the keyboard must not lose it here.
     func sceneDidBecomeActive(_ scene: UIScene) {
         hostView?.takeKeyboardIfFree()
         syncCapture()
@@ -250,16 +189,15 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillEnterForeground(_ scene: UIScene) {
         guard let session, let driver else { return }
-        // Before all else, while the cover is still up: the old layer may hold an old picture, and
-        // `setForeground` tells Rust that it is gone.
+        // First, while the cover is still up: the old layer may hold an old picture, and
+        // `setForeground` tells Rust that the layer is gone.
         if isAway, hasShown { hostView?.replaceMetalView() }
         isAway = false
         session.setForeground(true)
         syncCapture()
         if !layerAttached { attachAgain() }
-        // The move to the background dropped the tree. With VoiceOver running it is built again
-        // now, so an announcement made before UIKit's first question is spoken. With none running
-        // nothing is said: a tree UIKit asked for on its own stays on.
+        // The background dropped the accessibility elements. With VoiceOver running they are built
+        // again now, so that it hears of announcements at once.
         if layerAttached, AssistiveTechnology.isRunning { session.accessibilityAppear(running: true) }
         driver.scheduleFrame(true)
         syncBack()
@@ -270,8 +208,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         #if targetEnvironment(macCatalyst)
         session.setForeground(false)
         #else
-        // The cover first, and on the screen: the rest can take seconds, and the system takes its
-        // picture of the app once this method has returned.
+        // The cover first: the rest can take seconds, and iOS takes its picture of the app when
+        // this method has returned.
         _ = tellCover(Int32(FRAMEBIND_COVER_EVENT_BACKGROUND))
         hostView?.dismissShareSheet()
         isAway = true
@@ -319,23 +257,21 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         hostView = nil
         window?.rootViewController = nil
         window = nil
-        // Last: nothing of the page is left under it.
+        // Last, so that nothing of the page shows under it.
         privacyCover = nil
     }
 
-    /// Whether the after-call step runs inside a frame (`afterFrame`): the frame ends with its own
-    /// scheduling, so a frame asked for meanwhile is handed back to it and not scheduled here.
+    /// A frame asked for inside `onFrame` is handed back to the driver, which schedules after it.
     private var inFrame = false
     private var frameOwed = false
 
-    /// Connects the app's accessibility elements to `view`: its address and the hook to Rust,
-    /// UIKit's two questions to the session, and the system's assistive technologies to
-    /// `accessibilityAppear`, which the first layout with a layer also calls.
+    /// Connects the app's accessibility elements to `view`, and the state of VoiceOver and Switch
+    /// Control to the host.
     private func connectAccessibility(_ session: HostSession, _ view: HostView) {
         let hook = AccessibilityHook { [weak self] in self?.afterCall(false) }
         accessibilityHook = hook
         if !session.attachAccessibility(view: view, hook: AccessibilityHook.call, context: hook) {
-            // Only a mistake in this file is refused here: the app then runs with no elements.
+            // Not fatal: the app runs without accessibility elements.
             if HostSession.isCheckRun { session.failCheck() }
             assertionFailure("the accessibility attach was refused")
         }
@@ -350,10 +286,9 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         assistiveTechnology = technology
     }
 
-    /// What every call into the host ends with: the accessibility flush, then the platform
-    /// requests the call or the flush queued, carried out (a field an accessibility action
-    /// focused gets the keyboard in this turn), then the frame either asked for, then whether Back
-    /// is possible, since a tap or a frame may have pushed or popped a page.
+    /// Runs after every call into the host. The order matters: an accessibility action can focus a
+    /// field, whose request then moves the keyboard, and a tap or a frame can change whether Back
+    /// is possible.
     private func afterCall(_ wanted: Bool) {
         let flushed = session?.flushAccessibility() ?? false
         if let session { hostView?.drainRequests(session) }
@@ -366,8 +301,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         hostView?.syncCursor()
     }
 
-    /// The after-call step of a frame, which runs the flush and the drain and follows Back. True
-    /// when one of them asked for another frame.
+    /// The after-call step of a frame. True when another frame is wanted.
     private func afterFrame() -> Bool {
         inFrame = true
         frameOwed = false
@@ -376,8 +310,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         return tellCover(Int32(FRAMEBIND_COVER_EVENT_FRAME)) || frameOwed
     }
 
-    /// Tells Rust what the scene did, puts the cover up or takes it off as it answers, and attaches the
-    /// layer again when the renderer stopped. True when a layer was attached and a frame is wanted.
+    /// Tells Rust what the scene did and shows or hides the cover as it answers. True when the
+    /// renderer had stopped, the layer is attached again and a frame is wanted.
     private func tellCover(_ event: Int32) -> Bool {
         guard let session else { return false }
         let answer = session.cover(event: event, always: coversWhenInactive)
@@ -387,8 +321,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         return answer.attachAgain && attachAgain()
     }
 
-    /// Ends editing while the cover hides the whole app for a capture, and says why. Nothing where the
-    /// shell has no cover: the app is used there as ever.
+    /// Ends editing while the cover hides the app for a capture, and lets VoiceOver say why.
+    /// Nothing happens on a Mac, which has no cover.
     private func coverCapture(_ isCaptured: Bool) {
         guard privacyCover != nil, let hostView else { return }
         hostView.isCovered = isCaptured
@@ -399,8 +333,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         hasSpoken = speaks
     }
 
-    /// Sends whether the screen is captured. On a change the cover is asked for again and a frame is drawn
-    /// now, not at the next tick: it is the first one without the secrets.
+    /// Sends whether the screen is captured. After a change it draws at once, since that frame is
+    /// the first without the secrets.
     private func syncCapture() {
         guard let session, let captureWatch, session.setCaptured(captureWatch.isCaptured) else { return }
         _ = tellCover(Int32(FRAMEBIND_COVER_EVENT_FRAME))
@@ -408,8 +342,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         afterCall(true)
     }
 
-    /// Attaches the layer at the last layout's size and draws; nothing before the first layout. True when
-    /// a layer is attached.
+    /// Attaches the layer at the last layout's size. True when it is attached.
     @discardableResult
     private func attachAgain() -> Bool {
         guard let last = lastLayout else { return false }
@@ -427,7 +360,7 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let session, let hostView, let driver else { return }
         lastLayout = (width: widthPixels, height: heightPixels, scale: scale)
         if layerAttached {
-            // The scale first: the host converts the size and the insets that follow with it.
+            // The scale first: the host converts the size and the insets with it.
             if scale != configuredScale { sendConfig(session, hostView, scale: scale) }
             if session.resize(widthPixels: widthPixels, heightPixels: heightPixels) { driver.drawNow() }
             return
@@ -444,8 +377,8 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
                 session.startLabTimer()
             #endif
             driver.drawNow()
-            // VoiceOver running at launch gets the tree with no question and no notification. A return
-            // tells it in `sceneWillEnterForeground`.
+            // VoiceOver that runs at launch sends no notification. `sceneWillEnterForeground` tells
+            // the host on a return.
             if !hasShown { session.accessibilityAppear(running: AssistiveTechnology.isRunning) }
             hasShown = true
         } else if HostSession.isCheckRun {
@@ -453,17 +386,29 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    /// Sends the scale and the theme. True when one changed, and the app then wants a frame.
+    /// Sends dark mode, the text size and Bold Text after a change of one of them.
+    private func resendConfig() {
+        // In the background iOS switches between light and dark for its pictures of the app. The
+        // next attach sends the settings that hold then.
+        guard layerAttached, let session, let hostView else { return }
+        afterCall(sendConfig(session, hostView, scale: configuredScale))
+    }
+
     @discardableResult
     private func sendConfig(_ session: HostSession, _ hostView: HostView, scale: CGFloat) -> Bool {
         let dark = hostView.traitCollection.userInterfaceStyle == .dark
         configuredScale = scale
         return session.config(
-            scale: Float(scale), fontScale: 1.0, weightAdjustment: 0, dark: dark)
+            scale: Float(scale), fontScale: Self.fontScale(hostView.traitCollection),
+            weightAdjustment: UIAccessibility.isBoldTextEnabled ? 300 : 0, dark: dark)
     }
 
-    /// The density for a window's traits: a window of the Mac idiom is used with a pointer, so its
-    /// controls are the small ones; every other idiom is fingers.
+    /// How much Dynamic Type enlarges the body text, which has 17 points at the default size.
+    private static func fontScale(_ traits: UITraitCollection) -> Float {
+        Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traits) / 17)
+    }
+
+    /// Small controls in a Catalyst window of the Mac idiom, which is used with a pointer.
     private static func densityCode(_ traits: UITraitCollection) -> Int32 {
         Int32(traits.userInterfaceIdiom == .mac ? FRAMEBIND_DENSITY_COMPACT : FRAMEBIND_DENSITY_TOUCH)
     }
@@ -478,16 +423,13 @@ class HostSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-/// The assistive technologies the system reports as running: VoiceOver and Switch Control.
-/// `start` calls back on the main queue after one starts or stops. The others do not say that
-/// they run (Voice Control, Full Keyboard Access; for Speak Screen UIKit reports the setting, not
-/// the speaking), and UIKit's first question for the elements stands for them.
+/// Whether VoiceOver or Switch Control runs. The system does not report the others, such as Voice
+/// Control. For them the first question for the elements builds the tree.
 private final class AssistiveTechnology {
     private var observers: [NSObjectProtocol] = []
 
     deinit { stop() }
 
-    /// Whether one of them runs now.
     static var isRunning: Bool {
         UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
     }
@@ -502,7 +444,6 @@ private final class AssistiveTechnology {
         }
     }
 
-    /// Stops the callbacks.
     func stop() {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []

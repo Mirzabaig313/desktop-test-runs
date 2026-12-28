@@ -1,21 +1,19 @@
 #![forbid(unsafe_code)]
-//! The app's views: one screen with a counter. A signal holds the count; the button writes it,
-//! and only the text that reads it changes, with no rebuild.
+//! The app's views: one screen with a counter.
 
 use framebind_core::{Align, Justify, LiveRegion, View, signal};
 use framebind_widgets::{ColorRole, SPACE, TypeRole, button, column, text};
 
-/// The app's name, the screen's title.
+/// The title on the screen.
 pub const NAME: &str = "{{label}}";
 
-/// The root view: the app's name as a large title, the count, and a button that adds one to it,
-/// centred inside the safe area on the theme's background.
+/// The app's root view.
 pub fn app() -> impl View {
+    // Only the text that reads the signal is updated when the count changes.
     let count = signal(0_u32);
     column((
         text(NAME).style(TypeRole::Display),
-        // Named, so a screen reader reads "Count" with the number, and live, so it announces
-        // each new count.
+        // A screen reader reads the name with the number, and announces each new count.
         text(move || count.get().to_string())
             .style(TypeRole::Number)
             .name("Count")

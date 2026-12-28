@@ -1,5 +1,4 @@
-//! The glass pass's MSL and the pipelines made from it: the glass surface, each kind's backdrop
-//! variant, the shrink and the blur's two passes.
+//! The glass pass's MSL, written by `build.rs`, and the pipelines made from it.
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -18,23 +17,17 @@ use crate::backend::RenderError;
 use crate::glass::{DEEPEST_LEVEL, Pass};
 use crate::scene::Kind;
 
-/// The MSL of the pass that shrinks a page to half size, which `build.rs` writes on an Apple target.
 const BLUR_SHRINK_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/blur_shrink.metal"));
 
-/// The MSL of the blur's down pass.
 const BLUR_DOWN_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/blur_down.metal"));
 
-/// The MSL of the up pass.
 const BLUR_UP_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/blur_up.metal"));
 
-/// The MSL of the glass surface (`glass.wgsl`), drawn in the main pass from `GLASS_LAYOUT`'s
-/// instances: texture slot `ATLAS_TEXTURE` is its backdrop target, `LIGHT_BLUR_TEXTURE` and
-/// `WIDE_BLURS_TEXTURE` its blurs, sampler slot `LINEAR_SAMPLER` the pass's own sampler.
+/// The glass surface, drawn in the main pass.
 pub(crate) const GLASS_MSL: &str = include_str!(concat!(env!("OUT_DIR"), "/glass.metal"));
 
-/// The MSL of each kind's backdrop variant (`shaders/backdrop.rs`), in the ring's kind order, the picture's
-/// in form U. Each takes its main-pass shader's instances and slots, and its fragment stage reads the push
-/// block too, at `PUSH_BUFFER`.
+/// Each kind's backdrop variant, with the instances and slots of its main-pass shader. The fragment
+/// stage reads the push block too.
 pub(crate) const BACKDROP_MSL: [(Kind, &str); 6] = [
     (
         Kind::Shadow,
@@ -62,7 +55,6 @@ pub(crate) const BACKDROP_MSL: [(Kind, &str); 6] = [
     ),
 ];
 
-/// The pipelines of the pass.
 pub(crate) struct GlassPipelines {
     surface: Retained<PipelineState>,
     /// In [`BACKDROP_MSL`]'s order.
@@ -73,8 +65,7 @@ pub(crate) struct GlassPipelines {
     up: Retained<PipelineState>,
 }
 
-/// The pipeline of `source`'s `vs_main` and `fs_main`, writing one [`LEVEL_FORMAT`] attachment
-/// with blending off: a blur pass replaces its target's pixels.
+/// A pipeline with blending off: a blur pass replaces its target's pixels.
 fn blur_pipeline(device: &Device, source: &str) -> Result<Retained<PipelineState>, RenderError> {
     let library = compile_library(device, source)?;
     let vertex = entry_point(&library, "vs_main")?;
@@ -82,8 +73,7 @@ fn blur_pipeline(device: &Device, source: &str) -> Result<Retained<PipelineState
     let descriptor = MTLRenderPipelineDescriptor::new();
     descriptor.setVertexFunction(Some(&*vertex));
     descriptor.setFragmentFunction(Some(&*fragment));
-    // SAFETY: attachment 0 is below Metal's 8 colour attachments, and the array belongs to the
-    // descriptor just made.
+    // SAFETY: index 0 is one of the 8 colour attachments Metal has.
     let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
     attachment.setPixelFormat(LEVEL_FORMAT);
     device
@@ -91,7 +81,6 @@ fn blur_pipeline(device: &Device, source: &str) -> Result<Retained<PipelineState
         .map_err(|error| device_error(&error))
 }
 
-/// The pipeline of `source`, which draws `kind`'s instances blended into a target of `format`.
 fn instance_pipeline(
     device: &Device,
     (kind, source): (Kind, &str),
@@ -103,8 +92,7 @@ fn instance_pipeline(
 }
 
 impl GlassPipelines {
-    /// Compiles the ten libraries and makes a pipeline of each, the surface's for a main pass of
-    /// `format`. A compile error is `Device` with its code.
+    /// `format` is the main pass's.
     pub(crate) fn new(
         device: &Device,
         format: MTLPixelFormat,
@@ -123,17 +111,16 @@ impl GlassPipelines {
         })
     }
 
-    /// The pipeline of a glass surface in the main pass.
     pub(super) fn surface(&self) -> &PipelineState {
         &self.surface
     }
 
-    /// The sampler a glass surface reads its rungs with: linear within a mip level and between two.
+    /// Linear within a mip level and between two.
     pub(super) fn sampler(&self) -> &ProtocolObject<dyn MTLSamplerState> {
         &self.sampler
     }
 
-    /// The pipeline that draws `kind` into a backdrop: glass as its fallback quad. Every kind has one.
+    /// The pipeline that draws `kind` into a backdrop. Glass is drawn as its fallback quad.
     pub(super) fn backdrop(&self, kind: Kind) -> Option<&PipelineState> {
         let kind = match kind {
             Kind::Glass => Kind::Quad,
@@ -143,12 +130,10 @@ impl GlassPipelines {
         self.backdrop.get(at).map(|state| &**state)
     }
 
-    /// The pipeline of the pass that shrinks a page.
     pub(super) fn shrink(&self) -> &PipelineState {
         &self.shrink
     }
 
-    /// The pipeline of a blur pass.
     pub(super) fn blur(&self, pass: Pass) -> &PipelineState {
         match pass {
             Pass::Down => &self.down,

@@ -1,5 +1,4 @@
-//! Where a frame is drawn to and what follows its render pass: the one part of a frame the
-//! off-screen renderer and a window's layer do differently.
+//! Where a frame is drawn to: an off-screen texture or a layer's drawable.
 
 use objc2::runtime::ProtocolObject;
 use objc2_metal::MTLCommandBuffer;
@@ -9,39 +8,32 @@ use super::owed::Texture;
 use crate::backend::RenderError;
 use crate::geometry::Size;
 
-/// The texture [`Output::begin`] took for one frame.
 pub(crate) struct Acquired {
-    /// The texture the frame's render pass draws into.
     pub(crate) texture: Texture,
-    /// Its size is not the size the host asked for last.
+    /// The texture does not have the size the host asked for last.
     pub(crate) size_differs: bool,
 }
 
-/// The texture a frame is drawn into and the steps after the render pass.
 pub(crate) trait Output {
-    /// Takes the texture this frame's render pass draws into. `Ok(None)` is "late": there is
-    /// no texture this frame, and the loop skips it with a warning, keeping its uploads. After
-    /// `Ok(Some(..))`, [`Output::size`] is the size of that texture.
+    /// Takes the texture this frame is drawn into. `Ok(None)` when there is none in time, and the
+    /// frame is skipped.
     fn begin(&mut self, gpu: &Gpu) -> Result<Option<Acquired>, RenderError>;
 
-    /// Encodes what follows the render pass into `buffer`: the readback copy for the off-screen
-    /// output, the present of the drawable for a layer.
+    /// Encodes what follows the render pass: a readback copy or a present.
     fn finish(&mut self, buffer: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<(), RenderError>;
 
-    /// Lets go of what [`Output::begin`] took for the frame, on every way a frame ends, inside
-    /// the frame's autorelease pool: a layer's drawable must not outlive its frame.
+    /// Lets go of what [`Output::begin`] took, however the frame ends, inside its autorelease pool.
     fn end_frame(&mut self) {}
 
-    /// The size of the texture a frame is drawn into, in pixels.
+    /// The size of the texture [`Output::begin`] took last.
     fn size(&self) -> Size;
 
-    /// Adds the textures the output owns to `into`, for the renderer's drop to zero.
+    /// Adds the textures the output owns, for the renderer's drop to zero.
     fn add_textures(&self, _into: &mut Vec<Texture>) {}
 
-    /// Whether the output may be dropped while the GPU still runs a committed frame: true only
-    /// for an output that owns nothing a running command buffer reads or writes without its own
-    /// reference. False, the default, makes the renderer's drop leave the output alone when its
-    /// wait for the GPU fails, with its buffers unwiped.
+    /// Whether the output may be dropped while the GPU still runs a frame, because it owns nothing
+    /// that a running command buffer uses without a reference of its own. Otherwise it is leaked
+    /// when the renderer's wait for the GPU fails.
     fn drops_while_busy(&self) -> bool {
         false
     }

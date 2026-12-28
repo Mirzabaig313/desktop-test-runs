@@ -1,6 +1,4 @@
-//! The secondary click through its export: it runs the handler under the point once and presses
-//! nothing, on a root with one box (`AppMode::Clicks`), and opens a text field's menu on the
-//! gallery.
+//! The secondary click, through its export.
 
 use framebind_core::PointerButton;
 use framebind_host::host::{ACTION_DOWN, ACTION_UP};
@@ -10,7 +8,6 @@ use super::input::info;
 use super::*;
 use crate::codes::{SWIPE_BEGIN, SWIPE_CANCEL};
 
-/// In the box, and beside it, in px at `SCALE`.
 const INSIDE: (f32, f32) = (100.0, 60.0);
 const OUTSIDE: (f32, f32) = (500.0, 500.0);
 
@@ -24,7 +21,6 @@ fn clicks_host() -> (i64, Clock) {
     made
 }
 
-/// The box's clicks since the last call.
 fn seen() -> Vec<BoxClick> {
     CLICKS.with(|clicks| std::mem::take(&mut *clicks.borrow_mut()))
 }
@@ -117,7 +113,7 @@ fn a_secondary_click_takes_a_time_that_goes_back() {
 
 #[test]
 fn a_back_swipe_takes_no_secondary_click() {
-    // The page under the pointer slides away: the click is dropped and the swipe goes on.
+    // The page under the pointer slides away.
     let (host, mut clock) = clicks_host();
     assert!(framebind_host_back_swipe(host, SWIPE_BEGIN, 0.0, 0.0));
     recorded();
@@ -145,7 +141,6 @@ fn a_secondary_click_opens_the_fields_menu() {
 #[test]
 fn a_secondary_click_adds_no_heap_over_the_core() {
     let (host, mut clock) = clicks_host();
-    // Warm up: the click list, the hit path and the app's own lists have their room.
     for _ in 0..4 {
         secondary(host, OUTSIDE, &mut clock);
         framebind_host_frame(host, clock.next());

@@ -1,5 +1,5 @@
-//! Hardware key tests: Tab with nothing focused, and D-pad centre, Enter and soft arrows
-//! around a field.
+//! Hardware keys: Tab with nothing focused, and the D-pad's centre, Enter and soft arrows around a
+//! field.
 
 use super::*;
 
@@ -56,9 +56,7 @@ type FieldKit = (
     ElementId,
 );
 
-/// An attached host whose app is the gallery, then a field (multiline when asked), then a
-/// button counting its taps (the gallery stays the host's, as in [`focused_field`]). The
-/// field is focused, so the keyboard is started for it.
+/// The gallery, then a focused field, then a button that counts its taps.
 fn field_then_button(multiline: bool) -> (Host, Probe, FieldKit, Rc<Cell<u32>>) {
     let (mut host, probe, _) = attached();
     let made: Rc<Cell<Option<FieldKit>>> = Rc::default();
@@ -119,7 +117,6 @@ fn dpad_center_in_a_field_neither_types_nor_submits() {
         );
         assert_eq!(text_of(&mut host, buffer), "hi", "no newline, no action");
         assert_eq!(host.core.app.update(|| focus.get_untracked()), Some(field));
-        // Enter itself still types or submits as before.
         if multiline {
             assert!(host.key(ime::KEYCODE_ENTER, 0, 10, false, false).handled);
             assert_eq!(text_of(&mut host, buffer), "hi\n");

@@ -1,20 +1,8 @@
-//! `run ios-sim`: install the built `.app` in the one booted simulator, launch it and follow its
-//! log until Ctrl-C.
+//! `run ios-sim`: installs the app in the booted simulator, starts it and follows its log.
 //!
-//! Nothing is booted, shut down or installed: a run with no booted simulator is refused before
-//! the build starts. The simulator is named by its UDID in every call, from `--device` or from
-//! the one booted simulator, so the install, the launch and the log cannot reach different
-//! ones. The shell logs through `os_log` and writes to standard error only under `--check`, so
-//! `simctl launch --console` would show nothing of it: the log is `log stream` run inside the
-//! simulator with `simctl spawn`, which is where its processes log. The log ends on Ctrl-C only,
-//! as Android's: `log stream` does not end when the app does. The app keeps running after it. The
-//! log call runs under the guard of `System::supervise`, so a signal to the tool alone ends it
-//! too.
-//!
-//! The form of `simctl list devices booted` is read from a Mac with no runtime and from
-//! Apple's documented layout: a `-- iOS <version> --` header, then a line for each device that
-//! holds its name, its UDID in parentheses and `(Booted)`. A line in another form, or under
-//! another system's header, is not a booted simulator to the tool.
+//! Every call names the simulator by its UDID, so all of them reach the same one. The shell logs
+//! through `os_log`, which `simctl launch --console` does not show, so `log stream` runs inside the
+//! simulator. It does not end with the app, and the app keeps running after Ctrl-C.
 
 use std::path::Path;
 
@@ -22,7 +10,7 @@ use super::{HOST_SUBSYSTEM, Run, log_stream_arguments};
 use crate::exit::Failure;
 use crate::system::Invocation;
 
-/// A UDID is 8-4-4-4-12 hexadecimal digits.
+/// The lengths of a UDID's groups of hexadecimal digits.
 const UDID_GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
 
 pub(super) fn run(run: &Run<'_>) -> Result<(), Failure> {
@@ -58,7 +46,7 @@ pub(super) fn run(run: &Run<'_>) -> Result<(), Failure> {
     ))
 }
 
-/// Runs a `simctl` call that must succeed, its own messages on the terminal.
+/// Runs `simctl` on the terminal. `word` names the subcommand in the message.
 fn succeeded(run: &Run<'_>, invocation: &Invocation, word: &str) -> Result<(), Failure> {
     if run.stream(invocation, "xcrun")?.succeeded() {
         return Ok(());
@@ -68,8 +56,7 @@ fn succeeded(run: &Run<'_>, invocation: &Invocation, word: &str) -> Result<(), F
     )))
 }
 
-/// The UDID `--device` names, upper-cased as `simctl` prints it; a value that is no UDID is a
-/// bad argument, and nothing it held is printed.
+/// The UDID of `--device`, in capital letters as `simctl` prints it.
 fn requested_udid(run: &Run<'_>) -> Result<Option<String>, Failure> {
     let Some(device) = &run.options.device else {
         return Ok(None);
@@ -83,7 +70,7 @@ fn requested_udid(run: &Run<'_>) -> Result<Option<String>, Failure> {
     Ok(Some(device.to_ascii_uppercase()))
 }
 
-/// The simulator to use: the requested one if it is booted, else the one booted simulator.
+/// The requested simulator if it is booted, else the only booted one.
 fn choose(run: &Run<'_>, xcrun: &Path, requested: Option<String>) -> Result<String, Failure> {
     let folder = run
         .system
@@ -117,10 +104,8 @@ fn choose(run: &Run<'_>, xcrun: &Path, requested: Option<String>) -> Result<Stri
     }
 }
 
-/// The UDIDs of the lines of `simctl list devices` that end in `(<UDID>) (Booted)` under a
-/// `-- iOS <version> --` header, upper-cased. The sections of the other systems (watchOS, tvOS,
-/// visionOS, the unavailable runtimes) are no target of an iPhone app, and a line before any
-/// header is none.
+/// The booted simulators in the output of `simctl list devices`: lines that end in `(<UDID>)
+/// (Booted)`, below a header `-- iOS <version> --`. Those of other systems are skipped.
 pub(in crate::apple) fn booted_simulators(lines: &[String]) -> Vec<String> {
     let mut in_ios = false;
     let mut found = Vec::new();

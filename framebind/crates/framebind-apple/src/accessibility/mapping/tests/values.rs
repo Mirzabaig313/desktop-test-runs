@@ -1,4 +1,4 @@
-//! The values a plan lists where the platform is told of them (AppKit), and where it is not.
+//! The new values a plan lists.
 
 use accesskit::{Action, Node, NodeId, Rect, Role, Toggled};
 use accesskit_consumer::Tree;
@@ -9,7 +9,6 @@ use super::{button, label, update, window};
 const A: NodeId = NodeId(1);
 const BOX: Rect = Rect::new(0.0, 0.0, 100.0, 40.0);
 
-/// The plan of `after` against `before`, each the one element of the window.
 fn plan(before: Node, after: Node, tells_values: bool) -> NotificationPlan {
     let mut tree = Tree::new(update(vec![window(&[A]), (A, before)]), true);
     let mut builder = PlanBuilder::new(None, tells_values);

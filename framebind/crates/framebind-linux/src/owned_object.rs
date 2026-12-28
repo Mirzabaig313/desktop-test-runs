@@ -1,19 +1,18 @@
-//! An object of a C library that this process owns ([`Owned`]).
+//! Ownership of objects from C libraries.
 
 use std::ptr::NonNull;
 
-/// A C library's object, released once, on drop.
+/// A C library's object, released on drop.
 pub(crate) struct Owned<T> {
     object: NonNull<T>,
     release: unsafe extern "C" fn(*mut T),
 }
 
 impl<T> Owned<T> {
-    /// `object`, unless it is null.
+    /// `None` if `object` is null.
     ///
-    /// # Safety
-    /// `object` is null, or a live object that the caller owns, or holds a reference of, and hands
-    /// over, and `release` is its library's function that gives it back.
+    /// # Safety `object` is null or a live object whose ownership (or one reference) the caller
+    /// hands over. `release` is the library's function that gives it back.
     pub(crate) unsafe fn new(
         object: *mut T,
         release: unsafe extern "C" fn(*mut T),
@@ -28,8 +27,8 @@ impl<T> Owned<T> {
 
 impl<T> Drop for Owned<T> {
     fn drop(&mut self) {
-        // SAFETY: `object` is live and ours to give back, and `release` does that (`new`'s duty);
-        // it is not used after this, its one drop.
+        // SAFETY: `new` requires a live object that is ours to release with `release`, and this is
+        // its only release.
         unsafe { (self.release)(self.object.as_ptr()) };
     }
 }

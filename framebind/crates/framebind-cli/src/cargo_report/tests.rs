@@ -1,9 +1,8 @@
-//! The program of cargo's report, on lines of the form cargo 1.101 prints. The static library's reader
-//! and the manifests' are tested with the Apple build (`apple/tests/checks.rs`, `frameworks.rs`).
+//! The other readers are tested with the Apple build, in `apple/tests`.
 
 use std::path::Path;
 
-use super::{package_in, program_in};
+use super::{is_library, package_in, program_in};
 
 const LINE: &str = r#"{"reason":"compiler-artifact","package_id":"path+file:///work/hello/crates/hello-desktop#0.2.0","manifest_path":"/work/hello/crates/hello-desktop/Cargo.toml","target":{"kind":["bin"],"crate_types":["bin"],"name":"hello","src_path":"/work/hello/crates/hello-desktop/src/main.rs","edition":"2024","doc":false,"doctest":false,"test":true},"profile":{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":false},"features":[],"filenames":["/work/hello/target/debug/hello"],"executable":"/work/hello/target/debug/hello","fresh":false}"#;
 
@@ -22,14 +21,13 @@ fn the_program_is_read_with_its_crate() {
 fn a_line_with_no_program_is_passed_over() {
     for (from, to) in [
         ("compiler-artifact", "build-script-executed"),
-        // A build script is a program of cargo's own.
+        // cargo reports a build script as a program too.
         (r#""kind":["bin"]"#, r#""kind":["custom-build"]"#),
         (r#""kind":["bin"]"#, r#""kind":["lib"]"#),
         (
             r#""executable":"/work/hello/target/debug/hello""#,
             r#""executable":null"#,
         ),
-        // A path with a JSON escape, and one that is not absolute.
         (r#""executable":"/work"#, r#""executable":"C:/wo\u006b"#),
         (r#""executable":"/work"#, r#""executable":"C:\\wo\rk\\"#),
         (r#""executable":"/work"#, r#""executable":"C:work"#),
@@ -44,7 +42,6 @@ fn a_line_with_no_program_is_passed_over() {
     }
 }
 
-/// Cargo doubles each backslash of a Windows path, as JSON has it.
 #[test]
 fn a_windows_path_is_read() {
     for (reported, path) in [
@@ -60,7 +57,19 @@ fn a_windows_path_is_read() {
     }
 }
 
-/// The start of what `cargo metadata --no-deps` prints, with a crate before and one after.
+#[test]
+fn a_library_is_known_by_its_target() {
+    let library = LINE.replace(
+        r#""kind":["bin"],"crate_types":["bin"],"name":"hello""#,
+        r#""kind":["lib"],"crate_types":["lib"],"name":"hello_half""#,
+    );
+    assert!(is_library(&library, "hello_half"));
+    assert!(!is_library(&library, "hello"));
+    assert!(!is_library(LINE, "hello"), "a program");
+    let other = library.replace("compiler-artifact", "compiler-message");
+    assert!(!is_library(&other, "hello_half"));
+}
+
 const METADATA: &str = r#"{"packages":[{"name":"hello","version":"0.1.0","id":"path+file:///work/hello/crates/hello#0.1.0","description":null,"dependencies":[{"name":"hello-desktop","source":null,"req":"*"}],"targets":[{"kind":["lib"],"crate_types":["lib"],"name":"other"}],"features":{},"manifest_path":"/work/hello/crates/hello/Cargo.toml"},{"name":"hello-desktop","version":"0.2.0","id":"path+file:///work/hello/crates/hello-desktop#0.2.0","description":"of \"name\":\"hello-desktop\",\"version\":\"9.9.9\"","dependencies":[{"name":"hello","source":null,"features":[],"target":null}],"targets":[{"kind":["bin"],"crate_types":["bin"],"name":"hello","src_path":"/x","doc":false},{"kind":["custom-build"],"crate_types":["bin"],"name":"build-script-build"}],"features":{},"manifest_path":"/work/hello/crates/hello-desktop/Cargo.toml"},{"name":"last","version":"0.3.0","dependencies":[],"targets":[{"kind":["bin"],"crate_types":["bin"],"name":"last"}],"manifest_path":"/work/hello/crates/last/Cargo.toml"}],"workspace_members":[]}"#;
 
 #[test]

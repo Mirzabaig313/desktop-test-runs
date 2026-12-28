@@ -14,7 +14,6 @@ private func content(
     LiveViewContent(place, state, appName: "Vault", isStale: isStale)
 }
 
-/// What each view has to draw.
 final class ViewContentTests: XCTestCase {
     private let quarter = LiveBar(LiveProgress(kind: .determinate, value: 1, max: 4))
 
@@ -28,7 +27,7 @@ final class ViewContentTests: XCTestCase {
         }
     }
 
-    /// At `hidden` only the title and the progress arrive.
+    /// Rust sends only the title and the progress of a hidden live update.
     func testAHiddenOneHasItsTitleAndProgress() {
         let hidden = FramebindLiveUpdateAttributesV1.ContentState(title: "Title", progress: everything.progress)
         for place in [LivePlace.lockScreen, .expanded] {
@@ -74,7 +73,6 @@ final class ViewContentTests: XCTestCase {
         }
     }
 
-    /// What a screen reader says of a view that draws no title.
     func testAPublicFormsMinimalViewIsNamedAfterTheApp() {
         var state = everything
         let name = { (place: LivePlace, isStale: Bool) in

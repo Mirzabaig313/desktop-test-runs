@@ -1,7 +1,6 @@
 import UIKit
 
-/// The app's entry. The scene manifest in `Info.plist` names the scene delegate, so the
-/// application delegate has nothing to configure.
+/// Starts the app. `Info.plist` names the scene delegate.
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(

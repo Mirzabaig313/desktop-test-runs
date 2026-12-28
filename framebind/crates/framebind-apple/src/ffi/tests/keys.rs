@@ -1,5 +1,3 @@
-//! `framebind_host_key`: the hardware keyboard through the export, on the gallery.
-
 use super::*;
 use crate::codes::{
     KEY_BACKSPACE, KEY_CHARACTER, KEY_CONTEXT_MENU, KEY_DELETE, KEY_DOWN, KEY_ENTER, KEY_ESCAPE,
@@ -8,15 +6,12 @@ use crate::codes::{
 };
 use framebind_core::{ImeEdit, Key, KeyEvent, Modifiers};
 
-/// The answer for a key the app took: handled, and a frame wanted.
 const TAKEN: i32 = KEY_HANDLED | KEY_FRAME;
 
-/// A hardware press of a key with no character, not a repeat.
 fn key(host: i64, code: i32, modifiers: i32) -> i32 {
     framebind_host_key(host, code, 0, modifiers, false, false)
 }
 
-/// A hardware press of a character key.
 fn character(host: i64, c: char, modifiers: i32) -> i32 {
     framebind_host_key(host, KEY_CHARACTER, u32::from(c), modifiers, false, false)
 }
@@ -29,7 +24,6 @@ fn edit(host: i64, edit: ImeEdit) {
         .ime_edit(edit);
 }
 
-/// The Home page's counter: the first label made of digits only.
 fn counter(host: i64) -> String {
     let tree = host_of(host)
         .expect("a live host")
@@ -45,15 +39,13 @@ fn counter(host: i64) -> String {
         .to_owned()
 }
 
-/// Takes the platform requests the host queued through the core, so the queue's room does not
-/// change the counts. Not `input.rs`'s `drain`, which takes them through the export and so also
-/// records the traits the host remembers.
+/// Takes the requests through the core, so that the queue's room does not change the counts.
+/// `drain` in `input.rs` uses the export, which also records the traits.
 fn drain_requests(host: i64) {
     let mut held = host_of(host).expect("a live host");
     while held.core_mut().next_request().is_some() {}
 }
 
-/// Presses Tab until the focus is on `label`, at most 40 times.
 fn tab_to(host: i64, clock: &mut Clock, label: &str) {
     for _ in 0..40 {
         if focused_label(host).as_deref() == Some(label) {
@@ -124,8 +116,7 @@ fn command_bracket_on_home_is_not_handled() {
 
 #[test]
 fn a_disabled_back_handler_takes_no_key() {
-    // A handler that is switched off still gets an event sent to it, so the route asks
-    // `can_go_back` first: Escape and Command-[ are not handled and the app hears nothing.
+    // A handler that is switched off would still get an event sent to it.
     APP_MODE.set(AppMode::BackDisabled);
     let (fake, _probe) = FakeBackend::new();
     let (host, _clock) = gallery_host(780, 1688, fake);
@@ -145,7 +136,6 @@ fn a_repeated_back_key_goes_back_once() {
     assert_eq!(key(host, KEY_ESCAPE, 0), TAKEN, "the first press goes back");
     settle(host, &mut clock);
     assert!(!framebind_host_can_go_back(host));
-    // A second page, and the held key's repeats: none of them goes back.
     click(host, &mut clock, "List");
     assert!(framebind_host_can_go_back(host), "List is open again");
     let repeat = |code, character, modifiers| {
@@ -167,7 +157,7 @@ fn a_repeated_back_key_goes_back_once() {
 
 #[test]
 fn a_soft_escape_does_not_go_back() {
-    // Only the text system's Backspace is soft: a soft Escape is refused, not taken as Back.
+    // Only Backspace can be soft.
     let (host, _clock) = list_host();
     assert_eq!(framebind_host_key(host, KEY_ESCAPE, 0, 0, false, true), 0);
     assert!(framebind_host_can_go_back(host), "the page stayed open");
@@ -225,7 +215,7 @@ fn a_hardware_key_passes_on_while_composing() {
     }
     assert_eq!(character(host, ' ', 0), 0);
     assert_eq!(key(host, KEY_BACKSPACE, 0), 0, "a hardware Backspace");
-    // A soft Backspace is the text system's own delete, and the app does it.
+    // The text system's own delete.
     assert_eq!(
         framebind_host_key(host, KEY_BACKSPACE, 0, 0, false, true),
         TAKEN
@@ -297,8 +287,7 @@ fn command_left_goes_to_the_field_start() {
             cursor: 1,
         },
     );
-    // Command-Left is Home, so the caret goes to the start: Backspace then deletes nothing and
-    // Delete removes the "a".
+    // Command-Left is Home, so Delete removes the "a".
     assert_eq!(key(host, KEY_LEFT, MOD_COMMAND), TAKEN);
     assert_eq!(key(host, KEY_DELETE, 0), TAKEN);
     settle(host, &mut clock);
@@ -340,8 +329,7 @@ fn keys_refuse_bad_values() {
 
 #[test]
 fn a_key_adds_no_heap_over_the_core() {
-    // Home with nothing focused, then a one-line field with text and the caret in the middle:
-    // the second pass counts the `ime_selection` read the route makes.
+    // The second pass also reads the field's selection.
     let (host, mut clock) = home_host();
     let key_through_export = |host: i64, code: i32| {
         heap::ops_here(|| {
@@ -406,7 +394,6 @@ fn a_handled_key_leaves_no_frame_at_rest() {
     assert!(!frame_due(host), "no frame due");
     framebind_host_destroy(host);
 
-    // A key that goes Back: the page is gone and nothing is owed afterwards.
     let (host, mut clock) = list_host();
     assert_eq!(key(host, KEY_ESCAPE, 0), TAKEN);
     settle(host, &mut clock);
@@ -422,8 +409,7 @@ fn a_handled_key_leaves_no_frame_at_rest() {
 
 #[test]
 fn the_field_read_sees_a_composing_range() {
-    // The route reads the field's composing range: with none a hardware Backspace is the app's,
-    // with one it is the input method's.
+    // Backspace is the input method's while it composes.
     let (host, mut clock) = name_focused();
     edit(
         host,
@@ -448,8 +434,7 @@ fn the_field_read_sees_a_composing_range() {
 
 #[test]
 fn control_and_command_combinations_pass_on() {
-    // A field has the focus, so the app would take Command-Left and Option-Left: the combinations
-    // below are the system's and must reach no field edit.
+    // The field takes Command-Left and Option-Left, but not these.
     let (host, _clock) = name_focused();
     assert_eq!(key(host, KEY_LEFT, MOD_COMMAND | MOD_OPTION), 0);
     assert_eq!(key(host, KEY_LEFT, MOD_COMMAND | MOD_CONTROL), 0);
@@ -464,8 +449,7 @@ fn control_and_command_combinations_pass_on() {
 
 #[test]
 fn a_character_types_without_the_text_view() {
-    // The text view does not hold the keyboard (the user hid it, or the system took it): the
-    // app types the character itself, so the press is not lost.
+    // Nothing else would type the character.
     let (host, mut clock) = name_focused();
     framebind_host_text_view(host, false);
     assert_eq!(character(host, 'x', 0), TAKEN);
@@ -479,8 +463,7 @@ fn a_character_types_without_the_text_view() {
     framebind_host_destroy(host);
 }
 
-/// The Name field holding "hello", all of it selected, its menu opened by the context-menu key, the
-/// text input view holding the keyboard, every request taken.
+/// The Name field with "hello" selected and its menu open.
 fn menu_opened() -> (i64, Clock) {
     let (host, mut clock) = name_focused();
     edit(
@@ -507,7 +490,6 @@ fn escape_closes_a_fields_menu_before_back() {
     assert!(!shows(host, "Copy"), "it closed");
     assert!(shows(host, "Email"), "the page stays");
     assert_eq!(focused_label(host).as_deref(), Some("Name"));
-    // With no menu Escape is the text system's again, and the field keeps the focus.
     assert_eq!(key(host, KEY_ESCAPE, 0), 0);
     settle(host, &mut clock);
     assert!(shows(host, "Email"), "and no Back");
@@ -521,7 +503,6 @@ fn space_chooses_in_a_fields_menu() {
     settle(host, &mut clock);
     assert!(!shows(host, "Copy"), "chosen");
     assert_eq!(field_text(host, "Name"), "hello", "no space was typed");
-    // Closed, a space is the text system's to type, as a letter is while the menu shows.
     assert_eq!(character(host, ' ', 0), 0);
     framebind_host_destroy(host);
 
@@ -547,7 +528,6 @@ fn a_composition_keeps_escape_from_the_menu() {
 
 #[test]
 fn an_escape_a_menu_leaves_goes_nowhere_back() {
-    // The field has the focus, and Escape leaves a focused field where it is.
     APP_MODE.set(AppMode::IdleMenu);
     let (fake, _probe) = FakeBackend::new();
     let (host, _clock) = gallery_host(780, 1688, fake);

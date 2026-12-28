@@ -1,39 +1,11 @@
-//! The picture slots of the Vulkan backend: one texture of its own for each slot, made from the
-//! picture steps the picture plan keeps.
+//! The textures of the picture slots.
 //!
-//! - **The table** holds [`MAX_PICTURE_TEXTURES`] entries, made once, each a texture or none. A
-//!   texture is an image of the picture's size (`R8G8B8A8_UNORM` in form U, `R8G8B8A8_SRGB` under
-//!   `RendererStage::PictureSrgbTexture`), its memory, its view and a descriptor set of its own
-//!   that names the view and the two samplers of the glyph atlases' set layout.
-//! - **The command buffer** of a frame's steps is the frame's own, before its render pass, or the glass
-//!   pass's when the frame draws a glass backdrop, before the backdrops, which sample the slots too. The two
-//!   go to the queue in one submission, that one first, so its barriers and the frame's fence hold for both.
-//! - **A create** takes a free set, makes the image and records, in that command buffer, the copy of its pixels from the frame's staging buffer, where they
-//!   follow the glyph atlases' bytes. The staging slot counts them as written, so D-SEC-08's wipe
-//!   at the slot's next use covers them ([`stage_frame`]). A create the GPU refuses counts one
-//!   `PictureCreateFailed`, marks its slot failed and takes it out of the plan: the image cache
-//!   takes a failed slot back with no release.
-//! - **A release** records a clear of the image to zero in that command buffer, ordered
-//!   after every earlier read of it, and moves the texture with its set to the deferred list. The
-//!   entry is destroyed, and its set freed, once the fence of the frame that recorded the clear has
-//!   signalled ([`PictureSlots::settle`]), so no pending command buffer still binds the set.
-//! - **The deferred list** holds [`MAX_DEFERRED_PICTURES`] entries, made once. With two frames in
-//!   flight one slot can wait there twice (release and create in one frame, release again in the
-//!   next), so the list can fill: a release that finds it full first waits for the fence of the
-//!   oldest entry's frame and destroys that frame's entries.
-//! - **Sets.** A set travels with its texture into the deferred list, so a create never rewrites a
-//!   set a pending command buffer bound: the pool holds [`PICTURE_DESCRIPTOR_SETS`], one for each
-//!   slot and one for each deferred entry.
-//! - **The purge** ([`PictureSlots::purge`], the device idle) destroys the deferred entries and
-//!   clears and frees the slots whose release is still queued because no frame of the purge drew
-//!   it. A live slot the core did not release keeps its texture: a create that came after the
-//!   releases is the core's to keep.
-//! - **The drop** clears every texture, live and deferred, then destroys it
-//!   ([`PictureSlots::clear_all`], [`PictureSlots::destroy_all`]); after a lost device it destroys
-//!   them without the clear (D-SEC-11).
+//! Each texture has a descriptor set of its own. Both are kept after a release until the fence of
+//! the frame that cleared the texture has signalled. So no pending command buffer uses a texture
+//! that is destroyed or a set that is rewritten.
 //!
-//! The decisions are pure, over [`PictureGpu`], and tested with a fake. The Vulkan calls
-//! (`gpu.rs`) and the backend's glue (`backend.rs`) run only on a device.
+//! A released texture is cleared to zero before its memory is freed, since the driver may hand it
+//! to anyone. The pixels in staging are wiped at the slot's next use, as glyph pixels are.
 
 use ash::vk;
 
@@ -56,46 +28,42 @@ mod pipelines;
 pub(super) use self::gpu::SlotTexture;
 pub(super) use self::pipelines::{PicturePipelines, PictureVariant};
 
-/// The most released textures that wait for the fence of the frame that recorded their clear.
-/// A release that finds the list full first waits for the oldest entry's frame and destroys its
-/// entries.
+/// The most released textures that wait for a fence. With two frames in flight a slot can wait here
+/// twice, so the list can fill up. A release then waits for the oldest entry's frame.
 pub(super) const MAX_DEFERRED_PICTURES: usize = MAX_PICTURE_TEXTURES as usize;
 
-/// The descriptor sets the picture pool holds: one for each slot's texture and one for each
-/// entry of the deferred list, since a set waits there with its texture.
+/// One for each slot and one for each waiting texture.
 pub(super) const PICTURE_DESCRIPTOR_SETS: u32 = 2 * MAX_PICTURE_TEXTURES;
 
-/// The device side of the picture slots, called by [`PictureSlots`].
+/// The device calls of [`PictureSlots`].
 pub(super) trait PictureGpu {
-    /// A texture: an image, its memory and its view.
+    /// An image with its memory and view.
     type Texture;
 
-    /// Makes a texture of `size` texels in `format` and writes `set` to name its view with the
-    /// atlases' two samplers.
+    /// Makes a texture and lets `set` name it.
     ///
     /// # Safety
-    /// `set` is free: no pending command buffer binds it.
+    /// No pending command buffer binds `set`.
     unsafe fn create(
         &mut self,
         size: [u32; 2],
         format: vk::Format,
         set: vk::DescriptorSet,
     ) -> Result<Self::Texture, vk::Result>;
-    /// Records the copy of `size` texels from `offset` of the frame's staging buffer into `texture`, which
-    /// ends ready to sample. It goes outside a render pass into the buffer of the frame that runs first: its
-    /// own, or the one its glass backdrops are drawn in.
+    /// Records the copy of the pixels at `offset` of the staging buffer. The texture can be sampled
+    /// afterwards.
     ///
     /// # Safety
-    /// `texture` was just made and the staging buffer holds its pixels at `offset`.
+    /// `texture` was just made, the command buffer is outside a render pass, and the staging buffer
+    /// holds the pixels at `offset`.
     unsafe fn record_copy(&mut self, texture: &Self::Texture, size: [u32; 2], offset: u64);
-    /// Records, where [`PictureGpu::record_copy`] does, a clear of `texture` to zero, after every earlier
-    /// read of it.
+    /// Records a clear of `texture` to zero, after every earlier read of it.
     ///
     /// # Safety
-    /// `texture` is the backend's and is destroyed only after the frame's fence.
+    /// The command buffer is outside a render pass, and `texture` is destroyed only after the
+    /// frame's fence.
     unsafe fn record_clear(&mut self, texture: &Self::Texture);
-    /// Clears each of `textures` to zero in a submission of its own and waits for the device to
-    /// go idle; nothing for none.
+    /// Clears `textures` to zero in a submission of its own and waits until the device is idle.
     ///
     /// # Safety
     /// The device is idle.
@@ -103,56 +71,49 @@ pub(super) trait PictureGpu {
         &mut self,
         textures: &mut dyn Iterator<Item = &Self::Texture>,
     ) -> Result<(), vk::Result>;
-    /// Destroys `texture`.
-    ///
     /// # Safety
-    /// No submission that is pending or not finished uses `texture`.
+    /// No submission uses `texture`.
     unsafe fn destroy(&mut self, texture: Self::Texture);
     /// Waits for frame `frame`'s fence, at most `WAIT_TIMEOUT_NS`.
     fn wait_frame(&mut self, frame: usize) -> Result<(), vk::Result>;
 }
 
-/// A slot's texture, with its set and its size in texels.
+/// The texture of a slot. `size` is in texels.
 struct Held<T> {
     texture: T,
     set: vk::DescriptorSet,
     size: [u32; 2],
 }
 
-/// A released texture, waiting for the fence of frame `frame`, which recorded its clear.
+/// A released texture. Frame `frame` recorded its clear.
 struct Waiting<T> {
     held: Held<T>,
     frame: usize,
 }
 
-/// The picture slots of one backend: the record of what each slot holds, with the plan that checks
-/// their steps, the table, the deferred list and the free descriptor sets.
+/// The picture slots of a backend.
 pub(super) struct PictureSlots<T> {
     record: PictureRecord,
-    /// One entry for each slot, made once.
+    /// Indexed by slot.
     slots: Vec<Option<Held<T>>>,
-    /// Made once with room for [`MAX_DEFERRED_PICTURES`].
+    /// At most [`MAX_DEFERRED_PICTURES`], oldest first.
     deferred: Vec<Waiting<T>>,
-    /// The sets no texture holds, made once with room for [`PICTURE_DESCRIPTOR_SETS`].
+    /// The sets that no texture holds.
     free_sets: Vec<vk::DescriptorSet>,
     form: PictureForm,
-    /// The pool the sets come from; null until the backend makes it.
     pool: vk::DescriptorPool,
 }
 
-/// The push of a texture step: the viewport's width and height, then the slot texture's width
-/// and height as the atlas size the picture shaders read (`pc.atlas_size`).
+/// The push constants of a picture draw: the size of the viewport, then that of the texture.
 pub(super) fn texture_push(viewport: [f32; 2], [width, height]: [u32; 2]) -> [f32; 4] {
     [viewport[0], viewport[1], width as f32, height as f32]
 }
 
-/// Writes the frame's uploads to its staging slot: the regions of both glyph atlases, then the
-/// picture creates' pixels, counting every byte up to the last create's end as written, so the
-/// slot's next use wipes the pictures with the glyphs (D-SEC-08). Returns the buffer to copy
-/// from, null when there is none.
+/// Writes the frame's uploads to its staging buffer: both atlases, then the pictures. Returns the
+/// buffer, null when there is none.
 ///
 /// # Safety
-/// The frame's fence was waited on, so the GPU is done with the slot's buffer.
+/// The frame's fence was waited on.
 pub(super) unsafe fn stage_frame<'a>(
     staging: &mut Staging<super::HostBuffer>,
     [grey, color]: [&'a UploadPlan<'a>; 2],
@@ -164,14 +125,14 @@ pub(super) unsafe fn stage_frame<'a>(
         .iter()
         .chain(&color.regions)
         .chain(&pictures.regions);
-    // The picture bytes follow the colour atlas's, so their end is the frame's end.
+    // The pictures follow the colour atlas's bytes.
     let bytes = pictures.staging_bytes.max(color.staging_bytes);
-    // SAFETY: the frame's fence was waited on (this function's contract).
+    // SAFETY: this function's contract.
     unsafe { staging.stage(bytes, regions, ensure) }
 }
 
 impl<T> PictureSlots<T> {
-    /// The slots with no texture, in `form`, with no set until [`Self::give_sets`].
+    /// Creates fail until [`Self::give_sets`] was called.
     pub(super) fn new(form: PictureForm) -> Self {
         Self {
             record: PictureRecord::default(),
@@ -183,30 +144,27 @@ impl<T> PictureSlots<T> {
         }
     }
 
-    /// Takes the pool and the sets made from it, once, at the backend's start.
+    /// Takes the descriptor pool and its sets.
     pub(super) fn give_sets(&mut self, pool: vk::DescriptorPool, sets: &[vk::DescriptorSet]) {
         self.pool = pool;
         self.free_sets.extend_from_slice(sets);
     }
 
-    /// Tests: the free sets change places with `sets`. With none left every create is refused, as one is that
-    /// the device has no memory for.
+    /// Without free sets every create fails, as when the device is out of memory.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn swap_free_sets(&mut self, sets: &mut Vec<vk::DescriptorSet>) {
         std::mem::swap(&mut self.free_sets, sets);
     }
 
-    /// The pool, null once taken or before it was made.
+    /// The pool, null when there is none.
     pub(super) fn take_pool(&mut self) -> vk::DescriptorPool {
         std::mem::take(&mut self.pool)
     }
 
-    /// The colour form of the textures.
     pub(super) fn form(&self) -> PictureForm {
         self.form
     }
 
-    /// The format of the textures in this colour form.
     pub(super) fn format(&self) -> vk::Format {
         match self.form {
             PictureForm::Unorm => vk::Format::R8G8B8A8_UNORM,
@@ -242,12 +200,12 @@ impl<T> PictureSlots<T> {
         self.record.stamps_after(steps)
     }
 
-    /// The slots that hold a texture a draw can bind.
+    /// The slots that hold a texture.
     pub(super) fn held(&self) -> SlotSet {
         self.record.held()
     }
 
-    /// The descriptor set and the size in texels of `slot`'s texture, while it has one.
+    /// The set and the size in texels of `slot`'s texture.
     pub(super) fn texture(&self, slot: TextureSlot) -> Option<(vk::DescriptorSet, [u32; 2])> {
         let held = self.slots.get(slot.index() as usize)?.as_ref()?;
         Some((held.set, held.size))
@@ -263,15 +221,13 @@ impl<T> PictureSlots<T> {
         self.record.take_failed()
     }
 
-    /// Applies the picture steps of `steps`, the frame's queue, in order: a release records its
-    /// texture's clear and defers it, a create makes a texture and records its copy from the
-    /// staging region `copies` gives it. Fails only when the deferred list is full and the wait
-    /// for its oldest frame fails: the frame fails, and the backend's drop clears every texture.
+    /// Applies the picture steps in `steps`, in order. A create that the device refuses marks its
+    /// slot as failed. An error comes only from the wait of a full list, and it fails the frame.
     ///
     /// # Safety
-    /// The gpu's command buffer is frame `frame`'s or goes to the queue before it in the same submission,
-    /// recording outside a render pass; the frame's fence was waited on and [`Self::settle`] ran for it; the frame's staging buffer
-    /// holds `copies`, made from `steps`.
+    /// The command buffer of `gpu` is recording outside a render pass and is submitted with frame
+    /// `frame`, whose fence was waited on and for which [`Self::settle`] ran. The frame's staging
+    /// buffer holds `copies`, made from `steps`.
     pub(super) unsafe fn apply<G: PictureGpu<Texture = T>>(
         &mut self,
         gpu: &mut G,
@@ -300,8 +256,8 @@ impl<T> PictureSlots<T> {
                         size: [*width, *height],
                         offset,
                     };
-                    // SAFETY: this function's contract; `offset` is the region `copies` placed
-                    // for this create, the creates' order being the steps'.
+                    // SAFETY: this function's contract. `copies` lists its offsets in the order of
+                    // the creates.
                     unsafe { self.create(gpu, frame, create, warn) }?;
                 }
             }
@@ -309,8 +265,7 @@ impl<T> PictureSlots<T> {
         Ok(())
     }
 
-    /// Records the clear of `slot`'s texture, when it has one, and defers it to frame `frame`'s
-    /// fence.
+    /// Clears the texture of `slot`, if it has one, and defers its end to the frame's fence.
     ///
     /// # Safety
     /// As [`Self::apply`].
@@ -328,15 +283,14 @@ impl<T> PictureSlots<T> {
             return Ok(());
         };
         self.record.emptied(slot);
-        // SAFETY: the command buffer records frame `frame` outside its render pass (caller), and
-        // the texture is destroyed only once that frame's fence signalled (`settle`).
+        // SAFETY: the command buffer is outside a render pass (caller), and `settle` destroys the
+        // texture only after the frame's fence.
         unsafe { gpu.record_clear(&held.texture) };
-        // SAFETY: as above.
+        // SAFETY: this function's contract.
         unsafe { self.defer(gpu, frame, held) }
     }
 
-    /// Puts `held`, whose clear frame `frame` recorded, in the deferred list; a full list first
-    /// waits for the fence of its oldest entry's frame and destroys that frame's entries.
+    /// Puts `held` in the list of waiting textures. A full list first waits for its oldest frame.
     ///
     /// # Safety
     /// As [`Self::apply`].
@@ -348,15 +302,13 @@ impl<T> PictureSlots<T> {
     ) -> Result<(), RenderError> {
         if self.deferred.len() == MAX_DEFERRED_PICTURES {
             let oldest = self.deferred[0].frame;
-            // The plan keeps at most one release of a slot in a frame's queue (a release after a
-            // create cancels the create, and a second release finds the slot free), so a list
-            // full of this frame's own entries cannot happen; if it did, waiting for this frame's
-            // fence would never end.
+            // A frame releases each slot at most once, so its own entries cannot fill the list.
+            // Waiting for this frame's fence would never end.
             if oldest == frame {
                 return Err(RenderError::Unsupported("picture deferred list"));
             }
             gpu.wait_frame(oldest).map_err(vk_err)?;
-            // SAFETY: the fence of frame `oldest` signalled just above.
+            // SAFETY: the fence of frame `oldest` has signalled.
             unsafe { self.settle(gpu, oldest) };
         }
         debug_assert!(self.deferred.len() < MAX_DEFERRED_PICTURES, "settled above");
@@ -364,10 +316,10 @@ impl<T> PictureSlots<T> {
         Ok(())
     }
 
-    /// Makes `create`'s texture and records its copy; a refused one fails its slot.
+    /// Makes a texture and records its copy.
     ///
     /// # Safety
-    /// As [`Self::apply`], and `create.offset` is where the staging buffer holds its pixels.
+    /// As [`Self::apply`], and the staging buffer holds the pixels at `create.offset`.
     unsafe fn create<G: PictureGpu<Texture = T>>(
         &mut self,
         gpu: &mut G,
@@ -376,21 +328,19 @@ impl<T> PictureSlots<T> {
         warn: &mut impl FnMut(&'static str),
     ) -> Result<(), RenderError> {
         let Create { slot, size, offset } = create;
-        // The plan keeps no create into a slot with a picture; a texture left here is released
-        // first all the same, so none is lost.
-        // SAFETY: as `apply`.
+        // The plan never creates into a full slot. If it did, the old texture would not be lost.
+        // SAFETY: this function's contract.
         unsafe { self.release(gpu, frame, slot) }?;
         let (Some(offset), Some(set)) = (offset, self.free_sets.pop()) else {
             warn(WARN_PICTURE_CREATE_FAILED);
             self.record.fail(slot);
             return Ok(());
         };
-        // SAFETY: `set` was free: a set leaves the deferred list only after the fence of the frame
-        // that released its texture, which every earlier bind of it precedes.
+        // SAFETY: a set becomes free only after the fence of the frame that released its texture.
         match unsafe { gpu.create(size, self.format(), set) } {
             Ok(texture) => {
-                // SAFETY: the texture was just made; the staging buffer holds its pixels at
-                // `offset` (caller).
+                // SAFETY: the texture was just made, and the staging buffer holds its pixels
+                // (caller).
                 unsafe { gpu.record_copy(&texture, size, offset) };
                 self.slots[slot.index() as usize] = Some(Held { texture, set, size });
                 self.record.filled(slot);
@@ -404,17 +354,16 @@ impl<T> PictureSlots<T> {
         Ok(())
     }
 
-    /// Destroys the deferred entries of frame `frame` and frees their sets.
+    /// Destroys the textures whose clear frame `frame` recorded.
     ///
     /// # Safety
-    /// Frame `frame`'s fence signalled after its last submission.
+    /// The fence of the frame's last submission has signalled.
     pub(super) unsafe fn settle<G: PictureGpu<Texture = T>>(&mut self, gpu: &mut G, frame: usize) {
         let mut i = 0;
         while i < self.deferred.len() {
             if self.deferred[i].frame == frame {
                 let waiting = self.deferred.remove(i);
-                // SAFETY: the frame that recorded its clear is done (caller), and every frame that
-                // bound it came before that one.
+                // SAFETY: the frame that cleared the texture is done, and no later frame used it.
                 unsafe { self.free(gpu, waiting.held) };
             } else {
                 i += 1;
@@ -422,22 +371,20 @@ impl<T> PictureSlots<T> {
         }
     }
 
-    /// Destroys `held` and puts its set back.
+    /// Destroys `held` and frees its set.
     ///
     /// # Safety
-    /// No submission that is pending or not finished uses the texture or its set.
+    /// No submission uses the texture or its set.
     unsafe fn free<G: PictureGpu<Texture = T>>(&mut self, gpu: &mut G, held: Held<T>) {
-        // SAFETY: the caller's duty.
+        // SAFETY: this function's contract.
         unsafe { gpu.destroy(held.texture) };
         self.free_sets.push(held.set);
     }
 
-    /// The purge's step, the device idle: clears on the GPU, in one submission, every deferred
-    /// texture and the live textures whose release `pending` still holds (no frame of the purge
-    /// drew it), then frees them all and takes those releases out of `pending`. The deferred ones
-    /// are cleared again because the frame that recorded their clear may never have been
-    /// submitted (its present failed). A slot the core did not release keeps its texture. When the
-    /// clear fails nothing is freed and `pending` keeps its releases: the drop clears them.
+    /// The purge: clears and frees every waiting texture, and those whose release is still in
+    /// `pending`, which is taken out. The waiting ones are cleared again, since the frame that
+    /// recorded their clear may not have been submitted. After an error nothing is freed, and the
+    /// backend's drop clears them.
     ///
     /// # Safety
     /// The device is idle.
@@ -459,13 +406,13 @@ impl<T> PictureSlots<T> {
         // SAFETY: the device is idle (caller).
         unsafe { gpu.clear_now(&mut textures) }?;
         while let Some(waiting) = self.deferred.pop() {
-            // SAFETY: the device is idle (caller), the clear included.
+            // SAFETY: the device is idle, also after the clear.
             unsafe { self.free(gpu, waiting.held) };
         }
         for slot in queued.iter() {
             if let Some(held) = self.slots[slot.index() as usize].take() {
                 self.record.emptied(slot);
-                // SAFETY: the device is idle (caller), the clear included.
+                // SAFETY: as above.
                 unsafe { self.free(gpu, held) };
             }
         }
@@ -473,8 +420,7 @@ impl<T> PictureSlots<T> {
         Ok(())
     }
 
-    /// Clears every texture, live and deferred, to zero on the GPU and waits for it, so their
-    /// memory holds no picture when it is freed; nothing when there is none.
+    /// Clears every texture, waiting ones included, and waits until the device is idle.
     ///
     /// # Safety
     /// The device is idle.
@@ -495,8 +441,8 @@ impl<T> PictureSlots<T> {
         unsafe { gpu.clear_now(&mut textures) }
     }
 
-    /// Destroys every texture, live and deferred, with no clear: after [`Self::clear_all`], or
-    /// after a lost device, when nothing can be submitted.
+    /// Destroys every texture without a clear. Call [`Self::clear_all`] first, unless the device is
+    /// lost.
     ///
     /// # Safety
     /// The device is idle or lost.
@@ -515,8 +461,8 @@ impl<T> PictureSlots<T> {
     }
 }
 
-/// One picture create as `apply` carries it out: its slot, its size and where its pixels are in
-/// staging (`None` when no region was placed for it).
+/// One picture to create. `offset` is where its pixels are in staging, `None` when they got no
+/// place.
 struct Create {
     slot: TextureSlot,
     size: [u32; 2],

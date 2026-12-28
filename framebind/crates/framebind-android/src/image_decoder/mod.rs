@@ -1,14 +1,10 @@
-//! Android's image decoder: the NDK's `AImageDecoder`, called straight from Rust.
+//! Android's image decoder, over the NDK's `AImageDecoder`.
 //!
-//! The decode's steps are here, over [`DecoderCalls`], the few calls they make of the platform,
-//! so the build machine tests their order and every refusal against a scripted platform.
-//! `plan.rs` holds the checks and the arithmetic; `platform.rs`, which only Android builds,
-//! holds the calls into the NDK and every `unsafe` block.
+//! The steps of a decode are here, over [`DecoderCalls`], so that tests run them against a scripted
+//! platform. `plan.rs` has the checks and the arithmetic, `platform.rs` the NDK calls.
 //!
-//! One decode runs on the calling thread (a pool thread of the image cache) with a platform
-//! decoder of its own, deleted before the call returns, on every path. The pixel buffer is
-//! made once the header, the size and the stride have passed their checks, and is wiped as it
-//! drops on every refusal. What the platform allocates for itself is not wiped.
+//! A decode runs on the calling thread, a pool thread of the image cache, with a decoder of its
+//! own. The pixel buffer is wiped on every refusal. What the platform allocates for itself is not.
 
 use framebind_core::image::{DecodeAsk, DecodedImage, ImageError, ImageHeader, Zeroizing};
 use framebind_core::plugin::CancelToken;
@@ -24,34 +20,28 @@ mod tests;
 #[cfg(target_os = "android")]
 pub(crate) use platform::AndroidDecoder;
 
-/// The platform's calls one decode makes. A code is one of `AImageDecoder`'s result codes
-/// (`plan`), and no other number an implementation answers is trusted.
+/// The platform calls of one decode. A code is one of `AImageDecoder`'s result codes. No other
+/// number is trusted.
 trait DecoderCalls {
-    /// An open decoder, which reads the encoded bytes it was made over.
+    /// An open decoder, which reads the bytes it was made over.
     type Handle<'a>;
 
-    /// Opens a decoder over `encoded`, or answers the failure's code, with nothing to delete.
     fn create<'a>(&self, encoded: &'a [u8]) -> Result<Self::Handle<'a>, i32>;
 
-    /// Ends `handle`.
     fn delete(&self, handle: Self::Handle<'_>);
 
-    /// The picture's upright width and height.
+    /// The upright width and height.
     fn sides(&self, handle: &Self::Handle<'_>) -> (i32, i32);
 
-    /// The picture's alpha flags.
     fn alpha_flags(&self, handle: &Self::Handle<'_>) -> i32;
 
-    /// Asks for `RGBA_8888` pixels.
     fn set_rgba_8888(&self, handle: &mut Self::Handle<'_>) -> i32;
 
-    /// Asks for sRGB colours.
     fn set_srgb(&self, handle: &mut Self::Handle<'_>) -> i32;
 
-    /// The width and height the decoder reaches most cheaply by reading one px in `sample`.
+    /// The size the decoder reaches most cheaply by reading one px in `sample`.
     fn sampled_size(&self, handle: &Self::Handle<'_>, sample: i32) -> Result<(i32, i32), i32>;
 
-    /// Asks for a picture of `width` by `height` px.
     fn set_target_size(&self, handle: &mut Self::Handle<'_>, width: i32, height: i32) -> i32;
 
     /// The fewest bytes from one row to the next, for the options set so far.
@@ -61,7 +51,6 @@ trait DecoderCalls {
     fn decode(&self, handle: &mut Self::Handle<'_>, pixels: &mut [u8], stride: usize) -> i32;
 }
 
-/// `ImageDecoder::header`: the create and the header's checks alone.
 fn picture_header<C: DecoderCalls>(
     calls: &C,
     encoded: &[u8],
@@ -70,8 +59,8 @@ fn picture_header<C: DecoderCalls>(
     with_decoder(calls, encoded, cancel, |_, source| Ok(source))
 }
 
-/// `ImageDecoder::decode`: one picture at most at `ask`'s sides, in premultiplied sRGB
-/// `RGBA_8888`. Premultiplied is the platform's default, which no call here changes.
+/// Decodes to at most `ask`'s sides, in premultiplied sRGB `RGBA_8888`. Premultiplied is the
+/// platform's default.
 fn decode_picture<C: DecoderCalls>(
     calls: &C,
     encoded: &[u8],
@@ -85,8 +74,7 @@ fn decode_picture<C: DecoderCalls>(
         let sides = set_size(calls, handle, &Plan::new(source, ask))?;
         let rows = Rows::new(sides, calls.minimum_stride(handle))?;
         check_cancel(cancel)?;
-        // `Zeroizing` from the moment it is made, not at the hand-off: a failed decode or a
-        // cancel returns before `DecodedImage::new`, and the buffer must still drop wiped.
+        // Wiped on every return below, not only once `DecodedImage` has it.
         let mut pixels = Zeroizing::new(vec![0; rows.len()]);
         check_result(calls.decode(handle, &mut pixels, rows.stride()))?;
         check_cancel(cancel)?;
@@ -94,8 +82,8 @@ fn decode_picture<C: DecoderCalls>(
     })
 }
 
-/// Opens a decoder over `encoded`, checks its header and runs `body` with both. The decoder is
-/// deleted when this returns or unwinds, whatever `body` did.
+/// Runs `body` with an open decoder and its checked header. The decoder is deleted when this
+/// returns or unwinds.
 fn with_decoder<C: DecoderCalls, T>(
     calls: &C,
     encoded: &[u8],
@@ -118,7 +106,6 @@ fn with_decoder<C: DecoderCalls, T>(
     body(handle, source)
 }
 
-/// An open decoder, deleted once when this drops.
 struct DeleteOnDrop<'c, 'a, C: DecoderCalls> {
     calls: &'c C,
     /// `Some` until the drop.
@@ -133,9 +120,9 @@ impl<C: DecoderCalls> Drop for DeleteOnDrop<'_, '_, C> {
     }
 }
 
-/// Sets the size `plan` picks and answers it: the platform's sampled size when that is close
-/// to the target, which costs no scaling, otherwise the target. A target the platform refuses
-/// as a scale is replaced once by the sampled size, however far from it.
+/// Sets a size and returns it: the platform's sampled size when it is close to the target, as that
+/// costs no scaling, else the target. When the platform refuses the target as a scale, the sampled
+/// size is tried once, however far off it is.
 fn set_size<C: DecoderCalls>(
     calls: &C,
     handle: &mut C::Handle<'_>,
@@ -164,7 +151,7 @@ fn set_size<C: DecoderCalls>(
     }
 }
 
-/// `set_target_size` of `sides`, which are within `MAX_IMAGE_SIDE_PX` and so fit an `i32`.
+/// Both sides are within `MAX_IMAGE_SIDE_PX`, so they fit an `i32`.
 fn set_target<C: DecoderCalls>(calls: &C, handle: &mut C::Handle<'_>, sides: Sides) -> i32 {
     calls.set_target_size(handle, sides.width_px() as i32, sides.height_px() as i32)
 }

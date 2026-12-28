@@ -3,7 +3,7 @@ use framebind_host::driver::{Configure, DEFAULT_HEIGHT_DP, DEFAULT_WIDTH_DP, UNS
 use super::{MAX_SCALE_120THS, MIN_SCALE_120THS, ScaleStep, WindowScale, buffer_side};
 use crate::wayland::outputs::Outputs;
 
-/// The toplevel's configure of `width` by `height` surface units, shown.
+/// A configure in surface units, for a visible window.
 fn logical(width: i32, height: i32) -> Configure {
     Configure {
         width,
@@ -13,14 +13,14 @@ fn logical(width: i32, height: i32) -> Configure {
     }
 }
 
-/// A window scale with a viewport, at a fractional scale of `scale_120ths`.
+/// A window at a fractional scale.
 fn fractional(scale_120ths: u32) -> WindowScale {
     let mut scale = WindowScale::new(true);
     assert!(scale.fractional_scale(scale_120ths));
     scale
 }
 
-/// Outputs 1 at scale 1 and 2 at scale 2.
+/// Output 1 has the scale 1, and 2 the scale 2.
 fn two_outputs() -> Outputs {
     let mut outputs = Outputs::default();
     outputs.added(1);
@@ -48,9 +48,9 @@ fn a_scale_of_150_in_120ths_sizes_the_buffer() {
 
 #[test]
 fn rounding_never_leaves_a_gap() {
-    // 1001 * 1.5 = 1501.5: truncated, the buffer is half a pixel short of the surface.
+    // 1001 * 1.5 = 1501.5. Truncated, the buffer would be half a pixel short.
     assert_eq!(buffer_side(1001, 180), 1502);
-    // 1001 * 1.25 = 1251.25: rounded up, the buffer is three quarters of a pixel too wide.
+    // 1001 * 1.25 = 1251.25. Rounded up, the buffer would be too wide.
     assert_eq!(buffer_side(1001, 150), 1251);
     for scale_120ths in [126, 135, 144, 150, 168, 180, 210, 225, 300] {
         for side in 1..=2_000_i64 {
@@ -59,7 +59,7 @@ fn rounding_never_leaves_a_gap() {
                 i32::try_from(side).expect("small"),
                 scale_120ths,
             ));
-            // Within half a pixel, and a half rounds away from zero.
+            // Within half a pixel, with halves rounded away from zero.
             assert!(
                 (exact - 59..=exact + 60).contains(&(px * 120)),
                 "{side} at {scale_120ths}/120 gave {px}"
@@ -126,7 +126,7 @@ fn a_move_to_another_output_lays_out_once() {
     let mut scale = WindowScale::new(true);
     scale.entered(1, &outputs);
     scale.configure(logical(800, 600), &outputs);
-    // On both outputs at once, the larger scale applies.
+    // On both outputs the larger scale applies.
     scale.entered(2, &outputs);
     let step: ScaleStep = scale.rescale(&outputs).expect("the new scale at the enter");
     assert_eq!(step.configure.width, 1600);

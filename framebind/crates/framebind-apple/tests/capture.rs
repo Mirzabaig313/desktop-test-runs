@@ -1,6 +1,4 @@
-//! The capture of the screen in the iPhone's shell, read as text: Rust hears of it before the first frame,
-//! on each change and on each return, a change draws at once, and the shell decides nothing. What Rust does
-//! is tested in `src/cover/tests.rs`, `src/ffi/tests/capture.rs` and `framebind-core`'s `capture` tests.
+//! The capture of the screen in the iPhone's Swift shell, read as text.
 
 mod shell_code;
 
@@ -10,7 +8,6 @@ const SCENE: &str = "iOS/HostSceneDelegate.swift";
 const COVER: &str = "iOS/PrivacyCover.swift";
 const WATCH: &str = "iOS/CaptureWatch.swift";
 
-/// The body of `head` in `file`, with its white space squeezed.
 fn body(file: &str, head: &str) -> String {
     squeezed(body_of(&code_of(file), head))
 }
@@ -29,8 +26,7 @@ fn rust_hears_before_the_first_frame() {
     assert!(comes_before(&connect, watch, "window.makeKeyAndVisible()"));
 }
 
-/// The system is reported to miss changes: a return and an active scene read the value again, the
-/// return before it draws.
+/// The system may miss a change.
 #[test]
 fn a_return_reads_the_value_again() {
     let back = body(SCENE, "func sceneWillEnterForeground(");
@@ -57,7 +53,6 @@ fn a_change_covers_then_draws_at_once() {
     }
 }
 
-/// The cover says the app's words for a capture alone, and the framework has none.
 #[test]
 fn the_cover_says_the_apps_words_only() {
     let scene = squeezed(&code_of(SCENE));
@@ -72,9 +67,8 @@ fn the_cover_says_the_apps_words_only() {
     assert!(!code_of(COVER).contains('"'), "no text of its own");
 }
 
-/// The cover of a capture is spoken and ends editing, since the keyboard and a hardware key would still
-/// reach the app under it. The cover of a scene that is not active does neither: AutoFill fills a field
-/// under it.
+/// The keyboard would still reach the app under the cover. The cover of an inactive scene does
+/// neither, since AutoFill fills a field under it.
 #[test]
 fn a_capture_cover_ends_editing_and_speaks() {
     let tell = body(SCENE, "private func tellCover(");
@@ -106,7 +100,6 @@ fn a_capture_cover_ends_editing_and_speaks() {
     assert!(keys.contains(may));
 }
 
-/// The public trait and, on iOS 16, the public property; no lab switch in the shell.
 #[test]
 fn the_watch_reads_the_systems_value() {
     let watch = squeezed(&code_of(WATCH));

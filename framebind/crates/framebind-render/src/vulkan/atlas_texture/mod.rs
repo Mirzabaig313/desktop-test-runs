@@ -1,7 +1,5 @@
-//! A glyph-atlas texture (the R8 grey atlas or the RGBA8 color atlas) and
-//! its uploads. Uploads go through a host-visible staging buffer and
-//! `vkCmdCopyBufferToImage`, recorded at the start of the frame's command
-//! buffer, outside the render pass.
+//! The texture of a glyph atlas and its uploads, which are copied from staging before the frame's
+//! render pass.
 
 use ash::vk;
 
@@ -12,20 +10,17 @@ use crate::backend::{Atlas, RenderError};
 use crate::staging::staging_size;
 use crate::upload_plan::{CopyRegion, UploadPlan};
 
-/// The texture format of each atlas. Vulkan requires both to support
-/// sampling and transfer writes on every device.
+/// Every Vulkan device can sample both formats and copy into them.
 fn format(atlas: Atlas) -> vk::Format {
     match atlas {
         Atlas::Grey => vk::Format::R8_UNORM,
-        // Straight sRGB texels; sampling returns linear values (see color_glyph.wgsl).
+        // Sampling returns linear values.
         Atlas::Color => vk::Format::R8G8B8A8_SRGB,
     }
 }
 
 pub(crate) struct AtlasTexture {
-    image: vk::Image,
-    memory: vk::DeviceMemory,
-    pub view: vk::ImageView,
+    pub image: SampledImage,
     pub side: u32,
     /// False until the first upload moves it out of `UNDEFINED`.
     initialized: bool,
@@ -38,26 +33,19 @@ impl AtlasTexture {
         // SAFETY: `gpu` is valid (caller).
         let image = unsafe { SampledImage::new(gpu, format(atlas), [side, side]) }?;
         Ok(Self {
-            image: image.image,
-            memory: image.memory,
-            view: image.view,
+            image,
             side,
             initialized: false,
         })
     }
 
-    /// Records the copies of `plan` (its regions already written to `staging`), each after the
-    /// writes of the one before. A new texture, or one the plan clears, is cleared to zero
-    /// first: its memory holds what was there before, and an upload stream counts on zeros
-    /// (see [`TextureUpload`](crate::backend::TextureUpload)). It always ends up in
-    /// `SHADER_READ_ONLY_OPTIMAL`, even with no regions.
+    /// Records the uploads of `plan`. A new texture is cleared to zero first. The texture ends in
+    /// `SHADER_READ_ONLY_OPTIMAL`, also when there is nothing to copy.
     ///
     /// # Safety
-    /// `cmd` must be recording outside a render pass; `staging` must hold the regions' bytes at
-    /// their offsets and outlive the submission; and once `initialized` is set, the image is in
-    /// `SHADER_READ_ONLY_OPTIMAL` when `cmd` runs (every upload ends there; only `record_wipe`,
-    /// before a destroy, leaves another). Before the first upload the barrier's old layout is
-    /// `UNDEFINED`, which is valid whatever layout the image is in.
+    /// `cmd` is recording outside a render pass, and `staging` holds the regions' bytes and
+    /// outlives the submission. If `initialized` is set, the image is in `SHADER_READ_ONLY_OPTIMAL`
+    /// when `cmd` runs. Every upload leaves it there.
     pub unsafe fn record_uploads(
         &mut self,
         d: &ash::Device,
@@ -79,10 +67,7 @@ impl AtlasTexture {
                 vk::PipelineStageFlags::TOP_OF_PIPE,
             )
         };
-        // SAFETY: guaranteed by the caller; `old_layout` is `SHADER_READ_ONLY_OPTIMAL` only once
-        // `initialized` is set, when the image is in that layout (the caller's duty), and
-        // `UNDEFINED`, valid in any layout, before; barriers bracket every transfer write so
-        // sampling in this or later frames sees finished data.
+        // SAFETY: this function's contract. `UNDEFINED` is valid for an image in any layout.
         unsafe {
             self.barrier(
                 d,
@@ -105,7 +90,7 @@ impl AtlasTexture {
                 d.cmd_copy_buffer_to_image(
                     cmd,
                     staging,
-                    self.image,
+                    self.image.image,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     &copies,
                 );
@@ -130,37 +115,35 @@ impl AtlasTexture {
         self.initialized = true;
     }
 
-    /// Records a clear of the whole texture to zero, then a barrier so the copies that follow
-    /// write after it.
+    /// Clears the texture to zero, before any copy that follows.
     ///
     /// # Safety
-    /// `cmd` must be recording outside a render pass, with the texture in
-    /// `TRANSFER_DST_OPTIMAL`.
+    /// `cmd` is recording outside a render pass, and the texture is in `TRANSFER_DST_OPTIMAL`.
     unsafe fn record_clear(&self, d: &ash::Device, cmd: vk::CommandBuffer) {
-        // SAFETY: guaranteed by the caller.
+        // SAFETY: this function's contract.
         unsafe {
-            clear_image(d, cmd, self.image);
+            clear_image(d, cmd, self.image.image);
             self.record_write_barrier(d, cmd);
         }
     }
 
-    /// Records a barrier so the clear or the copy that follows writes after those before it.
+    /// Orders the writes that follow after those before.
     ///
     /// # Safety
-    /// As for [`AtlasTexture::record_clear`].
+    /// As [`AtlasTexture::record_clear`].
     unsafe fn record_write_barrier(&self, d: &ash::Device, cmd: vk::CommandBuffer) {
         let write = (
             vk::PipelineStageFlags::TRANSFER,
             vk::AccessFlags::TRANSFER_WRITE,
         );
         let same = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
-        // SAFETY: guaranteed by the caller.
+        // SAFETY: this function's contract.
         unsafe { self.barrier(d, cmd, (same, same), write, write) };
     }
 
     /// # Safety
-    /// `cmd` must be recording outside a render pass, and `old` must be `UNDEFINED` or the
-    /// image's layout at this point of `cmd`'s execution.
+    /// `cmd` is recording outside a render pass, and the first layout is `UNDEFINED` or the image's
+    /// at this point.
     unsafe fn barrier(
         &self,
         d: &ash::Device,
@@ -169,43 +152,36 @@ impl AtlasTexture {
         src: (vk::PipelineStageFlags, vk::AccessFlags),
         dst: (vk::PipelineStageFlags, vk::AccessFlags),
     ) {
-        // SAFETY: guaranteed by the caller.
-        unsafe { image_barrier(d, cmd, self.image, layouts, src, dst) };
+        // SAFETY: this function's contract.
+        unsafe { image_barrier(d, cmd, self.image.image, layouts, src, dst) };
     }
 
-    /// Whether an upload was recorded into the texture, so it may hold glyph pixels.
+    /// Whether an upload was recorded, so the texture may hold glyphs.
     pub fn holds_pixels(&self) -> bool {
         self.initialized
     }
 
-    /// A texture with null handles, for tests of what reads `holds_pixels`. Never destroyed
-    /// or recorded into.
+    /// A texture without a device, which must not be recorded into or destroyed.
     #[cfg(test)]
     pub(super) fn unbacked(holds_pixels: bool) -> Self {
         Self {
-            image: vk::Image::null(),
-            memory: vk::DeviceMemory::null(),
-            view: vk::ImageView::null(),
+            image: SampledImage::null(),
             side: 1,
             initialized: holds_pixels,
         }
     }
 
-    /// Records a clear of the whole texture to zero, so its memory holds no glyph pixels when
-    /// it is freed (the driver may hand freed memory to anyone). A texture no upload was
-    /// recorded for holds none of the app's pixels and records nothing. The texture is left in
-    /// `TRANSFER_DST_OPTIMAL`, to be destroyed.
+    /// Clears a texture that holds pixels before it is freed, since the driver may hand its memory
+    /// to anyone. The texture is left in `TRANSFER_DST_OPTIMAL`.
     ///
     /// # Safety
-    /// `cmd` must be recording outside a render pass, and every earlier submission that used
-    /// the texture must have finished.
+    /// `cmd` is recording outside a render pass, and no earlier submission still uses the texture.
     pub unsafe fn record_wipe(&self, d: &ash::Device, cmd: vk::CommandBuffer) {
         if !self.initialized {
             return;
         }
-        // SAFETY: `cmd` is recording outside a render pass and the GPU is done with the
-        // texture (caller). `UNDEFINED` as the old layout is valid whatever layout the image
-        // is in; the contents it lets the driver discard are replaced by the clear.
+        // SAFETY: this function's contract. `UNDEFINED` is valid for an image in any layout, and
+        // the clear replaces the contents it discards.
         unsafe {
             self.barrier(
                 d,
@@ -228,21 +204,14 @@ impl AtlasTexture {
     }
 
     /// # Safety
-    /// The GPU must be done with the texture.
+    /// The GPU is done with the texture.
     pub unsafe fn destroy(&mut self, d: &ash::Device) {
-        // SAFETY: guaranteed by the caller; reverse creation order, null
-        // handles are ignored.
-        unsafe {
-            d.destroy_image_view(self.view, None);
-            d.destroy_image(self.image, None);
-            d.free_memory(self.memory, None);
-        }
+        // SAFETY: this function's contract.
+        unsafe { self.image.destroy(d) };
     }
 }
 
-/// A sampled 2D colour image with one level and one layer, usable as a transfer destination,
-/// its device-local memory (any memory type when the device has no device-local one for it) and
-/// its view: what a glyph atlas and a picture texture are made of.
+/// A 2D colour image that can be sampled and copied into, with its memory and view.
 pub(super) struct SampledImage {
     pub image: vk::Image,
     pub memory: vk::DeviceMemory,
@@ -250,8 +219,15 @@ pub(super) struct SampledImage {
 }
 
 impl SampledImage {
-    /// Makes an image of `format` and `width × height` texels, in `UNDEFINED`. On an error every
-    /// handle made so far is destroyed.
+    fn null() -> Self {
+        Self {
+            image: vk::Image::null(),
+            memory: vk::DeviceMemory::null(),
+            view: vk::ImageView::null(),
+        }
+    }
+
+    /// The image starts in `UNDEFINED`.
     ///
     /// # Safety
     /// `gpu` must be valid.
@@ -261,11 +237,7 @@ impl SampledImage {
         [width, height]: [u32; 2],
     ) -> Result<Self, RenderError> {
         let d = &gpu.device;
-        let mut t = Self {
-            image: vk::Image::null(),
-            memory: vk::DeviceMemory::null(),
-            view: vk::ImageView::null(),
-        };
+        let mut t = Self::null();
         let info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(format)
@@ -281,8 +253,7 @@ impl SampledImage {
             .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .initial_layout(vk::ImageLayout::UNDEFINED);
-        // SAFETY: valid device and create infos; on error every handle made so
-        // far is destroyed (null handles are ignored) and never used again.
+        // SAFETY: valid device (caller). Null handles are ignored when `t` is destroyed.
         let made = unsafe {
             (|| {
                 t.image = d.create_image(&info, None).map_err(vk_err)?;
@@ -310,7 +281,7 @@ impl SampledImage {
         match made {
             Ok(()) => Ok(t),
             Err(e) => {
-                // SAFETY: never used by the GPU.
+                // SAFETY: the GPU never used it.
                 unsafe { t.destroy(d) };
                 Err(e)
             }
@@ -318,9 +289,9 @@ impl SampledImage {
     }
 
     /// # Safety
-    /// The GPU must be done with the image.
+    /// The GPU is done with the image.
     pub(super) unsafe fn destroy(&mut self, d: &ash::Device) {
-        // SAFETY: guaranteed by the caller; reverse creation order, null handles are ignored.
+        // SAFETY: this function's contract. Null handles are ignored.
         unsafe {
             d.destroy_image_view(self.view, None);
             d.destroy_image(self.image, None);
@@ -329,11 +300,9 @@ impl SampledImage {
     }
 }
 
-/// Records a barrier on the whole colour range of `image`, from layout `old` to `new`.
-///
 /// # Safety
-/// `cmd` must be recording outside a render pass, and `old` must be `UNDEFINED` or the image's
-/// layout at this point of `cmd`'s execution.
+/// `cmd` is recording outside a render pass, and `old` is `UNDEFINED` or the image's layout at this
+/// point.
 pub(super) unsafe fn image_barrier(
     d: &ash::Device,
     cmd: vk::CommandBuffer,
@@ -351,7 +320,7 @@ pub(super) unsafe fn image_barrier(
         .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .image(image)
         .subresource_range(color_range())];
-    // SAFETY: guaranteed by the caller.
+    // SAFETY: this function's contract.
     unsafe {
         d.cmd_pipeline_barrier(
             cmd,
@@ -365,13 +334,13 @@ pub(super) unsafe fn image_barrier(
     }
 }
 
-/// Records a clear of the whole colour range of `image` to zero.
+/// Clears `image` to zero.
 ///
 /// # Safety
-/// `cmd` must be recording outside a render pass, with `image` in `TRANSFER_DST_OPTIMAL`.
+/// `cmd` is recording outside a render pass, and `image` is in `TRANSFER_DST_OPTIMAL`.
 pub(super) unsafe fn clear_image(d: &ash::Device, cmd: vk::CommandBuffer, image: vk::Image) {
     let zero = vk::ClearColorValue { float32: [0.0; 4] };
-    // SAFETY: guaranteed by the caller.
+    // SAFETY: this function's contract.
     unsafe {
         d.cmd_clear_color_image(
             cmd,
@@ -383,11 +352,10 @@ pub(super) unsafe fn clear_image(d: &ash::Device, cmd: vk::CommandBuffer, image:
     }
 }
 
-/// The copy of region `r` from staging into the texture.
 pub(super) fn buffer_image_copy(r: &CopyRegion<'_>) -> vk::BufferImageCopy {
     vk::BufferImageCopy {
         buffer_offset: r.offset,
-        // 0 = tightly packed rows of `w` texels.
+        // Tightly packed.
         buffer_row_length: 0,
         buffer_image_height: 0,
         image_subresource: vk::ImageSubresourceLayers {
@@ -409,11 +377,11 @@ pub(super) fn buffer_image_copy(r: &CopyRegion<'_>) -> vk::BufferImageCopy {
     }
 }
 
-/// Makes sure `staging` can hold `bytes`, by the size rule of [`staging_size`]. The old buffer
-/// is destroyed, which wipes all of it.
+/// Makes sure `staging` can hold `bytes`, by the rule of [`staging_size`]. An old buffer is wiped
+/// and destroyed.
 ///
 /// # Safety
-/// The GPU must be done with the current staging buffer.
+/// The GPU is done with the staging buffer.
 pub(crate) unsafe fn ensure_staging(
     gpu: &Gpu,
     staging: &mut Option<HostBuffer>,
@@ -426,7 +394,7 @@ pub(crate) unsafe fn ensure_staging(
     };
     let fresh = HostBuffer::new(gpu, size, vk::BufferUsageFlags::TRANSFER_SRC)?;
     if let Some(mut old) = staging.replace(fresh) {
-        // SAFETY: guaranteed by the caller.
+        // SAFETY: this function's contract.
         unsafe { old.destroy(&gpu.device) };
     }
     Ok(())

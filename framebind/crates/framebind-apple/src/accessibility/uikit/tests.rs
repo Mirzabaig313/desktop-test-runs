@@ -1,10 +1,5 @@
-//! What of the element classes runs off the main thread, on the Catalyst target: the classes'
-//! registration against UIKit's own method signatures, the trait and container-type constants, and
-//! the run-time symbol lookups.
-//!
-//! A harness test runs on a thread of its own, not the main thread, so no element is made here:
-//! an element method answers nothing off the main thread. What a made element answers is the
-//! Catalyst element test's, on the main thread. The way to the node is `lookup`'s.
+//! What of the UIKit side runs off the main thread, on the Catalyst target. An element answers
+//! nothing there, so none is made.
 
 use framebind_host::testing::heap;
 use objc2::runtime::AnyClass;
@@ -23,10 +18,8 @@ use super::element::{Element, ElementIvars, container_type, uikit_traits};
 use super::symbols;
 use crate::accessibility::mapping::{ContainerKind, TraitSet};
 
-/// Every UIKit trait constant `uikit_traits` maps, read from UIKit.
 fn constants() -> [(TraitSet, u64); 11] {
-    // SAFETY: each is a UIKit `const` global of type `UIAccessibilityTraits` that every iOS
-    // version this crate runs on defines (iOS 6 or earlier); reading one copies a `u64`.
+    // SAFETY: `const` globals of UIKit's that every iOS this crate runs on has.
     unsafe {
         [
             (TraitSet::BUTTON, UIAccessibilityTraitButton),
@@ -50,13 +43,12 @@ fn constants() -> [(TraitSet, u64); 11] {
     }
 }
 
-/// Registration checks each overridden method against the superclass's signature in a debug
-/// build, and panics on a mismatch.
+/// A debug build checks each overridden method against the superclass's signature at registration.
 #[test]
 fn the_classes_register_with_uikits_signatures() {
     let element: &AnyClass = Element::class();
     assert_eq!(element.superclass(), Some(UIAccessibilityElement::class()));
-    // The class's own methods only: `instance_method` would also find the superclass's.
+    // `instance_method` would also find the superclass's.
     let own: Vec<_> = element
         .instance_methods()
         .iter()
@@ -143,8 +135,7 @@ fn each_container_kind_maps_to_its_type() {
     }
 }
 
-/// This Mac's Catalyst has the iOS 17 symbols; an iOS 16 device lacks them, which the lookup of
-/// a name no library defines stands for.
+/// A name that no library defines stands for an iOS 16 device.
 #[test]
 fn the_ios_17_symbols_are_found_by_name() {
     assert_ne!(symbols::toggle_trait(), 0, "the toggle trait");
@@ -156,8 +147,7 @@ fn the_ios_17_symbols_are_found_by_name() {
     assert_eq!(high.as_deref(), Some("UIAccessibilityPriorityHigh"));
 }
 
-/// `objc2` drops ivars before the superclass's `dealloc`, which can call an element's methods
-/// again: the ivars must stay valid then, so they have no drop glue.
+/// `objc2` drops the ivars before the superclass's `dealloc`, which can still call the element.
 #[test]
 fn the_element_ivars_have_no_drop_glue() {
     assert!(!std::mem::needs_drop::<ElementIvars>());

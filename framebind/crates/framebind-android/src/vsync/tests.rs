@@ -3,8 +3,7 @@ use super::*;
 const PERIOD_60_NS: i64 = 16_666_667;
 const PERIOD_120_NS: i64 = 8_333_333;
 
-/// Timelines `base`, `base + period`, `base + 2 * period`, ... as the choreographer reports
-/// them.
+/// As the choreographer reports them.
 fn timelines(base_ns: i64, period_ns: i64) -> impl Fn(usize) -> i64 {
     move |index| base_ns + period_ns * i64::try_from(index).expect("a small index")
 }
@@ -12,7 +11,6 @@ fn timelines(base_ns: i64, period_ns: i64) -> impl Fn(usize) -> i64 {
 #[test]
 fn half_a_period_before_the_preferred_time() {
     let expected = timelines(100_000_000, PERIOD_60_NS);
-    // E - P/2: held at the composition before E, ready at E.
     assert_eq!(
         desired_present_ns(3, 0, &expected),
         Some(100_000_000 - PERIOD_60_NS as u64 / 2)
@@ -22,7 +20,7 @@ fn half_a_period_before_the_preferred_time() {
 #[test]
 fn the_preferred_index_picks_the_timeline() {
     let expected = timelines(100_000_000, PERIOD_60_NS);
-    // Index 1: E is the second time, P the gap to the third.
+    // E is the second time, P the gap to the third.
     assert_eq!(
         desired_present_ns(3, 1, &expected),
         Some((100_000_000 + PERIOD_60_NS) as u64 - PERIOD_60_NS as u64 / 2)
@@ -51,13 +49,12 @@ fn the_period_follows_the_refresh_rate() {
         desired_present_ns(2, 0, &at_120),
         Some(100_000_000 - PERIOD_120_NS as u64 / 2)
     );
-    // A period that changes inside the list: P is the gap after E, not the list's mean.
+    // P is the gap after E, not the list's mean.
     let changing = |index: usize| [100_000_000, 100_000_000 + PERIOD_120_NS, 150_000_000][index];
     assert_eq!(
         desired_present_ns(3, 0, changing),
         Some(100_000_000 - PERIOD_120_NS as u64 / 2)
     );
-    // E is 108_333_333 and the gap after it 41_666_667, so E - P/2 is 87_500_000.
     assert_eq!(desired_present_ns(3, 1, changing), Some(87_500_000));
 }
 
@@ -94,7 +91,7 @@ fn a_time_before_the_clock_starts_gives_none() {
 
 #[test]
 fn a_result_of_zero_gives_none_and_one_above_gives_a_time() {
-    // E = P/2 leaves 0, which is the start of the clock and no time.
+    // E - P/2 is 0, which counts as no time.
     let at_zero = |index: usize| [8_000_000, 24_000_000][index];
     assert_eq!(desired_present_ns(2, 0, at_zero), None);
     let above = |index: usize| [9_000_000, 24_000_000][index];
@@ -109,14 +106,11 @@ fn the_differences_cannot_overflow() {
     assert_eq!(desired_present_ns(2, 0, expected), None);
 }
 
-// ---- the generation guard ----
-
 #[test]
 fn a_post_arrives_once_and_runs() {
     let slot = VsyncSlot::default();
     assert_eq!(slot.begin_post(), PostOutcome::Posted);
     assert!(slot.arrive(), "the one callback is the current one");
-    // The post is spent: a callback that arrives again is not the current one.
     assert!(!slot.arrive());
 }
 
@@ -126,8 +120,6 @@ fn a_second_post_while_one_waits_posts_nothing() {
     assert_eq!(slot.begin_post(), PostOutcome::Posted);
     assert_eq!(slot.begin_post(), PostOutcome::Pending);
     assert!(slot.arrive());
-    // Only the one callback was posted: a second arrival would be a bug in the count, and it
-    // does nothing.
     assert!(!slot.arrive());
     assert_eq!(slot.begin_post(), PostOutcome::Posted, "free again");
 }
@@ -149,7 +141,7 @@ fn a_post_after_a_cancel_runs_once() {
     assert_eq!(slot.begin_post(), PostOutcome::Posted);
     slot.cancel();
     assert_eq!(slot.begin_post(), PostOutcome::Posted);
-    // Two callbacks are queued, the cancelled one first: exactly one runs the frame.
+    // The cancelled callback arrives first.
     let runs = [slot.arrive(), slot.arrive()];
     assert_eq!(runs, [false, true]);
     assert!(!slot.arrive());
@@ -166,11 +158,9 @@ fn only_a_current_callback_that_did_not_call_up_posts_again() {
 fn a_failed_call_is_retried_by_the_next_post() {
     let slot = VsyncSlot::default();
     assert_eq!(slot.begin_post(), PostOutcome::Posted);
-    // The callback arrived and was current, then `doFrame` was not called: the activity still
-    // waits, and the callback posts again.
+    // Current, but `doFrame` was not called: the callback posts again.
     assert!(slot.arrive());
     assert_eq!(slot.begin_post(), PostOutcome::Posted, "the slot is free");
-    // The retry's callback is the current one and runs the frame.
     assert!(slot.arrive());
     assert!(!slot.arrive());
 }
@@ -225,8 +215,6 @@ fn a_closed_slot_forgets_its_kept_time() {
     assert_eq!(slot.take_for(FRAME_NS), None);
 }
 
-// ---- the kept time ----
-
 const FRAME_NS: i64 = 16_666_667;
 const TIME_NS: u64 = 25_000_000;
 
@@ -279,10 +267,6 @@ fn a_zero_time_is_no_time() {
     assert_eq!(slot.take_for(FRAME_NS), None);
 }
 
-// ---- the heap ----
-
-/// Rule 11: a frame's whole use of the slot (post, arrive, keep, take, cancel) and the time
-/// arithmetic make no heap operation.
 #[test]
 fn the_slot_and_the_time_allocate_nothing() {
     use crate::test_support::heap;
@@ -303,14 +287,12 @@ fn the_slot_and_the_time_allocate_nothing() {
     assert_eq!(ops, 0);
 }
 
-// ---- the bridge ----
-
 const BRIDGE_KOTLIN: &str =
     include_str!("../../../../android/host/src/main/java/dev/framebind/host/RustBridge.kt");
 const EXPORTS: &str = include_str!("../jni_exports/choreographer/mod.rs");
 const EXPORT_PREFIX: &str = "pub extern \"system\" fn Java_dev_framebind_host_RustBridge_";
 
-/// The names of the functions `EXPORTS` exports, from `nativeVsyncStart` on.
+/// In source order, from `nativeVsyncStart` on.
 fn exported() -> Vec<&'static str> {
     EXPORTS
         .lines()

@@ -1,28 +1,22 @@
-//! The desktop settings of an app: `framebind-desktop.properties`, in the app's root folder, next
-//! to the files of its other halves.
+//! The desktop settings of an app, `framebind-desktop.properties` in its root folder. Only this
+//! tool reads the file.
 //!
-//! Only this tool reads the file, as `framebind-apple.properties` (`apple`). The keys are
-//! `desktop.platforms` (`linux`, `windows` or `linux,windows`), `desktop.crate` (the Cargo package
-//! of the program), `desktop.title` (the window's title) and `desktop.id` (the app id: the
-//! Wayland window's, and the name of the app's `.desktop` file), and `desktop.categories`, which an
-//! app may leave out (where a Linux menu lists it). The title and the app id reach a
-//! compositor or the OS, so they are checked here with the rules and limits the desktop hosts
-//! check them with at start (`WindowIdentity` in `framebind-host`; `tests/pins.rs` compares the
-//! limits). A key this tool does not know is refused, and so is every backslash in a setting: no
-//! valid value needs an escape, and the value on the line is then the value that is used. Every
-//! refusal is exit 2 and names the file and the key or the line, never a value.
+//! The title and the app id follow the rules the desktop hosts check at start (`WindowIdentity` in
+//! `framebind-host`). No valid value needs an escape, so a backslash is refused. A refusal names
+//! the key or the line, never a value.
 
 use std::path::Path;
 
-use super::apple::{is_cargo_package, is_label};
+use super::apple::is_label;
 use super::platforms::Platforms;
 use super::properties::Properties;
-use super::{is_application_id, read_properties, refuse_line_faults, required_in};
+use super::{
+    is_application_id, is_cargo_package, read_properties, refuse_line_faults, required_in,
+};
 use crate::exit::Failure;
 use crate::pins::MAX_APP_ID_BYTES;
 use crate::system::System;
 
-/// The desktop settings file, in the app's root folder.
 pub(crate) const DESKTOP_FILE: &str = "framebind-desktop.properties";
 
 const PLATFORMS_KEY: &str = "desktop.platforms";
@@ -34,25 +28,21 @@ const CATEGORIES_KEY: &str = "desktop.categories";
 
 const KEYS: [&str; 5] = [PLATFORMS_KEY, CRATE_KEY, TITLE_KEY, ID_KEY, CATEGORIES_KEY];
 
-/// What `framebind-desktop.properties` holds, every value checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesktopSettings {
-    /// `desktop.platforms`: `linux`, `windows` or both, and no other.
+    /// `linux`, `windows` or both.
     pub(crate) platforms: Platforms,
-    /// `desktop.crate`: the Cargo package of the desktop program.
+    /// The Cargo package of the desktop program.
     pub(crate) crate_name: String,
-    /// `desktop.title`: the window's title.
+    /// The window's title.
     pub(crate) title: String,
-    /// `desktop.id`: the app id.
+    /// The app id: the Wayland window's, and the name of the `.desktop` file.
     pub(crate) id: String,
-    /// `desktop.categories`, the one key an app may leave out: the menu's categories, each ended by a
-    /// `;`, as the Linux desktop entry holds them.
+    /// The categories of the Linux menu, each followed by `;`. The file may leave them out.
     pub(crate) categories: Option<String>,
 }
 
-/// The desktop settings of the app whose root is `folder`; none when the app has no
-/// `framebind-desktop.properties`. A file that cannot be read, a refused line, an unknown,
-/// missing or malformed key: exit 2.
+/// `None` when the app has no `framebind-desktop.properties`.
 pub(crate) fn read_desktop(
     system: &dyn System,
     folder: &Path,
@@ -105,8 +95,8 @@ pub(crate) fn read_desktop(
     }))
 }
 
-/// `list` as a desktop entry's `Categories` holds it, with a `;` behind each name, the last one too
-/// (which the file may leave out); none when a part is no name.
+/// The value of `Categories` in a desktop entry, which ends in `;`. The file may leave that one
+/// out.
 fn entry_categories(list: &str) -> Option<String> {
     let names = list.strip_suffix(';').unwrap_or(list);
     let is_name = |name: &str| {
@@ -118,7 +108,6 @@ fn entry_categories(list: &str) -> Option<String> {
     names.split(';').all(is_name).then(|| format!("{names};"))
 }
 
-/// The refusal of a value of `key`: it is not `what`.
 fn malformed(key: &str, what: &str) -> Failure {
     Failure::setup(format!("{key} in {DESKTOP_FILE} is not {what}"))
 }
@@ -140,8 +129,7 @@ fn refuse_unknown_keys_and_escapes(properties: &Properties) -> Result<(), Failur
     Ok(())
 }
 
-/// An app id, as `desktop.id` takes it: an application id ([`is_application_id`], whose two names
-/// make it 3 bytes at least) of at most [`MAX_APP_ID_BYTES`].
+/// An application id of at most [`MAX_APP_ID_BYTES`].
 pub(crate) fn is_app_id(id: &str) -> bool {
     id.len() <= MAX_APP_ID_BYTES && is_application_id(id)
 }

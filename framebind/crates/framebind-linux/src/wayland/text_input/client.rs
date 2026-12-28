@@ -1,19 +1,13 @@
-//! The text input's objects (`zwp_text_input_manager_v3`, bound at version 1, and the seat's
-//! `zwp_text_input_v3`), the handler of their events and the requests the driver asks for.
+//! The Wayland objects of the input method's text input.
 //!
-//! A compositor without the manager gets no text input object: typing then comes from
-//! `wl_keyboard` alone, as before. The text input's events name a surface only at its enter and
-//! leave; the others are for the window its last enter named. An event's texts are taken into
-//! wiping buffers before anything else is looked at, so an event of an object the host released,
-//! or for no window, is wiped as it drops.
+//! Without `zwp_text_input_manager_v3` text comes from the keyboard alone. Texts in events go into
+//! wiping buffers first, so they are wiped even if the event is then dropped.
 
 use framebind_core::image::Zeroizing;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, QueueHandle};
-use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::{
-    self, ZwpTextInputManagerV3,
-};
+use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
     self, ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3,
 };
@@ -27,17 +21,16 @@ use crate::wayland::seat_client::window_of;
 use crate::wayland::window::WindowId;
 use framebind_host::driver::guard_dispatch;
 
-/// The text input of the process's seat, where the compositor has the protocol.
+/// The seat's text input, if the compositor has the protocol.
 pub(in crate::wayland) struct TextInputClient {
     manager: Option<ZwpTextInputManagerV3>,
-    /// The seat's text input; `None` without a manager or a seat.
+    /// `None` without a manager or a seat.
     text_input: Option<ZwpTextInputV3>,
-    /// The window its last enter named, until its leave.
+    /// The window that has the text input's focus.
     focus: WindowFocus,
 }
 
 impl TextInputClient {
-    /// The manager of `globals`, where the compositor has it.
     pub(in crate::wayland) fn new(globals: &GlobalList, qh: &QueueHandle<State>) -> Self {
         TextInputClient {
             manager: globals.bind(qh, 1..=1, ()).ok(),
@@ -46,7 +39,7 @@ impl TextInputClient {
         }
     }
 
-    /// The host took `seat`: its text input is made.
+    /// Creates the text input of `seat`.
     pub(in crate::wayland) fn seat_taken(&mut self, seat: &WlSeat, qh: &QueueHandle<State>) {
         self.release();
         if let Some(manager) = &self.manager {
@@ -54,8 +47,7 @@ impl TextInputClient {
         }
     }
 
-    /// Releases the seat's text input. Returns the window that had its focus, to tell of the
-    /// leave.
+    /// Releases the text input and returns the window that had its focus.
     pub(in crate::wayland) fn release(&mut self) -> Option<WindowId> {
         if let Some(text_input) = self.text_input.take() {
             text_input.destroy();
@@ -63,8 +55,7 @@ impl TextInputClient {
         self.focus.leave()
     }
 
-    /// Sends `out`'s requests in their order. Nothing without a text input; the surrounding
-    /// text then wipes itself as it drops.
+    /// Sends the requests in order. Without a text input they are dropped.
     pub(in crate::wayland) fn send(&self, out: Outgoing) {
         let Some(text_input) = &self.text_input else {
             return;
@@ -80,8 +71,8 @@ impl TextInputClient {
                         .set_content_type(ContentHint::from_bits_truncate(content.hint), purpose);
                 }
                 Request::Surrounding(mut surrounding) => {
-                    // The text moves into the request: `wayland-client` makes its C string of it
-                    // and frees both unwiped (module docs of `text_input`).
+                    // `wayland-client` copies the text into a C string and frees both without
+                    // wiping.
                     let text = std::mem::take(&mut *surrounding.text);
                     text_input.set_surrounding_text(text, surrounding.cursor, surrounding.anchor);
                 }
@@ -106,7 +97,6 @@ impl Drop for TextInputClient {
 }
 
 impl State {
-    /// Hands one event of the text input to the window `target`; nothing without one.
     fn text_input_event(&mut self, target: Option<WindowId>, signal: TextInputSignal) {
         if let Some(window) = target.and_then(|id| self.window.find(id)) {
             let next = window.driver.text_input(signal, now_ns());
@@ -114,8 +104,7 @@ impl State {
         }
     }
 
-    /// The seat went: its text input is released, and the window is told (a leave, and a new
-    /// object's count of commits).
+    /// Releases the text input of a lost seat and tells the window.
     pub(in crate::wayland) fn text_input_gone(&mut self) {
         self.process.seat.text_input.release();
         let window = self.window.id();
@@ -123,7 +112,7 @@ impl State {
     }
 }
 
-/// An event's text as bytes in a buffer that wipes itself; a null text is empty.
+/// The event's text in a wiping buffer. Empty for a null text.
 fn bytes(text: Option<String>) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(text.unwrap_or_default().into_bytes())
 }
@@ -176,19 +165,5 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
             state.text_input_event(left, TextInputSignal::Leave);
             state.text_input_event(target, signal);
         });
-    }
-}
-
-impl Dispatch<ZwpTextInputManagerV3, ()> for State {
-    /// `zwp_text_input_manager_v3` has no events.
-    fn event(
-        state: &mut Self,
-        _: &ZwpTextInputManagerV3,
-        _: zwp_text_input_manager_v3::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        guard_dispatch(state, |_| {});
     }
 }

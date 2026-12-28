@@ -1,32 +1,23 @@
-//! The table of the template's files: where each is written, which platforms need it, and the
-//! file inside `templates/` that holds it. Every file under `templates/` is in the table
-//! (`tests/apple.rs` reads the folder), so a file added to the folder and not listed fails there.
+//! The table of the template's files. A test fails when a file in `templates/` is missing here.
 
 use crate::project::platforms::Platforms;
 
-/// The platforms that write a file.
+/// Which apps get a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Needs {
-    /// Every app.
     Always,
-    /// An app that builds for Android.
     Android,
-    /// An app that builds for the iPhone or the Mac: the Apple crate and what both share.
+    /// For the iPhone or the Mac.
     Apple,
-    /// An app that builds for the iPhone.
     Ios,
-    /// An app that builds for the Mac.
     Mac,
-    /// An app that builds for Linux or Windows: the desktop crate and its settings.
+    /// For Linux or Windows.
     Desktop,
-    /// An app that builds for Linux.
     Linux,
-    /// An app that builds for Windows.
     Windows,
 }
 
 impl Needs {
-    /// Whether an app with `platforms` gets the file.
     pub(super) const fn applies(self, platforms: Platforms) -> bool {
         match self {
             Self::Always => true,
@@ -41,26 +32,20 @@ impl Needs {
     }
 }
 
-/// What a template file holds.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Contents {
-    /// Text with placeholders and platform blocks, written with the line endings it is stored
-    /// with.
+    /// Text with placeholders and platform blocks.
     Text(&'static str),
-    /// Bytes written as they are: the Gradle wrapper's files and the Apple shell, which never
-    /// pass through `fill`, so a copy of the framework's own stays byte for byte (a `{{` in
-    /// Swift is code, not a placeholder).
+    /// Written unchanged. `{{` in a Swift file is code, not a placeholder.
     Bytes(&'static [u8]),
 }
 
-/// One file of the template.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TemplateFile {
-    /// Where it is written in the app, with `/` between the parts on every system; a part may
-    /// hold placeholders, and a part that is exactly `{{id_path}}` stands for one folder per
-    /// name of the id.
+    /// The path in the app, with `/` as the separator. It may hold placeholders. A part
+    /// `{{id_path}}` becomes one folder for each name of the id.
     pub(super) path: &'static str,
-    /// Its place inside `templates/`.
+    /// The path in `templates/`.
     pub(super) source: &'static str,
     pub(super) needs: Needs,
     pub(super) contents: Contents,
@@ -92,7 +77,6 @@ macro_rules! bytes {
     };
 }
 
-/// A file of the Apple shell's copy: written under the same path inside the app.
 macro_rules! shell {
     ($needs:expr, $relative:literal) => {
         bytes!(
@@ -104,7 +88,7 @@ macro_rules! shell {
     };
 }
 
-/// The template's files, in the order they are written.
+/// In the order they are written.
 pub(super) const FILES: &[TemplateFile] = &[
     text!(Needs::Always, "Cargo.toml", "Cargo.toml.in"),
     text!(Needs::Always, "rust-toolchain.toml", "rust-toolchain.toml"),

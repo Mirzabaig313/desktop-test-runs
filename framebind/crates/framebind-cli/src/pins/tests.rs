@@ -35,9 +35,6 @@ fn the_pins_are_printable_ascii() {
     );
 }
 
-/// The Apple targets the Apple rows check are listed in the framework's `rust-toolchain.toml`,
-/// which builds them, except the Mac's own, which joins that file with the Mac build. Like the
-/// other drift tests this reads the repository, so it runs there only.
 #[test]
 fn apple_targets_are_in_the_toolchain_file() {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
@@ -53,7 +50,7 @@ fn apple_targets_are_in_the_toolchain_file() {
         .expect("rust-toolchain.toml: no `targets = [` list");
     let list = &live[start..];
     let listed = &list[..list.find(']').expect("the targets list ends")];
-    // The exemption goes when the Mac build adds `aarch64-apple-darwin` to the file.
+    // The Mac's own target is not in the file.
     for target in APPLE_TARGETS
         .into_iter()
         .filter(|target| *target != "aarch64-apple-darwin")

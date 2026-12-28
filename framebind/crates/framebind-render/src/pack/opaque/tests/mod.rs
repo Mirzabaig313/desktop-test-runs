@@ -23,7 +23,7 @@ mod scaled;
 const FILL: Rgba = Rgba(255, 255, 255, 255);
 const NO_BORDER: Rgba = Rgba(0, 0, 0, 0);
 
-/// A surface and a clip far larger than the 64 px fuzz surface, for the cases of the limit.
+/// For the coordinate limit.
 const WORLD: Size = Size {
     w: 20_000,
     h: 20_000,
@@ -49,7 +49,7 @@ fn quad_of(bounds: Rect, radii: [f32; 4], border_width: f32, border: Rgba) -> Qu
     }
 }
 
-/// The instance a scene makes of `quad`, with the scene's clip.
+/// The instance the scene makes of `quad`.
 fn instance_of(quad: Quad) -> QuadInstance {
     let mut scene = Scene::default();
     scene.push_quad(quad);
@@ -64,7 +64,6 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, radii: [f32; 4]) -> QuadInstance {
     instance_of(quad_of(rect(x, y, w, h), radii, 0.0, NO_BORDER))
 }
 
-/// `quad` split on the 64 px fuzz surface with the clip the scene gave it.
 fn split_on_surface(quad: &QuadInstance) -> Split {
     split_quad(quad, snap_clip(quad.clip, SURFACE), SURFACE)
 }
@@ -77,7 +76,7 @@ fn has_no_pieces(split: &Split) -> bool {
     split.interior.is_none() && split.strip_count == 0
 }
 
-/// Every piece of `split`: the interior, then the strips.
+/// The interior, then the strips.
 fn pieces(split: &Split) -> Vec<PixelRect> {
     split
         .interior
@@ -86,7 +85,7 @@ fn pieces(split: &Split) -> Vec<PixelRect> {
         .collect()
 }
 
-/// The pixels the quad covers within its snapped clip, by the reference's coverage rule.
+/// The pixels the quad covers in its snapped clip.
 fn covered_pixels_of(quad: &QuadInstance) -> Vec<(u32, u32)> {
     let [x, y, w, h] = quad.bounds;
     let (columns, rows) = covered_pixels(rect(x, y, w, h), SURFACE);
@@ -100,8 +99,7 @@ fn covered_pixels_of(quad: &QuadInstance) -> Vec<(u32, u32)> {
     covered
 }
 
-/// The quads of the fuzzed scenes of seeds `0..seeds`, each with its seed and its snapped
-/// clip.
+/// The seed, instance and snapped clip of each quad in the fuzzed scenes.
 fn fuzzed_quads(seeds: u64) -> Vec<(u64, QuadInstance, PixelRect)> {
     (0..seeds)
         .flat_map(|seed| {
@@ -116,7 +114,7 @@ fn fuzzed_quads(seeds: u64) -> Vec<(u64, QuadInstance, PixelRect)> {
 #[test]
 fn a_plain_opaque_quad_has_an_interior() {
     let split = split_on_surface(&plain(8.0, 8.0, 32.0, 24.0));
-    // The margin keeps the pixels on a whole-pixel edge out: their distance is exactly -0.5.
+    // The margin leaves out pixels whose edge is a whole pixel inside.
     assert_eq!(split.interior, Some(px(9, 9, 30, 22)));
     assert_eq!(
         split.strips(),
@@ -131,8 +129,6 @@ fn a_plain_opaque_quad_has_an_interior() {
 
 #[test]
 fn fractional_edges_go_to_the_strips() {
-    // Columns 8..39 and rows 4..24 are covered; the left and top edges are partial. The
-    // strips reach one pixel past them.
     let split = split_on_surface(&plain(8.5, 4.25, 31.0, 20.0));
     assert_eq!(split.interior, Some(px(9, 5, 30, 19)));
     assert_eq!(
@@ -155,13 +151,12 @@ fn a_border_insets_the_interior() {
     };
     assert_eq!(bordered(3.0).interior, Some(px(14, 14, 32, 22)));
     assert_eq!(bordered(0.0).interior, Some(px(11, 11, 38, 28)));
-    // A negative width leaves `inner` at 1 wherever `outer` is 1, so it counts as 0.
+    // Counts as 0.
     assert_eq!(bordered(-2.0).interior, Some(px(11, 11, 38, 28)));
 }
 
 #[test]
 fn radii_pick_the_larger_band() {
-    // A wide quad keeps the band that is tall and clear of the side corners.
     let wide = split_on_surface(&rounded(2.0, 2.0, 60.0, 30.0, [10.0; 4]));
     assert_eq!(wide.interior, Some(px(12, 3, 40, 28)));
     assert_eq!(
@@ -173,7 +168,6 @@ fn radii_pick_the_larger_band() {
             px(52, 3, 11, 28)
         ]
     );
-    // A tall quad keeps the band that is wide and clear of the top and bottom corners.
     let tall = split_on_surface(&rounded(2.0, 2.0, 30.0, 60.0, [10.0; 4]));
     assert_eq!(tall.interior, Some(px(3, 12, 28, 40)));
 }
@@ -186,7 +180,7 @@ fn asymmetric_radii_use_the_largest() {
     assert_eq!(mixed.interior, largest.interior);
     assert_eq!(mixed.strips(), largest.strips());
     assert_ne!(mixed.interior, smallest.interior);
-    // The shader limits a radius to half the shorter side: 15 here.
+    // The radius is limited to 15.
     let past_half = split_on_surface(&rounded(2.0, 2.0, 30.0, 60.0, [100.0; 4]));
     assert_eq!(past_half.interior, Some(px(3, 17, 28, 30)));
 }
@@ -207,7 +201,6 @@ fn translucent_quads_have_no_interior() {
         translucent_border
     ))));
 
-    // Without a border width the border colour does not matter.
     let hidden_border = quad_of(rect(8.0, 8.0, 32.0, 24.0), [0.0; 4], 0.0, Rgba(9, 9, 9, 0));
     assert!(
         split_on_surface(&instance_of(hidden_border))
@@ -218,10 +211,10 @@ fn translucent_quads_have_no_interior() {
 
 #[test]
 fn a_small_interior_is_dropped() {
-    // 16 by 16 is 256 px, the least kept.
+    // 16 x 16 = 256 px, the smallest interior.
     let kept = split_on_surface(&plain(10.0, 10.0, 18.0, 18.0));
     assert_eq!(kept.interior, Some(px(11, 11, 16, 16)));
-    // 16 by 15 is 240 px and 17 by 15 is 255 px: the quad draws whole.
+    // 240 px and 255 px.
     for (w, h) in [(18.0, 17.0), (19.0, 17.0)] {
         let split = split_on_surface(&plain(10.0, 10.0, w, h));
         assert!(has_no_pieces(&split), "{w} by {h}");
@@ -236,7 +229,7 @@ fn a_small_interior_is_dropped() {
 #[test]
 fn coordinates_past_the_limit_have_no_interior() {
     let split = |x, y, w, h| split_quad(&plain(x, y, w, h), WORLD_CLIP, WORLD);
-    // The right edge on the limit is allowed; one pixel past it is not.
+    // Only the first right edge is within the limit.
     assert!(split(16_184.0, 100.0, 200.0, 200.0).interior.is_some());
     assert!(has_no_pieces(&split(16_185.0, 100.0, 200.0, 200.0)));
     assert!(split(100.0, 16_184.0, 200.0, 200.0).interior.is_some());
@@ -254,7 +247,6 @@ fn negative_sizes_and_nan_have_no_interior() {
         Rgba(1, 2, 3, 255),
     );
     let bases = [plain(8.0, 8.0, 32.0, 24.0), instance_of(bordered)];
-    // Each edit makes a quad with and without a border draw whole.
     let whole = |edit: &dyn Fn(&mut QuadInstance)| {
         bases.iter().all(|base| {
             let mut quad = *base;
@@ -278,20 +270,17 @@ fn negative_sizes_and_nan_have_no_interior() {
 
 #[test]
 fn interiors_stay_inside_the_surface() {
-    // A clip larger than the surface does not let the interior out of it.
     let overhang = split_quad(&plain(-10.0, -10.0, 100.0, 100.0), WORLD_CLIP, SURFACE);
     assert_eq!(overhang.interior, Some(px(0, 0, 64, 64)));
     assert_eq!(overhang.strip_count, 0);
 
     let corner = split_quad(&plain(40.5, 30.5, 60.0, 60.0), WORLD_CLIP, SURFACE);
     assert_eq!(corner.interior, Some(px(41, 31, 23, 33)));
-    // The strips reach one pixel past the covered area on the open sides, not past the surface.
     assert_eq!(corner.strips(), [px(39, 29, 25, 2), px(39, 31, 2, 33)]);
     for piece in pieces(&corner) {
         assert!(piece.x + piece.w <= SURFACE.w && piece.y + piece.h <= SURFACE.h);
     }
 
-    // Within the coordinate limit the interior fits `[u16; 4]`, whatever the surface.
     let far = split_quad(&plain(16_000.5, 16_000.5, 383.0, 383.0), WORLD_CLIP, WORLD);
     let interior = far.interior.expect("a far quad has an interior");
     for value in [interior.x, interior.y, interior.w, interior.h] {
@@ -303,9 +292,8 @@ fn interiors_stay_inside_the_surface() {
 
 #[test]
 fn strips_reach_one_pixel_past_the_covered_area() {
-    // The device snaps vertices to a sub-pixel grid, so a fractional edge just past a pixel
-    // centre can cover that pixel. The strips reach one pixel out so the quad's own
-    // geometry decides its edge pixels, where the clip allows.
+    // A device may snap an edge onto the next pixel's centre, so the strips reach one pixel
+    // further.
     let quad = plain(8.0, 8.0, 32.0, 24.0);
     let open = split_quad(&quad, WORLD_CLIP, WORLD);
     assert_eq!(open.interior, Some(px(9, 9, 30, 22)));
@@ -318,7 +306,6 @@ fn strips_reach_one_pixel_past_the_covered_area() {
             px(39, 9, 2, 22)
         ]
     );
-    // A clip on the covered area's left and top edges stops the growth there.
     let held = split_quad(&quad, px(8, 8, 40, 100), WORLD);
     assert_eq!(
         held.strips(),
@@ -329,9 +316,7 @@ fn strips_reach_one_pixel_past_the_covered_area() {
             px(39, 9, 2, 22)
         ]
     );
-    // The snap case: a top edge just past a pixel centre, which a device's sub-pixel grid
-    // moves onto row 3's centre, so the quad draws row 3. The interior reaches the covered
-    // area's top row here, and the strip above it is still made.
+    // The snapped top edge may cover row 3, so a strip is needed there.
     let flush = split_quad(
         &plain(8.0, 3.5 + 1.0 / 1024.0, 32.0, 40.0),
         WORLD_CLIP,
@@ -354,13 +339,10 @@ fn strips_and_interior_tile_the_quad() {
         split_quads += 1;
         most_strips = most_strips.max(split.strip_count);
         let (covered, pieces) = (covered_pixels_of(quad), pieces(&split));
-        // The pieces tile the covered pixels: each is in exactly one piece.
         for &(x, y) in &covered {
             let owners = pieces.iter().filter(|p| holds(**p, x, y)).count();
             assert_eq!(owners, 1, "seed {seed}: pixel ({x}, {y})");
         }
-        // The interior is covered, the pieces never overlap, and a strip stays inside the
-        // snapped clip and the surface even where it reaches past the covered pixels.
         let interior_covered = covered.iter().filter(|(x, y)| holds(interior, *x, *y));
         assert_eq!(
             interior_covered.count() as u64,
@@ -381,12 +363,12 @@ fn strips_and_interior_tile_the_quad() {
             assert_eq!(intersect(*strip, limit), *strip, "seed {seed}: {strip:?}");
         }
     }
-    // The run reaches what it claims: many split quads, and quads with all four strips.
+    // Guards against a test that checks nothing.
     assert!(split_quads > 300, "{split_quads} split quads");
     assert_eq!(most_strips, 4);
 }
 
-/// The pixels of `scene` that were written, from a clear of transparent black.
+/// The pixels `scene` writes.
 fn written_pixels(scene: &Scene) -> Vec<bool> {
     let image = render_routed(
         scene,
@@ -404,7 +386,7 @@ fn a_strip_clip_draws_only_the_strip() {
     let cases = [
         (rect(8.5, 4.25, 31.0, 20.0), None),
         (rect(8.25, 8.75, 40.5, 30.5), None),
-        // Cut by its clip on the left and top: the strips lie inside the snapped clip.
+        // Cut by its clip on the left and top.
         (
             rect(-5.5, -5.25, 40.0, 40.0),
             Some(rect(10.5, 10.5, 30.0, 30.0)),
@@ -427,7 +409,6 @@ fn a_strip_clip_draws_only_the_strip() {
         let covered = covered_pixels_of(&quad);
         let mut union = vec![false; (SURFACE.w * SURFACE.h) as usize];
         for strip in split.strips().iter().copied() {
-            // A strip lies inside the quad's snapped clip, so its own clip field only narrows it.
             assert_eq!(intersect(strip, clip), strip, "{bounds:?} strip {strip:?}");
             let strip_rect = rect(
                 strip.x as f32,
@@ -439,7 +420,7 @@ fn a_strip_clip_draws_only_the_strip() {
             for y in 0..SURFACE.h {
                 for x in 0..SURFACE.w {
                     let at = (y * SURFACE.w + x) as usize;
-                    // The quad's own coverage decides which pixels of the strip it draws.
+                    // The quad's own coverage decides.
                     let expected = holds(strip, x, y) && covered.contains(&(x, y));
                     assert_eq!(
                         drawn[at], expected,
@@ -448,14 +429,12 @@ fn a_strip_clip_draws_only_the_strip() {
                     union[at] |= drawn[at];
                 }
             }
-            // The copied instance carries the strip's rectangle in its clip field.
             let piece = make_scene(Some(strip_rect))
                 .quad_instances()
                 .next()
                 .expect("a quad");
             assert_eq!(strip_instance(&quad, strip).clip, piece.clip);
         }
-        // The interior and the strips together draw what the whole quad draws.
         let interior = split.interior.expect("an interior");
         let whole = written_pixels(&make_scene(clip_rect));
         for y in 0..SURFACE.h {
@@ -471,9 +450,8 @@ fn a_strip_clip_draws_only_the_strip() {
     }
 }
 
-/// The first interior pixel of `quad` whose coverage is not exactly full, and how many pixels
-/// it checked. The probe has fill `(1, 0, 0, 0)` and border `(0, 1, 0, 0)`, so channel 0 of
-/// the replica's output is `inner` and channel 1 is `outer - inner`.
+/// The first pixel of `interior` that is not fully covered, or the number of pixels checked. The
+/// probe's colours make channel 0 the shader's `inner` and channel 1 `outer - inner`.
 fn check_full_coverage(quad: &QuadInstance, interior: PixelRect) -> Result<u64, (u32, u32)> {
     let mut probe = *quad;
     probe.fill = [1.0, 0.0, 0.0, 0.0];
@@ -507,7 +485,7 @@ fn interior_pixels_have_full_coverage() {
     }
     assert!(checked > 100_000, "{checked} interior pixels checked");
 
-    // The far end of the coordinate range, where an `f32` resolves the least.
+    // An `f32` is coarsest here.
     let far = PixelRect {
         x: 0,
         y: 0,
@@ -531,7 +509,7 @@ fn interior_pixels_have_full_coverage() {
     }
 }
 
-/// Corner radii for the bound test, from just over half a pixel to past what the quads hold.
+/// From just over half a pixel to more than the quads can hold.
 const BOUND_RADII: [f32; 12] = [
     0.6, 0.9, 1.1, 1.4, 1.7, 2.3, 3.1, 4.5, 7.2, 10.0, 14.0, 20.0,
 ];
@@ -545,11 +523,10 @@ fn band_edges_on_the_bound_stay_full() {
             let thin = 2.5 + 2.0 * border;
             for (width, height) in [(60.0, 100.0), (100.0, 60.0), (300.0, thin), (thin, 300.0)] {
                 for radius in BOUND_RADII {
-                    // The radius the shader uses, and the inset of the band beside the corners.
+                    // The radius the shader uses, and the inset beside the corners.
                     let used = radius.min(width.min(height) / 2.0);
                     let beside = border.max(used - 0.5);
-                    // The first interior pixel sits on the bound on both axes: the narrow inset
-                    // on one, the wide inset on the other, and then the other way round.
+                    // Puts the first interior pixel exactly on the limit, in both bands.
                     for (inset_x, inset_y) in [(border, beside), (beside, border)] {
                         let (x, y) = (base - margin - inset_x, base - margin - inset_y);
                         let quad = instance_of(quad_of(
@@ -589,15 +566,10 @@ fn splitting_allocates_nothing() {
     assert!(split_count > 20, "{split_count} quads were split");
 }
 
-// Sequence numbers and the depth convention.
-
 const RING_BYTES: u64 = 1 << 16;
 
-/// A scene whose draw order is not its per-kind order, with batches of more than one
-/// instance: two shadows, quad A and a line over it, then quads B and C, B over the line, which
-/// starts a new layer, then a glyph and a colour glyph. The draw order is
-/// `shadow shadow, A, line | B C, glyph, colour glyph`: the numbered instances are 1 to 6 and 8,
-/// and the glyph batch takes 7 from the push constants.
+/// A scene whose draw order differs from the order of the arrays: shadow, shadow, A, line, then B
+/// over the line, C, glyph, colour glyph. The glyph batch has number 7.
 fn layered_scene() -> Scene {
     let mut s = Scene::default();
     for x in [8.0, 120.0] {
@@ -636,7 +608,6 @@ fn layered_scene() -> Scene {
     s
 }
 
-/// `scene` packed with numbers into a byte image of the whole ring.
 fn pack_numbered(scene: &Scene) -> (Packed, Vec<u8>) {
     let ring = Ring::new(RING_BYTES, 2);
     let mut bytes = vec![0u8; RING_BYTES as usize];
@@ -646,18 +617,16 @@ fn pack_numbered(scene: &Scene) -> (Packed, Vec<u8>) {
     (packed, bytes)
 }
 
-/// Instance `i` of `array` as the GPU reads it.
 fn read_instance<T: bytemuck::Pod>(bytes: &[u8], array: (u64, u32), i: u32) -> T {
     let at = array.0 as usize + i as usize * size_of::<T>();
     bytemuck::pod_read_unaligned(&bytes[at..at + size_of::<T>()])
 }
 
-/// The number written into instance `i` of `kind`'s array; `None` for a glyph, which has none.
+/// The number of instance `i`, or `None` for a glyph.
 fn number_of(kind: Kind, packed: &Packed, bytes: &[u8], i: u32) -> Option<u32> {
     let array = packed.arrays[kind_index(kind)];
     match kind {
         Kind::Shadow => Some(read_instance::<ShadowInstance>(bytes, array, i).sequence),
-        // A glass surface is packed as its fallback quad.
         Kind::Quad | Kind::Glass => Some(read_instance::<QuadInstance>(bytes, array, i).sequence),
         Kind::Line => Some(read_instance::<LineInstance>(bytes, array, i).sequence),
         Kind::ColorGlyph => Some(read_instance::<ColorGlyphInstance>(bytes, array, i).sequence),
@@ -665,7 +634,7 @@ fn number_of(kind: Kind, packed: &Packed, bytes: &[u8], i: u32) -> Option<u32> {
     }
 }
 
-/// Every written number, in the scene's draw order.
+/// In the scene's draw order.
 fn numbers_in_draw_order(scene: &Scene, packed: &Packed, bytes: &[u8]) -> Vec<u32> {
     let mut numbers = Vec::new();
     for batch in scene.batches() {
@@ -687,7 +656,7 @@ fn sequence_numbers_start_at_one() {
     ));
     let (packed, bytes) = pack_numbered(&s);
     assert_eq!(numbers_in_draw_order(&s, &packed, &bytes), [1]);
-    // Depth is cleared to 1.0 and the test is LESS: the first primitive must be nearer.
+    // The first number must pass the test against the cleared depth.
     assert!(sequence_depth(1) < 1.0);
     let layered = layered_scene();
     let (packed, bytes) = pack_numbered(&layered);
@@ -721,7 +690,6 @@ fn sequence_numbers_rise_in_paint_order() {
         numbers_in_draw_order(&s, &packed, &bytes),
         [1, 2, 3, 4, 5, 6, 8]
     );
-    // Within one kind's array the numbers rise too: quad A is 3, quads B and C are 5 and 6.
     let quads: Vec<_> = (0..3)
         .map(|i| number_of(Kind::Quad, &packed, &bytes, i))
         .collect();
@@ -730,8 +698,7 @@ fn sequence_numbers_rise_in_paint_order() {
 
 #[test]
 fn glyph_batches_in_a_row_share_a_number() {
-    // Two glyph batches with no numbered primitive between them (a layer boundary only): the
-    // packer sees instances and the recorder batches, and both must agree on what follows.
+    // The packer sees no boundary between the two batches.
     let ink = Glyph {
         bounds: rect(0.0, 0.0, 8.0, 12.0),
         uv: rect(0.0, 0.0, 8.0, 12.0),
@@ -760,8 +727,6 @@ fn glyph_batches_in_a_row_share_a_number() {
 
 #[test]
 fn each_picture_takes_its_own_number() {
-    // A picture is packed with its number, as a quad is: one for each picture, and the glyph
-    // batch after them takes the next.
     let picture = |x: f32| crate::scene::Picture {
         bounds: rect(x, 0.0, 8.0, 8.0),
         uv: rect(0.0, 0.0, 8.0, 8.0),
@@ -786,7 +751,7 @@ fn each_picture_takes_its_own_number() {
         border: Rgba(0, 0, 0, 0),
     });
     s.push_glyph(ink(20.0));
-    // The first picture, over the glyph, starts a layer; the second joins it, as the glyph after.
+    // Over the glyph, so it starts a new layer.
     s.push_picture(picture(20.0));
     s.push_picture(picture(21.0));
     s.push_glyph(ink(40.0));
@@ -800,8 +765,6 @@ fn each_picture_takes_its_own_number() {
 
 #[test]
 fn a_glass_batch_numbers_each_surface() {
-    // Each surface is drawn as a quad, so it takes a number as a quad does, and the glyph
-    // batches on either side of it have numbers of their own.
     let ink = |x: f32| Glyph {
         bounds: rect(x, 0.0, 8.0, 8.0),
         uv: rect(0.0, 0.0, 8.0, 8.0),
@@ -816,7 +779,7 @@ fn a_glass_batch_numbers_each_surface() {
         border: Rgba(0, 0, 0, 0),
     });
     s.push_glyph(ink(20.0));
-    // The glass starts a layer over the glyph; the glyph after it joins that layer.
+    // Over the glyph, so it starts a new layer.
     s.push_glass(crate::test_support::glass_at(rect(40.0, 0.0, 30.0, 10.0)));
     s.push_glass(crate::test_support::glass_at(rect(80.0, 0.0, 30.0, 10.0)));
     s.push_glyph(ink(400.0));
@@ -832,8 +795,6 @@ fn a_glass_batch_numbers_each_surface() {
 
 #[test]
 fn a_batch_starts_at_its_first_number() {
-    // The recorder asks for each batch's first number, a glyph batch's from the push constants:
-    // what the packer wrote into the batch's instances is that number and the ones after it.
     let s = layered_scene();
     let (packed, bytes) = pack_numbered(&s);
     let mut sequencer = Sequencer::new();
@@ -849,7 +810,6 @@ fn a_batch_starts_at_its_first_number() {
             assert_eq!(written, Some(first + offset as u32), "{:?} {i}", batch.kind);
         }
     }
-    // The number after the six numbered instances before it; the colour glyph takes the next.
     assert_eq!(glyph_base, Some(7));
 }
 
@@ -879,9 +839,7 @@ fn a_quads_strips_share_its_number() {
     }
 }
 
-/// The depth a 16-bit unsigned normalised attachment stores for `depth` under a rounding rule
-/// of the 65,535 steps. Vulkan returns one of the two nearest integers; round-to-nearest is the
-/// usual rule and floor and ceil are the other ways to round every value alike.
+/// What a 16-bit depth attachment stores. Vulkan does not say how it rounds.
 fn d16(depth: f32, round: fn(f64) -> f64) -> i64 {
     round(f64::from(depth) * 65_535.0) as i64
 }
@@ -889,7 +847,6 @@ fn d16(depth: f32, round: fn(f64) -> f64) -> i64 {
 #[test]
 fn depth_values_are_two_units_apart() {
     assert_eq!(sequence_depth(0), 1.0, "0 is the clear value, never drawn");
-    // Round-to-nearest: exactly two apart, and the last number stays one above 0.
     let mut previous = d16(sequence_depth(0), f64::round);
     for number in 1..=MAX_DEPTH_SEQUENCE {
         let stored = d16(sequence_depth(number), f64::round);
@@ -902,8 +859,6 @@ fn depth_values_are_two_units_apart() {
 
 #[test]
 fn depth_order_holds_under_floor_and_ceil() {
-    // Vulkan does not require round-to-nearest. Under floor or ceil no two numbers store one
-    // value and none stores below 0, whatever the float error.
     for (name, round) in [("floor", f64::floor as fn(f64) -> f64), ("ceil", f64::ceil)] {
         let mut previous = d16(sequence_depth(0), round);
         for number in 1..=MAX_DEPTH_SEQUENCE {
@@ -915,7 +870,6 @@ fn depth_order_holds_under_floor_and_ceil() {
     }
 }
 
-/// A scene of `quads` quads and, with `glyph`, a glyph batch after them.
 fn scene_of_quads(quads: u32, glyph: bool) -> Scene {
     let mut s = Scene::default();
     for _ in 0..quads {
@@ -938,7 +892,7 @@ fn a_frame_past_the_limit_uses_runs() {
     assert_eq!(frame_ordering(&full), FrameOrdering::Depth);
     let past = scene_of_quads(MAX_DEPTH_SEQUENCE + 1, false);
     assert_eq!(frame_ordering(&past), FrameOrdering::Runs);
-    // A glyph batch after the last number takes the next one, which is past the limit.
+    // The glyph batch takes the number past the limit.
     let glyph_past = scene_of_quads(MAX_DEPTH_SEQUENCE, true);
     assert_eq!(frame_ordering(&glyph_past), FrameOrdering::Runs);
     let glyph_inside = scene_of_quads(MAX_DEPTH_SEQUENCE - 1, true);
@@ -961,8 +915,7 @@ fn the_stage_off_writes_no_numbers() {
 
 #[test]
 fn a_frame_that_drops_is_not_numbered() {
-    // A frame slice of 256 bytes holds the two shadows and a quad: instances are dropped, so
-    // no number is valid.
+    // 256 bytes hold two shadows and a quad.
     let ring = Ring::new(512, 2);
     let s = layered_scene();
     let mut bytes = vec![0u8; 512];
@@ -990,8 +943,6 @@ fn facts() -> FrameFacts {
 
 #[test]
 fn numbers_do_not_change_the_hashes() {
-    // The damage hash covers the instance without its number, so a frame is hashed as it is
-    // with the numbers off.
     let s = layered_scene();
     let ring = Ring::new(RING_BYTES, 2);
     let mut write = vec![0u8; RING_BYTES as usize];
@@ -1034,8 +985,7 @@ fn numbering_allocates_nothing() {
         });
     });
     assert_eq!(ops, 0);
-    // With the damage tracker too, as a frame with partial redraw and numbers on packs. The
-    // tracker's arrays are made by `new`; a frame after the first allocates nothing.
+    // The first frame sizes the run list.
     let mut tracker = DamageTracker::new();
     let mut write = |at: u64, data: &[u8]| {
         bytes[at as usize..at as usize + data.len()].copy_from_slice(data);
@@ -1059,7 +1009,6 @@ fn numbering_allocates_nothing() {
     assert_eq!(tracked, 0, "numbered and hashed");
 }
 
-/// A config with the opaque path, stage 1 and stage 0b all on.
 fn opaque_stages_on() -> RendererConfig {
     RendererConfig::new()
         .with_stage(RendererStage::OpaquePath, StageChoice::On)
@@ -1069,18 +1018,15 @@ fn opaque_stages_on() -> RendererConfig {
 
 #[test]
 fn numbering_follows_the_stage() {
-    // The stage is on by default, with or without the lab override.
     assert!(opaque_path_choice(&RendererConfig::new()));
     assert!(opaque_path_choice(
         &RendererConfig::new().with_lab_override(true)
     ));
     assert!(opaque_path_choice(&opaque_stages_on()));
-    // The stage without stage 1 is not used, so nothing is numbered.
     let no_clamp = opaque_stages_on().with_stage(RendererStage::ClampedClip, StageChoice::Off);
     assert!(!opaque_path_choice(&no_clamp));
     let off = opaque_stages_on().with_stage(RendererStage::OpaquePath, StageChoice::Off);
     assert!(!opaque_path_choice(&off));
-    // At its default the stage follows an opt-out of stage 1 or of the stage itself.
     let default_no_clamp =
         RendererConfig::new().with_stage(RendererStage::ClampedClip, StageChoice::Off);
     assert!(!opaque_path_choice(&default_no_clamp));
@@ -1088,12 +1034,8 @@ fn numbering_follows_the_stage() {
     assert!(!opaque_path_choice(&opted_out));
 }
 
-// Runs and the split packer.
-
-/// The Poco's surface in px: room for a list of rows.
 const PHONE: Size = Size { w: 1268, h: 2756 };
 
-/// A ring big enough for every frame of these tests, for one frame in flight.
 const CUT_RING: u64 = 1 << 20;
 
 fn solid(x: f32, y: f32, w: f32, h: f32, fill: Rgba) -> Quad {
@@ -1118,14 +1060,14 @@ fn scene_of(quads: impl IntoIterator<Item = Quad>) -> Scene {
     scene
 }
 
-/// A page fill and `rows` abutting rows of height `height`, the first at `100 + offset`.
+/// A page with `rows` rows that touch each other.
 fn list_scene(offset: f32, height: f32, rows: u32) -> Scene {
     let mut quads = vec![card(0.0, 0.0, 1268.0, 2756.0)];
     quads.extend((0..rows).map(|i| card(16.0, 100.0 + offset + i as f32 * height, 1236.0, height)));
     scene_of(quads)
 }
 
-/// `count` opaque 100 px cards, 120 px apart, 8 to a row: none touches another's pieces.
+/// `count` cards that do not touch each other.
 fn grid_scene(count: u32) -> Scene {
     scene_of((0..count).map(|i| {
         let (column, row) = (i % 8, i / 8);
@@ -1138,7 +1080,6 @@ fn grid_scene(count: u32) -> Scene {
     }))
 }
 
-/// `scene` packed split on `surface` into a ring of `capacity` bytes for one frame.
 fn pack_cut_on(
     surface: Size,
     scene: &Scene,
@@ -1179,15 +1120,14 @@ fn run_of(source: Range<u32>, interiors: Range<u32>, pieces: Range<u32>) -> Run 
 
 #[test]
 fn an_overlapping_strip_ends_the_run() {
-    // B's interior (21..119) covers A's right strip (109..111): B cannot share A's run, or
-    // A's strip would draw over B's interior.
+    // B's interior covers A's right strip.
     let overlap = scene_of([
         card(10.0, 10.0, 100.0, 100.0),
         card(20.0, 20.0, 100.0, 100.0),
     ]);
     let (_, _, runs) = pack_cut(&overlap, FrameOrdering::Runs);
     assert_eq!(runs, [run_of(0..1, 0..1, 0..4), run_of(1..2, 1..2, 4..8)]);
-    // B clear of A, and B inside A's interior (an interior is not a strip), stay in A's run.
+    // B apart from A, and B inside A's interior.
     for b in [(300.0, 300.0, 100.0), (30.0, 30.0, 40.0)] {
         let scene = scene_of([card(10.0, 10.0, 100.0, 100.0), card(b.0, b.1, b.2, b.2)]);
         let (_, _, runs) = pack_cut(&scene, FrameOrdering::Runs);
@@ -1197,9 +1137,7 @@ fn an_overlapping_strip_ends_the_run() {
 
 #[test]
 fn touching_pieces_do_not_end_the_run() {
-    // A covers columns 10..110 and its right strip, cut to that, is column 109. B starting at
-    // 110 or 109.5 has its interior at 111.. or 110..: past the strip, touching it. B starting
-    // at 108.5 has its interior at 109..: on the strip.
+    // A's right strip is column 109. The first two interiors start after it and the last one on it.
     let beside = |x: f32| scene_of([card(10.0, 10.0, 100.0, 100.0), card(x, 10.0, 100.0, 100.0)]);
     for x in [110.0, 109.5] {
         let (_, _, touching) = pack_cut(&beside(x), FrameOrdering::Runs);
@@ -1211,8 +1149,7 @@ fn touching_pieces_do_not_end_the_run() {
 
 #[test]
 fn a_whole_quad_is_kept_like_a_strip() {
-    // A is translucent, so it has no interior and draws whole, after the run's interiors. B's
-    // interior covers part of it, so B starts a new run.
+    // A is translucent and drawn whole, after the interiors of its run.
     let translucent = solid(50.0, 50.0, 100.0, 100.0, Rgba(255, 255, 255, 128));
     let b = card(60.0, 60.0, 100.0, 100.0);
     let (packed, _, runs) = pack_cut(&scene_of([translucent, b]), FrameOrdering::Runs);
@@ -1223,8 +1160,7 @@ fn a_whole_quad_is_kept_like_a_strip() {
 
 #[test]
 fn a_batch_of_another_kind_ends_the_run() {
-    // Quad A, then a line, then (a new layer) quad B, far from A: the line is drawn between
-    // them, so they cannot share a run.
+    // The line lies between them.
     let mut scene = scene_of([card(10.0, 10.0, 100.0, 100.0)]);
     scene.push_line(Line {
         from: [300.0, 300.0],
@@ -1236,7 +1172,6 @@ fn a_batch_of_another_kind_ends_the_run() {
     scene.push_quad(card(500.0, 500.0, 100.0, 100.0));
     let (_, _, runs) = pack_cut(&scene, FrameOrdering::Runs);
     assert_eq!(runs, [run_of(0..1, 0..1, 0..4), run_of(1..2, 1..2, 4..8)]);
-    // Two quad batches with nothing between them are one run.
     let mut adjacent = scene_of([card(10.0, 10.0, 100.0, 100.0)]);
     adjacent.new_layer();
     adjacent.push_quad(card(500.0, 500.0, 100.0, 100.0));
@@ -1247,7 +1182,7 @@ fn a_batch_of_another_kind_ends_the_run() {
 #[test]
 fn a_full_strip_list_ends_the_run() {
     assert_eq!(MAX_RUN_PIECES, 64);
-    // Each card keeps 4 strips, so 16 fill the list exactly and the 17th starts a run.
+    // Each card has 4 strips, so 16 cards fill the list.
     let (_, _, sixteen) = pack_cut(&grid_scene(16), FrameOrdering::Runs);
     assert_eq!(sixteen, [run_of(0..16, 0..16, 0..64)]);
     let (_, _, seventeen) = pack_cut(&grid_scene(17), FrameOrdering::Runs);
@@ -1259,9 +1194,7 @@ fn a_full_strip_list_ends_the_run() {
 
 #[test]
 fn list_rows_stay_in_one_run() {
-    // A page fill and 15 rows keep 16 x 4 = 64 strips: one run, for whole-pixel rows and for
-    // every fractional offset of the scroll, because a row's strip reaches the next row's
-    // interior only through pixels the row does not draw.
+    // 16 quads with 4 strips each. A row's strip must not count against the next row at any offset.
     for height in [96.0, 96.7] {
         for offset in [0.0, 0.3, 0.5, 0.9, 0.99] {
             let (packed, _, runs) = pack_cut(&list_scene(offset, height, 15), FrameOrdering::Runs);
@@ -1270,15 +1203,12 @@ fn list_rows_stay_in_one_run() {
             assert_eq!(packed.arrays[kind_index(Kind::Quad)].1, 64);
         }
     }
-    // The 17th quad is past the list's 64 entries.
     let (_, _, runs) = pack_cut(&list_scene(0.3, 96.0, 16), FrameOrdering::Runs);
     assert_eq!(runs.len(), 2);
 }
 
 #[test]
 fn runs_cover_every_piece() {
-    // Whatever the scene and the ordering, the runs partition the quads, the interiors and
-    // the pieces.
     for seed in 0..300 {
         let fuzzed = (SURFACE, generate(seed, false).scene);
         for (surface, scene) in [fuzzed, (CROWD, crowded_scene(seed))] {
@@ -1291,7 +1221,6 @@ fn runs_cover_every_piece() {
 
 #[test]
 fn depth_runs_end_only_at_another_kind() {
-    // Depth orders overlapping quads, so only another kind's batch ends a group.
     let overlap = scene_of([
         card(10.0, 10.0, 100.0, 100.0),
         card(20.0, 20.0, 100.0, 100.0),
@@ -1335,10 +1264,8 @@ fn check_runs_partition(surface: Size, scene: &Scene, ordering: FrameOrdering, s
     assert_eq!(next, counts, "seed {seed}");
 }
 
-/// The surface of the crowded scenes.
 const CROWD: Size = Size { w: 300, h: 300 };
 
-/// Numbers in `[0, 1)` from `seed`.
 fn unit_stream(seed: u64) -> impl FnMut() -> f32 {
     let mut rng = crate::testing::reference::fuzz::SplitMix64::new(seed);
     move || (rng.next_u64() >> 40) as f32 / (1u32 << 24) as f32
@@ -1346,10 +1273,7 @@ fn unit_stream(seed: u64) -> impl FnMut() -> f32 {
 
 #[test]
 fn kept_pieces_hold_every_written_pixel() {
-    // The run list keeps each piece cut to its quad's extent. That is safe only if the cut
-    // pieces and the interior still hold every pixel the quad writes (the reference draws with
-    // exact edges; the extent's room for a device's sub-pixel snap is argued in the module doc,
-    // and the Poco's readback is the proof of it).
+    // The pieces are cut to the quad's extent, which must not lose a pixel.
     let mut written_total = 0;
     for seed in 0..300 {
         let mut unit = unit_stream(seed);
@@ -1401,8 +1325,7 @@ fn kept_pieces_hold_every_written_pixel() {
     );
 }
 
-/// 60 quads at random fractional places, sizes 10 to 130 px, one in five translucent, on
-/// `CROWD`: a pile of overlapping quads, so runs end often.
+/// 60 overlapping quads, one in five translucent.
 fn crowded_scene(seed: u64) -> Scene {
     let mut unit = unit_stream(seed);
     let mut quads = Vec::new();
@@ -1417,9 +1340,7 @@ fn crowded_scene(seed: u64) -> Scene {
 
 #[test]
 fn fuzzed_runs_keep_painters_order() {
-    // In a run the interiors draw before the pieces, so no piece of an earlier quad may lie
-    // under an interior of a later quad of the same run. Every pair is checked, not only the
-    // ones the run's list saw.
+    // An interior must not cover a piece of an earlier quad of its run.
     let mut pairs = 0;
     for seed in 0..300 {
         let scene = crowded_scene(seed);
@@ -1475,8 +1396,7 @@ fn runs_take_a_frame_past_the_limit() {
 #[test]
 fn a_frame_too_big_packs_unsplit() {
     let scene = scene_of([card(10.0, 10.0, 100.0, 100.0)]);
-    // The split quad is 4 strips and an interior: 4 x 96 + 32 = 416 bytes. A slice of 400
-    // keeps the 4 strips and would drop the interior, so the frame is packed whole instead.
+    // The split quad needs 416 bytes. In 400 the strips would fit without the interior.
     let (packed, bytes, runs) = pack_cut_on(PHONE, &scene, 400, FrameOrdering::Runs);
     let ring = Ring::new(400, 1);
     let mut plain_bytes = vec![0u8; 400];
@@ -1491,12 +1411,10 @@ fn a_frame_too_big_packs_unsplit() {
     assert_eq!(bytes, plain_bytes);
     assert!(runs.is_empty());
     assert_eq!(WARN_OPAQUE_SPLIT_SKIPPED, "OpaqueSplitSkipped");
-    // 416 bytes hold the split frame.
     let (fits, _, _) = pack_cut_on(PHONE, &scene, 416, FrameOrdering::Runs);
     assert!(fits.split && !fits.split_skipped);
     assert_eq!(fits.arrays[kind_index(Kind::Quad)].1, 4);
     assert_eq!(fits.arrays[OPAQUE_ARRAY].1, 1);
-    // The depth path follows the same rule.
     let (depth, _, _) = pack_cut_on(PHONE, &scene, 400, FrameOrdering::Depth);
     assert!(!depth.split && depth.split_skipped && !depth.sequenced);
 }
@@ -1519,14 +1437,13 @@ fn the_opaque_array_is_front_to_back() {
     let array = packed.arrays[OPAQUE_ARRAY];
     assert_eq!(array.1, 3);
     let interiors: Vec<OpaqueInstance> = (0..3).map(|i| read_instance(&bytes, array, i)).collect();
-    // The last quad is the nearest, so it comes first: depth LESS rejects what is behind it.
+    // Nearest first.
     let numbers: Vec<u32> = interiors.iter().map(|i| i.sequence).collect();
     assert_eq!(numbers, [3, 2, 1]);
     let quad_fills: Vec<[f32; 4]> = scene.quad_instances().map(|q| q.fill).collect();
     let array_fills: Vec<[f32; 4]> = interiors.iter().map(|i| i.fill).collect();
     assert_eq!(array_fills, [quad_fills[2], quad_fills[1], quad_fills[0]]);
     assert_eq!(interiors[0].rect, [401, 11, 98, 98]);
-    // The strips are written in paint order and carry their quad's number.
     let quads = packed.arrays[kind_index(Kind::Quad)];
     let strip_numbers: Vec<u32> = (0..quads.1)
         .map(|i| read_instance::<QuadInstance>(&bytes, quads, i).sequence)
@@ -1536,7 +1453,7 @@ fn the_opaque_array_is_front_to_back() {
 
 #[test]
 fn runs_keep_the_opaque_array_in_paint_order() {
-    // In runs there is no depth, so interiors that overlap must draw in paint order.
+    // Without depth, overlapping interiors must stay in paint order.
     let fills = [
         Rgba(255, 0, 0, 255),
         Rgba(0, 255, 0, 255),
@@ -1588,7 +1505,7 @@ fn run_splitting_allocates_nothing() {
             surface: PHONE,
             ordering,
         };
-        // The first frame sizes the run list; a frame after it allocates nothing, hashed too.
+        // The first frame sizes the run list.
         pack_split(
             &ring,
             0,
@@ -1614,8 +1531,6 @@ fn run_splitting_allocates_nothing() {
 
 #[test]
 fn a_split_frame_hashes_like_an_unsplit_one() {
-    // The damage identity is the primitive at its draw position, not the pieces it was cut
-    // into: a split frame is hashed with the original instances, without numbers.
     let scene = list_scene(0.3, 96.0, 6);
     let ring = Ring::new(CUT_RING, 2);
     let mut bytes = vec![0u8; CUT_RING as usize];

@@ -1,11 +1,8 @@
-//! A frame whose own damage passes [`MAX_DAMAGE_PERCENT`] mid-walk stops its region work and ends
-//! as full damage, and still hashes every instance so the next frame has a baseline.
-
 use super::*;
 
 const ROWS: usize = 20;
 
-/// 20 rows of 400 x 20 px over the 400 x 400 surface: the first `changed` in green, the rest red.
+/// 20 rows that fill the surface, the first `changed` in green and the rest in red.
 fn rows(changed: usize) -> Scene {
     let mut scene = Scene::default();
     for row in 0..ROWS {
@@ -46,7 +43,6 @@ fn whole_frames_hash_every_instance() {
 fn the_next_frame_compares_with_a_whole_one() {
     let mut tracker = warmed(&rows(0));
     assert_eq!(frame(&mut tracker, &rows(ROWS)), Damage::Full);
-    // One row back to red: only that row differs from the frame before.
     let mut back = Scene::default();
     for row in 0..ROWS {
         let fill = if row == 7 { RED } else { GREEN };
@@ -66,7 +62,7 @@ fn a_frame_past_half_the_surface_allocates_nothing() {
             let own = tracker.track(&scenes[i % 2], facts());
             tracker.region_for_image(Some(tracker.committed()));
             tracker.commit();
-            // Ending the skip run keeps every frame hashed, so every one is walked and saturated.
+            // Otherwise the tracker would stop hashing.
             tracker.end_skip();
             saturated += usize::from(own == Damage::Full);
             hashed += hash_calls() - before;

@@ -1,5 +1,5 @@
-//! The fontconfig calls over a fake library: C functions written here that hand out counted
-//! objects, so each is seen destroyed once, and answers as a broken library could give them.
+//! The fontconfig calls against a fake library: C functions that hand out counted objects and can
+//! give broken answers.
 
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_int, c_uchar, c_void};
@@ -11,15 +11,13 @@ use super::{
 };
 use crate::fonts::{SortedFont, SortedFonts};
 
-/// A failure no function of fontconfig used here gives for a match.
+/// Any result other than a match.
 const NO_MATCH: c_int = 1;
 
-/// The addresses of the config and the pattern `sort` makes, never read, and unlike each other so
-/// one passed for the other is seen.
+/// Never read. They differ, so passing one for the other is noticed.
 const CONFIG: *mut FcConfig = ptr::without_provenance_mut(0x1000);
 const PATTERN: *mut FcPattern = ptr::without_provenance_mut(0x2000);
 
-/// One font of the fake answer.
 #[derive(Clone)]
 struct Font {
     file: Option<&'static CStr>,
@@ -35,15 +33,14 @@ const SANS: Font = Font {
     languages: &[c"ja", c"zh-tw"],
 };
 
-/// What the fake library does and has done on this thread.
 #[derive(Default)]
 struct Fake {
     fonts: Vec<Font>,
-    /// The patterns of the answer: pointers to its fonts, then nulls.
+    /// Pointers to the fonts of the answer, then nulls.
     patterns: Vec<*mut FcPattern>,
-    /// `nfont`, when it is not the count of `patterns`.
+    /// `nfont`, if it is not the length of `patterns`.
     count: Option<c_int>,
-    /// The function that fails, by its name here.
+    /// The name of the function that fails.
     fails: &'static str,
     calls: Vec<String>,
 }
@@ -52,7 +49,7 @@ thread_local! {
     static FAKE: RefCell<Fake> = RefCell::new(Fake::default());
 }
 
-/// Logs `call`, and says whether it succeeds.
+/// Logs `call` and returns whether it succeeds.
 fn called(call: &str) -> bool {
     FAKE.with_borrow_mut(|fake| {
         fake.calls.push(call.to_owned());
@@ -60,9 +57,8 @@ fn called(call: &str) -> bool {
     })
 }
 
-/// [`called`] for a call whose arguments are `right`; else it is logged as one with wrong
-/// arguments, which no test expects. An assertion here would abort the test binary: a panic does
-/// not leave a C function.
+/// Like [`called`], but logs a call with wrong arguments as such. An assertion here would abort the
+/// process, because a panic cannot leave a C function.
 fn called_with(call: &str, right: bool) -> bool {
     if right {
         called(call)
@@ -84,7 +80,7 @@ extern "C" fn config_destroy(config: *mut FcConfig) {
 }
 
 extern "C" fn substitute(config: *mut FcConfig, pattern: *mut FcPattern, kind: c_int) -> c_int {
-    // 0 is `FcMatchPattern`; the other kinds run other rules of the configuration.
+    // `kind` 0 is `FcMatchPattern`.
     let right = config == CONFIG && pattern == PATTERN && kind == 0;
     c_int::from(called_with("substitute", right))
 }
@@ -128,7 +124,7 @@ unsafe extern "C" fn font_sort(
     wanted: *mut *mut FcCharSet,
     result: *mut c_int,
 ) -> *mut FcFontSet {
-    // 1 is `FcTrue`: the list is trimmed.
+    // `trim` 1 is `FcTrue`.
     let right = config == CONFIG && pattern == PATTERN && trim == 1;
     if !called_with("sort", right && wanted.is_null() && !result.is_null()) {
         return ptr::null_mut();
@@ -149,24 +145,22 @@ unsafe extern "C" fn font_sort(
 
 unsafe extern "C" fn set_destroy(set: *mut FcFontSet) {
     called("-set");
-    // SAFETY: `font_sort` made it with `Box::into_raw`, and it is destroyed once (a second time
-    // is what the tests look for in the calls).
+    // SAFETY: `font_sort` made it with `Box::into_raw`. The tests check in the calls that it is
+    // destroyed once.
     drop(unsafe { Box::from_raw(set) });
 }
 
-/// Whether a getter is asked for the first value of `object`. For another object or value the
-/// getters answer [`NO_MATCH`], as fontconfig does for one a pattern does not have.
+/// Whether the first value of `object` is asked for. For anything else the getters answer
+/// [`NO_MATCH`], as fontconfig does for a missing value.
 ///
-/// # Safety
-/// `name` is NUL-terminated.
+/// # Safety `name` is NUL-terminated.
 unsafe fn asks_for(object: &CStr, name: *const c_char, n: c_int) -> bool {
-    // SAFETY: the caller's duty.
+    // SAFETY: the caller guarantees a NUL-terminated name.
     unsafe { CStr::from_ptr(name) == object && n == 0 }
 }
 
-/// The fake font behind `pattern`.
 fn font_of(pattern: *const FcPattern) -> Font {
-    // SAFETY: the patterns of the answer point to the fonts `with_fonts` keeps alive.
+    // SAFETY: the patterns of the answer point to the fonts that `with_fonts` keeps alive.
     unsafe { (*pattern.cast::<Font>()).clone() }
 }
 
@@ -229,7 +223,7 @@ unsafe extern "C" fn has_lang(set: *const FcLangSet, language: *const c_uchar) -
     // SAFETY: `SortedSet::tags` passes a NUL-terminated language.
     let language = unsafe { CStr::from_ptr(language.cast()) };
     let languages = font_of(set.cast()).languages;
-    // 1: the language in another territory, which is not this one.
+    // 1 means the same language in another territory.
     c_int::from(!languages.contains(&language))
 }
 
@@ -268,10 +262,10 @@ const SYMBOLS: [(&CStr, *const ()); 14] = [
     (c"FcFontSetDestroy", set_destroy as *const ()),
 ];
 
-/// The function an older fontconfig lacks.
+/// Missing in older versions of fontconfig.
 const CONFIG_DEFAULTS: &CStr = c"FcConfigSetDefaultSubstitute";
 
-/// The fake library as [`Library::open`] finds it, without the function `missing`.
+/// The fake library without the function `missing`.
 fn library_without(missing: &CStr) -> Option<Library> {
     let address = |name: &CStr| {
         let found = SYMBOLS.iter().find(|(n, _)| *n == name && *n != missing);
@@ -279,12 +273,12 @@ fn library_without(missing: &CStr) -> Option<Library> {
             function.cast_mut().cast::<c_void>()
         })
     };
-    // SAFETY: each address is null or the fake function of that name, which has its C signature
-    // (`FAKE_LIBRARY` takes each one in the field of that name) and is part of this binary.
+    // SAFETY: each address is null or the fake function of that name, which has the C signature of
+    // the field it is assigned to in `FAKE_LIBRARY`, and is part of this binary.
     unsafe { Library::from_symbols(address) }
 }
 
-/// Sets the fake library up with `fonts` and `nulls` null patterns after them.
+/// Sets up the fake library with `fonts`, followed by `nulls` null patterns.
 fn with_fonts(fonts: Vec<Font>, nulls: usize) {
     FAKE.with_borrow_mut(|fake| {
         *fake = Fake::default();
@@ -301,10 +295,9 @@ fn calls() -> Vec<String> {
     FAKE.with_borrow(|fake| fake.calls.clone())
 }
 
-/// A font's file, index, format and tags.
+/// File, index, format and tags.
 type Parts = (Vec<u8>, i32, Vec<u8>, Vec<&'static str>);
 
-/// What a font of the answer reads as.
 fn read(font: Option<SortedFont>) -> Option<Parts> {
     font.map(|font| (font.file, font.index, font.format, font.tags))
 }
@@ -327,7 +320,7 @@ fn every_object_is_destroyed_once() {
     assert_eq!(calls()[before.len()..], ["-set", "-config"]);
 }
 
-/// With our config named, fontconfig does not load one of its own beside it.
+/// Otherwise fontconfig would load a config of its own.
 #[test]
 fn the_defaults_come_from_our_config() {
     with_fonts(vec![SANS], 0);
@@ -434,7 +427,7 @@ fn a_string_is_read_within_its_bound() {
     let (exact, over) = unsafe { (copy_bounded(text, 8), copy_bounded(text, 7)) };
     assert_eq!(exact.as_deref(), Some(b"TrueType".as_slice()));
     assert_eq!(over, None);
-    // No NUL in reach: exactly `max + 1` bytes are readable, so a longer read is out of bounds.
+    // Exactly `max + 1` bytes are readable, so a longer read is out of bounds.
     let endless = [b'a'; MAX_FORMAT_BYTES + 1];
     // SAFETY: `max + 1` bytes are readable.
     let read = unsafe { copy_bounded(endless.as_ptr(), MAX_FORMAT_BYTES) };

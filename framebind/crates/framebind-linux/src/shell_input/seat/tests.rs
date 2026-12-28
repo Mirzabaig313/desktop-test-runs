@@ -1,5 +1,4 @@
-//! The seat's input through the driver to an app: what a click, a right click, a wheel notch, a
-//! touchpad and a finger do, and that nothing stays open however it ends.
+//! The pointer and touches through the driver to an app.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -32,7 +31,6 @@ const T: i64 = FRAME_NS * 300;
 const ON: (f64, f64) = (50.0, 50.0);
 const BESIDE: (f64, f64) = (500.0, 500.0);
 
-/// A seat with a pointer, a keyboard and a touch screen.
 const BOTH: Devices = Devices {
     pointer: true,
     keyboard: true,
@@ -41,7 +39,7 @@ const BOTH: Devices = Devices {
 
 type Seen = Rc<RefCell<Vec<String>>>;
 
-/// A window whose app writes down what its target, a box of 100 dp, gets.
+/// A window whose app records what its target, a box of 100 dp, gets.
 struct Window {
     fixture: Fixture,
     seen: Seen,
@@ -130,7 +128,7 @@ fn window() -> Window {
 }
 
 impl Window {
-    /// Sends `signals` as one read, 10 ms after what was sent before; the last answer.
+    /// Sends `signals` as one read, 10 ms after the last one.
     fn pointer(&mut self, signals: &[PointerSignal]) -> Option<NextWake> {
         self.now_ns += 10_000_000;
         let mut next = None;
@@ -202,7 +200,6 @@ impl Window {
     }
 }
 
-/// A window with the left button down on the target.
 fn pressed() -> Window {
     let mut window = window();
     window.enter(ON);
@@ -211,7 +208,6 @@ fn pressed() -> Window {
     window
 }
 
-/// A window with a finger's scroll open on the target.
 fn scrolling() -> Window {
     let mut window = window();
     window.enter(ON);
@@ -224,7 +220,6 @@ fn scrolling() -> Window {
     window
 }
 
-/// A window with a finger down on the target.
 fn touched() -> Window {
     let mut window = window();
     window.touch_down(5, ON);
@@ -232,9 +227,8 @@ fn touched() -> Window {
     window
 }
 
-/// The pointer comes back and clicks, then a finger taps: all of it reaches the target. The
-/// right click comes first: a press left open in the app would block it, where a left press ends
-/// that one by itself.
+/// Clicks and taps the target after the pointer comes back. The right click goes first: a press
+/// left open in the app would block it, while a left press resets the app.
 fn still_takes_input(window: &mut Window) {
     window.fixture.driver.devices(BOTH, window.now_ns);
     window.enter(ON);
@@ -574,7 +568,7 @@ fn pointer_motion_makes_no_heap_operation() {
         y: 400.0,
     };
     driver.pointer(enter, T);
-    // The first move gives the lists their room.
+    // The first move allocates.
     hover(driver, 1, 300.0);
     let _serial = heap::exclusive();
     let mut answers = None;
@@ -607,9 +601,7 @@ fn an_app_with_no_curve_decays() {
     assert_eq!(curve, FlingCurve::Decay);
 }
 
-// ---- what comes between a press and its frame ----
-
-/// A press of the left button whose frame has not come.
+/// A press whose frame has not come.
 fn half_pressed() -> Window {
     let mut window = window();
     window.enter(ON);
@@ -752,9 +744,6 @@ fn a_panic_while_input_ends_closes_the_window() {
     }
 }
 
-// ---- the speed of a drag whose events were read late ----
-
-/// One step of a drag.
 #[derive(Clone, Copy)]
 enum Drag {
     Down,
@@ -804,7 +793,7 @@ fn finger_drag(fixture: &mut Fixture, step: Drag, time_ms: u32, y: f64, now_ns: 
     fixture.driver.touch(TouchSignal::Frame, now_ns);
 }
 
-/// A window whose root pans, and the velocity its last pan ended with, in dp/s.
+/// A window whose root pans, and the velocity of its last pan in dp/s.
 fn panning() -> (Fixture, Rc<Cell<Option<f32>>>) {
     let ended: Rc<Cell<Option<f32>>> = Rc::default();
     let kept = Rc::clone(&ended);
@@ -830,9 +819,8 @@ fn panning() -> (Fixture, Rc<Cell<Option<f32>>>) {
     (fixture, ended)
 }
 
-/// The release velocity of a drag of 2 px every 10 ms, 200 px/s, whose first event is stamped
-/// `first_ms`. The first `live` steps are read as they happen, the other ones together, each a
-/// little after the one before.
+/// The release velocity of a drag at 200 px/s, 2 px every 10 ms. The first event is stamped
+/// `first_ms`. The first `live` steps are read as they happen, the others together.
 fn drag_velocity(send: SendDrag, first_ms: u32, live: u32) -> f32 {
     const STEPS: u32 = 60;
     const STEP_MS: u32 = 10;
@@ -860,9 +848,9 @@ fn drag_velocity(send: SendDrag, first_ms: u32, live: u32) -> f32 {
     ended.get().expect("the pan ended")
 }
 
-/// A stamp on no clock the host knows.
+/// A time on no clock the host knows.
 const OWN_BASE_MS: u32 = 4_000_000_000;
-/// The frame clock's own ms at `T`, which a compositor's stamps are in practice.
+/// The frame clock's own milliseconds at `T`, which compositors use in practice.
 const CLOCK_MS: u32 = (T / 1_000_000) as u32;
 
 #[test]

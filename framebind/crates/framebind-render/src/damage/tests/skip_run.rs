@@ -1,11 +1,7 @@
-//! The skip state: a run of whole frames stops being hashed, a probe looks again, and every frame
-//! that was not hashed is full damage, as is the frame after it.
-
 use super::*;
 use crate::damage::skip::{MAX_SKIPPED_FRAMES, MIN_SKIPPED_FRAMES, MIN_WHOLE_FRAMES_TO_SKIP};
 
-/// A frame of a list: a full-surface pane in `pane` and a 20 px marker on one of four places.
-/// Changing the pane changes the whole surface; moving the marker changes two small boxes.
+/// Changing the pane damages the whole surface, moving the marker two small boxes.
 fn scene_of(pane: Rgba, marker: u32) -> Scene {
     let mut scene = Scene::default();
     scene.push_quad(quad(0.0, 0.0, 400.0, 400.0, pane));
@@ -13,15 +9,11 @@ fn scene_of(pane: Rgba, marker: u32) -> Scene {
     scene
 }
 
-/// What one frame of a sequence did.
 struct Step {
-    /// Whether any instance was hashed.
     hashed: bool,
-    /// The frame's own damage.
     own: Damage,
 }
 
-/// A tracker fed a sequence of frames, each committed.
 struct Run {
     tracker: DamageTracker,
     pane: bool,
@@ -29,7 +21,6 @@ struct Run {
 }
 
 impl Run {
-    /// A tracker that has drawn its first frame (full damage, by the rules).
     fn new() -> Self {
         let mut run = Self {
             tracker: DamageTracker::new(),
@@ -44,32 +35,30 @@ impl Run {
         scene_of(if self.pane { RED } else { GREEN }, self.marker)
     }
 
-    /// A frame that changes the whole surface.
+    /// Changes the whole surface.
     fn whole(&mut self) -> Step {
         self.pane = !self.pane;
         self.frame(facts())
     }
 
-    /// A frame that moves the marker only.
+    /// Moves the marker.
     fn small(&mut self) -> Step {
         self.marker = (self.marker + 1) % 4;
         self.frame(facts())
     }
 
-    /// The frame as it is, with `facts`.
     fn frame(&mut self, facts: FrameFacts) -> Step {
         let step = self.begin(facts);
         assert!(self.tracker.commit().is_some());
         step
     }
 
-    /// The frame as it is, tracked and left pending.
+    /// Leaves the frame pending.
     fn begin(&mut self, facts: FrameFacts) -> Step {
         self.begin_scene(&self.scene(), facts)
     }
 
-    /// `scene`, tracked and left pending. Checks that the packer's question
-    /// ([`DamageTracker::skips_next`]) agrees with what the tracker then does.
+    /// Checks that [`DamageTracker::skips_next`] predicts what the tracker does.
     fn begin_scene(&mut self, scene: &Scene, facts: FrameFacts) -> Step {
         let asked = self.tracker.skips_next(&facts);
         let before = hash_calls();
@@ -79,8 +68,7 @@ impl Run {
         Step { hashed, own }
     }
 
-    /// Whole frames until a skip run has passed and its probe (two hashed frames, both whole):
-    /// how many frames the run skipped.
+    /// Draws whole frames through a skip run and its probe, and returns the length of the run.
     fn skipped_run(&mut self) -> u32 {
         let mut skipped = 0;
         while !self.whole().hashed {
@@ -91,7 +79,6 @@ impl Run {
         skipped
     }
 
-    /// Two whole frames in a row, which start a skip run.
     fn start_skip_run(&mut self) {
         for _ in 0..MIN_WHOLE_FRAMES_TO_SKIP {
             assert!(self.whole().hashed);
@@ -139,9 +126,7 @@ fn the_frame_after_a_skip_is_full_damage() {
     for _ in 0..MIN_SKIPPED_FRAMES {
         assert!(!run.whole().hashed);
     }
-    // The last frame of the run was not hashed and the frame after it is hashed: it has nothing
-    // to compare with. It is the scene the last hashed frame drew, which the stale hashes would
-    // read as unchanged.
+    // The scene of the last hashed frame, which stale hashes would take for unchanged.
     let probe = run.begin_scene(&last_hashed, facts());
     assert!(probe.hashed);
     assert_eq!(probe.own, Damage::Full);
@@ -161,14 +146,12 @@ fn no_region_is_drawn_against_skipped_frames() {
         last_run_frame,
         before_the_run + u64::from(MIN_SKIPPED_FRAMES)
     );
-    // The probe's baseline frame, small as it is.
     run.begin(facts());
     for last in [before_the_run, first_run_frame, last_run_frame] {
         assert_eq!(run.tracker.region_for_image(Some(last)), Damage::Full);
     }
     run.tracker.commit();
-    // The compared probe frame is small, but an image one frame behind still holds the
-    // baseline's full damage, and the one that was drawn with the baseline holds a region.
+    // An image one frame behind still needs the full damage of the frame before.
     run.begin(facts());
     assert_eq!(
         run.tracker.region_for_image(Some(last_run_frame)),
@@ -216,7 +199,7 @@ fn small_damage_restarts_the_short_run() {
     for _ in 0..8 {
         assert!(!run.whole().hashed);
     }
-    // The probe is small: hashing goes on, and the next run of whole frames starts at 4.
+    // The probe is small, so the next run is short again.
     assert!(run.small().hashed);
     assert!(run.small().hashed);
     run.start_skip_run();
@@ -228,7 +211,6 @@ fn a_small_frame_breaks_the_streak() {
     let mut run = Run::new();
     assert!(run.whole().hashed);
     assert!(run.small().hashed);
-    // One whole frame since the small one: that is one whole frame, not two in a row.
     assert!(run.whole().hashed);
     assert!(run.whole().hashed);
     assert!(
@@ -255,12 +237,11 @@ fn upload_frames_leave_the_streak_alone() {
     };
     let mut run = Run::new();
     assert!(run.whole().hashed);
-    // Full by the rules, which says nothing about what changed.
+    // Full damage because of the upload, which says nothing about the content.
     assert!(run.frame(uploading).hashed);
     assert!(run.whole().hashed);
     assert!(!run.whole().hashed);
 
-    // Upload frames alone never start a run.
     let mut run = Run::new();
     for _ in 0..10 {
         run.pane = !run.pane;
@@ -323,7 +304,6 @@ fn a_skip_run_allocates_nothing() {
     let mut tracker = DamageTracker::new();
     let mut skipped = 0;
     let ops = heap_ops(|| {
-        // Whole frames through three skip runs and their probes, then small frames.
         for i in 0..60 {
             let before = hash_calls();
             tracker.track(&wholes[i % 2], facts());

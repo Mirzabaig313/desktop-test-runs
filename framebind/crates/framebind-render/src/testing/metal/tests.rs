@@ -1,6 +1,4 @@
-//! The public Metal handle: it returns the frame it drew, and a skipped frame, a ring overflow
-//! and an unusable surface are errors. A device test starts with `Renderer::new`, so a machine
-//! without a device fails it unless `FRAMEBIND_METAL_TESTS=skip` asks to skip.
+//! The public Metal handle.
 
 use std::mem::size_of;
 
@@ -44,8 +42,7 @@ fn draw_returns_the_frame_it_drew() {
 fn a_fallback_surface_draws_its_quad() {
     use crate::metal::tests::assert_within_metal_bound;
     use crate::test_support::glass_page;
-    // A surface that may only draw its fallback is its fallback quad in its place, and the
-    // reference's within the Metal bound. The surfaces drawn as glass are in `glass_pass.rs`.
+    // The surfaces drawn as glass are in `glass_pass.rs`.
     let Some(mut renderer) = Renderer::new(surface(96)).expect("a Metal renderer") else {
         return;
     };
@@ -74,7 +71,7 @@ fn a_fifth_glass_layer_is_no_error() {
     };
     let mut scene = Scene::default();
     for i in 0..5 {
-        // A label on each, which the next one's blur reads: so each is a layer of its own.
+        // The label is under the next one's blur, so each surface is a layer of its own.
         let y = 4.0 + 16.0 * i as f32;
         scene.push_glass(glass_at(rect(4.0, y, 80.0, 14.0)));
         scene.push_quad(quad(8.0, y, 30.0, 12.0, Rgba(200, 40, 40, 255)));

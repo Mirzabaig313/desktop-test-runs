@@ -1,5 +1,5 @@
-//! The decode's steps against a scripted platform: which calls are made, in which order, and
-//! what each refusal answers.
+//! A decode against a scripted platform: which calls it makes, in which order, and what each
+//! refusal answers.
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,7 +17,6 @@ use super::plan::{
 use super::{DecoderCalls, decode_picture, picture_header};
 use crate::test_support::heap;
 
-/// One call the decode made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
     Create,
@@ -32,8 +31,7 @@ enum Call {
     Delete,
 }
 
-/// A platform decoder that answers what the test set, and records every call. Recording
-/// allocates nothing, so a test can count the decode's own heap operations.
+/// Answers what the test set and records every call, without allocating.
 struct Script {
     create: i32,
     sides: (i32, i32),
@@ -41,12 +39,11 @@ struct Script {
     format: i32,
     color_space: i32,
     sampled: Result<(i32, i32), i32>,
-    /// The answers of the first and the second `set_target_size`.
+    /// For the first and the second `set_target_size`.
     targets: [i32; 2],
-    /// The smallest row stride; `None` answers 4 bytes a pixel of the set width.
+    /// `None` answers 4 bytes a pixel of the set width.
     stride: Option<usize>,
     decode: i32,
-    /// Cancels the token during this call.
     cancel_during: Option<Call>,
     panic_in_decode: bool,
     cancel: CancelToken,
@@ -55,7 +52,7 @@ struct Script {
 }
 
 impl Script {
-    /// A source of `width` by `height` px every call succeeds on; no sampled size is close.
+    /// Every call succeeds, and no sampled size is close.
     fn new(width: i32, height: i32) -> Script {
         Script {
             create: SUCCESS,
@@ -174,8 +171,8 @@ fn header(script: &Script) -> Result<ImageHeader, ImageError> {
     picture_header(script, FILE, &script.cancel)
 }
 
-/// The heap operations of one decode. The token's lock is taken once before the count: the
-/// standard library may allocate it at its first use.
+/// Heap operations of one decode. The standard library may allocate the token's lock at its first
+/// use, so it is taken before the count.
 fn decode_ops(script: &Script) -> (Result<(), ImageError>, u64) {
     assert!(!script.cancel.is_cancelled());
     let mut result = Ok(());
@@ -248,12 +245,11 @@ fn a_header_side_past_the_cap_is_refused() {
 
 #[test]
 fn the_pixel_count_cap_is_checked_before_allocating() {
-    // Each side is within its own cap; together they pass 108,000,000 px.
+    // Each side is within its cap, but together they pass 108,000,000 px.
     let script = Script::new(32_768, 32_768);
     let (refused, ops) = decode_ops(&script);
     assert_eq!(refused, Err(ImageError::TooManyPixels));
     assert_eq!(ops, 0, "a refused header makes no buffer");
-    // The cap itself passes.
     assert!(read_header((12_000, 9_000)).is_ok());
     assert!(read_header((12_000, 9_001)).is_err());
 }
@@ -294,7 +290,7 @@ fn a_close_sampled_size_is_used() {
 
 #[test]
 fn the_sampled_size_is_checked_again() {
-    // For the 1024 by 768 target: past the ask, no size at all, and a step or more short.
+    // Past the ask, no size at all, and a step or more short.
     for answer in [
         (1025, 750),
         (1000, 1025),
@@ -330,7 +326,7 @@ fn the_sampled_size_is_checked_again() {
 
 #[test]
 fn a_small_target_is_not_halved() {
-    // 50 px is within a step of 64 px, and more than an eighth short of it.
+    // Within a step of 64 px, but more than an eighth short.
     let script = Script {
         sampled: Ok((50, 50)),
         ..Script::new(100, 100)
@@ -359,7 +355,7 @@ fn the_stride_is_checked_against_the_minimum() {
     }
 }
 
-/// Every failure code, and codes the header does not name, with the error each gives.
+/// With codes the NDK's header does not name.
 const FAILURES: [(i32, ImageError); 14] = [
     (INCOMPLETE, ImageError::Malformed),
     (ERROR, ImageError::Malformed),
@@ -442,7 +438,7 @@ fn an_invalid_scale_retries_once() {
         targets: [INVALID_SCALE, second],
         ..Script::new(100, 100)
     };
-    // The sampled size, far from the target, is taken only after the refusal.
+    // Far from the target, so only taken after the refusal.
     let script = refused_once((50, 50), SUCCESS);
     let image = decode(&script, 64).expect("the second size is taken");
     assert_eq!(sides(&image), (50, 50));
@@ -457,7 +453,7 @@ fn an_invalid_scale_retries_once() {
     assert_eq!(decode(&script, 64).err(), Some(ImageError::Unsupported));
     assert_eq!(script.targets_set(), [(64, 64)]);
 
-    // The sampled size was the first one set: there is no other to try.
+    // The sampled size was the first one set, so there is no other to try.
     let script = refused_once((60, 60), SUCCESS);
     assert_eq!(decode(&script, 64).err(), Some(ImageError::Unsupported));
     assert_eq!(script.targets_set(), [(60, 60)]);
@@ -514,7 +510,6 @@ fn a_cancelled_token_stops_the_decode() {
     assert_eq!(header(&script), Err(ImageError::Cancelled));
     assert_eq!(*script.calls.borrow(), []);
 
-    // Cancelled during a call: that call ends, and no later step runs.
     let decoding = Call::Decode {
         stride: 160,
         len: 4800,

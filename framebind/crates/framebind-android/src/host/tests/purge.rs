@@ -1,5 +1,4 @@
-//! The move to the background with TalkBack's adapter: the adapter is replaced and
-//! accessibility stays on.
+//! The move to the background replaces TalkBack's adapter and keeps accessibility on.
 
 use super::*;
 use framebind_core::testing::AppCounts;
@@ -8,8 +7,7 @@ use framebind_core::{Rgba, Urgency, Visual, announce};
 const SHOWN: Rgba = Rgba(250, 250, 250, 255);
 const AWAY: Rgba = Rgba(20, 20, 20, 255);
 
-/// An app with a line of text on a background that follows `Env::foreground` (`SHOWN`, or
-/// `AWAY` once it left the screen), so the move to the background draws a frame.
+/// The background follows `Env::foreground`, so the move to the background draws a frame.
 fn vault() -> AppConfig {
     AppConfig::new(move || {
         move |cx: &mut BuildCx| -> ElementId {
@@ -26,29 +24,21 @@ fn vault() -> AppConfig {
     })
 }
 
-/// A host of [`vault`] on a fake that keeps its scenes as Vulkan does, after its first frame.
+/// On a fake that keeps its scenes as Vulkan does, after the first frame.
 fn vault_host() -> (Host, Probe) {
-    let (mut host, _) = host_with(vault());
-    assert!(host.config(DENSITY, 1.0, 0, false));
-    let (mut fake, probe) = FakeBackend::new();
-    fake.recycles = true;
-    host.attach(Box::new(fake), SIZE);
+    let (mut host, probe, _) = recycling_with(vault());
     let (_, d) = draw(&mut host, &probe, 0);
     assert!(d.glyphs > 0, "the text shows");
     (host, probe)
 }
 
-/// The move to the background, and its masked frame (on `AWAY`).
 fn leave(host: &mut Host, probe: &Probe) {
     host.foreground(false);
     let masked = probe.drawn.recv_timeout(WAIT).expect("the masked frame");
     assert_eq!(masked.clear, AWAY);
 }
 
-/// The adapter, with its copy of what was shown, goes for a fresh one, which takes no tree
-/// until a service asks for a node. Accessibility stays on: an announcement after the return
-/// is kept. (That the masked tree's events still wait for the flush after `nativeForeground`
-/// is `background_hands_the_masked_tree_over_at_once`.)
+/// An announcement after the return shows that accessibility stayed on.
 #[test]
 fn background_replaces_the_adapter_and_keeps_accessibility() {
     let (mut host, probe) = vault_host();

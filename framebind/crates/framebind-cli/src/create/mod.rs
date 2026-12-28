@@ -1,34 +1,14 @@
-//! `framebind create <folder> [--id <id>] [--name <label>] [--platforms <list>] [--offline]`:
-//! writes a new app from the template into a folder that does not exist or is empty, then makes
-//! its `Cargo.lock` with `cargo generate-lockfile` (the Gradle plugin runs cargo with
-//! `--locked --offline`), unless `--offline` leaves the lock for the first build.
+//! `framebind create <folder>`: writes a new app from the template, then makes its `Cargo.lock`,
+//! which the Gradle plugin needs.
 //!
-//! `--platforms` takes `android`, `ios`, `mac`, `linux` and `windows` joined by commas (all five by
-//! default), and the app gets the files of those platforms only: the Android half (`android/`, the
-//! `-android` crate and `framebind-app.properties`, the Android manifest the Gradle build reads),
-//! the Apple half (the `-apple` crate, `apple/FramebindHost`, the shell's copy, `apple/App`
-//! with an `iOS` folder for `ios` and a `macOS` folder for `mac`, and `framebind-apple.properties`,
-//! the Apple settings only this tool reads) and the desktop half for Linux and Windows (the
-//! `-desktop` crate, a program, and `framebind-desktop.properties`; for `windows` also the crate's
-//! build script, its icon and `.cargo/config.toml`, for `linux` its icon). The platforms are not stored: they follow from the
-//! files. The one id given (or made) is the application id, and its bundle identifier is the same
-//! with `-` for each `_`; the desktop app id is the id unchanged; the id passes the same checks whichever platforms the app has. The
-//! files are text and bytes, so every host system writes the Apple half too; building it needs a
-//! Mac.
+//! The app gets only the files of the platforms it is for. Its platforms are not stored: they
+//! follow from its settings files.
 //!
-//! Exit 64 for a refused crate name, id, label or platforms list (before anything is written); 2 for a folder
-//! that is not new or empty, cannot be read or cannot be made (nothing is written then), and for
-//! a missing cargo; 1 for a file that cannot be written and for a failed
-//! `cargo generate-lockfile`. Once the files are written they stay. Every line it prints is a
-//! fixed sentence: no folder, id or label the developer gave.
+//! `create` never writes over a file. The folder must be new or empty, and [`System::write_new`]
+//! refuses anything at a file's path, a link too. Folders are made with `create_dir_all`, which
+//! does follow a link.
 //!
-//! `create` never writes over anything: the folder is checked to be new or empty first, and each
-//! file is written with `System::write_new`, which refuses any entry already at its path, a link
-//! included, so no file is written through a link. The limit: the app's folder and the folders
-//! inside it are made with `create_dir_all`, which follows a link already in the path. A link
-//! the developer gave as the folder (one to an empty folder) takes the app into its target, and
-//! a link that another program puts inside the new folder between the check and the writes can
-//! take a subfolder elsewhere, though never over an existing file.
+//! No message quotes the folder, the id or the label.
 
 mod files;
 pub(crate) mod icon;
@@ -39,7 +19,7 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-/// The template's filling, which the tests of `add` use to start from the files `create` writes.
+/// For the tests of `add`, which start from a new app.
 #[cfg(test)]
 pub(crate) use render::fill;
 
@@ -60,17 +40,14 @@ use render::{Rendered, render};
 
 use crate::project::platforms::Platforms;
 
-/// Printed when the id is under `com.example`.
+/// Printed for an id under `com.example`.
 const STORE_WARNING: &str = "The application id is under com.example, which app \
     stores refuse: give the app an id of your own before you publish it (README.md says where).";
 
-/// Printed once the app's files are written.
 const WRITTEN: &str = "Wrote the new app's files.\n";
 
-/// Printed once `cargo generate-lockfile` has made the lock.
 const LOCK_MADE: &str = "Wrote Cargo.lock.\n";
 
-/// Runs `create`, printing its lines on standard output as each step ends.
 pub(crate) fn run(
     options: &CreateOptions,
     verbose: bool,
@@ -79,8 +56,7 @@ pub(crate) fn run(
     create(options, verbose, system, &mut output::write_out)
 }
 
-/// The steps of `create`, each line it prints passed to `print`: the names checked, the files
-/// rendered and written, then the lock.
+/// The steps of `create`. `print` gets each line it prints.
 fn create(
     options: &CreateOptions,
     verbose: bool,
@@ -120,8 +96,7 @@ fn create(
     print(&next_steps(system.os(), platforms))
 }
 
-/// `--platforms` as the platforms it names; every platform when it is not given. A list that is
-/// none (an empty one, an unknown word, a repeat, a space) is a bad argument.
+/// Every platform when the option is not given.
 fn check_platforms(given: Option<&str>) -> Result<Platforms, Failure> {
     let Some(list) = given else {
         return Ok(Platforms::ALL);
@@ -134,8 +109,6 @@ fn check_platforms(given: Option<&str>) -> Result<Platforms, Failure> {
     })
 }
 
-/// The app's folder as an absolute path: `folder` as given when absolute, else inside the
-/// folder the tool was started in.
 fn app_folder(system: &dyn System, folder: &Path) -> Result<PathBuf, Failure> {
     let current = system
         .current_dir()
@@ -143,8 +116,7 @@ fn app_folder(system: &dyn System, folder: &Path) -> Result<PathBuf, Failure> {
     Ok(current.join(folder))
 }
 
-/// Refuses a folder that exists and is not an empty folder (a file there too), and one that
-/// cannot be listed: `create` never writes over anything.
+/// Refuses anything but a missing or an empty folder.
 fn check_folder(system: &dyn System, root: &Path) -> Result<(), Failure> {
     if !system.exists(root) {
         return Ok(());
@@ -165,8 +137,7 @@ fn check_folder(system: &dyn System, root: &Path) -> Result<(), Failure> {
     }
 }
 
-/// Writes each file under `root` as a new file, with its folders, and gives the executable ones
-/// their bits. An entry already at a file's path stops the writing: it is left as it is.
+/// Stops at the first file that cannot be written. The files before it stay.
 fn write_files(system: &dyn System, root: &Path, files: &[Rendered]) -> Result<(), Failure> {
     let cannot_write = |error: io::Error| {
         Failure::step_failed(if error.kind() == io::ErrorKind::AlreadyExists {
@@ -189,9 +160,7 @@ fn write_files(system: &dyn System, root: &Path, files: &[Rendered]) -> Result<(
     Ok(())
 }
 
-/// `cargo generate-lockfile` in the new workspace, its output on the terminal. cargo is found as
-/// the Gradle plugin finds it, and runs with the plugin's environment (`rust_probe`), so the
-/// rustup shim installs no toolchain on its own.
+/// Makes the lock with cargo's output on the terminal.
 fn make_lock(system: &dyn System, verbose: bool, root: &Path) -> Result<(), Failure> {
     let Some(cargo) = cargo(system) else {
         return Err(Failure::setup(NO_CARGO));

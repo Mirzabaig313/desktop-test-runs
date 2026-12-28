@@ -1,12 +1,11 @@
-//! The Swift shell read as text, for the tests of its wiring: it has no test target of its own.
+//! The Swift shell read as text.
 
 use std::fs;
 use std::path::Path;
 
-/// The folder of the shell's sources.
 const SHELL: &str = "../../apple/FramebindHost/Sources/FramebindHost";
 
-/// The code of the shell's file at `file`, such as `macOS/HostApp.swift`, with every `//` comment cut.
+/// `file` without its `//` comments.
 pub fn code_of(file: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SHELL).join(file);
     let source =
@@ -18,7 +17,7 @@ pub fn code_of(file: &str) -> String {
         .join("\n")
 }
 
-/// The body of the first function whose code holds `head`, from its `{` to the matching `}`.
+/// The body of the first function that holds `head`, with its braces.
 pub fn body_of<'a>(code: &'a str, head: &str) -> &'a str {
     let at = code
         .find(head)
@@ -40,9 +39,8 @@ pub fn comes_before(body: &str, first: &str, then: &str) -> bool {
     matches!((body.find(first), body.find(then)), (Some(a), Some(b)) if a < b)
 }
 
-/// `code` with every run of white space as one space, and none just inside a bracket, so a call
-/// reads the same on one line and wrapped. What a reformat can still trip: a comma after the last
-/// argument, an argument moved, and a `switch` case written on two lines.
+/// `code` with single spaces, and none inside a bracket, so that a call reads the same when it is
+/// wrapped. A trailing comma still makes a difference.
 pub fn squeezed(code: &str) -> String {
     let words: Vec<&str> = code.split_whitespace().collect();
     words

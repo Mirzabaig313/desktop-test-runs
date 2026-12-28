@@ -1,20 +1,17 @@
 import XCTest
 
-/// Drives the release gallery on a phone nobody holds and records what it shows
-/// (`scripts/lab-iphone.sh`). It judges only that the app started and, after the flings, that it
-/// still runs: each finding is an activity named `LAB key=value`, which xcodebuild prints, and
-/// screenshots and element trees are kept as attachments. Elements are found by their accessibility labels; one that is not found is
-/// recorded as `missing`. The app's own lines (`metal=`, `lab at_ms=`) come out on its standard
-/// error, since every start passes `--lab`.
+/// Drives the release gallery on a phone and records what it shows, for `scripts/lab-iphone.sh`. A
+/// finding is an activity named `LAB key=value`, which xcodebuild prints. Screenshots and element
+/// trees are attachments. It fails only when the app does not start or is gone after the flings.
 final class GalleryLab: XCTestCase {
   private let app = XCUIApplication()
   private let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
   override func setUp() { continueAfterFailure = true }
 
-  // MARK: The tests, in the order of their names
+  // The tests run in the order of their names.
 
-  /// The phone, and the font files CoreText gives this process, asked with the shell's own code.
+  /// The phone, and the font files CoreText gives the shell.
   @MainActor
   func test1Phone() {
     let info = ProcessInfo.processInfo
@@ -31,8 +28,8 @@ final class GalleryLab: XCTestCase {
     }
   }
 
-  /// The glass on Home, in dark and in light: each material, the slider's two ends, a pressed
-  /// button, and a dialog over text.
+  /// The glass on Home in dark and light: each material, the slider's ends, a pressed button and a
+  /// dialog.
   @MainActor
   func test2Glass() {
     start("report=0")
@@ -55,14 +52,13 @@ final class GalleryLab: XCTestCase {
       look("home-\(name)-regular-0")
       tap("Default")
     }
-    // Light is on now; the dialog in both, over the page's text.
+    // Light is on here.
     dialog("light")
     tab("Home")
     tap("Dark")
     dialog("dark")
   }
 
-  /// Touch, scroll, Back from the left edge, the keyboard, rotation, and the background.
   @MainActor
   func test3Input() {
     start("report=0")
@@ -88,7 +84,7 @@ final class GalleryLab: XCTestCase {
     rotation()
   }
 
-  /// The host's ten scripted flings, then rest. Nothing is asked of the app meanwhile.
+  /// The host makes ten flings by itself. The test only waits.
   @MainActor
   func test4Flings() {
     start("report=0,open=list_flings")
@@ -97,7 +93,7 @@ final class GalleryLab: XCTestCase {
     XCTAssertEqual(app.state, .runningForeground, "the app is gone after the flings")
   }
 
-  /// A finger's flings on the same page, then rest.
+  /// A finger's flings on the same page.
   @MainActor
   func test5Fingers() {
     start("report=0,open=list")
@@ -109,8 +105,6 @@ final class GalleryLab: XCTestCase {
     XCTAssertEqual(app.state, .runningForeground, "the app is gone after the flings")
   }
 
-  // MARK: Steps
-
   @MainActor
   private func start(_ lab: String) {
     app.launchArguments = ["--lab", lab]
@@ -121,8 +115,7 @@ final class GalleryLab: XCTestCase {
     pause(3)
   }
 
-  /// Moves the page until the coloured strip lies half under the tab bar, as on the reference's
-  /// pictures.
+  /// Scrolls until the coloured strip is half under the tab bar.
   @MainActor
   private func stripUnderTabBar() {
     let bar = element("A glass bar")
@@ -139,7 +132,7 @@ final class GalleryLab: XCTestCase {
 
   @MainActor
   private func slide(to end: Double) {
-    // The words beside it have the same label; the slider is the one with a value.
+    // The label beside the slider has the same text, but no percentage as its value.
     let slider = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == 'Transparency' AND value CONTAINS '%'")).firstMatch
     guard slider.exists else { return record("slider", "missing") }
@@ -151,8 +144,7 @@ final class GalleryLab: XCTestCase {
     record("slider_\(end)", slider.value ?? "none")
   }
 
-  /// A picture taken while a finger holds the button: the press blocks this thread, so another
-  /// one takes it.
+  /// The press blocks this thread, so another one takes the picture.
   @MainActor
   private func pressed(_ label: String, name: String) {
     let button = element(label)
@@ -237,11 +229,11 @@ final class GalleryLab: XCTestCase {
     turn(.portrait, name: "portrait-again") { $0.width < $0.height }
   }
 
-  /// Turns the phone and waits for the app to follow: the turn can take seconds.
+  /// The turn can take seconds, so this waits for the app to follow.
   @MainActor
   private func turn(_ to: UIDeviceOrientation, name: String, until: (CGRect) -> Bool) {
     let asked = Date()
-    // The first order is not always followed (both runs of 2026-12-25), so it is given again.
+    // The phone does not always follow the first order.
     for _ in 0..<3 where !until(app.frame) {
       XCUIDevice.shared.orientation = to
       let limit = Date().addingTimeInterval(4)
@@ -255,9 +247,7 @@ final class GalleryLab: XCTestCase {
 
   @MainActor
   private func reveal() {
-    // The password is shown in clear, so the app switcher's picture says whether one would show.
-    // The eye is the field's custom action, no element of its own (the accessibility design's
-    // rule), so the touch goes to its place at the field's end.
+    // The eye is an action of the field and no element of its own, so the touch goes to its place.
     let secret = element("Password")
     guard secret.exists else { return record("field Password", "missing") }
     secret.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
@@ -288,8 +278,8 @@ final class GalleryLab: XCTestCase {
     record("count_3", element("3").exists)
   }
 
-  /// A swipe up from the bottom edge that stops half way; a phone with a Home button takes two
-  /// presses of it instead.
+  /// Swipes up from the bottom edge and holds, or presses Home twice on a phone that has the
+  /// button.
   @MainActor
   private func openSwitcher() {
     if home.frame.height < 700 {
@@ -303,9 +293,7 @@ final class GalleryLab: XCTestCase {
     pause(2)
   }
 
-  // MARK: Reading and touching
-
-  /// The first element with this label, or whose label begins with it (a row reads its value too).
+  /// `prefix` is for rows, whose label ends with their value.
   @MainActor
   private func element(_ label: String, prefix: Bool = false) -> XCUIElement {
     let test = prefix ? "label BEGINSWITH %@" : "label == %@"
@@ -321,7 +309,7 @@ final class GalleryLab: XCTestCase {
     pause(1)
   }
 
-  /// Scrolls until the element lies between the bars.
+  /// Scrolls until the element is between the bars.
   @MainActor
   private func bring(_ found: XCUIElement) {
     for _ in 0..<10 {
@@ -337,7 +325,7 @@ final class GalleryLab: XCTestCase {
     record("bring", "not reached")
   }
 
-  /// The tab bar's button: a row or a heading may have the same label, and lies higher.
+  /// A row or a heading can have the same label, but the tab bar's button is the lowest.
   @MainActor
   private func tabButton(_ label: String) -> XCUIElement? {
     let height = app.frame.height
@@ -352,7 +340,7 @@ final class GalleryLab: XCTestCase {
     if let button = tabButton(label) {
       button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     } else {
-      // Where the bar draws it, so one label not found does not end the run.
+      // Taps where the bar is, so that a label that is not found does not end the run.
       record("tab '\(label)'", "missing")
       let place = ["Home", "Pages", "Fields", "Lab"].firstIndex(of: label) ?? 0
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.165 + 0.223 * Double(place), dy: 0.923))
@@ -361,7 +349,7 @@ final class GalleryLab: XCTestCase {
     pause(1)
   }
 
-  /// The page's left margin inside a card, where no control lies, clear of the Back edge.
+  /// The page's left margin: no control is there, and it is clear of the Back edge.
   private static let gutter = 0.06
 
   @MainActor

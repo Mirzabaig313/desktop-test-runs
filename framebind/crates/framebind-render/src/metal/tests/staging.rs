@@ -1,5 +1,4 @@
-//! The staging buffer of a frame slot: when `ensure_shared` replaces a buffer and what the
-//! replaced buffer's drop wipes.
+//! When `ensure_shared` replaces a buffer, and what that wipes.
 
 use super::super::device::{Gpu, SharedBuffer};
 use super::super::staging::ensure_shared;
@@ -7,7 +6,6 @@ use super::with_gpu;
 use crate::backend::wiped_by;
 use crate::staging::KEEP_STAGING_BYTES;
 
-/// A slot holding a buffer of `bytes` bytes, made by `ensure_shared` from none.
 fn slot_of(gpu: &Gpu, bytes: u64) -> Option<SharedBuffer> {
     let mut slot = None;
     // SAFETY: the slot holds no buffer, so no command buffer reads one.

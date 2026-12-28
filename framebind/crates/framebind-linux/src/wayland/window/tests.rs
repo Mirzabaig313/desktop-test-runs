@@ -4,7 +4,7 @@ use super::*;
 use framebind_host::app_config::WindowIdentity;
 use framebind_host::driver::Configure;
 
-/// The states array as the compositor sends it.
+/// The array as the compositor sends it.
 fn states(of: &[u32]) -> Vec<u8> {
     of.iter().flat_map(|state| state.to_ne_bytes()).collect()
 }

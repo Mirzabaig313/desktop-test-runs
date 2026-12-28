@@ -1,6 +1,3 @@
-//! The rule of the Edit items alone: what each kind of field answers. The export's tests are in
-//! `ffi/tests/menu.rs`.
-
 use framebind_core::{Capitalize, EnterAction, ImeSelection, InputConfig, InputKind};
 
 use super::field_items;
@@ -20,7 +17,6 @@ fn selection(start: usize, end: usize) -> ImeSelection {
     ImeSelection::new(start, end, None)
 }
 
-/// The items of a field of five units with two of them selected, on a Mac.
 fn items(config: InputConfig) -> u32 {
     field_items(&config, &selection(1, 3), 5, false)
 }
@@ -56,7 +52,7 @@ fn a_secret_never_cuts_or_copies_on_a_mac() {
 
 #[test]
 fn a_secret_copies_revealed_where_copies_are_taken() {
-    // The iPhone's rule: a shown secret's copy reaches its pasteboard, marked and cleared.
+    // As on an iPhone.
     for (revealed, copy) in [(false, 0), (true, MENU_ENABLED_COPY)] {
         let config = config(InputKind::Secret { revealed });
         assert_eq!(
@@ -85,7 +81,7 @@ fn a_field_without_copy_pastes_and_selects() {
 
 #[test]
 fn a_composition_turns_every_item_off() {
-    // The input method owns the keys then, and a menu's edit would leave it a stale text.
+    // The input method owns the keys.
     let composing = ImeSelection::new(1, 3, Some((1, 3)));
     assert_eq!(
         field_items(&config(InputKind::Text), &composing, 5, false),

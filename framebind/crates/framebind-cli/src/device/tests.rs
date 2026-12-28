@@ -1,5 +1,3 @@
-//! `adb devices`' lines, the one-device rule and a device's ABI, through the fake system.
-
 use std::path::Path;
 
 use super::{
@@ -84,7 +82,7 @@ fn the_list_runs_adb_devices() {
     assert_eq!(fake.invocations()[0].folder(), Path::new("/work"));
 }
 
-/// `adb devices` would start the server itself, and on Windows hand it the tool's own output.
+/// Otherwise `adb devices` starts the server, which on Windows inherits the tool's output.
 #[test]
 fn windows_starts_the_server_first() {
     for (os, expected) in [
@@ -105,7 +103,6 @@ fn windows_starts_the_server_first() {
     }
 }
 
-/// Asking on would start the server the other way.
 #[test]
 fn a_server_that_does_not_start_lists_nothing() {
     let mut fake = FakeSystem::new(Os::Windows);

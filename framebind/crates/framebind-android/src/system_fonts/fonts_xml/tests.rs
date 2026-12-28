@@ -19,7 +19,7 @@ fn parses_the_android_subset() {
     let sans = &families[0];
     assert_eq!(sans.name.as_deref(), Some("sans-serif"));
     assert_eq!(sans.fonts.len(), 4);
-    // The file name is the text before the <axis> children, trimmed.
+    // The text before the `<axis>` children, trimmed.
     assert_eq!(
         sans.fonts[2],
         font("Roboto-Regular.ttf", 400, false, 0, false)
@@ -41,7 +41,6 @@ fn parses_the_android_subset() {
         zh_hant.fonts,
         vec![font("NotoSansCJK-Regular.ttc", 400, false, 3, false)]
     );
-    // Unknown attributes are ignored; single quotes work (the aliases use them).
     assert_eq!(families[7].langs, vec!["und-Hebr"]);
 }
 
@@ -81,7 +80,7 @@ fn odd_attribute_values_are_tolerated() {
         <font>   </font>\
         </family></familyset>";
     let families = parse(xml).expect("parses");
-    // A weight that is not a number counts as 400; a bad index or an empty name drops the font.
+    // A weight that is not a number counts as 400. A bad index or an empty name drops the font.
     assert_eq!(families[0].fonts, vec![font("a.ttf", 400, false, 1, false)]);
 }
 
@@ -129,11 +128,11 @@ fn more_than_the_family_limit_is_refused() {
 #[test]
 fn truncated_and_mangled_fixture_never_panics() {
     let full = FONTS_XML.trim_end();
-    // Every cut that loses the closing tag is an error.
+    // Every cut that loses the closing tag.
     for (cut, _) in full.char_indices().skip(1) {
         assert_eq!(parse(&full[..cut]), Err(XmlError), "cut at {cut}");
     }
-    // Byte-level damage: only checks that nothing panics.
+    // Damaged bytes: only checks that nothing panics.
     let mut seed: u32 = 7;
     let mut next = move || {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);

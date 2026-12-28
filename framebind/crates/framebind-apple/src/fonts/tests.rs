@@ -11,15 +11,13 @@ use crate::codes::{
 };
 use crate::test_support::{SYSTEM_FONT, TempDir, entry, named_entry, system_font_present};
 
-/// Reads `entries` as the shell's array.
 fn read(entries: &[FontEntry]) -> Result<Vec<Entry>, FontRefusal> {
-    // SAFETY: the array is live and holds `len` entries, and the pointers inside each entry are
-    // those of live buffers of the stated lengths (an entry that lies is refused before it is
-    // read: the tests that build one say so).
+    // SAFETY: the array is live, and so are the buffers its entries point to. A test that passes a
+    // bad pointer or length expects a refusal before the read.
     unsafe { read_entries(entries.as_ptr(), entries.len()) }
 }
 
-/// What reading and checking a lone primary entry for `path` refuses with, if it does.
+/// What a lone primary entry for `path` is refused with.
 fn refusal_of(path: &[u8]) -> Option<FontRefusal> {
     match read(&[entry(path, FONT_PRIMARY)]) {
         Err(refusal) => Some(refusal),
@@ -98,7 +96,7 @@ fn the_entry_list_is_bounded_and_needs_a_primary() {
         .map(|_| entry(ok, FONT_FALLBACK))
         .collect();
     assert_eq!(read(&entries).err(), Some(FontRefusal::TooManyEntries));
-    // SAFETY: a null pointer with a length is refused before it is read.
+    // SAFETY: a null pointer with a length is refused unread.
     let null = unsafe { read_entries(std::ptr::null(), 1) };
     assert_eq!(null.err(), Some(FontRefusal::BadEntry));
     // SAFETY: a zero length reads nothing.
@@ -122,9 +120,9 @@ fn a_misaligned_entry_array_is_refused() {
     let mut bytes = vec![0_u8; 2 * size_of::<FontEntry>() + 1];
     let offset = usize::from(bytes.as_ptr().align_offset(align_of::<FontEntry>()) == 0);
     let at = bytes[offset..].as_mut_ptr().cast::<FontEntry>();
-    // SAFETY: the buffer holds room for one entry at `at`; the write is unaligned on purpose.
+    // SAFETY: the buffer has room for one entry at `at`. The write is unaligned on purpose.
     unsafe { at.write_unaligned(entry(ok, FONT_PRIMARY)) };
-    // SAFETY: a misaligned pointer is refused before it is read.
+    // SAFETY: a misaligned pointer is refused unread.
     let refused = unsafe { read_entries(at, 1) };
     assert_eq!(refused.err(), Some(FontRefusal::BadEntry));
 }
@@ -141,7 +139,7 @@ fn the_system_font_maps() {
     if !system_font_present() {
         return;
     }
-    // SAFETY: the system volume is sealed and mounted read-only: nothing changes the font.
+    // SAFETY: nothing changes a font on the sealed system volume.
     let mapped = unsafe {
         framebind_host::mapped_file::MappedFile::open_in(
             Path::new(SYSTEM_FONT),
@@ -167,7 +165,6 @@ fn a_bad_fallback_is_skipped_and_counted() {
     let missing = entry(b"/System/Library/Fonts/NoSuchFont.ttf", FONT_FALLBACK);
     let decoded = read(&[primary, outside, relative, missing]).expect("decodes");
     let built = collection(&decoded, "").expect("a skipped fallback does not refuse");
-    // The two paths outside the folder are skipped; the one inside is not opened at all.
     assert_eq!((built.faces, built.skipped), (1, 2));
 }
 
@@ -211,8 +208,8 @@ fn an_entry_debug_prints_no_text() {
 
 #[test]
 fn a_locale_is_utf8_and_bounded() {
-    // SAFETY: each pointer is null with a length of 0 or the start of a live buffer of that
-    // length; a null pointer with a length is refused unread.
+    // SAFETY: each pointer is null or the start of a live buffer of that length. Null with a length
+    // is refused unread.
     let read = |ptr: *const u8, len: usize| unsafe { read_locale(ptr, len) };
     assert_eq!(read(std::ptr::null(), 0), Some(""));
     assert_eq!(read(b"ja-JP".as_ptr(), 5), Some("ja-JP"));
@@ -226,11 +223,10 @@ fn a_locale_is_utf8_and_bounded() {
     );
 }
 
-/// A simulator runtime's root, as CoreSimulator names it for an iOS 26 runtime.
+/// A real root of an iOS 26 runtime.
 const SIM_ROOT: &str = "/Library/Developer/CoreSimulator/Volumes/iOS_23A343/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.0.simruntime/Contents/Resources/RuntimeRoot";
 
-/// A temporary runtime root holding a copy of the system font at `System/Library/Fonts/CoreUI`.
-/// `None` when the system font is absent.
+/// A temporary runtime root with a copy of the system font, or `None` when the font is missing.
 fn runtime_root_with_font() -> Option<(TempDir, PathBuf, String)> {
     if !system_font_present() {
         return None;
@@ -245,7 +241,6 @@ fn runtime_root_with_font() -> Option<(TempDir, PathBuf, String)> {
     Some((dir, root, font))
 }
 
-/// What building a collection for a lone primary at `path` gives, with the folders of `root`.
 fn collect_with(root: Option<&Path>, path: &str) -> Result<Collected, FontRefusal> {
     let entries = read(&[entry(path.as_bytes(), FONT_PRIMARY)]).expect("decodes");
     collection_in(&entries, &allowed_font_dirs(root), "")
@@ -265,7 +260,7 @@ fn a_font_under_the_roots_framework_folder_maps() {
     let Some((_dir, root, _font)) = runtime_root_with_font() else {
         return;
     };
-    // PingFang's place below a simulator runtime: the framework folder, not the fonts folder.
+    // Where PingFang is.
     let folder = root.join("System/Library/PrivateFrameworks/FontServices.framework/Resources");
     std::fs::create_dir_all(&folder).expect("framework folder");
     let font = folder.join("Reserved.ttf");
@@ -366,7 +361,6 @@ fn a_root_that_is_not_plain_adds_nothing() {
     }
     assert_eq!(allowed_font_dirs(None), only_system);
     let with_slash = allowed_font_dirs(Some(Path::new("/nonexistent/RuntimeRoot/")));
-    // The root as written, with each allowed folder below it, in the allowed list's order.
     let below: Vec<&str> = with_slash[ALLOWED_FONT_DIRS.len()..]
         .iter()
         .map(String::as_str)
@@ -426,7 +420,7 @@ fn the_first_plain_root_in_the_environment_wins() {
     assert_eq!(root(env(Some("/a"), Some("/b"))), Some(PathBuf::from("/a")));
     assert_eq!(root(env(None, Some("/b"))), Some(PathBuf::from("/b")));
     assert_eq!(root(env(None, None)), None);
-    // A first name whose value is not a plain root is passed over, not trusted and not final.
+    // A value that is no plain root is passed over.
     assert_eq!(
         root(env(Some("/a/../x"), Some("/b"))),
         Some(PathBuf::from("/b"))
@@ -444,7 +438,7 @@ fn a_real_simulator_entry_passes_every_entry_rule() {
     primary.postscript_name_len = name.len();
     let entries = read(&[primary]).expect("a spaced path and a dotted name decode");
     let with_root = allowed_font_dirs(Some(Path::new(SIM_ROOT)));
-    // The file is not on this machine: the entry gets past every check and fails at the open.
+    // The file does not exist, so the entry passes every check and fails at the open.
     assert_eq!(
         collection_in(&entries, &with_root, "").err(),
         Some(FontRefusal::Unreadable)
@@ -462,9 +456,7 @@ fn a_device_build_ignores_the_simulator_root() {
     assert_eq!(simulator_root(lookup), None);
 }
 
-/// Runs only for the simulator targets, so it has not run: no simulator runtime is installed, and
-/// the host tests cannot compile it in. `the_first_plain_root_in_the_environment_wins` holds the
-/// order and the filter on the Mac; this one holds that a simulator build calls them.
+/// Not run: it needs a simulator. `the_first_plain_root_in_the_environment_wins` tests the rest.
 #[cfg(target_env = "sim")]
 #[test]
 fn a_simulator_build_reads_the_environment() {
@@ -475,7 +467,7 @@ fn a_simulator_build_reads_the_environment() {
     assert_eq!(simulator_root(|_| None), None);
 }
 
-/// The system files of the chain tests, with the PostScript names CoreText gives their faces.
+/// System fonts with the PostScript names CoreText gives their faces.
 const HIRAGINO: &str = "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc";
 const HIRAGINO_NAME: &str = ".HiraKakuInterface-W4";
 const EMOJI: &str = "/System/Library/Fonts/Apple Color Emoji.ttc";
@@ -483,7 +475,7 @@ const EMOJI_NAME: &str = ".AppleColorEmojiUI";
 const PINGFANG: &str =
     "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved/PingFangUI.ttc";
 
-/// Whether `path` is on this Mac; a test that needs it prints a fixed line and returns when not.
+/// Prints a line when the file is missing, for a test that then returns.
 fn file_present(path: &str) -> bool {
     let present = Path::new(path).exists();
     if !present {
@@ -496,8 +488,7 @@ fn named(path: &str, name: &str, kind: i32) -> FontEntry {
     named_entry(path.as_bytes(), name.as_bytes(), kind)
 }
 
-/// `dir` as the folder list of a mapping: as written and with its links resolved, since the
-/// temporary folder is below `/var`, a link.
+/// The temporary folder is below `/var`, a link, so both forms are needed.
 fn folders_of(dir: &TempDir) -> Vec<String> {
     let written = dir.0.to_str().expect("utf-8 temp path").to_owned();
     let resolved = std::fs::canonicalize(&dir.0).expect("the folder exists");
@@ -534,7 +525,6 @@ fn an_unknown_kind_is_refused() {
         let refused = read(&[entry(ok, FONT_PRIMARY), bad]).err();
         assert_eq!(refused, Some(FontRefusal::BadEntry), "kind {kind}");
     }
-    // The closed set: every code up to the emoji probe decodes.
     for kind in FONT_FALLBACK..=FONT_PROBE_EMOJI {
         let mut fine = entry(ok, FONT_FALLBACK);
         fine.kind = kind;
@@ -559,7 +549,7 @@ fn fallbacks_join_the_chain() {
     .expect("decodes");
     let built = collection(&entries, "ja-JP").expect("the chain builds");
     assert_eq!((built.faces, built.skipped), (1, 0));
-    // Two files, three fallback entries: the Japanese probe repeats the cascade's Hiragino.
+    // The Japanese probe repeats the cascade's Hiragino.
     assert_eq!(built.chain, 2);
     assert!(built.worker, "the fallbacks are read on the worker");
     let alone = read(&[entry(SYSTEM_FONT.as_bytes(), FONT_PRIMARY)]).expect("decodes");
@@ -584,8 +574,7 @@ fn a_fallback_outside_the_folders_is_skipped() {
     assert_eq!((built.skipped, built.chain), (2, 1));
 }
 
-/// A file of the `Supplemental` folder, which CoreText's cascade gives a native Mac process
-/// (read on macOS 27, 2026-12-14).
+/// CoreText's cascade gives a native Mac process files of this folder.
 const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental/Kokonor.ttf";
 
 #[test]

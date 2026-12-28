@@ -1,7 +1,6 @@
-//! The glass plan of a build without the `glass` feature: a type with no value, so a frame's
-//! [`GlassForm`](super::GlassForm) is always the fallback and the code that reads a plan compiles to
-//! nothing. The methods are the ones of the real plan (`glass/mod.rs`) that the packer, the damage
-//! walk, the draw plan and the cost model call.
+//! The glass plan of a build without the `glass` feature: a type without a value, so
+//! [`GlassForm`](super::GlassForm) is always `Fallback`. It has the methods of the real plan that
+//! shared code calls.
 
 use std::ops::Range;
 
@@ -11,7 +10,6 @@ use crate::damage::Damage;
 use crate::instances::GlassInstance;
 use crate::scene::Scene;
 
-/// No glass plan.
 pub(crate) enum GlassPlan {}
 
 impl GlassPlan {

@@ -1,12 +1,16 @@
-//! The `app!` macro: declares the app the Android host runs and installs its allocator.
+//! The `app!` macro.
 
-/// Declares the app the host runs, and by default installs [`ZeroOnFree`](crate::ZeroOnFree)
-/// as its global allocator. Use it once, at the root of the app's `cdylib` crate (its constant lands in the module where the line is written). It has three
-/// forms.
+/// Declares the app that the Android host runs and installs its global allocator.
 ///
-/// **Default: freed memory is zeroed.** `app!` installs `ZeroOnFree::system()`, so every block
-/// Rust frees through the global allocator is zeroed before the system allocator gets it back
-/// (what that does not cover is listed on [`ZeroOnFree`](crate::ZeroOnFree)):
+/// Use it once, at the root of the app's `cdylib` crate. The closure returns the app's
+/// [`AppConfig`](crate::AppConfig); the host calls it when the activity starts. The macro has
+/// three forms, which differ in what happens to freed memory.
+///
+/// # Freed memory is zeroed
+///
+/// By default every heap block is zeroed before the system allocator gets it back, so a password
+/// or a key does not stay readable in freed memory. [`ZeroOnFree`](crate::ZeroOnFree) lists what
+/// this does not cover.
 ///
 /// ```standalone_crate
 /// framebind_android::app!(|| framebind_android::AppConfig::new(framebind_gallery::gallery));
@@ -18,15 +22,15 @@
 /// # }
 /// ```
 ///
-/// **The app's own allocator, still zeroed.** `allocator: Type = value` names an allocator
-/// (its type and a constant expression that makes it), and `app!` installs
-/// `ZeroOnFree::new(value)` over it: blocks are allocated and freed by that allocator, and
-/// zeroed before each free.
+/// # With the app's own allocator
+///
+/// `allocator: Type = value` names the allocator, with a constant expression that makes it. Blocks
+/// are still zeroed before it frees them.
 ///
 /// ```standalone_crate
 /// # use std::alloc::{GlobalAlloc, Layout, System};
 /// # use std::sync::atomic::{AtomicUsize, Ordering};
-/// /// The app's allocator. This one checks, for the example, that every block it frees is zero.
+/// /// Any `GlobalAlloc`.
 /// pub struct MyAlloc;
 /// # static FREES: AtomicUsize = AtomicUsize::new(0);
 /// # static UNZEROED_FREES: AtomicUsize = AtomicUsize::new(0);
@@ -64,15 +68,13 @@
 /// # }
 /// ```
 ///
-/// **Opt-out: freed memory is not zeroed.** `zero_on_free = off` installs no allocator. The
-/// app then runs on the system allocator, or on one it declares itself with
-/// `#[global_allocator]`. What the app gives up: every heap block keeps its bytes after it is
-/// freed, until something else writes over them, so a password, a key or a decrypted note that
-/// passed through any heap buffer (a shaper's buffer, the old storage of a `String` that grew,
-/// a panic's message) can still be read from the process's memory afterwards, by a memory dump
-/// or a bug that reads freed memory. Only the framework's explicit wipes remain (secret text
-/// buffers, sensitive layouts, staging bytes). Use it only for an allocator that wipes on free
-/// itself, or for an app that holds no secret.
+/// # Without zeroing
+///
+/// `zero_on_free = off` installs no allocator. The app runs on the system's, or on one it declares
+/// with `#[global_allocator]`. Freed blocks then keep their bytes until something overwrites them,
+/// and a memory dump or a bug that reads freed memory can show a secret. Only the framework's own
+/// wipes of secret text remain. Use it for an allocator that wipes on free itself, or for an app
+/// that holds no secrets.
 ///
 /// ```standalone_crate
 /// #[global_allocator]
@@ -90,11 +92,86 @@
 /// # }
 /// ```
 ///
-/// The opt-out also exports the marker function `__framebind_zero_on_free_off`. The Gradle
-/// plugin's `CheckNativeLibraryTask` refuses a library that exports it unless
-/// `framebind-app.properties` carries `security.off.zero-on-free = <reason>`, and refuses that
-/// key in a library without the marker, so the opt-out is written down where a reviewer reads
-/// the app's settings. The other two forms export no marker:
+/// The app's `framebind-app.properties` then needs the line
+/// `security.off.zero-on-free = <reason>`. The Gradle plugin refuses the library without it, and
+/// refuses the line for a library that does zero. The host logs `zero_on_free=off` at start.
+///
+/// # Build errors
+///
+/// The default form beside an allocator of the app's own does not compile, as a binary has one
+/// global allocator. Use one of the other two forms.
+///
+/// ```compile_fail
+/// #[global_allocator]
+/// static MY_ALLOCATOR: std::alloc::System = std::alloc::System;
+///
+/// framebind_android::app!(|| framebind_android::AppConfig::new(framebind_gallery::gallery));
+/// # fn main() {}
+/// ```
+///
+/// A second `app!` line in the crate does not compile either.
+///
+/// A crate that links the host but has no `app!` line still links on Android, and then fails at
+/// `System.loadLibrary` with an `UnsatisfiedLinkError`. These lines in the `main` of the crate's
+/// `build.rs` make that a link error:
+///
+/// ```
+/// if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+///     println!("cargo:rustc-link-arg-cdylib=-Wl,--no-undefined");
+/// }
+/// ```
+///
+/// # What it defines
+///
+/// - `__framebind_android_app`, the exported function the host calls for the config;
+/// - `FRAMEBIND_ZERO_ON_FREE`, a public [`ZeroOnFreeChoice`](crate::ZeroOnFreeChoice) constant in
+///   the module of the `app!` line;
+/// - in the first two forms the `#[global_allocator]` static.
+#[macro_export]
+macro_rules! app {
+    (@config $config:expr, $choice:expr) => {
+        /// The allocator choice of this crate's `framebind_android::app!` line.
+        pub const FRAMEBIND_ZERO_ON_FREE: $crate::ZeroOnFreeChoice = $choice;
+
+        /// The app's config, for the host.
+        // SAFETY: the host declares this function with the same signature and calls it from
+        // `nativeCreate`. A second definition in the app's crate does not compile; one in another
+        // crate or library is left to the linker.
+        #[unsafe(no_mangle)]
+        pub extern "Rust" fn __framebind_android_app() -> $crate::AppConfig {
+            ($config)().__declared_by_app(FRAMEBIND_ZERO_ON_FREE)
+        }
+    };
+    ($config:expr $(,)?) => {
+        $crate::app!($config, allocator: ::std::alloc::System = ::std::alloc::System);
+    };
+    ($config:expr, allocator: $inner:ty = $value:expr $(,)?) => {
+        // Emitted here because only the app's crate, not a library, may choose the process's
+        // allocator.
+        #[global_allocator]
+        static __FRAMEBIND_ALLOCATOR: $crate::ZeroOnFree<$inner> = $crate::ZeroOnFree::new($value);
+        $crate::app!(@config $config, $crate::ZeroOnFreeChoice::On);
+    };
+    ($config:expr, zero_on_free = off $(,)?) => {
+        /// Marks this library for the Gradle plugin's check. Nothing calls it.
+        // SAFETY: an exported name can clash with another symbol. `__framebind_` names are the
+        // framework's own, and a second definition in one crate does not compile.
+        #[unsafe(no_mangle)]
+        pub extern "C" fn __framebind_zero_on_free_off() {}
+        $crate::app!(@config $config, $crate::ZeroOnFreeChoice::Off);
+    };
+    ($($other:tt)*) => {
+        ::core::compile_error!(
+            "framebind_android::app! takes `app!(config)` (freed memory zeroed), \
+             `app!(config, allocator: Type = value)` (the app's allocator, freed memory zeroed) \
+             or `app!(config, zero_on_free = off)` (freed memory not zeroed)"
+        );
+    };
+}
+
+/// Compile-time checks of [`app!`](crate::app) that its own docs do not need.
+///
+/// Only the opt-out exports the marker function:
 ///
 /// ```compile_fail
 /// framebind_android::app!(|| framebind_android::AppConfig::new(framebind_gallery::gallery));
@@ -113,26 +190,7 @@
 /// # }
 /// ```
 ///
-/// The opt-out is not silent at run time: every form emits `FRAMEBIND_ZERO_ON_FREE`, a public
-/// [`ZeroOnFreeChoice`](crate::ZeroOnFreeChoice) constant in the module where the `app!` line is written, and records
-/// the same value in the config, where [`AppConfig::zero_on_free`](crate::AppConfig::zero_on_free) reads it; the Android host
-/// writes `zero_on_free=off` to the log at start for the opt-out. The build prints nothing
-/// about it.
-///
-/// The default form beside an allocator of the app's own fails to build, with rustc's error
-/// that a binary cannot define more than one global allocator; the app then picks
-/// `allocator: Type = value` (to keep the zeroing) or `zero_on_free = off`:
-///
-/// ```compile_fail
-/// #[global_allocator]
-/// static MY_ALLOCATOR: std::alloc::System = std::alloc::System;
-///
-/// framebind_android::app!(|| framebind_android::AppConfig::new(framebind_gallery::gallery));
-/// # fn main() {}
-/// ```
-///
-/// Any other option fails to build with a message that lists the three forms; a bare word such
-/// as `own_allocator` is refused, so turning the zeroing off always reads `zero_on_free = off`:
+/// An unknown option is refused:
 ///
 /// ```compile_fail
 /// framebind_android::app!(
@@ -141,96 +199,5 @@
 /// );
 /// # fn main() {}
 /// ```
-///
-/// What it expands to: the exported function `__framebind_android_app`, which the host calls
-/// when it starts (in `nativeCreate`) to get the app's [`AppConfig`](crate::AppConfig); the
-/// constant `FRAMEBIND_ZERO_ON_FREE`; and, in the first two forms, the
-/// `#[global_allocator]` static `__FRAMEBIND_ALLOCATOR`. Exporting the function takes
-/// `#[unsafe(no_mangle)]`: that attribute is the only `unsafe` an app crate carries, and it
-/// comes from this macro, so the app's author writes none by hand. The allocator's own
-/// `unsafe impl` lives in `framebind-android`.
-///
-/// The host's library names the function and the app crate's `app!` defines it. Rust links
-/// Android `cdylib`s without `--no-undefined`, so on its own a crate that links the host but
-/// has no `app!` still links, and then fails at `System.loadLibrary` with
-/// `UnsatisfiedLinkError` (cannot locate `__framebind_android_app`) before any native call. To
-/// make that a link error, every app crate carries a `build.rs` whose `main` is these three
-/// lines (as `crates/framebind-gallery-android/build.rs`):
-///
-/// ```
-/// if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-///     println!("cargo:rustc-link-arg-cdylib=-Wl,--no-undefined");
-/// }
-/// ```
-///
-/// A crate that does not name the host at all (no `app!` and no other use of it) links none of
-/// it, so its library exports no JNI entry points and `--no-undefined` has nothing to catch.
-/// The Gradle plugin refuses such a library: its `CheckNativeLibraryTask` checks that the
-/// app's library exports `Java_dev_framebind_host_RustBridge_nativeCreate`. On a phone,
-/// either failure
-/// (a library that does not load, or one without the entry points) shows `HostActivity`'s
-/// start-up error message instead of crashing.
-///
-/// Two `app!` lines in one crate fail to build, in debug and release builds alike: in one
-/// module the function, the constant and the static are defined twice; in two modules rustc
-/// refuses the second exported function ("symbol `__framebind_android_app` is already
-/// defined"). Two default or allocator forms anywhere in one binary also fail as two global
-/// allocators. Two opt-out lines in two separate crates linked into one library define the
-/// exported function twice, which is left to the linker.
-#[macro_export]
-macro_rules! app {
-    (@config $config:expr, $choice:expr) => {
-        /// Which allocator this crate's `framebind_android::app!` line installed. It reports
-        /// what the line wrote, not which allocator the process runs.
-        pub const FRAMEBIND_ZERO_ON_FREE: $crate::ZeroOnFreeChoice = $choice;
-
-        /// The app's config, for the host (see `framebind_android::app!`).
-        // SAFETY: `no_mangle` exports this function for the host's `extern "Rust"` declaration
-        // in `nativeCreate` (`framebind-android/src/lib.rs`), which calls it with that
-        // declaration's signature: the two signatures stay identical. The framework emits the
-        // name only here; an app that writes the definition by hand takes on the same
-        // signature (see `nativeCreate`). A second definition in the app's crate fails to
-        // build; that rule does not cover a symbol of the same name in another crate or
-        // library linked into the app, which is left to the linker.
-        #[unsafe(no_mangle)]
-        pub extern "Rust" fn __framebind_android_app() -> $crate::AppConfig {
-            ($config)().__declared_by_app(FRAMEBIND_ZERO_ON_FREE)
-        }
-    };
-    ($config:expr $(,)?) => {
-        // The default is the `allocator:` form over the system allocator, so one expansion,
-        // which the `allocator:` doctest checks, installs every `ZeroOnFree`.
-        $crate::app!($config, allocator: ::std::alloc::System = ::std::alloc::System);
-    };
-    ($config:expr, allocator: $inner:ty = $value:expr $(,)?) => {
-        // The app's allocator (or the system's) under `ZeroOnFree`: it allocates and frees
-        // every block, and `ZeroOnFree` zeroes each block before passing its free on. A library
-        // must not choose the process's allocator, so the static is emitted here, in the app's
-        // own crate, which is the binary; a second global allocator in it is a build error.
-        #[global_allocator]
-        static __FRAMEBIND_ALLOCATOR: $crate::ZeroOnFree<$inner> = $crate::ZeroOnFree::new($value);
-        $crate::app!(@config $config, $crate::ZeroOnFreeChoice::On);
-    };
-    ($config:expr, zero_on_free = off $(,)?) => {
-        // No allocator: the app opted out of zeroing on free. The marker function tells the
-        // Gradle plugin's `CheckNativeLibraryTask`, which refuses the library unless the app's
-        // `framebind-app.properties` carries `security.off.zero-on-free`.
-        /// Marks this library as built with `zero_on_free = off`, for the Gradle plugin's check.
-        /// It does nothing; nothing calls it.
-        // SAFETY: `no_mangle` is unsafe only because an exported name can clash with another symbol of
-        // the same name. This one is in the framework's reserved `__framebind_` names, emitted
-        // only by this arm, and a second definition in one crate fails to build.
-        #[unsafe(no_mangle)]
-        pub extern "C" fn __framebind_zero_on_free_off() {}
-        $crate::app!(@config $config, $crate::ZeroOnFreeChoice::Off);
-    };
-    // No test checks this message: a `compile_fail` doctest cannot pin it, and without this
-    // arm rustc still refuses the line ("no rules expected ...").
-    ($($other:tt)*) => {
-        ::core::compile_error!(
-            "framebind_android::app! takes `app!(config)` (freed memory zeroed), \
-             `app!(config, allocator: Type = value)` (the app's allocator, freed memory zeroed) \
-             or `app!(config, zero_on_free = off)` (freed memory not zeroed)"
-        );
-    };
-}
+#[cfg(doctest)]
+struct AppMacroChecks;

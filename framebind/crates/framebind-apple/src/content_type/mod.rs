@@ -1,6 +1,4 @@
-//! The content type a field's autofill hint asks for (`UITextInputTraits.textContentType`), as the
-//! code `framebind_host_content_type` answers. It builds for the tests of every target, so the
-//! table is checked with no Mac.
+//! A field's autofill hint as the code for `UITextInputTraits.textContentType`.
 
 use framebind_core::AutofillHint;
 
@@ -9,8 +7,7 @@ use crate::codes;
 #[cfg(test)]
 mod tests;
 
-/// The `CONTENT_*` code of `hint`; `CONTENT_NONE` for a field that gave none. `hint` is the one
-/// the app's core hands to hosts, which holds none that does not fit its field.
+/// `CONTENT_NONE` for a field without a hint.
 pub(crate) fn content_type(hint: Option<AutofillHint>) -> i32 {
     let Some(hint) = hint else {
         return codes::CONTENT_NONE;

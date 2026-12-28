@@ -1,6 +1,4 @@
-//! The JNI exports of autofill: the hinted fields Android may be told of, and the text its autofill
-//! service gives for one. What tells Android that a field was entered or left goes out through
-//! `nativeTakeRequest` (`ime::REQUEST_AUTOFILL_ENTER` and its two siblings).
+//! The JNI exports of autofill: the hinted fields, and the text the autofill service gives for one.
 
 use jni::EnvUnowned;
 use jni::objects::{JClass, JIntArray, JString};
@@ -9,10 +7,8 @@ use jni::sys::{JNI_FALSE, jboolean, jint, jlong};
 use super::{app, guarded, read_utf16, to_jboolean, with_env};
 use crate::host::autofill::{FIELD_INTS, MAX_FIELD_INTS};
 
-/// Main thread. Writes the hinted fields that can be filled now to `out`, `FIELD_INTS` numbers each
-/// (the `FIELD_*` slots of `host::autofill`: never a text or a length), as many as `out` holds and
-/// at most `MAX_AUTOFILL_FIELDS`. How many it wrote: 0 for a handle with no live host, and when Java
-/// refuses the write (its exception is cleared).
+/// Main thread. Writes the hinted fields that can be filled now to `out` and returns how many. Each
+/// takes `FIELD_INTS` numbers, which say nothing about its text.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeAutofillFields<'caller>(
     mut env: EnvUnowned<'caller>,
@@ -37,10 +33,8 @@ pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeAutofillFields<'
     })
 }
 
-/// Main thread. The text the user's autofill service gives for the field `id`, read as UTF-16 and
-/// decoded strictly (`Host::autofill`). The copies made here are wiped, on a refusal and on a panic
-/// too. True when the field took it, so a frame is wanted; false for a dead handle and for every
-/// refusal, which logs nothing.
+/// Main thread. The autofill service's text for the field `id`. The copies made here are wiped.
+/// True when the field took it. A refusal logs nothing.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeAutofill<'caller>(
     env: EnvUnowned<'caller>,
@@ -53,8 +47,8 @@ pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeAutofill<'caller
         let Some(mut held) = app(host) else {
             return JNI_FALSE;
         };
-        // SAFETY: this call's env, with no Java call made yet in it, so no exception is pending,
-        // and the string Kotlin passed, which is live for the call.
+        // SAFETY: this call's env, with no exception pending as no JNI call was made yet, and the
+        // string Kotlin passed.
         let Some(units) = (unsafe { read_utf16(env.as_raw(), text.as_raw()) }) else {
             return JNI_FALSE;
         };

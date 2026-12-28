@@ -1,6 +1,4 @@
-//! The loop's descriptors on Linux: the wake `eventfd`, the deadline `timerfd`, the `timerfd` of
-//! a held key, the clipboard's `timerfd`, the `poll` over them and the display's descriptor, the
-//! frame clock and the clipboard's clock.
+//! The descriptors themselves, and the clocks.
 
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::Arc;
@@ -16,31 +14,29 @@ use framebind_host::vsync_arm::NextWake;
 
 use super::TimerSetting;
 
-/// The frame clock: `CLOCK_MONOTONIC` in ns, the clock of every time the driver takes.
+/// `CLOCK_MONOTONIC` in ns, the clock of every time the driver takes.
 pub(crate) fn now_ns() -> i64 {
-    let now = clock_gettime(ClockId::Monotonic);
-    now.tv_sec
-        .saturating_mul(1_000_000_000)
-        .saturating_add(now.tv_nsec)
+    ns_of(ClockId::Monotonic)
 }
 
-/// The clipboard's clock: `CLOCK_BOOTTIME` in ns, which counts the time the machine is
-/// suspended, so a sensitive clip's 60 s clear does not stretch over a suspend. Every time the
-/// clipboard's policy takes and its timer are on it.
+/// `CLOCK_BOOTTIME` in ns, the clipboard's clock. It counts suspended time, so a sensitive clip is
+/// cleared on time after a suspend.
 pub(crate) fn boot_ns() -> i64 {
-    let now = clock_gettime(ClockId::Boottime);
+    ns_of(ClockId::Boottime)
+}
+
+fn ns_of(clock: ClockId) -> i64 {
+    let now = clock_gettime(clock);
     now.tv_sec
         .saturating_mul(1_000_000_000)
         .saturating_add(now.tv_nsec)
 }
 
-/// [`boot_ns`] in ms, the clock of the clipboard's transfers.
 pub(crate) fn boot_ms() -> i64 {
     boot_ns() / 1_000_000
 }
 
-/// Which descriptors `poll` found readable. None is, when the wait ended because the display has
-/// room for the requests that wait.
+/// Which descriptors are readable. None is when the wait ended because the display has room again.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Ready {
     pub(crate) display: bool,
@@ -48,30 +44,28 @@ pub(crate) struct Ready {
     pub(crate) timer: bool,
     /// The held key's timer.
     pub(crate) repeat: bool,
-    /// The clipboard's timer: a sensitive clip's clear.
+    /// The timer that clears a sensitive clip.
     pub(crate) clip: bool,
-    /// The check run's timer (`framebind_host::driver::check`), never set without one.
+    /// The timer of a check run (`framebind_host::driver::check`).
     pub(crate) check: bool,
 }
 
-/// The wake `eventfd`, the deadline `timerfd`, the held key's `timerfd`, the clipboard's
-/// `timerfd` and, in a check run, the check's, each non-blocking and closed on exec.
+/// All are non-blocking and closed on exec.
 ///
-/// A held key has a timer of its own because the deadline's is cancelled whenever a tick is
-/// asked for, which each repeat that changes a field does.
+/// A held key has its own timer because the deadline timer is cancelled whenever a frame is asked
+/// for, which happens at each repeat.
 pub(crate) struct Descriptors {
-    /// Shared with the wake hook, which can outlive the loop on a sender's thread.
+    /// Shared with the wake hook, which can outlive the loop on another thread.
     wake: Arc<OwnedFd>,
     timer: OwnedFd,
     repeat: OwnedFd,
-    /// On `CLOCK_BOOTTIME` ([`boot_ns`]), so it fires on time after a suspend.
+    /// On `CLOCK_BOOTTIME`, see [`boot_ns`].
     clip: OwnedFd,
     check: Option<OwnedFd>,
 }
 
 impl Descriptors {
-    /// The descriptors, with the check's timer when `check` is true, or the error of the first
-    /// that the kernel refused.
+    /// `check` adds the timer of a check run.
     pub(crate) fn new(check: bool) -> io::Result<Descriptors> {
         let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
         let timer = monotonic_timer()?;
@@ -94,10 +88,8 @@ impl Descriptors {
         })
     }
 
-    /// The signal that wakes the loop: one write to the `eventfd`, from any thread. The wake
-    /// hook's latch sends it, and the render thread when a flush left requests to send, which
-    /// the loop then flushes. A failed write is dropped: the counter holds 2^64 - 2 writes
-    /// between two reads.
+    /// A function that wakes the loop from any thread. A failed write is ignored, since a full
+    /// counter wakes the loop too.
     pub(crate) fn wake_signal(&self) -> impl Fn() + Send + Sync + 'static {
         let wake = Arc::clone(&self.wake);
         move || {
@@ -105,34 +97,29 @@ impl Descriptors {
         }
     }
 
-    /// The wake `eventfd` itself, for a signal's handler, which can call no closure
-    /// (`crate::end_signals`).
+    /// The wake `eventfd` for the signal handler, which cannot call a closure.
     pub(crate) fn wake_descriptor(&self) -> Arc<OwnedFd> {
         Arc::clone(&self.wake)
     }
 
-    /// Sets, cancels or keeps the deadline timer.
     pub(crate) fn set_timer(&self, setting: TimerSetting) -> io::Result<()> {
         set(&self.timer, setting)
     }
 
-    /// Sets, cancels or keeps the held key's timer.
     pub(crate) fn set_repeat_timer(&self, setting: TimerSetting) -> io::Result<()> {
         set(&self.repeat, setting)
     }
 
-    /// Sets, cancels or keeps the clipboard's timer.
     pub(crate) fn set_clip_timer(&self, setting: TimerSetting) -> io::Result<()> {
         set(&self.clip, setting)
     }
 
-    /// The clipboard's `timerfd`, for the test that reads its clock from the kernel.
     #[cfg(test)]
     pub(crate) fn clip_timer(&self) -> BorrowedFd<'_> {
         self.clip.as_fd()
     }
 
-    /// Sets the check's timer to fire once after `delay_ms`; nothing without one.
+    /// Does nothing outside a check run.
     pub(crate) fn set_check_timer(&self, delay_ms: u32) -> io::Result<()> {
         let Some(check) = &self.check else {
             return Ok(());
@@ -140,16 +127,15 @@ impl Descriptors {
         set(check, TimerSetting::of(NextWake::Deadline { delay_ms }))
     }
 
-    /// Waits until `display` or one of the other descriptors is readable, with no timeout: the
-    /// timers are the only clocks. With `unsent`, requests that did not fit in the socket wait
-    /// to be sent, so room on `display` ends the wait too. A signal's interruption waits again.
+    /// Waits without a timeout until a descriptor is readable. `unsent` also waits for room on
+    /// `display`, for requests that did not fit.
     pub(crate) fn wait(&self, display: BorrowedFd<'_>, unsent: bool) -> io::Result<Ready> {
         let display_events = if unsent {
             PollFlags::IN | PollFlags::OUT
         } else {
             PollFlags::IN
         };
-        // Without a check timer the last entry repeats the deadline timer and is not polled.
+        // Without a check timer the last entry is a placeholder that is not polled.
         let check = self.check.as_ref().unwrap_or(&self.timer);
         let polled = if self.check.is_some() { 6 } else { 5 };
         let mut fds = [
@@ -167,9 +153,9 @@ impl Descriptors {
                 Err(error) => return Err(error),
             }
         }
-        // An error or hang-up on the display counts as readable, so its read reports it. Room
-        // to write does not: a read with nothing to read waits for the other readers of the
-        // connection, which the Vulkan driver is on the render thread.
+        // An error or hang-up counts as readable, so the read reports it. Room to write must not: a
+        // read with nothing to read would wait for the Vulkan driver, which reads the same
+        // connection on the render thread.
         let readable = |fd: &PollFd<'_>| !fd.revents().difference(PollFlags::OUT).is_empty();
         Ok(Ready {
             display: readable(&fds[0]),
@@ -181,29 +167,24 @@ impl Descriptors {
         })
     }
 
-    /// Empties the `eventfd` after it woke the loop.
     pub(crate) fn drain_wake(&self) {
         drain(self.wake.as_fd());
     }
 
-    /// Empties the deadline `timerfd` after it fired.
     pub(crate) fn drain_timer(&self) {
         drain(self.timer.as_fd());
     }
 
-    /// Empties the held key's `timerfd` after it fired. False when it had not: an event read in
-    /// the same turn set it anew, for another key, or cancelled it.
+    /// False if the timer had not fired after all: an event in the same turn set or cancelled it.
     pub(crate) fn drain_repeat(&self) -> bool {
         drain(self.repeat.as_fd())
     }
 
-    /// Empties the clipboard's `timerfd` after it fired. False when it had not: a step in the same
-    /// turn set it anew or cancelled it.
+    /// False if the timer had not fired after all, as in [`drain_repeat`](Self::drain_repeat).
     pub(crate) fn drain_clip(&self) -> bool {
         drain(self.clip.as_fd())
     }
 
-    /// Empties the check's `timerfd` after it fired.
     pub(crate) fn drain_check(&self) {
         if let Some(check) = &self.check {
             drain(check.as_fd());
@@ -211,7 +192,6 @@ impl Descriptors {
     }
 }
 
-/// A non-blocking `timerfd` on `CLOCK_MONOTONIC`, closed on exec.
 fn monotonic_timer() -> io::Result<OwnedFd> {
     timerfd_create(
         TimerfdClockId::Monotonic,
@@ -219,7 +199,7 @@ fn monotonic_timer() -> io::Result<OwnedFd> {
     )
 }
 
-/// Sets, cancels or keeps `timer`, as a one-shot.
+/// Applies `setting` as a one-shot.
 fn set(timer: &OwnedFd, setting: TimerSetting) -> io::Result<()> {
     let zero = Timespec {
         tv_sec: 0,
@@ -240,9 +220,7 @@ fn set(timer: &OwnedFd, setting: TimerSetting) -> io::Result<()> {
     timerfd_settime(timer, TimerfdTimerFlags::empty(), &once).map(drop)
 }
 
-/// Reads the 8-byte counter of an `eventfd` or `timerfd`; false when there was nothing to read
-/// (`EAGAIN`), which is fine: the descriptor is non-blocking, and another read emptied it or a new
-/// setting cleared it.
+/// Reads the counter of an `eventfd` or `timerfd`. False if there was nothing to read.
 fn drain(fd: BorrowedFd<'_>) -> bool {
     let mut counter = [0u8; 8];
     io::read(fd, &mut counter).is_ok()

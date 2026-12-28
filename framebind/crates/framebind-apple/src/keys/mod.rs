@@ -1,11 +1,9 @@
-//! The hardware keyboard: what a key press from the shell becomes. The shell sends a key code,
-//! the key's character, the modifier bits and two flags; [`key_action`] checks them and says
-//! whether the app gets a key event, the press is a Back, or the shell passes it on to UIKit.
+//! What a hardware key press becomes: a key event for the app, a Back, or a press the shell passes
+//! on to UIKit.
 //!
-//! While a field composes, the input
-//! method owns every hardware key. While a field has the focus, a character goes to the text
-//! system (`insertText`) and Escape stays with the field; every other key goes to the app first, so
-//! a key the app takes stops there and UIKit does not act on it a second time.
+//! While a field composes, the input method owns every hardware key. While a field has the focus, a
+//! character goes to the text system (`insertText`) and Escape stays with the field. Every other
+//! key goes to the app first, so that UIKit does not act on it a second time.
 
 use framebind_core::{Key, KeyEvent, Modifiers};
 
@@ -15,34 +13,30 @@ use crate::codes::{
     MOD_COMMAND, MOD_CONTROL, MOD_OPTION, MOD_SHIFT,
 };
 
-/// What a key press does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyAction {
-    /// The app gets this event. Its answer says whether the press was taken.
+    /// The app's answer says whether it took the press.
     App(KeyEvent),
-    /// System Back, when the app can go back.
+    /// Go back, when the app can.
     Back,
-    /// Not the app's: the shell hands the press to UIKit.
+    /// The shell hands the press to UIKit.
     PassOn,
 }
 
-/// What the keyboard's target is doing, read from the app when a key arrives.
+/// What the keyboard's target is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldState {
     /// No text field has the focus.
     None,
-    /// A field has the focus and holds no marked text, and the text input view holds the
-    /// keyboard: the text system types a character through `insertText`.
+    /// A field has the focus and the text input view the keyboard, so the text system types.
     Focused,
-    /// A field has the focus but the text input view does not hold the keyboard (the user hid
-    /// it, or the system took it): nothing would type a character, so the app does. Escape stays
-    /// with the field, as with `Focused`.
+    /// A field has the focus but the text input view lost the keyboard, for example because the
+    /// user hid it. Nothing would type a character, so the app does.
     FocusedBare,
-    /// A field has the focus and holds marked text: an input method is composing.
+    /// A field has the focus and an input method composes in it.
     Composing,
 }
 
-/// The modifier bits the header names, as a set of flags.
 #[derive(Clone, Copy)]
 struct Mods {
     shift: bool,
@@ -52,8 +46,7 @@ struct Mods {
 }
 
 impl Mods {
-    /// The flags for `bits`, or `None` when a bit the header does not name is set (a negative
-    /// number has them all).
+    /// `None` when a bit is set that the header does not name.
     fn from_bits(bits: i32) -> Option<Mods> {
         const KNOWN: i32 = MOD_SHIFT | MOD_CONTROL | MOD_OPTION | MOD_COMMAND;
         if bits & !KNOWN != 0 {
@@ -67,8 +60,7 @@ impl Mods {
         })
     }
 
-    /// The app's modifiers: Shift as it is, and Control as given. Command is never one of them: a
-    /// field takes no character with it, and the table maps its keys.
+    /// Never holds Command, which `command_row` translates.
     fn for_app(self, ctrl: bool) -> Modifiers {
         Modifiers {
             shift: self.shift,
@@ -79,7 +71,6 @@ impl Mods {
     }
 }
 
-/// The key a code names: a character key gives `character`.
 fn named_key(code: i32, character: Option<char>) -> Option<Key> {
     Some(match code {
         KEY_CHARACTER => Key::Char(character?),
@@ -101,8 +92,8 @@ fn named_key(code: i32, character: Option<char>) -> Option<Key> {
     })
 }
 
-/// The character the shell sent: only a character key carries one, and it is a Unicode scalar
-/// that is not a control character (UIKit gives a control key a code of its own).
+/// Only a character key carries a character, and it is no control character, since UIKit gives a
+/// control key a code of its own.
 fn checked_character(code: i32, character: u32) -> Option<Option<char>> {
     if code != KEY_CHARACTER {
         return (character == 0).then_some(None);
@@ -112,11 +103,9 @@ fn checked_character(code: i32, character: u32) -> Option<Option<char>> {
         .map(Some)
 }
 
-/// The state the press `key` with `character` and `modifiers` is routed by, given the target's own
-/// state `field` and whether the focused field's `menu` takes keys (`App::menu_keys_wanted`). Escape
-/// and Space are the menu's then, and go to the app as with no field: in a focused field both are
-/// the text system's. Every other key goes the field's way, where the app offers the arrows and
-/// Return to the menu first.
+/// The state a press is routed by. In a focused field Escape and Space are the text system's, but
+/// while the field's `menu` takes keys they are the menu's and go to the app as with no field. The
+/// app offers the arrows and Return to the menu itself.
 pub(crate) fn state_for_menu(
     key: i32,
     character: u32,
@@ -133,12 +122,10 @@ pub(crate) fn state_for_menu(
     }
 }
 
-/// What the key press `key` with `character` and `modifiers` does while the keyboard's target is
-/// in state `field`. `None` refuses the call: a key code or modifier bit the header does not
-/// name, a character that is not a scalar or is a control character, or a character with a key
-/// that has none, and `soft` with anything but Backspace with no modifier (the text system's
-/// `deleteBackward` is the one soft key). `repeat` and `soft` go to the event as they are, and a
-/// repeat of a Back key is passed on, so a held Escape goes back once.
+/// What a key press does while the keyboard's target is in state `field`. `None` for a code or a
+/// bit the header does not name, a bad character, and `soft` with anything but a plain Backspace,
+/// the one key the text system makes (`deleteBackward`). A repeat of a Back key is passed on, so a
+/// held Escape goes back once.
 pub(crate) fn key_action(
     key: i32,
     character: u32,
@@ -153,8 +140,8 @@ pub(crate) fn key_action(
     if soft && (key != KEY_BACKSPACE || modifiers != 0) {
         return None;
     }
-    // The input method owns every hardware key while it composes, Escape and the arrows among
-    // them. A soft key is the text system's own call (`deleteBackward`), which the app handles.
+    // The input method owns the hardware keys, Escape and the arrows too. A soft key comes from the
+    // text system, and the app handles it.
     if field == FieldState::Composing && !soft {
         return Some(KeyAction::PassOn);
     }
@@ -168,7 +155,6 @@ pub(crate) fn key_action(
     })
 }
 
-/// Where a checked key goes.
 enum Route {
     App(Key, Modifiers),
     Back,
@@ -177,9 +163,8 @@ enum Route {
 
 fn route(named: Key, mods: Mods, field: FieldState) -> Route {
     if mods.command && field == FieldState::Focused && is_paste(named, mods) {
-        // UIKit's `paste(_:)` on the text input view reads the pasteboard inside the system's
-        // paste action; the app's own paste would read it outside, which brings the system's
-        // paste prompt on iOS 16 and later.
+        // UIKit's `paste(_:)` reads the pasteboard inside the system's paste action. A read by the
+        // app would bring up the system's paste prompt.
         return Route::PassOn;
     }
     if mods.command {
@@ -189,35 +174,32 @@ fn route(named: Key, mods: Mods, field: FieldState) -> Route {
         return option_row(named, mods);
     }
     if matches!(named, Key::Char(_)) && field == FieldState::Focused {
-        // The text system types it through `insertText`; the app would type it a second time.
+        // The text system types it through `insertText`.
         return Route::PassOn;
     }
     if named == Key::Escape && matches!(field, FieldState::Focused | FieldState::FocusedBare) {
-        // Escape leaves a focused field where it is: it cancels an input method's composition
-        // (that case is passed on above) and otherwise does nothing.
+        // Escape only cancels a composition, which was passed on above.
         return Route::PassOn;
     }
     Route::App(named, mods.for_app(false))
 }
 
-/// Whether a press with Command held is Paste: Command-V, nothing else held.
+/// Command-V with nothing else held.
 fn is_paste(named: Key, mods: Mods) -> bool {
     let plain = !(mods.shift || mods.control || mods.option);
     plain && matches!(named, Key::Char(letter) if letter.eq_ignore_ascii_case(&'v'))
 }
 
-/// Whether a press with Command held is the Mac's key for a sidebar: Control-Command-S, nothing
-/// else held.
+/// Control-Command-S, the Mac's key for a sidebar.
 fn is_sidebar(named: Key, mods: Mods) -> bool {
     let chord = mods.control && !(mods.shift || mods.option);
     chord && matches!(named, Key::Char(letter) if letter.eq_ignore_ascii_case(&'s'))
 }
 
-/// A key with Command held. Only the rows of the table are the app's; Shift, Control and Option
-/// with a row's key make another shortcut, which is the system's, but for Control-Command-S.
+/// A key with Command held. Any press that is not in this table is the system's.
 fn command_row(named: Key, mods: Mods) -> Route {
     if is_sidebar(named, mods) {
-        // The one key the app gets with Command as it is: the sidebar's shortcut.
+        // The one key the app gets with Command as it is.
         let mods = Modifiers {
             meta: true,
             ..mods.for_app(true)
@@ -241,9 +223,8 @@ fn command_row(named: Key, mods: Mods) -> Route {
     }
 }
 
-/// A key with Option or Control held, without Command. Option and an arrow moves by word; every
-/// other press is the system's: an Option letter is an accent for the text system, and Control
-/// shortcuts and Option Backspace are UIKit's own.
+/// A key with Option or Control held, without Command. Option and an arrow moves by word. The rest
+/// is the system's: Option and a letter types an accent, and UIKit has its own Control shortcuts.
 fn option_row(named: Key, mods: Mods) -> Route {
     if mods.control || !mods.option {
         return Route::PassOn;

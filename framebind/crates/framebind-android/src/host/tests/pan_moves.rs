@@ -1,22 +1,19 @@
-//! The heap cost of a pan's moves: once the pan has started, each further move reaches its
-//! handler with no heap operation on the UI thread (rule 11, guideline 47).
+//! Once a pan has started, each further move reaches its handler without touching the heap.
 
 use super::*;
 use crate::test_support::heap;
 use framebind_core::{Axis, Dimension, LayoutStyle, PanEvent, PanPhase};
 
-/// Moves before the counted ones, so the velocity tracker's buffer has reached its size.
+/// Lets the velocity tracker's buffer reach its size.
 const WARM_UP_MOVES: i64 = 30;
-/// Moves counted.
 const MEASURED_MOVES: i64 = 20;
-/// Time between two moves: 125 moves a second, about a 120 Hz touch screen's.
+/// 125 moves a second, about a 120 Hz touch screen's.
 const MOVE_GAP_NS: i64 = 8_000_000;
-/// The finger's path in px: down here, then this far apart per move.
+/// The finger goes down here and moves this far each time.
 const DOWN_PX: (f32, f32) = (100.0, 100.0);
 const STEP_PX: f32 = 3.0;
 
-/// One 400 dp square element with a horizontal pan whose handler counts its updates in a
-/// `Cell` (a signal write could touch the heap itself, and only the event path is measured).
+/// Counts in a `Cell`, as a signal write could touch the heap itself.
 fn pan_target(updates: Rc<Cell<u32>>) -> AppConfig {
     AppConfig::new(move || {
         let updates = Rc::clone(&updates);
@@ -57,7 +54,7 @@ fn a_pan_move_allocates_nothing() {
         y,
         now,
     ));
-    // Past the slop along x: the pan claims (its `Start`), and every move after is an update.
+    // Past the slop: the pan claims, and every later move is an update.
     let mut at = x + 40.0;
     now += MOVE_GAP_NS;
     host.touch(PointerSample::new(

@@ -1,14 +1,8 @@
-//! `libxkbcommon`, which gives the compositor's keymap and the user's compose table a meaning,
-//! behind the traits of `wayland::keyboard`. The library is found at run time with `dlopen`
-//! (`xkbcommon-dl`), so a machine without it has no keyboard and not a binary that does not load.
+//! `libxkbcommon`: turns the compositor's keymap and the user's compose table into characters.
+//! Loaded with `dlopen`, so an app without the library runs, but without a keyboard.
 //!
-//! What builds on every Unix, with its tests: the read of the keymap's file (`keymap_file`) and
-//! the choice of the locale (`locale`). `layout` and `compose` hold the library's calls and build
-//! on Linux only, as do their tests, which run against the installed library.
-//!
-//! The library writes to standard error on its own. Its log level is set to its lowest
-//! (`layout::Xkb::open`), which leaves its internal errors: those can quote names of a broken
-//! keymap, never a key that was typed, since the calls for a key log nothing.
+//! The library logs to standard error by itself. At the lowest log level only its internal errors
+//! are left, which can quote names from a broken keymap but never a typed key.
 
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "libxkbcommon's compose calls")]

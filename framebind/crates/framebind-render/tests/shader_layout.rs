@@ -1,9 +1,5 @@
-//! Checks the WGSL shaders against the Rust instance structs they read.
-//!
-//! The Vulkan pipelines feed each instance struct to the vertex shader as
-//! per-instance attributes, so the shader's `@location` inputs must match the
-//! struct's fields in order, size and offset. A mismatch here would draw
-//! garbage on the device without any error, so it is caught on the host.
+//! The WGSL shaders against the Rust instance structs they read. A `@location` input that does not
+//! match its field would draw garbage on the device without any error.
 
 use std::mem::{offset_of, size_of};
 
@@ -19,15 +15,14 @@ const CLAMP: &str = include_str!("../shaders/clamp.wgsl");
 const DEPTH: &str = include_str!("../shaders/depth.wgsl");
 const ROUNDED_RECT: &str = include_str!("../shaders/rounded_rect.wgsl");
 
-// How `build.rs` composes the depth variants of pass B: the same file.
+// The files `build.rs` composes the shaders with.
 #[path = "../shaders/compose.rs"]
 mod compose;
 
-// How `build.rs` composes the glass pass's backdrop variants: the same file.
 #[path = "../shaders/backdrop.rs"]
 mod backdrop;
 
-/// The shaders `build.rs` also prepends `clamp.wgsl` to (its `WITH_CLAMP`).
+/// As `build.rs` lists them.
 const WITH_CLAMP: [&str; 4] = [
     "shadow_clamped",
     "quad_clamped",
@@ -35,8 +30,7 @@ const WITH_CLAMP: [&str; 4] = [
     "color_glyph_clamped",
 ];
 
-/// What `build.rs` prepends to shader `name`: `common.wgsl`, `clamp.wgsl` for the shaders of
-/// [`WITH_CLAMP`] and `rounded_rect.wgsl` for those of [`compose::WITH_ROUNDED_RECT`].
+/// What `build.rs` puts before shader `name`.
 fn prelude_of(name: &str) -> String {
     let mut prelude = COMMON.to_owned();
     for (with, text) in [
@@ -50,7 +44,6 @@ fn prelude_of(name: &str) -> String {
     prelude
 }
 
-/// `body` of shader `name` after what `build.rs` prepends to it.
 fn with_prelude(name: &str, body: &str) -> String {
     format!("{}\n{body}", prelude_of(name))
 }
@@ -95,8 +88,6 @@ const SHADERS: [(&str, &str); 16] = [
     ("glass", include_str!("../shaders/glass.wgsl")),
 ];
 
-/// Parses a shader the same way `build.rs` does: `common.wgsl` prepended, and `clamp.wgsl`
-/// after it for the clamped shaders.
 fn parse(name: &str) -> Module {
     let (_, body) = SHADERS
         .iter()
@@ -107,11 +98,10 @@ fn parse(name: &str) -> Module {
         .unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&source)))
 }
 
-/// One per-instance vertex attribute: (location, member name, byte size).
+/// Location, member name, byte size.
 type Attribute = (u32, String, u32);
 
-/// The `@location` inputs of `vs_main`, flattened out of any input struct and
-/// sorted by location.
+/// The inputs of `vs_main`, flattened and sorted by location.
 fn vertex_attributes(module: &Module) -> Vec<Attribute> {
     let entry = module
         .entry_points
@@ -148,15 +138,12 @@ fn vertex_attributes(module: &Module) -> Vec<Attribute> {
     attrs
 }
 
-/// Asserts the attributes are locations 0.. in the Rust field order, with
-/// matching names, sizes and tightly packed offsets.
+/// The attributes must be locations 0.. in the Rust field order, tightly packed.
 fn assert_matches(name: &str, attrs: &[Attribute], fields: &[(&str, usize, usize)], total: u32) {
     assert_matches_with_gap(name, attrs, fields, total, None);
 }
 
-/// [`assert_matches`] for an instance with one gap between two attributes: `gap` is the
-/// offset where it starts and its size in bytes, which no attribute reads (the paint-order
-/// number of a depth variant is read from there).
+/// [`assert_matches`] with one gap that no attribute reads: its offset and its size in bytes.
 fn assert_matches_with_gap(
     name: &str,
     attrs: &[Attribute],
@@ -259,8 +246,8 @@ fn shadow_and_glyph_attributes_match_rust_structs() {
 
 #[test]
 fn color_glyph_attributes_match_rust_struct() {
-    // The darken factor follows the paint-order number, which sits at byte 52 (the gap): it is
-    // `ColorGlyphInstance`'s crate-private `color_factor`, 8 bytes past `opacity`.
+    // The paint-order number is in the gap at byte 52. The darken factor, a private field, follows
+    // it.
     let fields = [
         ("bounds", offset_of!(ColorGlyphInstance, bounds), 16),
         ("uv", offset_of!(ColorGlyphInstance, uv), 16),
@@ -278,10 +265,7 @@ fn color_glyph_attributes_match_rust_struct() {
     assert_eq!(size_of::<ColorGlyphInstance>(), 64);
 }
 
-/// The struct alone: its public fields at the offsets the colour glyph's inputs use, with the
-/// radii before the clip, and 80 bytes in all (the paint-order number, the darken factor and the
-/// generation fill the last 16). `picture_inputs_follow_the_instance_layout` holds the picture
-/// shaders' inputs to it.
+/// The shaders' inputs are checked in `picture_inputs_follow_the_instance_layout`.
 #[test]
 fn picture_instance_fields_keep_their_offsets() {
     let fields = [
@@ -308,9 +292,7 @@ fn line_attributes_match_rust_struct() {
     assert_eq!(size_of::<LineInstance>(), 64);
 }
 
-/// The glass surface's vertex inputs are `GlassInstance`'s bytes in order up to the opacity, with no
-/// gap; the fallback, the paint-order number and the flags behind it are read by no shader. The
-/// place and its origin are crate-private.
+/// No shader reads the fields after the opacity.
 #[test]
 fn glass_attributes_match_rust_struct() {
     let border_width = offset_of!(GlassInstance, border_width);
@@ -343,7 +325,7 @@ fn glass_attributes_match_rust_struct() {
 #[test]
 fn glass_shader_is_flat_and_binds_its_target() {
     assert_flat_outputs("glass");
-    // The atlas set's image and linear sampler: the set layout the glyphs' pipelines use holds it.
+    // The set layout of the glyphs' pipelines, which holds the glass shader's bindings too.
     assert_eq!(
         resource_bindings("glass", shader_source("glass")),
         [
@@ -355,14 +337,13 @@ fn glass_shader_is_flat_and_binds_its_target() {
     );
 }
 
-/// The module of a backdrop variant, composed as `build.rs` composes it.
 fn parse_backdrop(name: &str, base: &str) -> Module {
     let source = backdrop::backdrop_source(&prelude_of(base), shader_source(base));
     naga::front::wgsl::parse_str(&source)
         .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)))
 }
 
-/// Whether `module`'s `fs_main`, or a function it calls, reads the push block.
+/// `fs_main` itself, or a function it calls.
 fn fragment_reads_push_block(module: &Module) -> bool {
     let info = Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
         .validate(module)
@@ -383,7 +364,7 @@ fn fragment_reads_push_block(module: &Module) -> bool {
 fn a_backdrop_variant_draws_its_bases_instances() {
     for (name, base) in backdrop::BACKDROP_VARIANTS {
         let variant = parse_backdrop(name, base);
-        // Its pipeline is fed as its base's: the same inputs, bindings and flat outputs.
+        // The variant uses its base's pipeline layout.
         assert_eq!(
             vertex_attributes(&variant),
             vertex_attributes(&parse(base)),
@@ -395,8 +376,7 @@ fn a_backdrop_variant_draws_its_bases_instances() {
             "{name}"
         );
         assert_flat_module(name, &variant);
-        // Its fragment stage reads the map from the push block; no main-pass fragment stage reads
-        // the block, so the main pass pushes it to the vertex stage alone.
+        // The main pass pushes the block to the vertex stage alone, a backdrop pass to both.
         assert!(fragment_reads_push_block(&variant), "{name}");
         assert!(!fragment_reads_push_block(&parse(base)), "{base}");
     }
@@ -443,20 +423,17 @@ fn the_variants_take_the_same_instance_inputs() {
 
 #[test]
 fn every_variant_output_is_flat() {
-    // The position variants replace what today's shaders interpolate with flat values, so no
-    // `@interpolate` other than `flat` may remain in a vertex output (an interpolated value is
-    // the thing stage 0b removes). `line` keeps its own interpolation-free form.
+    // The position variants compute from the pixel position, so nothing may be interpolated.
     for base in ["shadow", "quad", "glyph", "color_glyph"] {
         assert_flat_outputs(&format!("{base}_position"));
     }
 }
 
-/// Fails when an output of `shader`'s `vs_main` is not `flat`.
 fn assert_flat_outputs(shader: &str) {
     assert_flat_module(shader, &parse(shader));
 }
 
-/// Fails when an output of the `vs_main` of `module` (the shader `shader`) is not `flat`.
+/// `shader` is only for the message.
 fn assert_flat_module(shader: &str, module: &Module) {
     let entry = module
         .entry_points
@@ -479,8 +456,7 @@ fn assert_flat_module(shader: &str, module: &Module) {
     }
 }
 
-/// `(group, binding, name)` of every resource variable `source` of shader `name` declares,
-/// sorted, the way `build.rs` parses it.
+/// `(group, binding, name)` of every resource variable, sorted.
 fn resource_bindings(name: &str, source: &str) -> Vec<(u32, u32, String)> {
     let source = with_prelude(name, source);
     let module = naga::front::wgsl::parse_str(&source)
@@ -488,7 +464,6 @@ fn resource_bindings(name: &str, source: &str) -> Vec<(u32, u32, String)> {
     bindings_of(&module)
 }
 
-/// `(group, binding, name)` of every resource variable of `module`, sorted.
 fn bindings_of(module: &Module) -> Vec<(u32, u32, String)> {
     let mut bindings: Vec<(u32, u32, String)> = module
         .global_variables
@@ -512,8 +487,7 @@ fn shader_source(name: &str) -> &'static str {
 
 #[test]
 fn the_variants_declare_the_same_bindings() {
-    // A variant is created with its base's pipeline layout, so it must read the same
-    // descriptor set: the same `@group` and `@binding` for the same names.
+    // A variant is created with its base's pipeline layout.
     for (base, atlas) in [
         ("shadow", false),
         ("quad", false),
@@ -527,15 +501,14 @@ fn the_variants_declare_the_same_bindings() {
             want,
             "{variant}: the bindings differ from {base}'s"
         );
-        // Not vacuous: the glyph kinds bind an atlas and its two samplers, the others nothing.
+        // The glyph kinds bind an atlas and its two samplers.
         assert_eq!(want.len(), if atlas { 3 } else { 0 }, "{base}");
     }
 }
 
 #[test]
 fn a_changed_binding_is_seen() {
-    // The comparison above can fail: the same source with one binding number changed reads
-    // differently.
+    // The comparison can fail.
     let source = shader_source("glyph_position");
     let changed = source.replace(
         "@group(0) @binding(1) var atlas_sampler",
@@ -560,8 +533,7 @@ fn a_changed_binding_is_seen() {
 
 const KINDS: [&str; 5] = ["shadow", "quad", "glyph", "color_glyph", "line"];
 
-/// The shader a clamped variant of `kind` is the clamped form of: the position variant, or for
-/// the line (which has none, as it computes from the position already) the line itself.
+/// The line has no position variant, since it computes from the position already.
 fn twin_of(kind: &str) -> String {
     if kind == "line" {
         "line".to_owned()
@@ -572,10 +544,7 @@ fn twin_of(kind: &str) -> String {
 
 #[test]
 fn clamped_variants_take_the_same_inputs() {
-    // A clamped variant is created with its twin's pipeline layout and instance layout, so it
-    // reads the same instance inputs, the same descriptor set and the same push constants
-    // (`every_shader_declares_the_48_byte_push_constant` covers all of them), and its vertex
-    // outputs are flat as the twin's are.
+    // A clamped variant is created with its twin's pipeline layout and instance layout.
     for kind in KINDS {
         let (clamped, twin) = (format!("{kind}_clamped"), twin_of(kind));
         assert_eq!(
@@ -592,8 +561,7 @@ fn clamped_variants_take_the_same_inputs() {
     }
 }
 
-/// The lines of `fs_main` in `source`, from its `fn` to the closing brace at the start of a
-/// line, without `//` comments.
+/// The lines of `fs_main`, without comments.
 fn fragment_stage(source: &str) -> String {
     let start = source.find("fn fs_main(").expect("a fragment stage");
     let body = &source[start..];
@@ -615,7 +583,7 @@ fn no_clamped_fragment_stage_tests_the_clip() {
                 "{kind}_clamped: fs_main has {token}"
             );
         }
-        // Not vacuous: the twin's fragment stage has what the search looks for.
+        // The search finds what it looks for in the twin.
         let twin = fragment_stage(shader_source(&twin_of(kind)));
         assert!(
             twin.contains("outside_clip") && twin.contains("discard"),
@@ -626,21 +594,18 @@ fn no_clamped_fragment_stage_tests_the_clip() {
 
 #[test]
 fn the_opaque_shader_is_flat_and_binds_nothing() {
-    // It is created with the plain pipeline layout (no descriptor set), its one fragment input
-    // is flat, and its fragment stage returns the colour with no test and no blending maths.
+    // It is created with a pipeline layout that has no descriptor set.
     assert_flat_outputs("opaque");
     assert_eq!(resource_bindings("opaque", shader_source("opaque")), vec![]);
     let fragment = fragment_stage(shader_source("opaque"));
     for token in ["discard", "outside_clip", "clip"] {
         assert!(!fragment.contains(token), "opaque: fs_main has {token}");
     }
-    // The vertex stage reads the rectangle, the fill and the sequence number, in that order.
     let attrs = vertex_attributes(&parse("opaque"));
     let names: Vec<(u32, &str)> = attrs.iter().map(|(l, n, _)| (*l, n.as_str())).collect();
     assert_eq!(names, [(0, "rect"), (1, "fill"), (2, "sequence")]);
 }
 
-/// The wrapper of each depth variant of pass B (`shaders/<name>.wgsl`).
 const DEPTH_WRAPPERS: [(&str, &str); 7] = [
     ("quad_depth", include_str!("../shaders/quad_depth.wgsl")),
     ("shadow_depth", include_str!("../shaders/shadow_depth.wgsl")),
@@ -657,7 +622,6 @@ const DEPTH_WRAPPERS: [(&str, &str); 7] = [
     ("glass_depth", include_str!("../shaders/glass_depth.wgsl")),
 ];
 
-/// The source of depth variant `name`, composed as `build.rs` composes it.
 fn depth_source(name: &str) -> String {
     let (_, base) = compose::DEPTH_VARIANTS
         .iter()
@@ -678,7 +642,6 @@ fn parse_depth(name: &str) -> Module {
         .unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&source)))
 }
 
-/// The depth variant list and the wrappers name the same seven.
 #[test]
 fn every_depth_variant_has_its_wrapper() {
     let listed: Vec<&str> = compose::DEPTH_VARIANTS.iter().map(|(n, _)| *n).collect();
@@ -687,7 +650,7 @@ fn every_depth_variant_has_its_wrapper() {
     assert_eq!(listed.len(), 7);
 }
 
-/// The most vertex inputs every Vulkan device takes (`maxVertexInputAttributes`).
+/// `maxVertexInputAttributes` of every Vulkan device.
 const MIN_DEVICE_VERTEX_INPUTS: usize = 16;
 
 #[test]
@@ -727,10 +690,8 @@ fn every_depth_variant_validates_and_has_both_stages() {
     }
 }
 
-/// Where the paint-order number sits in each kind's instance: the four bytes after its last
-/// attribute, in the padding (`sequence_offset` in `src/instances/mod.rs`), with the size of its
-/// instance: `(variant, offset, instance size)`. The colour glyph's number is the exception:
-/// its darken factor, the last attribute, is the four bytes after it.
+/// `(variant, offset, instance size)`: the number is in the padding after the last attribute, for
+/// the colour glyph before its last one, the darken factor.
 const SEQUENCE_OFFSETS: [(&str, usize, usize); 4] = [
     (
         "quad_depth",
@@ -756,14 +717,13 @@ const SEQUENCE_OFFSETS: [(&str, usize, usize); 4] = [
 
 #[test]
 fn a_depth_variant_adds_the_sequence_input() {
-    // Each variant that reads a number from its instance has its base's attributes, then one
-    // more `u32` at the next location, which the pipeline feeds from the `sequence` offset.
+    // The base's attributes, then the number at the next location.
     for (name, base) in compose::DEPTH_VARIANTS {
         let mut want = vertex_attributes(&parse(base));
         let got = vertex_attributes(&parse_depth(name));
         if ["glyph_depth", "glass_depth"].contains(&name) {
-            // The grey glyph has no spare bytes in its instance, and the glass surface no spare
-            // attribute: their numbers come from a push constant.
+            // The grey glyph has no spare bytes in its instance and the glass surface no spare
+            // attribute, so their numbers come from a push constant.
             assert_eq!(got, want, "{name}: the inputs are the base's");
             continue;
         }
@@ -774,17 +734,13 @@ fn a_depth_variant_adds_the_sequence_input() {
             "{name}: the inputs are the base's and the number"
         );
     }
-    // The number follows the base's attributes with nothing between (the colour glyph's sits
-    // before its last attribute, the darken factor) and fits its instance.
     for (name, offset, instance_size) in SEQUENCE_OFFSETS {
         let (_, base) = compose::DEPTH_VARIANTS
             .iter()
             .find(|(n, _)| *n == name)
             .expect("listed");
         let end: u32 = vertex_attributes(&parse(base)).iter().map(|a| a.2).sum();
-        // The colour glyph's last attribute, its darken factor, follows the number: the number
-        // sits in the four bytes before it, so the attributes' sizes sum to the number's offset
-        // plus the factor's four bytes.
+        // The darken factor follows the number.
         let attributes_after = if name == "color_glyph_depth" { 4 } else { 0 };
         assert_eq!(
             offset as u32 + attributes_after,
@@ -806,15 +762,14 @@ fn a_depth_variant_keeps_bindings_and_flat_outputs() {
             resource_bindings(base, shader_source(base)),
             "{name}: the bindings differ from {base}'s"
         );
-        // The wrapper returns the base's varying struct, so the outputs stay flat.
+        // The wrapper returns the base's varying struct.
         assert_flat_module(name, &parse_depth(name));
     }
 }
 
 #[test]
 fn a_depth_variant_keeps_its_bases_fragment_stage() {
-    // The clamped variants have no clip test; the clip-tested line keeps its test and its
-    // discard. Either way the fragment stage is the base's text.
+    // Only the line keeps its clip test.
     for (name, base) in compose::DEPTH_VARIANTS {
         assert_eq!(
             fragment_stage(&depth_source(name)),
@@ -830,8 +785,6 @@ fn a_depth_variant_keeps_its_bases_fragment_stage() {
 
 #[test]
 fn a_depth_variant_writes_its_numbers_depth() {
-    // The wrapper writes the depth of the number it reads; the grey glyph reads the push
-    // constant, the glass surface adds its slot to it, and the others read the new input.
     for (name, _) in compose::DEPTH_VARIANTS {
         let wrapper = DEPTH_WRAPPERS.iter().find(|(n, _)| *n == name).unwrap().1;
         let code: String = wrapper
@@ -851,8 +804,6 @@ fn a_depth_variant_writes_its_numbers_depth() {
     }
 }
 
-/// Every glyph and colour-glyph shader of the four sets, today's, position, clamped and depth
-/// (a depth variant is composed from the clamped one).
 const GLYPH_SHADERS: [&str; 6] = [
     "glyph",
     "color_glyph",
@@ -866,8 +817,7 @@ const GLYPH_DEPTH_VARIANTS: [&str; 2] = ["glyph_depth", "color_glyph_depth"];
 
 #[test]
 fn the_glyph_shaders_declare_the_atlas_and_both_samplers() {
-    // The set layout has the atlas image at binding 0, the nearest-texel sampler at 1 and the
-    // linear sampler at 2 (`atlas_set_bindings` in `src/vulkan/pipelines/mod.rs`).
+    // `atlas_set_bindings` in `src/vulkan/pipelines/mod.rs`.
     let want = vec![
         (0, 0, "atlas".to_owned()),
         (0, 1, "atlas_sampler".to_owned()),
@@ -881,8 +831,7 @@ fn the_glyph_shaders_declare_the_atlas_and_both_samplers() {
     }
 }
 
-/// The names of the global variables the sampler argument of each image sample of `fs_main`
-/// in `module` is, in order.
+/// The sampler of each image sample in `fs_main`, in order.
 fn fragment_samplers(module: &Module) -> Vec<String> {
     let entry = module
         .entry_points
@@ -907,8 +856,7 @@ fn fragment_samplers(module: &Module) -> Vec<String> {
 
 #[test]
 fn a_glyph_fragment_stage_samples_with_either_sampler() {
-    // One branch per sampler: WGSL cannot `select` between sampler handles, so the stage holds
-    // two samples, one with each sampler, and the flag picks one.
+    // WGSL cannot `select` between samplers, so the stage has one sample for each.
     let sorted = |mut names: Vec<String>| {
         names.sort();
         names
@@ -928,8 +876,7 @@ fn a_glyph_fragment_stage_samples_with_either_sampler() {
 
 #[test]
 fn a_glyph_vertex_stage_outputs_a_flat_scaled_flag() {
-    // The flag is derived from the raw instance in the vertex stage, so the instance layout has
-    // no new byte; it reaches the fragment stage as a flat `u32`.
+    // The vertex stage derives the flag, so the instance has no byte for it.
     for name in GLYPH_SHADERS
         .iter()
         .map(|n| parse(n))
@@ -962,10 +909,7 @@ fn a_glyph_vertex_stage_outputs_a_flat_scaled_flag() {
     }
 }
 
-// ---- Pictures ----------------------------------------------------------------------------------
-
-/// The files `compose::picture_source` composes the picture shaders from, as `build.rs` reads
-/// them, with the base file of `variant`.
+/// The files that `compose::picture_source` composes a picture shader from.
 fn picture_files(variant: &compose::PictureVariant) -> compose::PictureFiles<'static> {
     let base = match variant.base {
         "picture" => include_str!("../shaders/picture.wgsl"),
@@ -985,7 +929,6 @@ fn picture_files(variant: &compose::PictureVariant) -> compose::PictureFiles<'st
     }
 }
 
-/// The module of each picture shader, composed as `build.rs` composes it, with its variant.
 fn picture_modules() -> Vec<(&'static compose::PictureVariant, Module)> {
     compose::PICTURE_VARIANTS
         .iter()
@@ -998,9 +941,8 @@ fn picture_modules() -> Vec<(&'static compose::PictureVariant, Module)> {
         .collect()
 }
 
-/// The picture's attributes, `PictureInstance`'s fields in order: the colour glyph's with the
-/// radii before the clip. The paint-order number sits at byte 68, between the opacity and the
-/// darken factor, which is the crate-private `color_factor` at byte 72.
+/// The colour glyph's attributes with the radii before the clip. The paint-order number is at byte
+/// 68, the private darken factor at 72.
 fn picture_fields() -> [(&'static str, usize, usize); 6] {
     let opacity = offset_of!(PictureInstance, opacity);
     [
@@ -1025,7 +967,7 @@ fn picture_inputs_follow_the_instance_layout() {
             .unwrap_or_else(|e| panic!("{name} does not validate: {e:?}"));
         let mut attributes = vertex_attributes(module);
         if variant.depth {
-            // The number, at byte 68, follows the base's six inputs as location 6.
+            // The number, at byte 68, follows the base's six inputs.
             assert_eq!(
                 attributes.pop(),
                 Some((6, "sequence".to_owned(), 4)),
@@ -1033,7 +975,6 @@ fn picture_inputs_follow_the_instance_layout() {
             );
         }
         assert_matches_with_gap(name, &attributes, &picture_fields(), 72, Some(number));
-        // The set of the glyph atlases: the image at 0, the nearest sampler at 1, the linear at 2.
         assert_eq!(
             bindings_of(module),
             [
@@ -1050,7 +991,7 @@ fn picture_inputs_follow_the_instance_layout() {
             .map(|(_, g)| module.types[g.ty].inner.size(module.to_ctx()))
             .collect();
         assert_eq!(sizes, [48], "{name}: push constants");
-        // The main pass pushes to the vertex stage alone: `size` reaches the fragments flat.
+        // The main pass pushes the block to the vertex stage alone.
         assert!(!fragment_reads_push_block(module), "{name}");
         if variant.base != "picture" {
             assert_flat_module(name, module);
@@ -1073,8 +1014,7 @@ fn a_picture_fragment_stage_tests_its_clip_unless_clamped() {
     }
 }
 
-/// The members of the push block that `module` reads anywhere: in an entry point or in a
-/// function either calls.
+/// The members of the push block that `module` reads, in an entry point or a function it calls.
 fn push_members_read(module: &Module) -> Vec<String> {
     let (push, block) = module
         .global_variables
@@ -1109,8 +1049,7 @@ fn push_members_read(module: &Module) -> Vec<String> {
 
 #[test]
 fn no_picture_shader_reads_a_reserved_word() {
-    // The reserved words of `common.wgsl` belong to later work; a picture reads the viewport (in
-    // `to_clip`, and `snap_clip` when clamped) and the slot texture's size, nothing else.
+    // A picture reads the viewport and the texture's size, and none of the reserved words.
     for (variant, module) in &picture_modules() {
         assert_eq!(
             push_members_read(module),
@@ -1119,6 +1058,6 @@ fn no_picture_shader_reads_a_reserved_word() {
             variant.name
         );
     }
-    // Not vacuous: the depth variant of a grey glyph reads its batch's number from the block.
+    // The search finds a member that is read.
     assert!(push_members_read(&parse_depth("glyph_depth")).contains(&"sequence_base".to_owned()));
 }

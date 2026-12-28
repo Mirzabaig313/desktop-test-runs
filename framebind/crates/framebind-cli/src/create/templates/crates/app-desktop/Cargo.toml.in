@@ -5,12 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# The app as a program for Linux and Windows. The host (the window, the UI and render threads) is
-# framebind-desktop, which links the host crate of the system it is built on.
+# The app as a program for Linux and Windows. The name is that of the program's file.
 [[bin]]
 name = "{{crate}}"
 path = "src/main.rs"
-# The views library has this name too, and the two would write one documentation folder.
+# The views crate has the same name, and cargo doc would write both to one folder.
 doc = false
 
 [dependencies]

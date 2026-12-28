@@ -1,10 +1,8 @@
 // Portions derived from accesskit_ios 0.3.0. Copyright 2026 The AccessKit Authors. Used under the MIT licence; see THIRD-PARTY.md.
 
-//! UIKit's constants that iOS 17 added, found by name at run time.
-//!
-//! The app runs from iOS 16. A strong link to a symbol iOS 16 lacks stops the app at launch, so
-//! no code names the bindings' statics for these; `dlsym` finds each one, and an absent one
-//! answers nothing: iOS 16 gets no toggle trait and no announcement priority.
+//! UIKit's constants that iOS 17 added. A strong link to one would stop the app at launch on iOS
+//! 16, so they are looked up with `dlsym`. iOS 16 gets no toggle trait and no announcement
+//! priority.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::OnceLock;
@@ -12,38 +10,34 @@ use std::sync::OnceLock;
 use objc2_foundation::NSString;
 use objc2_ui_kit::UIAccessibilityTraits;
 
-/// `RTLD_DEFAULT` of Darwin's `dlfcn.h`, `((void *) -2)`: search every image the process has
-/// loaded.
+/// `RTLD_DEFAULT` of Darwin's `dlfcn.h`, `((void *) -2)`: every image the process has loaded.
 const RTLD_DEFAULT: *mut c_void = std::ptr::without_provenance_mut(usize::MAX - 1);
 
-// SAFETY: `dlsym` is libSystem's, with the C signature of `dlfcn.h` written here.
+// SAFETY: the signature of `dlfcn.h`.
 unsafe extern "C" {
-    /// Darwin's `dlsym`: the address of the symbol `symbol` names, or null.
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
-/// The address of the global `name` names, or `None` when no loaded image defines it.
+/// `None` when no loaded image defines the global `name`.
 pub(super) fn constant_address(name: &CStr) -> Option<usize> {
-    // SAFETY: `RTLD_DEFAULT` is a handle `dlsym` documents, and `name` is a NUL-terminated
-    // string that lives for the call. `dlsym` reads nothing else and has no other duty.
+    // SAFETY: a handle `dlsym` documents, and a NUL-terminated string that lives for the call.
     let address = unsafe { dlsym(RTLD_DEFAULT, name.as_ptr()) };
     (!address.is_null()).then(|| address.expose_provenance())
 }
 
-/// `UIAccessibilityTraitToggleButton` (iOS 17), or 0 where UIKit lacks it.
+/// `UIAccessibilityTraitToggleButton`, or 0 before iOS 17.
 pub(super) fn toggle_trait() -> UIAccessibilityTraits {
     static TOGGLE: OnceLock<UIAccessibilityTraits> = OnceLock::new();
     *TOGGLE.get_or_init(|| {
         constant_address(c"UIAccessibilityTraitToggleButton").map_or(0, |address| {
-            // SAFETY: the symbol is UIKit's `const UIAccessibilityTraits` global (a `u64`),
-            // defined for the life of the process, so its address is valid and aligned for one
-            // read.
+            // SAFETY: a `const UIAccessibilityTraits` global of UIKit's, which lives as long as the
+            // process.
             unsafe { *std::ptr::with_exposed_provenance::<UIAccessibilityTraits>(address) }
         })
     })
 }
 
-/// `UIAccessibilitySpeechAttributeAnnouncementPriority` (iOS 17), an attributed string's key.
+/// `UIAccessibilitySpeechAttributeAnnouncementPriority`, from iOS 17.
 pub(super) fn priority_key() -> Option<&'static NSString> {
     static KEY: OnceLock<usize> = OnceLock::new();
     string_at(
@@ -51,26 +45,24 @@ pub(super) fn priority_key() -> Option<&'static NSString> {
     )
 }
 
-/// `UIAccessibilityPriorityHigh` (iOS 17), the priority key's value for an assertive
-/// announcement.
+/// `UIAccessibilityPriorityHigh`, from iOS 17.
 pub(super) fn priority_high() -> Option<&'static NSString> {
     static HIGH: OnceLock<usize> = OnceLock::new();
     string_at(*HIGH.get_or_init(|| string_address(c"UIAccessibilityPriorityHigh")))
 }
 
-/// The address of the string a UIKit `NSString * const` global named `name` holds, or 0.
+/// The address of the string that the `NSString * const` global `name` holds, or 0.
 fn string_address(name: &CStr) -> usize {
     constant_address(name).map_or(0, |address| {
-        // SAFETY: the symbol is one of UIKit's `NSString * const` globals, defined for the life
-        // of the process, so its address is valid and aligned for one read of a pointer.
+        // SAFETY: an `NSString * const` global of UIKit's, which lives as long as the process.
         let string = unsafe { *std::ptr::with_exposed_provenance::<*const NSString>(address) };
         string.expose_provenance()
     })
 }
 
-/// The string at `address`, which `string_address` found, or `None` for 0.
+/// The string at an address from [`string_address`], or `None` for 0.
 pub(super) fn string_at(address: usize) -> Option<&'static NSString> {
-    // SAFETY: a non-zero address is a UIKit constant string, which lives for the process and
-    // is never changed.
+    // SAFETY: an address that is not 0 is a constant string of UIKit's, which is never freed or
+    // changed.
     unsafe { std::ptr::with_exposed_provenance::<NSString>(address).as_ref() }
 }

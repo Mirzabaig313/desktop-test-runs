@@ -1,4 +1,4 @@
-/// Axis-aligned rectangle in physical pixels.
+/// An axis-aligned rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     /// Left edge.
@@ -17,7 +17,7 @@ impl Rect {
     }
 }
 
-/// Surface size in physical pixels.
+/// A surface size in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
     /// Width.

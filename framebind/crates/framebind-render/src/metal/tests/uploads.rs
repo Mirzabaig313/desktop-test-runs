@@ -1,5 +1,4 @@
-//! Atlas uploads on a real Metal device: every step reaches the atlas texture as the reference
-//! atlases (which apply the same plan on the CPU) say, byte for byte.
+//! Atlas uploads on a real Metal device, compared byte for byte with the reference atlases.
 
 use objc2::rc::Retained;
 use objc2_metal::MTLCommandQueue;
@@ -17,7 +16,6 @@ use crate::testing::reference::ReferenceAtlases;
 
 const CLEAR: Rgba = Rgba(0, 0, 0, 255);
 
-/// A step list for `atlas`: the grey variants for `Atlas::Grey`, the colour ones otherwise.
 struct Steps(Atlas);
 
 impl Steps {
@@ -35,7 +33,7 @@ impl Steps {
         }
     }
 
-    /// A region of `w` by `h` texels at `(x, y)` whose bytes count up from `seed`.
+    /// The region's bytes count up from `seed`.
     fn region(&self, [x, y, w, h]: [u32; 4], seed: u8) -> TextureUpload {
         let len = w as usize * h as usize * self.0.bytes_per_texel();
         let data = (0..len).map(|i| seed.wrapping_add(i as u8) | 1).collect();
@@ -55,7 +53,6 @@ fn texture_of(
         .expect("the atlas has a texture")
 }
 
-/// Whether the atlas texture holds the bytes `expected` says, texel for texel.
 fn matches_reference(renderer: &mut Renderer, atlas: Atlas, expected: &ReferenceAtlases) -> bool {
     let texture = texture_of(renderer, atlas);
     let bytes = renderer
@@ -100,14 +97,11 @@ fn uploads_reach_the_atlas_in_plan_order() {
             matches_reference(&mut renderer, atlas, &reference),
             "texels"
         );
-        // `queue_uploads` drops the steps before the last valid resize, so no warning is raised.
+        // `queue_uploads` drops the steps before the last valid resize, so there is no warning.
         assert!(renderer.take_warnings().is_empty());
     }
 }
 
-/// A region before the atlas's first resize is dropped with a warning. (A region before a resize
-/// of the same frame never reaches the plan: `queue_uploads` drops every step before an atlas's
-/// last valid resize, on both backends.)
 #[test]
 fn a_region_before_any_resize_warns() {
     for atlas in [Atlas::Grey, Atlas::Color] {
@@ -245,7 +239,7 @@ fn a_large_upload_reaches_the_atlas() {
         matches_reference(&mut renderer, Atlas::Color, &reference),
         "texels"
     );
-    // The slot after next is the upload's slot again: it wipes the bytes the upload wrote.
+    // The next use of the upload's slot wipes its bytes.
     draw_image(&mut renderer, &Scene::default(), Vec::new(), CLEAR);
     let wiped = wiped_by(|| {
         renderer
@@ -255,8 +249,6 @@ fn a_large_upload_reaches_the_atlas() {
     assert_eq!(wiped as u64, bytes);
 }
 
-/// A resize's new texture is staged, not current, until its command buffer is committed; a frame
-/// that is not committed keeps the old texture current.
 #[test]
 fn an_uncommitted_resize_keeps_the_old_texture() {
     with_gpu(|gpu| {
@@ -289,8 +281,7 @@ fn an_uncommitted_resize_keeps_the_old_texture() {
     });
 }
 
-/// A grow sends the old square alone: every texel beside it is zero, though the new texture's
-/// memory was not (a test build fills it with ones first), and glyphs over the square win.
+/// A test build fills a new texture with ones first, so a missing clear shows.
 #[test]
 fn a_grown_texture_is_zero_beside_the_old_square() {
     for atlas in [Atlas::Grey, Atlas::Color] {

@@ -1,6 +1,3 @@
-//! The text input's protocol state, its checks of each event and its counts at the boundary, as
-//! plain values.
-
 use framebind_core::image::Zeroizing;
 use framebind_core::{Capitalize, EnterAction, InputConfig, InputKind};
 
@@ -36,7 +33,7 @@ fn preedit(text: &str, cursor_begin: i32, cursor_end: i32) -> TextInputSignal {
     }
 }
 
-/// A state entered on the window with a plain field enabled, its first commit sent.
+/// A state with a plain field enabled and its first commit sent.
 fn enabled() -> TextInputState {
     let mut state = TextInputState::default();
     state.start(Some(TEXT), FieldView::default);
@@ -77,7 +74,7 @@ fn delete_lengths_count_in_utf8_bytes() {
 fn badly_formed_utf8_is_refused() {
     assert!(checked_text(raw(b"a\xffb")).is_none(), "not UTF-8");
     assert!(checked_text(raw(b"\xc3")).is_none(), "a cut sequence");
-    // What `wayland-client` hands over for those bytes.
+    // As `wayland-client` decodes these bytes.
     let lossy = String::from_utf8_lossy(b"a\xffb").into_owned();
     assert!(checked_text(raw(lossy.as_bytes())).is_none(), "U+FFFD");
     let taken = checked_text(raw("a\u{e9}\u{1F600}".as_bytes()));
@@ -95,7 +92,7 @@ fn a_bad_event_drops_its_whole_done() {
     assert!(done(&mut state, 1).is_none());
     assert!(!state.shows_preedit());
     assert!(state.take_restart(), "the input method starts again");
-    // The next `done` starts afresh.
+    // The next `done` is not affected.
     state.event(commit("x"), false);
     assert!(done(&mut state, 1).is_some_and(|edit| edit.commit.is_some()));
 }
@@ -121,7 +118,7 @@ fn an_oversized_preedit_is_refused() {
 #[test]
 fn a_preedit_cursor_is_counted_in_units() {
     let mut state = enabled();
-    // The cursor after "か" (3 bytes, 1 unit), a selection over U+1F600 (4 bytes, 2 units).
+    // The cursor is after "か" (3 bytes, 1 unit), with U+1F600 (4 bytes, 2 units) selected.
     state.event(preedit("か\u{1F600}な", 3, 7), false);
     let edit = done(&mut state, 1).expect("taken");
     let shown = edit.preedit.expect("a preedit");
@@ -151,7 +148,7 @@ fn a_hidden_or_final_cursor_is_at_the_end() {
 fn a_bad_preedit_cursor_is_refused() {
     for (begin, end) in [(1, 9), (-1, 2), (2, -1), (-2, -2), (0, 4), (4, 4)] {
         let mut state = enabled();
-        // "か" is three bytes: 1 and 2 are inside it, 4 is past the end.
+        // "か" has three bytes: 1 and 2 are inside it, 4 is past the end.
         state.event(preedit("か", begin, end), false);
         assert!(done(&mut state, 1).is_none(), "{begin}, {end}");
     }
@@ -233,8 +230,8 @@ fn a_secret_field_sends_no_surrounding_text() {
     state.take_outgoing();
     state.selection_changed(|| unreachable!("a secret's text is never read"));
     assert!(state.take_outgoing().is_none());
-    // A focus that comes back to the window enables nothing for it: an earlier `enable` stays
-    // in force until a `disable`, so one is sent, and nothing else.
+    // An earlier `enable` stays in force until a `disable`, so one is sent when the focus comes
+    // back.
     state.leave();
     state.enter(|| unreachable!("a secret's text is never read"));
     let out = state.take_outgoing().expect("a disable");
@@ -407,7 +404,7 @@ fn the_surrounding_text_stays_within_the_bound() {
     assert!(sent.text.is_char_boundary(cursor));
     assert!(sent.text[..cursor].chars().all(|c| c == '\u{e9}'));
     assert!(sent.text[cursor..].chars().all(|c| c == 'x'));
-    // One side short: the other takes what is left.
+    // One side is short, so the other gets the rest.
     let sent = surrounding("ab", "", &after);
     assert_eq!(sent.text.len(), MAX_SURROUNDING_BYTES);
     assert_eq!(sent.cursor, 2);
@@ -497,7 +494,7 @@ fn events_go_to_the_entered_window() {
     );
     assert_eq!(route(&mut focus, Some(first), false), (None, first));
     assert_eq!(route(&mut focus, None, false), (None, first));
-    // An enter on a surface the host did not make leaves the window and goes nowhere.
+    // A surface the host did not create.
     assert_eq!(route(&mut focus, Some(None), false), (first, None));
     assert_eq!(route(&mut focus, None, false), (None, None));
     route(&mut focus, Some(first), false);
@@ -514,7 +511,7 @@ fn an_owed_state_goes_with_the_next_matching_done() {
     state.done_applied(|| unreachable!("this `done` was not ours"));
     state.rectangle_measured(Some([9, 0, 1, 20]));
     assert!(state.take_outgoing().is_none(), "nothing while owed");
-    // A `done` with our count and no edits of its own sends what is owed.
+    // A current `done` without edits of its own sends what was held back.
     assert!(done(&mut state, 1).is_some());
     state.done_applied(|| FieldView {
         surrounding: Some(surrounding("x", "", "")),
@@ -589,7 +586,7 @@ fn the_requests_go_in_the_protocols_order() {
     assert_eq!(names, [true, false], "a disable, then its commit");
 }
 
-/// [`enabled`], then the focus moved to another plain field, whose enable is sent as commit 2.
+/// [`enabled`], then the focus moved to another plain field, which is enabled with commit 2.
 fn moved(preedit_shown: bool) -> TextInputState {
     let mut state = enabled();
     state.preedit_applied(preedit_shown);
@@ -639,10 +636,10 @@ fn text_typed_ahead_of_the_move_is_not_lost() {
         let edit = done(&mut state, 1);
         assert_eq!(committed(edit.as_ref()), Some(text), "as a key goes");
     }
-    // From the first `done` that knew the new field on, everything is for it.
+    // This `done` has seen the new field, so everything is for it.
     state.event(preedit("ka", -1, -1), false);
     assert!(done(&mut state, 2).is_some_and(|edit| edit.preedit.is_some()));
-    // A serial that then goes back drops nothing either.
+    // A serial that goes back afterwards drops nothing either.
     state.event(preedit("kan", -1, -1), false);
     assert!(done(&mut state, 1).is_some_and(|edit| edit.preedit.is_some()));
 }

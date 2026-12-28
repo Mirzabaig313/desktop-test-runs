@@ -8,7 +8,7 @@ use crate::test_support::{COMMON_WGSL as COMMON, wgsl_function};
 #[path = "../../../shaders/msl.rs"]
 mod prelude;
 
-/// The WGSL files whose fragment stage samples the atlas.
+/// The fragment stages that sample the atlas.
 const GLYPH_WGSL: [&str; 2] = [
     include_str!("../../../shaders/glyph_position.wgsl"),
     include_str!("../../../shaders/color_glyph_position.wgsl"),
@@ -47,7 +47,7 @@ fn glass_shaders_use_the_slot_table() {
                 "{kind:?} {stage}"
             );
         }
-        // Metal's clip space is y-up: the backdrop's `to_clip` keeps the flip.
+        // Metal's clip space is y-up.
         assert!(source.contains(", -(clip"), "{kind:?}: the clip y");
         let sampled = matches!(kind, Kind::Picture | Kind::Glyph | Kind::ColorGlyph);
         let fragment = parameters(source, "fs_main");
@@ -67,8 +67,7 @@ fn an_edited_to_clip_fails_the_prelude() {
     prelude::msl_prelude(&COMMON.replace("* 2.0 - 1.0", "* 2.0 - 1.0 + 0.0"));
 }
 
-/// The parameter list of MSL function `name`, from its opening parenthesis to the `) {` that
-/// ends it.
+/// The parameter list of `name`.
 fn parameters<'a>(source: &'a str, name: &str) -> &'a str {
     let head = format!(" {name}(");
     let start = source
@@ -144,8 +143,6 @@ fn msl_slots_match_the_slot_table() {
 
 #[test]
 fn glass_msl_binds_its_three_targets() {
-    // The half-size backdrop, the light blur and the wide blurs, each at its slot, from the WGSL
-    // bindings the slot table names.
     for slot in [
         slots::ATLAS_TEXTURE,
         slots::LIGHT_BLUR_TEXTURE,
@@ -165,8 +162,8 @@ fn glass_msl_binds_its_three_targets() {
     }
 }
 
-/// The MSL of the picture shaders, `(name, text)`, as `build.rs` writes it: form U's, which the
-/// backend draws with, and form S's, which only the tests embed.
+/// Form U decodes the sRGB bytes in the shader and is what the backend draws with. Form S is for
+/// the tests.
 pub(super) const PICTURE_MSL: [(&str, &str); 2] = [
     ("picture_position", pipelines::PICTURE_MSL),
     (
@@ -210,10 +207,9 @@ fn picture_msl_uses_the_slot_table() {
             !fragment.contains("[[buffer("),
             "{name}: the main pass pushes to the vertex stage alone"
         );
-        // Metal's clip space is y-up: the prelude's `to_clip` is in.
+        // Metal's clip space is y-up.
         assert!(source.contains(", -(clip_1.y)"), "{name}: the clip y");
     }
-    // Form S has no decode; form U has it.
     assert!(PICTURE_MSL[0].1.contains("srgb_decode"));
     assert!(!PICTURE_MSL[1].1.contains("srgb_decode"));
 }

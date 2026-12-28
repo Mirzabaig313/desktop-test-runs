@@ -1,10 +1,8 @@
-//! The cursor: the shape the app asks for as a shape of `wp_cursor_shape_device_v1`, set again
-//! when the pointer enters the window and whenever it changes. Over a resize edge of the window's
-//! own frame the host holds the edge's shape, which wins over the app's.
+//! Which cursor shape shows over the window.
 
 use framebind_core::Cursor;
 
-/// `wp_cursor_shape_device_v1.shape`, the values the host uses.
+/// Values of `wp_cursor_shape_device_v1.shape`.
 pub(crate) const SHAPE_DEFAULT: u32 = 1;
 pub(crate) const SHAPE_POINTER: u32 = 4;
 pub(crate) const SHAPE_TEXT: u32 = 9;
@@ -12,7 +10,7 @@ pub(crate) const SHAPE_NOT_ALLOWED: u32 = 15;
 pub(crate) const SHAPE_EW_RESIZE: u32 = 26;
 pub(crate) const SHAPE_NS_RESIZE: u32 = 27;
 
-/// The shape of `cursor`, or `None` for one this host has no shape for.
+/// `None` for a cursor without a shape here.
 pub(crate) fn shape_of(cursor: Cursor) -> Option<u32> {
     match cursor {
         Cursor::Default => Some(SHAPE_DEFAULT),
@@ -25,7 +23,7 @@ pub(crate) fn shape_of(cursor: Cursor) -> Option<u32> {
     }
 }
 
-/// One `wp_cursor_shape_device_v1.set_shape`.
+/// A `wp_cursor_shape_device_v1.set_shape` request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CursorChange {
     /// The serial of the pointer's enter, which the compositor checks.
@@ -33,19 +31,17 @@ pub(crate) struct CursorChange {
     pub(crate) shape: u32,
 }
 
-/// What shows over the window while the pointer is in it.
 #[derive(Default)]
 pub(crate) struct CursorState {
-    /// The enter's serial, kept until the pointer leaves.
+    /// The enter's serial, until the pointer leaves.
     serial: Option<u32>,
-    /// The shape set since the enter. The cursor is undefined at an enter.
+    /// The shape set since the enter. `None` right after it, when the cursor is undefined.
     shown: Option<u32>,
-    /// The shape the host holds over the app's, until the pointer leaves or the host lets go.
+    /// The shape for a resize edge, which wins over the app's.
     held: Option<u32>,
 }
 
 impl CursorState {
-    /// The pointer entered the window.
     pub(crate) fn entered(&mut self, serial: u32) {
         *self = CursorState {
             serial: Some(serial),
@@ -54,19 +50,18 @@ impl CursorState {
         };
     }
 
-    /// The pointer left the window, or is gone.
     pub(crate) fn left(&mut self) {
         *self = CursorState::default();
     }
 
-    /// Holds `shape` over the app's shapes, or lets go with `None`. The pointer's leave lets go
-    /// too. [`CursorState::change_to`] then tells what to set.
+    /// Shows `shape` instead of the app's, or the app's again with `None`. A leave also ends it.
+    /// [`CursorState::change_to`] returns the request to send.
     pub(crate) fn hold(&mut self, shape: Option<u32>) {
         self.held = shape;
     }
 
-    /// What to set so that `shape` shows, or the held shape while there is one; `None` when it
-    /// shows already or the pointer is elsewhere. With no shape the last one stays, or the arrow
+    /// The request needed to show `shape`, or the held shape if there is one. `None` if it shows
+    /// already or the pointer is elsewhere. Without any shape the last one stays, or the arrow
     /// after an enter.
     pub(crate) fn change_to(&mut self, shape: Option<u32>) -> Option<CursorChange> {
         let serial = self.serial?;

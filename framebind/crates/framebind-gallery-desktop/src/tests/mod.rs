@@ -1,5 +1,4 @@
-//! The desktop gallery's `app!` line and roots: its allocator choice, the plain gallery's looks
-//! and the lab root's screens.
+//! The desktop gallery's `app!` line, its looks and the lab root's screens.
 
 use framebind_core::View;
 use framebind_core::testing::instances;
@@ -16,7 +15,7 @@ use crate::{__framebind_desktop_app, FRAMEBIND_ZERO_ON_FREE, lab_root, plain_gal
 #[test]
 fn the_app_line_zeroes_freed_memory() {
     assert_eq!(FRAMEBIND_ZERO_ON_FREE, ZeroOnFreeChoice::On);
-    // The config itself is marked by the host's `run`, so the one the line writes is unmarked.
+    // The host's `run` marks the config, so the line's own is unmarked.
     assert_eq!(
         __framebind_desktop_app().zero_on_free(),
         ZeroOnFreeChoice::NotDeclared
@@ -31,7 +30,7 @@ fn the_app_line_names_the_window() {
     assert_eq!(__framebind_desktop_app().window_identity(), Some(identity));
 }
 
-/// The six halves with nothing to allow, and the HTTPS half in a measure build only.
+/// The HTTPS half is in a measure build only.
 #[test]
 fn the_app_line_registers_the_plugins_halves() {
     let halves = if cfg!(feature = "lab-https") { 7 } else { 6 };
@@ -42,7 +41,6 @@ fn the_app_line_registers_the_plugins_halves() {
     );
 }
 
-/// A settled app on the lab root for `screen`.
 fn started_on(screen: LabScreen) -> TestApp {
     let mut app = TestApp::new(|| lab_root(screen));
     app.settle();
@@ -78,9 +76,9 @@ fn open_images_opens_the_page() {
     app.assert_at_rest();
 }
 
-/// The fills of the Lab page of `root`, with the Look switch's "Glass" button tapped when `glass`.
+/// The fills of the Lab page, with "Glass" tapped on its Look switch when `glass`.
 fn lab_fills(root: fn() -> Box<dyn View>, glass: bool) -> Vec<[f32; 4]> {
-    // Tall, so every row of the home screen's Pages list is in the accessibility tree.
+    // Tall, as a row below the fold is not in the accessibility tree.
     let config = TestAppConfig {
         height_px: 6000,
         ..TestAppConfig::default()
@@ -98,7 +96,6 @@ fn lab_fills(root: fn() -> Box<dyn View>, glass: bool) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// Taps the first node labelled `label`.
 fn tap_first(app: &mut TestApp, label: &str) {
     let (x, y) = app.nodes(&Finder::label(label))[0].middle_dp();
     app.tap_at(x, y);
@@ -114,8 +111,7 @@ fn the_plain_gallery_starts_soft_and_offers_glass() {
         lab_fills(soft, false),
         "Soft at start"
     );
-    // "Glass" installs the Glass look and the Glass layout. A start with no Glass look shows the
-    // Glass layout in Soft's colours, so the Glass look comes from the app's start.
+    // Without a Glass look the switch shows the Glass layout in Soft's colours.
     assert_ne!(
         lab_fills(plain, true),
         lab_fills(plain, false),
@@ -128,8 +124,7 @@ fn the_plain_gallery_starts_soft_and_offers_glass() {
     );
 }
 
-/// The header bar is the desktop gallery's: hidden until the host says the app draws the frame,
-/// then shown with its Close button over the gallery.
+/// Hidden until the host says that the app draws the frame.
 #[test]
 fn the_window_bar_shows_where_the_app_draws_the_frame() {
     use framebind_core::{Edges, WindowFrame};

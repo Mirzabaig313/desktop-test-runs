@@ -1,6 +1,5 @@
-//! Files that are refused, each with its word: cut ones, ones whose container was mended after the
-//! cut, other formats, sides that are none or too many, and the crafted files that made the
-//! packages panic or take memory. The error is the port's own and holds nothing of the file.
+//! Files that are refused: cut ones, cut ones with a repaired container, other formats, bad sides,
+//! and files crafted to make a package panic or take memory.
 
 use framebind_core::image::{DecodeAsk, ImageDecoder, ImageError, MAX_ENCODED_IMAGE_BYTES};
 use framebind_core::plugin::CancelToken;
@@ -74,7 +73,7 @@ fn a_file_past_the_byte_cap_is_refused() {
 fn a_cut_file_is_refused() {
     for (name, file) in whole_files() {
         decode(&file, whole()).unwrap_or_else(|error| panic!("{name}: {error:?}"));
-        // From the first byte that names the format on.
+        // From the first byte after the format's name.
         let cuts = (12..file.len())
             .step_by(64)
             .chain(file.len() - 32..file.len());
@@ -93,7 +92,7 @@ fn a_cut_file_is_refused() {
 
 #[test]
 fn a_gif_without_its_last_row_is_refused() {
-    // A frame of 29 rows that says it has 30.
+    // A frame that says it has 30 rows and has 29.
     let numbers = [1; 40 * 29];
     for interlaced in [false, true] {
         let frame = GifFrame {
@@ -111,8 +110,8 @@ fn a_gif_without_its_last_row_is_refused() {
     }
 }
 
-/// The file with its picture data cut to `keep` bytes and its container made whole again, as a file
-/// crafted to pass the walk is.
+/// The file with its picture data cut to `keep` bytes and its container repaired, so it passes the
+/// container check.
 fn mended(name: &str, file: &[u8], keep: usize) -> Vec<u8> {
     if name.contains("png") {
         let idat = file
@@ -150,7 +149,7 @@ fn mended(name: &str, file: &[u8], keep: usize) -> Vec<u8> {
             riff(&[(kind, &data[..keep])])
         }
     } else {
-        // The frame's data comes in blocks of up to 255 bytes: whole ones are kept.
+        // The frame's data comes in blocks of up to 255 bytes, and only whole ones are kept.
         let start = 13 + 12 + 8 + 11;
         let start = if file[13 + 12] == 0x21 {
             start
@@ -173,10 +172,10 @@ fn mended(name: &str, file: &[u8], keep: usize) -> Vec<u8> {
 fn cut_pictures_in_a_whole_container_are_refused() {
     for (name, file) in whole_files() {
         let most = match name {
-            // The one that is shown: see the next test.
+            // This one is shown, see the next test.
             "progressive jpeg" => continue,
             "jpeg" | "jpeg in scans" => 200,
-            // Its data is two blocks, and whole blocks are kept.
+            // Two whole blocks of data.
             "gif" | "interlaced gif" => 240,
             _ => 300,
         };
@@ -193,10 +192,9 @@ fn cut_pictures_in_a_whole_container_are_refused() {
 
 #[test]
 fn a_mended_progressive_jpeg_is_shown_unfinished() {
-    // Its scans refine the whole picture, so a file with fewer of them is a whole one of a rougher
-    // picture. The package does not tell a scan that ended early from one that is missing, and
-    // neither do the systems' decoders: what was read is shown. A file cut in transfer has no end
-    // mark and is refused by the walk.
+    // Each scan refines the whole picture, so with fewer scans it is a rougher whole. The package
+    // cannot tell a scan that ended early from a missing one. A file cut in transfer has no end
+    // mark and is refused earlier.
     let color = |x: usize, y: usize| [x as u8 * 9, y as u8 * 9, 50];
     let file = jpeg((200, 150), Scans::Progressive, color);
     for keep in [0, 20, 200] {
@@ -212,8 +210,8 @@ fn a_damaged_png_is_refused() {
         .windows(4)
         .position(|kind| kind == b"IDAT")
         .expect("one");
-    // In the data, in the checksum of the data, and in that of the end chunk. The last two come
-    // after the last row.
+    // In the data, in its checksum, and in the checksum of the end chunk. The last two come after
+    // the last row.
     for at in [idat + 100, file.len() - 14, file.len() - 1] {
         let mut damaged = file.clone();
         damaged[at] ^= 1;
@@ -260,7 +258,7 @@ fn heif_avif_and_bmp_are_unsupported() {
     }
 }
 
-/// A JPEG whose frame header has this marker and this many bits a sample.
+/// A JPEG whose frame header has this marker and sample depth.
 fn jpeg_of_kind(marker: u8, depth: u8) -> Vec<u8> {
     let mut file = jpeg((16, 16), Scans::Together, |_, _| [1, 2, 3]);
     let frame = file
@@ -278,7 +276,7 @@ fn a_jpeg_kind_not_read_is_unsupported() {
     for (marker, depth) in [(0xc3, 8), (0xc9, 8), (0xca, 8), (0xcb, 8), (0xc1, 12)] {
         let file = jpeg_of_kind(marker, depth);
         let word = decode(&file, whole()).err();
-        // A lossless frame's scan header has numbers of its own, which these files do not have.
+        // These files lack the scan header numbers of a lossless frame.
         let expected = if matches!(marker, 0xc3 | 0xcb) {
             ImageError::Malformed
         } else {
@@ -286,7 +284,7 @@ fn a_jpeg_kind_not_read_is_unsupported() {
         };
         assert_eq!(word, Some(expected), "marker {marker:#x}, {depth} bits");
     }
-    // One with the numbers a lossless scan has: predictor 1 and nothing after it.
+    // With the numbers of a lossless scan: predictor 1 and nothing after it.
     let mut file = jpeg_of_kind(0xc3, 8);
     let scan = file
         .windows(2)
@@ -379,7 +377,7 @@ fn sides_past_the_cap_are_refused_before_decoding() {
     let widest = u32::MAX;
     let file = png_of(&[(b"IHDR", &ihdr((widest, widest), 8, 6, false))]);
     assert_eq!(header(&file), Err(ImageError::TooManyPixels));
-    // The largest sides a source may have are read.
+    // The largest sides a source may have.
     for (name, file) in files_that_claim(12_000, 9_000) {
         assert_eq!(header(&file), Ok((12_000, 9_000)), "{name}");
     }
@@ -469,8 +467,8 @@ fn a_png_with_a_wrong_palette_is_refused() {
         decode(&no_palette, whole()).err(),
         Some(ImageError::Malformed)
     );
-    // More colours than 256, one byte short of a colour, and a transparency longer than the
-    // palette: the package has panicked on the first and the last.
+    // More than 256 colours, one byte short of a colour, and a transparency longer than the
+    // palette. The first and the last can make the package panic.
     for (colors, clear) in [(774, 0), (2, 1), (6, 200), (3, 256)] {
         let (colors, clear) = (vec![9; colors], vec![0; clear]);
         let mut chunks: Vec<(&[u8; 4], &[u8])> = vec![(b"IHDR", &header), (b"PLTE", &colors)];
@@ -478,14 +476,14 @@ fn a_png_with_a_wrong_palette_is_refused() {
             chunks.push((b"tRNS", &clear));
         }
         chunks.push((b"IDAT", &rows));
-        // Refused or decoded: an answer, whichever it is.
+        // Refused or decoded, but no panic.
         let _ = decode(&png_of(&chunks), whole());
     }
 }
 
 #[test]
 fn a_second_jpeg_frame_is_refused() {
-    // Between two scans, a frame header that names other sides than the buffers were made for.
+    // A frame header between two scans, with other sides than the buffers were made for.
     let color = |x: usize, y: usize| [x as u8, y as u8, 9];
     let file = jpeg((64, 64), Scans::Apart, color);
     let scans: Vec<usize> = file
@@ -503,7 +501,6 @@ fn a_second_jpeg_frame_is_refused() {
 
 #[test]
 fn errors_hold_no_bytes() {
-    // The port's error is a word without a value, and the decoder shows nothing of itself.
     assert_eq!(size_of::<ImageError>(), 1);
     assert_eq!(format!("{:?}", RustDecoder::new()), "RustDecoder");
     let marker = b"secret marker";

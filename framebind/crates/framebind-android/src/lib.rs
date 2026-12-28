@@ -1,34 +1,19 @@
-//! Android host of Framebind: JNI entry points for `dev.framebind.host.RustBridge`
-//! and Android's wrapper of the UI-thread host (which runs the app's root view). The platform-free
-//! core of that host and the render thread are in `framebind-host`.
+//! The Android host of Framebind: the JNI entry points of `dev.framebind.host.RustBridge` and the
+//! UI-thread host behind them. The platform-free core and the render thread are in
+//! `framebind-host`.
 //!
-//! This is a library. An app is a `cdylib` crate that links it and declares its root view with
-//! [`app!`]; the JNI entry points here are exported from that library, whose name the app's
-//! `HostActivity` loads.
+//! An app is a `cdylib` crate that links this library and declares its root view with [`app!`]. The
+//! app's `HostActivity` loads that library, which exports the entry points.
 //!
-//! Every entry point catches panics, so no unwind crosses JNI. Each runs on the Android UI
-//! thread, except the plugin channel's: `nativePluginWait` runs on Kotlin's one pump thread, and
-//! `nativePluginReply` and `nativePluginEvent` on any thread. Those, and `nativePluginClose`
-//! (on the UI thread, from the activity's destroy path), never reach the host (UI-thread
-//! state): they work on the plugin queue (`framebind_host::plugin_native::QueueNative`) through its own
-//! handle.
+//! Every entry point catches panics, so no unwind crosses JNI. All run on the UI thread except
+//! `nativePluginWait` (Kotlin's pump thread), `nativePluginReply` and `nativePluginEvent` (any
+//! thread), which work on the plugin queue and never touch the host.
 //!
-//! The accessibility exports hand AccessKit's Android adapter (`accessibility`) this call's env and
-//! objects, which never outlive the call. Outside tests, `unsafe` in this crate is in the JNI exports (`jni_exports`, its `fling.rs`,
-//! `keyboard.rs` and its `choreographer` folder, which calls the NDK's choreographer, whose functions it finds
-//! with `dlsym`, and `assets.rs`, the Java `AssetManager`'s reference and native manager),
-//! `logcat.rs` (liblog), `boot_time/mod.rs` (`clock_gettime`),
-//! `image_decoder/platform.rs` (the NDK's `AImageDecoder`), `assets/platform.rs` (the NDK's
-//! `AAssetManager` and `AAsset` calls) and
-//! `vulkan_surface/mod.rs` (the Vulkan surface of an `ANativeWindow`); `app!` emits
-//! `#[unsafe(no_mangle)]` into the app's crate.
-//!
-//! Strings cross as UTF-16 in both directions (`GetStringRegion` and `NewString`), never as
-//! modified UTF-8, and every copy that may hold keyboard text or a clip is wiped once used.
+//! Typed text, clips and plugin strings cross JNI as UTF-16. Every copy that may hold typed text or
+//! a clip is wiped after use.
 
-// Clippy flags every `thread_local!` on Android as "can be made `const`", even one already
-// `const { .. }`: the macro expands to the OS-key implementation there and the lint misreads
-// it. The host's clippy still runs the lint on the same code.
+// On Android `thread_local!` expands to the OS-key implementation, which this lint misreads even
+// for `const { .. }` initialisers.
 #![cfg_attr(
     target_os = "android",
     allow(
@@ -36,20 +21,13 @@
         reason = "false positive on Android; the host's clippy still checks it"
     )
 )]
-// The modules are private: an app names only `app!`, `boot_time` (Android only), `AppConfig`, `LabScreen`,
-// `ZeroOnFreeChoice`, `ZeroOnFree` and the renderer's `RendererConfig`, `RendererStage`,
-// `StageChoice` and `BackendPreference`. Off
-// Android the JNI exports that call into them are not compiled, so parts of them are reached
-// only by tests there (the NDK clippy checks the same code for dead items);
-// `expect` reports when that stops being so.
+// Off Android nothing calls the JNI exports, so parts of these modules are reached by tests only.
 #[cfg_attr(
     not(target_os = "android"),
     expect(dead_code, reason = "reached only by the Android-only JNI exports")
 )]
 mod accessibility;
 mod app_macro;
-// The read's steps and checks are built on every target, so the host tests run them; the calls
-// into the NDK and the JNI export that installs them are Android-only.
 #[cfg_attr(
     not(any(target_os = "android", test)),
     expect(
@@ -64,14 +42,7 @@ mod boot_time;
     expect(dead_code, reason = "reached only by the Android-only JNI exports")
 )]
 mod host;
-// The twin tests read every code in `ime`, so a host test build has none dead.
-#[cfg_attr(
-    all(not(target_os = "android"), not(test)),
-    expect(dead_code, reason = "reached only by the Android-only JNI exports")
-)]
-mod ime;
-// The decode's steps and checks are built on every target, so the host tests run them; the calls
-// into the NDK, which are what reaches them, are Android-only.
+// The tests read every code in `ime`, so nothing is dead in a test build.
 #[cfg_attr(
     not(any(target_os = "android", test)),
     expect(
@@ -80,12 +51,15 @@ mod ime;
     )
 )]
 mod image_decoder;
-// The Android-only `install` is the one that `nativeCreate` calls.
-#[cfg(target_os = "android")]
-mod panic_hook;
-// The kernel calls and `install` are reached only by the Android-only `nativeCreate`.
+#[cfg_attr(
+    all(not(target_os = "android"), not(test)),
+    expect(dead_code, reason = "reached only by the Android-only JNI exports")
+)]
+mod ime;
 #[cfg(target_os = "android")]
 mod page_lock;
+#[cfg(target_os = "android")]
+mod panic_hook;
 #[cfg_attr(
     not(any(target_os = "android", test)),
     expect(
@@ -100,8 +74,6 @@ mod statistics;
     expect(dead_code, reason = "reached only by the Android-only JNI exports")
 )]
 mod system_fonts;
-// The vsync callback's pure parts: the host reads the kept time on every build, the posting and
-// the callback's arrival are reached only by the Android-only JNI exports and by tests.
 #[cfg_attr(
     not(any(target_os = "android", test)),
     expect(
@@ -110,7 +82,6 @@ mod system_fonts;
     )
 )]
 mod vsync;
-// Made only by the Android-only JNI exports; host tests read its answers.
 #[cfg_attr(
     not(any(target_os = "android", test)),
     expect(dead_code, reason = "made only by the Android-only JNI exports")
@@ -119,14 +90,12 @@ mod vulkan_surface;
 
 #[cfg(target_os = "android")]
 pub use boot_time::boot_time;
-/// The screens Framebind's own lab opens an app on,
-/// [outside the version promise](framebind_host#what-is-promised), and part of a build with the crate's
-/// `lab` feature only.
+/// The screens Framebind's own lab opens an app on, with the feature `lab` only. They are
+/// [outside the version promise](framebind_host#what-is-promised).
 #[cfg(feature = "lab")]
 pub use framebind_host::LabScreen;
 pub use framebind_host::{AppConfig, CaptureHiding, ZeroOnFree, ZeroOnFreeChoice};
-/// What an app asks of the renderer, passed with [`AppConfig::with_renderer`]; re-exported so an
-/// app crate needs no dependency of its own for it.
+/// What an app asks of the renderer, passed with [`AppConfig::with_renderer`].
 pub use framebind_render::renderer_config::{
     BackendPreference, RendererConfig, RendererStage, StageChoice,
 };
@@ -196,23 +165,20 @@ mod jni_exports {
     mod locale;
 
     unsafe extern "Rust" {
-        /// The app's config, defined by the app's `cdylib` through [`app!`](crate::app). Only
-        /// Android builds name it, so host test binaries, which have no app, link without it.
+        /// The app's config, defined by [`app!`](crate::app) in the app's `cdylib`.
         fn __framebind_android_app() -> crate::AppConfig;
     }
 
     unsafe extern "C" {
-        /// Bionic's system property read: copies the value of `name` (empty when unset) and its
-        /// NUL into `value`, which holds at least [`MAX_PROP_VALUE_BYTES`] bytes, and returns its
-        /// length.
+        /// Copies the value of `name` and its NUL into `value` and returns the length, 0 when
+        /// unset. `value` holds at least [`MAX_PROP_VALUE_BYTES`] bytes.
         fn __system_property_get(
             name: *const std::ffi::c_char,
             value: *mut std::ffi::c_char,
         ) -> std::ffi::c_int;
     }
 
-    /// A system property's value as the property service holds it, and how many bytes of
-    /// `value` it fills (0 for an unset property).
+    /// A system property's raw value and its length, 0 when unset.
     fn read_property(name: &CStr) -> ([u8; MAX_PROP_VALUE_BYTES], usize) {
         let mut value = [0u8; MAX_PROP_VALUE_BYTES];
         // SAFETY: `name` is a NUL-terminated C string, and `value` holds MAX_PROP_VALUE_BYTES
@@ -224,23 +190,14 @@ mod jni_exports {
         )
     }
 
-    /// Whether this host logs its `frames=` line: in a debug build, or when
-    /// `statistics::FRAME_STATS_PROPERTY` reads `1`. `nativeCreate` reads it for the host, and
-    /// `vulkan_backend` reads it again for the GPU's name on the `vulkan=` line.
+    /// Whether to log the `frames=` line: in a debug build, or when `FRAME_STATS_PROPERTY` is `1`.
     fn frame_stats_switch() -> bool {
         let (value, len) = read_property(FRAME_STATS_PROPERTY);
         frame_stats_logged(cfg!(debug_assertions), &value[..len])
     }
 
-    /// The app's config with the lab property applied, when the app allows it: the renderer
-    /// settings, and the app's lab root when `open` names a screen. A config that does not allow
-    /// the lab override never has the property read, and a build without the `lab` feature has no
-    /// code that reads it. The check here is what keeps the system
-    /// property from being read at all, and only this Android-only function reads it, so it
-    /// cannot be tested on the host; `framebind_host::lab_property::merge` checks the same gate again, which
-    /// the host tests cover, so a caller that passes a value never applies it to an app that
-    /// did not allow it. The ignored pairs are logged as a count only
-    /// (`framebind_host::lab_property::warning_line`).
+    /// Applies the lab property to `config`. The property is not even read for an app that does not
+    /// allow it.
     #[cfg(feature = "lab")]
     fn config_with_lab_property(config: crate::AppConfig, info: &dyn Fn(&str)) -> crate::AppConfig {
         if !config.renderer().allows_lab_override() {
@@ -250,26 +207,21 @@ mod jni_exports {
         config.apply_lab_property(&value[..len], info)
     }
 
-    /// What `nativeCreate` hands to Kotlin as a `Long`.
+    /// What the `Long` that `nativeCreate` returns stands for.
     struct App {
         host: Host,
-        /// Our reference to the surface's window; released only after the
-        /// backend that renders into it has been dropped.
+        /// Released only after the backend that renders into it has been dropped.
         surface: SurfaceSlot<Window>,
-        /// The vsync callback of API 33 and later, once `nativeVsyncStart` started it
-        /// (`choreographer`).
+        /// Started by `nativeVsyncStart`, on API 33 and later.
         vsync: Option<Arc<choreographer::Vsync>>,
-        /// The asset reader's owner, once `nativeSetAssets` installed it. Declared after
-        /// `host`: fields drop in order, so the app's drop closes its image pool first, then
-        /// this closes the reader, waits for the reads inside the NDK's calls and deletes the
-        /// reference to the Java `AssetManager`, on this (the main) thread.
+        /// Declared after `host`, so it drops later: the app closes its image pool first, then this
+        /// waits for the reads still running and deletes the reference to the Java `AssetManager`.
         assets: Option<assets::HeldAssets>,
     }
 
     impl Drop for App {
         fn drop(&mut self) {
-            // First: a callback still posted does nothing from here on, and the reference to
-            // the activity goes.
+            // First, so that a callback still posted does nothing from here on.
             if let Some(vsync) = self.vsync.take() {
                 vsync.shut_down();
             }
@@ -278,24 +230,21 @@ mod jni_exports {
         }
     }
 
-    /// A reference to a native window: `SurfaceWindow` is `framebind-host`'s trait and
-    /// `NativeWindow` is `ndk`'s type, so Rust allows the impl only on a type of this crate.
+    /// A counted reference to a native window.
     struct Window(NativeWindow);
 
     impl SurfaceWindow for Window {
-        /// The same `ANativeWindow`: a window surface replaced while valid keeps its Java
-        /// `Surface` object but hands out another native window. Our reference keeps the old
-        /// one alive, so its address cannot be reused by the new one.
+        /// Compares the `ANativeWindow`, not the Java `Surface`: a surface replaced while valid
+        /// keeps its Java object. Our reference keeps the old address from being reused.
         fn same_window(&self, other: &Self) -> bool {
             self.0.ptr() == other.0.ptr()
         }
     }
 
-    /// `surface`'s native window, with a reference of its own (released when dropped); `None`
-    /// for a null `surface`, which is never passed to `ANativeWindow_fromSurface`.
+    /// A reference to the native window of `surface`, or `None` for a null `surface`.
     fn native_window(env: &EnvUnowned<'_>, surface: &JObject<'_>) -> Option<Window> {
-        // ndk names the JNIEnv type from jni-sys 0.3 and jni from 0.4; both
-        // are the same C `JNIEnv*`, so the pointer cast is exact.
+        // ndk takes the `JNIEnv` type of jni-sys 0.3 and jni that of 0.4. Both are the same C
+        // pointer.
         let raw_env = env.as_raw().cast();
         let window = window_from_surface(surface.is_null(), || {
             // SAFETY: `raw_env` is this call's JNIEnv and `surface` a live, non-null
@@ -309,24 +258,18 @@ mod jni_exports {
         window
     }
 
-    /// A Vulkan backend drawing into `window` at `size`; logs the Vulkan version, or the error.
-    /// While the frame statistics are logged (`frame_stats_switch`) the version line also names
-    /// the GPU, its driver version, whether the opaque path keeps paint order by depth
-    /// (`depth=1|0`) and whether the device was made with `occlusionQueryPrecise`
-    /// (`occlusion_precise=1|0`), all device facts.
+    /// A Vulkan backend that draws into `window`. Logs the Vulkan version, or the error. While the
+    /// frame statistics are on, the line also names the GPU.
     fn vulkan_backend(
         window: &Window,
         size: Size,
         config: &RendererConfig,
     ) -> Result<Box<dyn RenderBackend>, RenderError> {
-        // SAFETY: `AndroidSurface::new`'s duty: the `SurfaceSlot` keeps `window` (its reference)
-        // until the backend drawing into it has been dropped (`SurfaceSlot::release` detaches
-        // the host first), and this surface makes that one backend only. ndk's `ptr()` is a
-        // `NonNull`: `native_window` returns no window for a null `Surface`, and ndk returns
-        // none for a null `ANativeWindow`.
+        // SAFETY: `AndroidSurface::new` needs a window that outlives the backend. The `SurfaceSlot`
+        // keeps `window` until the backend is dropped, and this surface makes only that one.
+        // `ptr()` is a `NonNull`.
         let surface = unsafe { AndroidSurface::new(window.0.ptr().cast()) };
-        // SAFETY: `VulkanBackend::new`'s duty: the surface's window is `window`, kept alive as
-        // above until the backend is dropped.
+        // SAFETY: as above, the window stays alive until the backend is dropped.
         match unsafe { VulkanBackend::new(&surface, size, config) } {
             Ok(backend) => {
                 let gpu = frame_stats_switch().then(|| GpuFacts {
@@ -349,9 +292,9 @@ mod jni_exports {
         }
     }
 
-    /// Runs `body`, turning a panic into `fallback` and a logged error kind (the entry's
-    /// name, never the panic's message). The payload is dropped first, with
-    /// [`drop_panic_payload`], so one whose `Drop` panics does not unwind across JNI.
+    /// Runs `body`. A panic becomes `fallback` and a log line with the entry's name, never the
+    /// panic's message. [`drop_panic_payload`] keeps a payload whose own `Drop` panics from
+    /// unwinding into Java.
     fn guarded<T>(entry: &str, fallback: T, body: impl FnOnce() -> T) -> T {
         catch_unwind(AssertUnwindSafe(body)).unwrap_or_else(|payload| {
             drop_panic_payload(payload);
@@ -360,56 +303,46 @@ mod jni_exports {
         })
     }
 
-    /// The handle Kotlin keeps for `app` (`handles`), or 0 when the UI thread already holds
-    /// `handles::MAX_LIVE_HOSTS` hosts (logged as `render_error=TooManyHosts`; `app` is
-    /// dropped).
+    /// The handle Kotlin keeps for `app`, or 0 when `handles::MAX_LIVE_HOSTS` hosts are live.
     fn hand_out(app: App) -> jlong {
         let raw = Box::into_raw(Box::new(app));
-        // SAFETY: `raw` comes from `Box::into_raw` of an `App` just above. Once registered it
-        // is freed only by `nativeDestroy`, after `handles::release` returns it, so it stays
-        // live while the table hands it out; this function keeps no copy, so only the table's
-        // guards reach it.
+        // SAFETY: `raw` comes from `Box::into_raw` just above. Only `nativeDestroy` frees it, after
+        // `handles::release` returns it, so it is live while the table hands it out. This function
+        // keeps no copy.
         if let Some(handle) = unsafe { handles::register(raw.cast()) } {
             return handle;
         }
         logcat::error("render_error=TooManyHosts");
-        // SAFETY: `raw` came from `Box::into_raw` just above and the table refused it, so
-        // nothing else holds it.
+        // SAFETY: `raw` came from `Box::into_raw` and the table refused it, so nothing else holds
+        // it.
         drop(unsafe { Box::from_raw(raw) });
         0
     }
 
-    /// The host `handle` names, when it names a live one on this thread (`handles::lookup`):
-    /// 0, a destroyed host's handle, a handle passed on another thread and a host another
-    /// entry holds now (a nested entry) find `None`. The guard marks the host in use until it
-    /// drops, so `nativeDestroy` frees nothing meanwhile. Each entry drops it before it
-    /// returns: a guard kept past its entry would leave later entries finding nothing and the
-    /// host's destroy leaking it.
+    /// The host that `handle` names. `None` for 0, a destroyed host, a handle used on another
+    /// thread, and a host that an outer entry already holds. The host cannot be freed while the
+    /// guard lives, so an entry must drop the guard before it returns.
     fn app(handle: jlong) -> Option<AppRef> {
         handles::lookup(handle).map(AppRef)
     }
 
-    /// One JNI entry's hold on its host: the only reference to it while it lives.
+    /// One entry's exclusive hold on its host.
     struct AppRef(handles::InUse);
 
     impl std::ops::Deref for AppRef {
         type Target = App;
 
         fn deref(&self) -> &App {
-            // SAFETY: `handles::register`'s duty: its one caller outside tests, `hand_out`,
-            // passes addresses from `Box::into_raw` of an `App`, frees one the table took only
-            // after `handles::release` returns it, and keeps no other use of it. `release`
-            // refuses a host while an `InUse` holds it, so `nativeDestroy` cannot free it under
-            // this guard; `lookup` refuses a second guard for the same host, so no `&mut` to it
-            // exists elsewhere.
+            // SAFETY: `hand_out` registers only addresses from `Box::into_raw` of an `App`. While
+            // this `InUse` lives, `release` refuses the host, so nothing frees it, and `lookup`
+            // gives out no second guard, so no `&mut` to it exists elsewhere.
             unsafe { &*self.0.host().cast::<App>() }
         }
     }
 
     impl std::ops::DerefMut for AppRef {
         fn deref_mut(&mut self) -> &mut App {
-            // SAFETY: as in `deref`: the host is live while this guard is, and this guard is
-            // the only one, so this is the only reference to it.
+            // SAFETY: as in `deref`. This guard is the only one, so this is the only reference.
             unsafe { &mut *self.0.host().cast::<App>() }
         }
     }
@@ -421,18 +354,14 @@ mod jni_exports {
         }
     }
 
-    /// `font_path` is the font Kotlin picked; it is used alone when `/system/etc/fonts.xml` is
-    /// missing or unusable. Otherwise the system fallback chain is used, its
-    /// fallback files read on a worker thread, so the first Japanese character or emoji never
-    /// waits on a 32 MB file on the UI thread. Until a file arrives its text shows the
-    /// primary font's `.notdef`; `Host::frame` keeps frames coming while one is owed and lays
-    /// the text out again when it comes.
+    /// Starts the app and returns its host's handle, or 0 when it cannot start.
     ///
-    /// `info` (the slots of `HostValues.kt`), `version_code`, `os_level` and the accent pair
-    /// are the host values Kotlin read; with the system locale read here, each part is checked
-    /// (`host::values::host_values`), a refused part is left out with one fixed log line that
-    /// names its slot or part, and the rest reach the app before its root is built
-    /// (`AppConfig::with_host_values`).
+    /// The fonts come from `/system/etc/fonts.xml`. Fallback files are read on a worker thread, as
+    /// an emoji or CJK font can be tens of megabytes; until one arrives its text shows as
+    /// `.notdef`. `font_path` is the font Kotlin picked, used alone when `fonts.xml` is unusable.
+    ///
+    /// `info` holds the slots of `HostValues.kt`. A value that fails its check is left out and
+    /// logged by its slot or part.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeCreate<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -446,15 +375,13 @@ mod jni_exports {
         has_accent: jboolean,
     ) -> jlong {
         guarded("nativeCreate", 0, || {
-            // First, so that a panic anywhere below, the app's build included, prints its
-            // location and not its message (`panic_hook`).
+            // First, so that a panic below logs its location and not its message.
             crate::panic_hook::install();
             // Before the app is built, so every secret buffer it makes is locked.
             crate::page_lock::install();
             let found = env
                 .with_env_no_catch(|env| -> jni::errors::Result<_> {
-                    // The locale and the info array first: neither leaves a Java exception
-                    // pending.
+                    // These two leave no Java exception pending for the read of the path.
                     let tag = system_locale(env);
                     let slots = host_values::read_info(env, &info);
                     Ok((font_path.try_to_string(env).ok(), tag, slots))
@@ -485,9 +412,7 @@ mod jni_exports {
                     Err(TextError::Io(std::io::ErrorKind::InvalidInput))
                 }
             };
-            // The worker's notification has nothing to do: waking the UI thread's frame loop
-            // from another thread would take a call into Java, and the host already polls
-            // each frame while an answer is owed.
+            // Nothing to notify: the host polls on every frame while an answer is owed.
             let fonts = system_fonts::load_in_background(
                 Path::new(FONTS_XML),
                 Path::new(FONTS_DIR),
@@ -509,22 +434,17 @@ mod jni_exports {
         })
     }
 
-    /// Builds the app with `fonts` and `values` and hands out its host (`hand_out`); 0 when it
-    /// could not start.
+    /// Builds the app and hands out its host, or returns 0 when it could not start.
     fn start_app(fonts: FontCollection, values: HostValues) -> jlong {
         let log: crate::host::Log = Arc::new(logcat::info);
         let errors: crate::host::Log = Arc::new(logcat::error);
-        // A panic while building the app is not a font problem: it is logged as
-        // `render_error=AppInit`, and Kotlin shows its generic start-up message. A config that
-        // does not come from `app!` is refused before it is built (`check_zero_on_free`), with
-        // its own fixed line and the same message.
+        // A panic here is logged as `render_error=AppInit`. A config that does not come from `app!`
+        // is refused with a line of its own.
         let started = init_guarded(&errors, || {
-            // SAFETY: `app!`'s expansion defines this symbol with this declaration's exact
-            // signature, returning this crate's `AppConfig` through `$crate`; a definition
-            // written by hand needs `#[unsafe(no_mangle)]`, and its author takes on the same
-            // signature. One rustc builds the app crate and this crate into one library, so the
-            // types and the Rust ABI agree. If nothing defines the symbol, the library fails to
-            // link (`-Wl,--no-undefined`) or to load, and this call never runs.
+            // SAFETY: `app!` defines this symbol with exactly this signature, and an app that
+            // writes the definition by hand takes on the same duty. One rustc builds both crates
+            // into one library, so the types and the Rust ABI agree. Without a definition the
+            // library does not link or load.
             let config = unsafe { __framebind_android_app() };
             check_zero_on_free(config, &logcat::info).map(|config| {
                 #[cfg(feature = "lab")]
@@ -552,8 +472,8 @@ mod jni_exports {
         })
     }
 
-    /// `surfaceCreated`: draws into `surface` from now on. False when the renderer cannot
-    /// start on it (no window, or Vulkan failed; logged as `render_error=…`).
+    /// `surfaceCreated`: draws into `surface` from now on. False when there is no window or Vulkan
+    /// failed.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeSurfaceCreated<'caller>(
         env: EnvUnowned<'caller>,
@@ -582,9 +502,8 @@ mod jni_exports {
         })
     }
 
-    /// `surfaceChanged`: the same native window resizes; another one (a window surface the
-    /// system replaced while valid, which comes as a change only) or a first one is drawn into
-    /// from now on, as `nativeSurfaceCreated`, whose false this returns too.
+    /// `surfaceChanged`: resizes the window, or starts drawing into a new one. A surface that the
+    /// system replaced while valid arrives only here. Returns what `nativeSurfaceCreated` does.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeSurfaceChanged<'caller>(
         env: EnvUnowned<'caller>,
@@ -626,7 +545,7 @@ mod jni_exports {
         });
     }
 
-    /// The number of the last frame handed to the renderer (`Host::submitted_frames`).
+    /// The number of the last frame handed to the renderer.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeSubmittedFrames<'caller>(
         _env: EnvUnowned<'caller>,
@@ -640,8 +559,8 @@ mod jni_exports {
         })
     }
 
-    /// The number of the newest frame presented (`Host::presented_frames`); `Long.MAX_VALUE`
-    /// when no frame will come (no renderer, or it stopped), so nothing waits. Never blocks.
+    /// The number of the newest frame presented. `Long.MAX_VALUE` when no frame will come, so that
+    /// Kotlin does not wait. Never blocks.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePresentedFrames<'caller>(
         _env: EnvUnowned<'caller>,
@@ -655,7 +574,7 @@ mod jni_exports {
         })
     }
 
-    /// Whether the page under the system bars is dark (`Host::page_dark`).
+    /// Whether the page under the system bars is dark.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePageDark<'caller>(
         _env: EnvUnowned<'caller>,
@@ -685,8 +604,7 @@ mod jni_exports {
         })
     }
 
-    /// `onTrimMemory(level)`: under memory pressure the text caches go (see
-    /// `Host::trim_memory`). True when a frame is wanted.
+    /// `onTrimMemory(level)`. True when a frame is wanted.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeTrimMemory<'caller>(
         _env: EnvUnowned<'caller>,
@@ -695,7 +613,6 @@ mod jni_exports {
         level: jint,
     ) -> jboolean {
         guarded("nativeTrimMemory", JNI_FALSE, || {
-            // Any level is checked by `Host::trim_memory`.
             to_jboolean(
                 app(host)
                     .as_deref_mut()
@@ -704,9 +621,7 @@ mod jni_exports {
         })
     }
 
-    /// The next timer deadline in ns on the frame clock, or -1 for none; a past time ("now")
-    /// while plugin work waits for the UI thread (see `Host::next_deadline_ns`). A deadline
-    /// below 0 (never expected: frame and event times are positive) is reported as 0, "now".
+    /// The next timer deadline in ns on the frame clock, or -1 for none. A past time means "now".
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeNextDeadlineNanos<'caller>(
         _env: EnvUnowned<'caller>,
@@ -734,7 +649,6 @@ mod jni_exports {
         flags: jint,
     ) -> jboolean {
         guarded("nativeTouch", JNI_FALSE, || {
-            // `Host::touch` checks the values; it reads two bits of `flags`.
             let sample = PointerSample::new(action, pointer_id, tool_type, x, y, event_time_nanos)
                 .with_flags(flags);
             app(host)
@@ -743,13 +657,11 @@ mod jni_exports {
         })
     }
 
-    /// One back event (`kind` is a `HostActivity.BACK_*` constant). True when the app handled
-    /// it; false leaves it to the platform.
+    /// One back event, `kind` being a `HostActivity.BACK_*` constant. False leaves it to the
+    /// platform.
     ///
-    /// A panic while handling it returns false, on purpose: for an `Invoked` back the
-    /// platform's default runs and the Activity finishes. An app whose back handler panics may
-    /// be in any state, and leaving it is the one way out the user always has; claiming the
-    /// back instead could trap them on a screen that can no longer pop.
+    /// A panic returns false on purpose: the platform then finishes the activity. Claiming the back
+    /// could trap the user on a screen that can no longer pop.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeBack<'caller>(
         _env: EnvUnowned<'caller>,
@@ -760,14 +672,13 @@ mod jni_exports {
         edge: jint,
     ) -> jboolean {
         guarded("nativeBack", JNI_FALSE, || {
-            // `Host::back` checks the kind, the fraction and the edge.
             app(host)
                 .as_deref_mut()
                 .is_some_and(|app| app.host.back(kind, fraction, edge))
         })
     }
 
-    /// Whether the app would handle a back now; Kotlin registers its back callback only then.
+    /// Whether the app would handle a back now. Kotlin registers its back callback only then.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeCanGoBack<'caller>(
         _env: EnvUnowned<'caller>,
@@ -792,7 +703,6 @@ mod jni_exports {
         dark: jboolean,
     ) -> jboolean {
         guarded("nativeConfig", JNI_FALSE, || {
-            // `Host::config` checks the density, the font scale and the font weight adjustment.
             app(host).as_deref_mut().is_some_and(|app| {
                 app.host
                     .config(density, font_scale, font_weight_adjustment, dark)
@@ -811,7 +721,6 @@ mod jni_exports {
         bottom: jint,
     ) -> jboolean {
         guarded("nativeInsets", JNI_FALSE, || {
-            // `Host::insets` clamps the values.
             app(host)
                 .as_deref_mut()
                 .is_some_and(|app| app.host.insets(left, top, right, bottom))
@@ -822,8 +731,7 @@ mod jni_exports {
         if b { JNI_TRUE } else { JNI_FALSE }
     }
 
-    /// UTF-16 units from Java. They may be a password, so they are wiped when dropped (a
-    /// panic included).
+    /// UTF-16 units from Java, wiped on drop as they may be a password.
     struct Units(Vec<u16>);
 
     impl Drop for Units {
@@ -832,60 +740,73 @@ mod jni_exports {
         }
     }
 
-    /// `s`'s UTF-16 units, read with `GetStringLength` and `GetStringRegion` (the `jni` crate
-    /// reads strings only as modified UTF-8). `None` for a null string, one longer than
-    /// [`MAX_TEXT_UNITS`] (refused before anything is copied), or a Java exception (cleared:
-    /// the call is rejected, and Kotlin gets its usual answer).
+    /// Clears a pending Java exception. True when there was one.
     ///
     /// # Safety
-    /// `env` is this call's JNIEnv, with no exception pending, and `s` is null or a live
+    /// `env` is this call's JNIEnv.
+    unsafe fn clear_exception(env: *mut sys::JNIEnv) -> bool {
+        // SAFETY: `env` is valid (caller), and both functions may be called with an exception
+        // pending.
+        unsafe {
+            let jni = &**env;
+            let pending = (jni.v1_2.ExceptionCheck)(env) != JNI_FALSE;
+            if pending {
+                (jni.v1_1.ExceptionClear)(env);
+            }
+            pending
+        }
+    }
+
+    /// The UTF-16 units of `s`. The `jni` crate reads strings only as modified UTF-8. `None` for a
+    /// null string, for one longer than [`MAX_TEXT_UNITS`], and after a Java exception, which is
+    /// cleared.
+    ///
+    /// # Safety
+    /// `env` is this call's JNIEnv with no exception pending, and `s` is null or a live
     /// `java.lang.String` reference.
     unsafe fn read_utf16(env: *mut sys::JNIEnv, s: jstring) -> Option<Units> {
         if s.is_null() {
             return None;
         }
-        // SAFETY: caller contract: `env` points at the VM's function table, which outlives
-        // the call, and `s` is a live string. `GetStringRegion` writes exactly `len` units,
-        // the buffer's length.
+        // SAFETY: `env` points at the VM's function table, which outlives the call, and `s` is a
+        // live string (caller). `GetStringRegion` writes exactly `len` units, the buffer's length.
         unsafe {
             let jni = &**env;
             let len = (jni.v1_1.GetStringLength)(env, s);
             let n = usize::try_from(len).ok().filter(|&n| n <= MAX_TEXT_UNITS)?;
             let mut units = Units(vec![0; n]);
             (jni.v1_2.GetStringRegion)(env, s, 0, len, units.0.as_mut_ptr());
-            if (jni.v1_2.ExceptionCheck)(env) != JNI_FALSE {
-                (jni.v1_1.ExceptionClear)(env);
+            if clear_exception(env) {
                 return None;
             }
             Some(units)
         }
     }
 
-    /// `s` as a new `java.lang.String`, made with `NewString` from UTF-16; the UTF-16 copy is
-    /// wiped. Null when Java could not make it (its exception is cleared).
+    /// `s` as a new `java.lang.String`, or null when Java could not make it (the exception is
+    /// cleared).
     ///
     /// # Safety
-    /// `env` is this call's JNIEnv, with no exception pending.
+    /// `env` is this call's JNIEnv with no exception pending.
     unsafe fn java_string(env: *mut sys::JNIEnv, s: &str) -> jstring {
-        // Allocated once at its final size, so no reallocation leaves an unwiped copy.
+        // Allocated once at its final size: a regrowth would leave an unwiped copy.
         let mut units = Units(Vec::with_capacity(s.encode_utf16().count()));
         units.0.extend(s.encode_utf16());
         let Ok(len) = sys::jsize::try_from(units.0.len()) else {
             return ptr::null_mut();
         };
-        // SAFETY: caller contract; `NewString` copies `len` units from the buffer.
+        // SAFETY: `env` is valid (caller), and `NewString` copies `len` units from the buffer.
         unsafe {
             let jni = &**env;
             let string = (jni.v1_1.NewString)(env, units.0.as_ptr(), len);
-            if (jni.v1_2.ExceptionCheck)(env) != JNI_FALSE {
-                (jni.v1_1.ExceptionClear)(env);
+            if clear_exception(env) {
                 return ptr::null_mut();
             }
             string
         }
     }
 
-    /// Runs `f` with this call's `Env`; false when it fails, with any Java exception cleared.
+    /// Runs `f` with this call's `Env`. False when it fails. Clears any Java exception.
     fn with_env(
         env: &mut EnvUnowned<'_>,
         f: impl FnOnce(&mut Env<'_>) -> jni::errors::Result<bool>,
@@ -902,8 +823,7 @@ mod jni_exports {
         matches!(done, jni::Outcome::Ok(true))
     }
 
-    /// One keyboard call (`ime::OP_*`). `text` is read as UTF-16 and decoded strictly; a bad
-    /// value rejects the call. True when a frame is wanted.
+    /// One keyboard call, `op` being an `ime::OP_*` code. True when a frame is wanted.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeImeEdit<'caller>(
         env: EnvUnowned<'caller>,
@@ -915,7 +835,6 @@ mod jni_exports {
         b: jint,
     ) -> jboolean {
         guarded("nativeImeEdit", JNI_FALSE, || {
-            // `Host::ime_edit` checks the values.
             let Some(mut held) = app(host) else {
                 return JNI_FALSE;
             };
@@ -935,7 +854,7 @@ mod jni_exports {
         })
     }
 
-    /// A keyboard text query (`ime::TEXT_*`), or null without a focused field.
+    /// A keyboard text query, `which` being an `ime::TEXT_*` code. Null without a focused field.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeImeText<'caller>(
         env: EnvUnowned<'caller>,
@@ -945,7 +864,6 @@ mod jni_exports {
         n: jint,
     ) -> jstring {
         guarded("nativeImeText", ptr::null_mut(), || {
-            // `Host::ime_text` checks the values.
             let Some(mut text) = app(host)
                 .as_deref_mut()
                 .and_then(|app| app.host.ime_text(which, n))
@@ -959,8 +877,7 @@ mod jni_exports {
         })
     }
 
-    /// Writes `[inputType, imeOptions, selStart, selEnd]` to `out` (length at least 4). False
-    /// without a focused field.
+    /// Writes `[inputType, imeOptions, selStart, selEnd]` to `out`. False without a focused field.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeEditorInfo<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -985,10 +902,9 @@ mod jni_exports {
         })
     }
 
-    /// One key press (`KeyEvent` code, meta state, `getUnicodeChar(metaState)` with a dead
-    /// key's `COMBINING_ACCENT` kept, whether it is a repeat and whether a soft keyboard sent
-    /// it). Answers `ime::KEY_HANDLED` when the UI handled it (otherwise it goes on to the
-    /// platform) and `ime::KEY_FRAME` when a frame is wanted (see `Host::key`).
+    /// One key press. `unicode_char` is `getUnicodeChar(metaState)` with a dead key's
+    /// `COMBINING_ACCENT` kept. `soft` marks a soft keyboard's key. Returns `ime::KEY_*` bits; a
+    /// key without `KEY_HANDLED` goes on to the platform.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeKey<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1001,7 +917,6 @@ mod jni_exports {
         soft: jboolean,
     ) -> jint {
         guarded("nativeKey", 0, || {
-            // `Host::key` checks the values.
             app(host).as_deref_mut().map_or(0, |app| {
                 app.host
                     .key(key_code, meta_state, unicode_char, repeat, soft)
@@ -1019,7 +934,6 @@ mod jni_exports {
         text: JString<'caller>,
     ) -> jboolean {
         guarded("nativePaste", JNI_FALSE, || {
-            // `Host::paste` decodes the text strictly.
             let Some(mut held) = app(host) else {
                 return JNI_FALSE;
             };
@@ -1032,7 +946,7 @@ mod jni_exports {
         })
     }
 
-    /// The clipboard took the Copy request with `serial`: a cut's text goes now. True when a
+    /// The clipboard took the copy with `serial`. A cut removes its text only now. True when a
     /// field changed.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeCopied<'caller>(
@@ -1042,7 +956,6 @@ mod jni_exports {
         serial: jlong,
     ) -> jboolean {
         guarded("nativeCopied", JNI_FALSE, || {
-            // `Host::copied` checks the serial.
             to_jboolean(
                 app(host)
                     .as_deref_mut()
@@ -1051,10 +964,8 @@ mod jni_exports {
         })
     }
 
-    /// The next platform request: `[kind, a, b, c, d]` (`Request::numbers`) in `out`, whose
-    /// length is at least `ime::REQUEST_ARRAY_LENGTH`, and, for a request that carries a text
-    /// (a copy's text, a link to open, a text to share), that text as the return. Kind
-    /// `ime::REQUEST_NONE` when there is none. A bad `out` takes nothing.
+    /// Takes the next platform request: `[kind, a, b, c, d]` in `out`, and as the return the text
+    /// of a copy, a link or a share. The kind is `ime::REQUEST_NONE` when there is none.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeTakeRequest<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -1067,7 +978,7 @@ mod jni_exports {
                 return ptr::null_mut();
             };
             let app = &mut *held;
-            // Checked before a request is taken, so none is lost to a bad array.
+            // Checked before a request is taken, so none is lost to a short array.
             if !with_env(&mut env, |env| {
                 Ok(out.len(env)? >= ime::REQUEST_ARRAY_LENGTH)
             }) {
@@ -1078,19 +989,16 @@ mod jni_exports {
                 Some(r) => r.numbers(),
                 None => [jlong::from(ime::REQUEST_NONE), 0, 0, 0, 0],
             };
-            // The length was checked above, so this fails only if the VM does (out of memory).
-            // The request is then dropped: Kotlin, which reset `out[0]` to -1, sees none, and a
-            // lost copy or keyboard update is better than a request handed over half written.
+            // Fails only when the VM is out of memory. Dropping the request is better than handing
+            // it over half written.
             if !with_env(&mut env, |env| {
                 out.set_region(env, 0, &numbers).map(|()| true)
             }) {
                 return ptr::null_mut();
             }
-            // The request (and with it a copy's text, a link or a shared text) is wiped when it
-            // drops, after this.
+            // The request wipes its text when it drops, after this.
             match request.as_ref().and_then(|r| r.text.as_deref()) {
-                // Null only when Java is out of memory: Kotlin then skips this copy, link or
-                // share. Not retried, as these would be the last things to fix in that state.
+                // Null only when Java is out of memory. Kotlin then skips the request.
                 // SAFETY: this call's env.
                 Some(text) => unsafe { java_string(env.as_raw(), text) },
                 None => ptr::null_mut(),
@@ -1098,7 +1006,7 @@ mod jni_exports {
         })
     }
 
-    /// Whether the Activity is started (`onStart` true, `onStop` false).
+    /// `onStart` (true) and `onStop` (false).
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeForeground<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1113,9 +1021,8 @@ mod jni_exports {
         });
     }
 
-    /// Whether the app should use less: the battery saver is on or the device is of a
-    /// low-memory class (see `Host::power_saving`). Called before the first frame and on
-    /// every change. True when the value changed, so a frame is wanted.
+    /// Whether the battery saver is on or the device is of a low-memory class. Called before the
+    /// first frame and on every change. True when a frame is wanted.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePowerSaving<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1130,9 +1037,8 @@ mod jni_exports {
         })
     }
 
-    /// Whether the user turned animations off: the platform's animator duration scale is 0
-    /// (see `Host::reduce_motion`). Called before the first frame and on every change. True
-    /// when the value changed, so a frame is wanted.
+    /// Whether the user turned animations off (an animator duration scale of 0). Called before the
+    /// first frame and on every change. True when a frame is wanted.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeReduceMotion<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1147,11 +1053,9 @@ mod jni_exports {
         })
     }
 
-    /// [`guarded`] for the calls into AccessKit, with this call's `Env`. AccessKit hands every
-    /// JNI failure back (`Err`): `fallback` is returned then, and `a11y_error=<entry>` logged, the
-    /// entry's name and never the exception's text. A Java exception is still pending after a
-    /// failure and after a panic. It is cleared, so it is not thrown at the framework's caller
-    /// (TalkBack's node query, an action), which would crash the app.
+    /// [`guarded`] for the calls into AccessKit, which returns JNI failures as `Err`. Such a
+    /// failure logs the entry's name and returns `fallback`. Any pending Java exception is cleared:
+    /// thrown at the framework's caller, such as TalkBack's node query, it would crash the app.
     fn guarded_a11y<'caller, T>(
         env: &mut EnvUnowned<'caller>,
         entry: &str,
@@ -1167,19 +1071,13 @@ mod jni_exports {
             };
             Some(value)
         });
-        // SAFETY: this call's env; both functions may be called with an exception pending.
-        unsafe {
-            let jni = &**raw;
-            if (jni.v1_2.ExceptionCheck)(raw) != JNI_FALSE {
-                (jni.v1_1.ExceptionClear)(raw);
-            }
-        }
+        // SAFETY: this call's env.
+        unsafe { clear_exception(raw) };
         done.unwrap_or(fallback)
     }
 
-    /// `AccessibilityNodeProvider.createAccessibilityNodeInfo` for `view` (the
-    /// `HostView`): a new `AccessibilityNodeInfo`, or null for a bad or unknown id. Events
-    /// it queues wait for `nativeA11yFlush`.
+    /// `AccessibilityNodeProvider.createAccessibilityNodeInfo`: a new node info, or null for a bad
+    /// or unknown id. Its events wait for `nativeA11yFlush`.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yNodeInfo<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -1200,8 +1098,8 @@ mod jni_exports {
         })
     }
 
-    /// `AccessibilityNodeProvider.findFocus(focusType)` for `view`: the node with the input
-    /// focus or TalkBack's cursor, or null.
+    /// `AccessibilityNodeProvider.findFocus`: the node with the input focus or TalkBack's cursor,
+    /// or null.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yFindFocus<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -1222,9 +1120,8 @@ mod jni_exports {
         })
     }
 
-    /// `AccessibilityNodeProvider.performAction`: true when it was carried out. False for a bad
-    /// id, an action the node does not offer, a `Bundle` without the values the action needs,
-    /// or an action the app refused; its events are then dropped, not raised.
+    /// `AccessibilityNodeProvider.performAction`. False for a bad id, an action the node does not
+    /// offer, missing arguments, and an action the app refused.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yAction<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -1238,11 +1135,8 @@ mod jni_exports {
             if accessibility::virtual_id(virtual_id).is_none() {
                 return Ok(JNI_FALSE);
             }
-            // A selection move shows in the adapter before the app is asked, and is undone if
-            // the app refuses.
             let optimistic = accessibility::optimistic(action);
-            // The Bundle is read before the host is borrowed. AccessKit checks what it holds
-            // (a selection beyond the text, an unknown granularity) against its tree.
+            // Read before the host is borrowed. AccessKit checks the values against its tree.
             let Some(action) = PlatformAction::from_java(env, action, &arguments)? else {
                 return Ok(JNI_FALSE);
             };
@@ -1254,8 +1148,8 @@ mod jni_exports {
         })
     }
 
-    /// A hover event in view px (`MotionEvent.getActionMasked`, `getX`, `getY`): true when
-    /// accessibility took it. Kotlin sends hovers only while touch exploration is on.
+    /// A hover event in view px. True when accessibility took it. Kotlin sends hovers only while
+    /// touch exploration is on.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yHover<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1266,7 +1160,6 @@ mod jni_exports {
         y: jfloat,
     ) -> jboolean {
         guarded("nativeA11yHover", JNI_FALSE, || {
-            // `Host::a11y_hover` checks the values.
             to_jboolean(
                 app(host)
                     .as_deref_mut()
@@ -1275,8 +1168,7 @@ mod jni_exports {
         })
     }
 
-    /// Raises the accessibility events queued since the last flush, by any call into the host
-    /// (a frame included), on `view`.
+    /// Raises on `view` the accessibility events queued since the last flush.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yFlush<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -1285,20 +1177,19 @@ mod jni_exports {
         view: JObject<'caller>,
     ) {
         guarded_a11y(&mut env, "nativeA11yFlush", (), |env| {
-            // The host borrow ends with this statement: raising an event can call back into
-            // the node provider, which borrows the host again.
+            // The host borrow ends here: raising an event can call back into the node provider,
+            // which borrows the host again.
             let Some(events) = app(host).as_deref_mut().map(|app| app.host.a11y_events()) else {
                 return Ok(());
             };
-            // The first failure ends it: no other JNI call may follow a pending exception.
+            // Stops at the first failure, as no JNI call may follow a pending exception.
             events
                 .into_iter()
                 .try_for_each(|events| events.raise(env, &view))
         });
     }
 
-    /// Accessibility was turned off: the adapter and what it holds are dropped (see
-    /// `Host::a11y_deactivate`).
+    /// Accessibility was turned off: drops the adapter and its copy of the screen.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeA11yDeactivate<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1312,11 +1203,9 @@ mod jni_exports {
         });
     }
 
-    /// Main thread. Frees the host `host` names. A refused destroy (from a thread that does
-    /// not own the host, or while an entry holds it) frees nothing and leaves the handle
-    /// live: the host stays alive and keeps its place under `handles::MAX_LIVE_HOSTS`, and a
-    /// later destroy on its own thread, with no entry holding it, frees it and gives the place
-    /// back. Leaking is the safe choice; a free there would be a use after free.
+    /// Main thread. Frees the host. Refused from a thread that does not own the host, and while an
+    /// entry holds it. The host then leaks unless a later destroy succeeds, as freeing it could be
+    /// a use after free.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativeDestroy<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1325,15 +1214,11 @@ mod jni_exports {
     ) {
         guarded("nativeDestroy", (), || {
             if let Some(ptr) = handles::release(host) {
-                // SAFETY: the table held `ptr` from `Box::into_raw` in `hand_out`, and
-                // `release` just removed it, so no later entry reaches it and this is its
-                // only free; `release` refuses a host an entry holds, so no reference to it
-                // is live.
+                // SAFETY: `hand_out` registered `ptr` from `Box::into_raw`. `release` just removed
+                // it from the table, so this is its only free, and it refuses a host that an entry
+                // holds, so no reference is live.
                 drop(unsafe { Box::from_raw(ptr.cast::<App>()) });
             } else if host != 0 {
-                // Refused, and the host is kept: freed under a live entry, or from a thread
-                // that does not own it, it would be used after free. A host destroyed on
-                // another thread leaks; the line says so, with no data.
                 logcat::error(if handles::is_in_use(host) {
                     "render_error=DestroyInUse"
                 } else {
@@ -1343,33 +1228,26 @@ mod jni_exports {
         });
     }
 
-    // The plugin channel (`plugin_native`). Kotlin's bridge holds one handle from
-    // `nativePluginBridge`: a number in `PLUGIN_BRIDGES`, whose entry holds an
-    // `Arc<QueueNative>` reference of its own, beside the host's, so the queue and the app's
-    // bridge outlive the host while Kotlin's threads may still use them (a late reply then
-    // finds no call and is dropped). The handle functions never touch the host.
+    // The plugin channel. A bridge handle keeps its queue alive after `nativeDestroy`, as Kotlin's
+    // threads may still use it. A zero, unknown or released handle is refused by every function
+    // below.
 
-    /// The longest error message read from Java, in UTF-16 units: enough for
-    /// [`MAX_ERROR_MESSAGE_CHARS`] chars of two units each. The rest is never copied.
+    /// Enough for [`MAX_ERROR_MESSAGE_CHARS`] chars of two UTF-16 units each.
     const MAX_MESSAGE_UNITS: usize = 2 * MAX_ERROR_MESSAGE_CHARS;
 
-    /// The plugin queues Kotlin holds, by handle (`plugin_handles`): `nativePluginBridge`
-    /// registers one, each plugin entry looks its handle up and works on a clone, and
-    /// `nativePluginRelease` removes it. A zero, unknown or released handle finds nothing.
     static PLUGIN_BRIDGES: BridgeHandles<QueueNative> = BridgeHandles::new();
 
-    /// The first `max` UTF-16 units of `s` at most (the rest is never copied); `None` for a
-    /// null string or a Java exception (cleared).
+    /// At most the first `max` UTF-16 units of `s`. `None` for a null string or a Java exception,
+    /// which is cleared.
     ///
     /// # Safety
-    /// `env` is this call's JNIEnv, with no exception pending, and `s` is null or a live
-    /// `java.lang.String` reference.
+    /// As for [`read_utf16`].
     unsafe fn read_utf16_head(env: *mut sys::JNIEnv, s: jstring, max: usize) -> Option<Units> {
         if s.is_null() {
             return None;
         }
-        // SAFETY: caller contract, as in `read_utf16`; `GetStringRegion` writes exactly `n`
-        // units, the buffer's length, and `n` is at most the string's length.
+        // SAFETY: as in `read_utf16`. `GetStringRegion` writes exactly `n` units, the buffer's
+        // length, and `n` is at most the string's length.
         unsafe {
             let jni = &**env;
             let len = (jni.v1_1.GetStringLength)(env, s);
@@ -1377,22 +1255,18 @@ mod jni_exports {
             let n_java = sys::jsize::try_from(n).ok()?;
             let mut units = Units(vec![0; n]);
             (jni.v1_2.GetStringRegion)(env, s, 0, n_java, units.0.as_mut_ptr());
-            if (jni.v1_2.ExceptionCheck)(env) != JNI_FALSE {
-                (jni.v1_1.ExceptionClear)(env);
+            if clear_exception(env) {
                 return None;
             }
             Some(units)
         }
     }
 
-    /// A payload array's bytes, copied into a `Vec` of exactly its length (allocated once, so
-    /// no regrowth leaves an unwiped copy), or `None` for null. The bridge owns the `Vec` from
-    /// then on and wipes it for a sensitive channel. An array over [`MAX_JNI_PAYLOAD`] is
-    /// refused (`TooLarge`) before anything is copied; a Java exception is cleared
-    /// (`BadMessage`).
+    /// A copy of a payload array, or `None` for null. Refuses more than [`MAX_JNI_PAYLOAD`] bytes
+    /// before it copies any. Allocated once at its length, so no regrowth leaves an unwiped copy.
     ///
     /// # Safety
-    /// `env` is this call's JNIEnv, with no exception pending, and `array` is null or a live
+    /// `env` is this call's JNIEnv with no exception pending, and `array` is null or a live
     /// `byte[]` reference.
     unsafe fn read_payload(
         env: *mut sys::JNIEnv,
@@ -1401,9 +1275,9 @@ mod jni_exports {
         if array.is_null() {
             return Ok(None);
         }
-        // SAFETY: caller contract: `env` points at the VM's function table, which outlives the
-        // call, and `array` is a live `byte[]`. `GetByteArrayRegion` writes exactly `len`
-        // bytes, the buffer's length; `jbyte` (`i8`) and `u8` have one layout.
+        // SAFETY: `env` points at the VM's function table, which outlives the call, and `array` is
+        // a live `byte[]` (caller). `GetByteArrayRegion` writes exactly `len` bytes, the buffer's
+        // length. `jbyte` and `u8` have the same layout.
         unsafe {
             let jni = &**env;
             let len = (jni.v1_1.GetArrayLength)(env, array);
@@ -1413,8 +1287,7 @@ mod jni_exports {
             }
             let mut bytes = vec![0u8; n];
             (jni.v1_1.GetByteArrayRegion)(env, array, 0, len, bytes.as_mut_ptr().cast());
-            if (jni.v1_2.ExceptionCheck)(env) != JNI_FALSE {
-                (jni.v1_1.ExceptionClear)(env);
+            if clear_exception(env) {
                 bytes.zeroize();
                 return Err(PluginError::BadMessage);
             }
@@ -1422,30 +1295,27 @@ mod jni_exports {
         }
     }
 
-    /// `bytes` as a new `byte[]`. Null when Java could not make it (out of memory; its
-    /// exception is cleared).
+    /// `bytes` as a new `byte[]`, or null when Java is out of memory (the exception is cleared).
     ///
     /// # Safety
-    /// `env` is this call's JNIEnv, with no exception pending.
+    /// `env` is this call's JNIEnv with no exception pending.
     unsafe fn java_bytes(env: *mut sys::JNIEnv, bytes: &[u8]) -> sys::jbyteArray {
         let Ok(len) = sys::jsize::try_from(bytes.len()) else {
             return ptr::null_mut();
         };
-        // SAFETY: caller contract; `SetByteArrayRegion` copies `len` bytes, the slice's length,
-        // into the new array of that length; `u8` and `jbyte` have one layout.
+        // SAFETY: `env` is valid (caller). `SetByteArrayRegion` copies `len` bytes, the slice's
+        // length, into an array of that length. `u8` and `jbyte` have the same layout.
         unsafe {
             let jni = &**env;
             let array = (jni.v1_1.NewByteArray)(env, len);
-            if (jni.v1_2.ExceptionCheck)(env) != JNI_FALSE {
-                (jni.v1_1.ExceptionClear)(env);
+            if clear_exception(env) {
                 return ptr::null_mut();
             }
             if array.is_null() {
                 return ptr::null_mut();
             }
             (jni.v1_1.SetByteArrayRegion)(env, array, 0, len, bytes.as_ptr().cast());
-            if (jni.v1_2.ExceptionCheck)(env) != JNI_FALSE {
-                (jni.v1_1.ExceptionClear)(env);
+            if clear_exception(env) {
                 (jni.v1_1.DeleteLocalRef)(env, array);
                 return ptr::null_mut();
             }
@@ -1453,12 +1323,9 @@ mod jni_exports {
         }
     }
 
-    /// Main thread. A plugin handle for the functions below, or 0 for a bad host or when
-    /// `plugin_handles::MAX_PLUGIN_BRIDGES` handles are held (logged as
-    /// `render_error=TooManyPluginBridges`). Each handle is a number that holds one reference to
-    /// the host's plugin queue until `nativePluginRelease`. The handle stays valid after
-    /// `nativeDestroy` (the queue is closed then), until it is released. A zero, unknown or
-    /// released handle is refused by every plugin entry.
+    /// Main thread. A new handle to the host's plugin queue, or 0 for a bad host or when
+    /// `plugin_handles::MAX_PLUGIN_BRIDGES` are held. Valid until `nativePluginRelease`, also after
+    /// `nativeDestroy`.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginBridge<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1478,23 +1345,14 @@ mod jni_exports {
         })
     }
 
-    /// Pump thread (one thread, which never holds a lock the main thread needs). Blocks until
-    /// Rust queues a message for Kotlin and returns it encoded (`framebind_host::plugin_native::encode`), or the
-    /// one-byte wake `[4]` for `ui_channel` values. Once the queue is closed (`nativePluginClose`)
-    /// it blocks no more: it returns each call that still waited, then null, and null from then on;
-    /// null at once once the host is destroyed. Never touches the host.
+    /// Pump thread. Blocks until there is a message for Kotlin and returns it encoded
+    /// (`framebind_host::plugin_native::encode`), or the one-byte wake `[4]` for `ui_channel`
+    /// values. After `nativePluginClose` it returns the calls that still waited, then null. Null
+    /// always means closed, also after a panic.
     ///
-    /// A released `bridge` makes a later call return null at once; a release during the wait
-    /// leaves this call its reference until it returns. The bytes of a
-    /// sensitive call are wiped here once copied into the returned array, which Kotlin
-    /// zero-fills after handing it on. A panic closes the queue, so null always means closed.
-    ///
-    /// When Rust cannot hand a message over (Java cannot make the array: out of memory), a
-    /// call is answered `HostGone` and the wait goes on; Kotlin's pump posts one
-    /// `nativePluginDeliver` every time this returns, which delivers that answer. A listen or
-    /// unlisten lost that way leaves the native side out of step on that channel until the
-    /// next one. A lost wake is not owed again (it would spin while the VM stays out of
-    /// memory): its `ui_channel` values wait for the next frame or delivery.
+    /// When Java is out of memory and cannot take a message, a call is answered `HostGone`. A lost
+    /// listen or unlisten leaves the native side out of step until the next one. A lost wake is not
+    /// repeated, as that would spin; its values wait for the next frame or delivery.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginWait<'caller>(
         env: EnvUnowned<'caller>,
@@ -1502,9 +1360,8 @@ mod jni_exports {
         bridge: jlong,
     ) -> sys::jbyteArray {
         let raw = env.as_raw();
-        // The lookup and the clone it returns live inside the catch: when the handle was
-        // released during the wait, this clone is the last reference, and its drop runs the
-        // queue's own drop, which must not unwind into Java.
+        // Looked up inside the catch: if the handle was released during the wait, this clone is the
+        // last reference, and the queue's drop must not unwind into Java.
         guarded("nativePluginWait", ptr::null_mut(), || {
             let Some(native) = PLUGIN_BRIDGES.lookup(bridge) else {
                 return ptr::null_mut();
@@ -1515,50 +1372,45 @@ mod jni_exports {
         })
     }
 
-    /// `nativePluginWait`'s body for one looked-up queue: the next message as a `byte[]`, or
-    /// null once the queue is closed. A panic in the wait closes the queue.
+    /// The next message as a `byte[]`, or null once the queue is closed. A panic closes the queue.
     ///
     /// # Safety
-    /// `raw` is the calling thread's `JNIEnv` for the current `nativePluginWait` call, used
-    /// within that call only, with no Java exception pending.
+    /// `raw` is the calling thread's `JNIEnv` for the current call, with no exception pending.
     unsafe fn wait_for_message(raw: *mut sys::JNIEnv, native: &QueueNative) -> sys::jbyteArray {
         let next = guarded("nativePluginWait", None, || {
             Some(loop {
-                // Wiped when it drops, a panic included: a sensitive call's bytes hold its
-                // payload.
+                // Wiped on drop, as a sensitive call's bytes hold its payload.
                 let Some(bytes) = native.wait() else {
                     break ptr::null_mut();
                 };
-                // SAFETY: `raw` is this call's env (this function's contract); no exception is
-                // pending (`java_bytes` clears its own).
+                // SAFETY: `raw` is this call's env (caller). `java_bytes` clears its own
+                // exceptions, so none is pending.
                 let array = unsafe { java_bytes(raw, &bytes) };
                 if !array.is_null() {
                     break array;
                 }
-                // Lost here, the call would wait for ever: it fails instead. Kotlin posts a
-                // delivery whenever this returns, which delivers that answer.
+                // The call would otherwise wait for ever. Kotlin posts a delivery whenever this
+                // function returns, which delivers the answer.
                 if let Some(id) = call_id(&bytes) {
                     native.bridge().reply(id, Err(PluginError::HostGone));
                 }
             })
         });
         next.unwrap_or_else(|| {
-            // Kotlin's pump stops on null: the queue closes, so pending calls fail rather
-            // than wait for a pump that is gone.
+            // Kotlin's pump stops on null, so pending calls must fail now.
             guarded("nativePluginWait", (), || native.discard());
             ptr::null_mut()
         })
     }
 
-    /// Any thread. The reply to call `id` (`framebind_host::plugin_native::REPLY_*` `status`; `code` and
-    /// `message` for a plugin error, `payload` for success). True when the main thread must
-    /// call `nativePluginDeliver`. Never touches the host.
+    /// Any thread. The reply to call `id`, `status` being a
+    /// `framebind_host::plugin_native::REPLY_*` code. True when the main thread must call
+    /// `nativePluginDeliver`.
     ///
-    /// A zero, unknown or released `bridge` returns false. The payload is copied into Rust,
-    /// which wipes its copy for a sensitive channel; Kotlin zero-fills its array afterwards.
-    /// A payload over 64 MiB fails the call with `TooLarge` (the bridge applies the channel's
-    /// own limit too); one that cannot be read fails it with `BadMessage`. A failure's payload
-    /// is never read, and the message only for a plugin error (cut to 256 chars).
+    /// `payload` is read only for a success and `message` only for a plugin error. The Rust copy of
+    /// a sensitive payload is wiped, and Kotlin zero-fills its array. A payload over
+    /// [`MAX_JNI_PAYLOAD`] fails the call with `TooLarge`, one that cannot be read with
+    /// `BadMessage`.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginReply<'caller>(
         env: EnvUnowned<'caller>,
@@ -1574,8 +1426,7 @@ mod jni_exports {
             let Some(native) = PLUGIN_BRIDGES.lookup(bridge) else {
                 return JNI_FALSE;
             };
-            // Call ids are `u64`s, which Kotlin carries in a `Long` bit for bit. The bridge
-            // drops an id it does not know.
+            // Call ids are `u64`s, which Kotlin carries in a `Long` bit for bit.
             let id = id.cast_unsigned();
             let raw = env.as_raw();
             let result = match status {
@@ -1584,7 +1435,7 @@ mod jni_exports {
                     // Kotlin passed.
                     match unsafe { read_payload(raw, payload.as_raw()) } {
                         Ok(payload) => {
-                            // Wiped if dropped by a panic before the bridge has it.
+                            // Wiped if a panic drops it before the bridge has it.
                             let mut payload = payload.map(Zeroizing::new);
                             reply_result(
                                 status,
@@ -1610,12 +1461,9 @@ mod jni_exports {
         })
     }
 
-    /// Any thread. Event `event` on `channel` with `payload`. True when the main thread must
-    /// call `nativePluginDeliver`; false when it was dropped (nobody listens, over the
-    /// channel's limit, or a bad value). Never touches the host.
-    ///
-    /// A zero, unknown or released `bridge` returns false. The payload is copied into Rust,
-    /// which wipes its copy for a sensitive channel; Kotlin zero-fills its array afterwards.
+    /// Any thread. An event on `channel`. True when the main thread must call
+    /// `nativePluginDeliver`, false when the event was dropped: nobody listens, it is over the
+    /// channel's limit, or a value is bad.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginEvent<'caller>(
         env: EnvUnowned<'caller>,
@@ -1642,7 +1490,7 @@ mod jni_exports {
             let Ok(Some(payload)) = (unsafe { read_payload(raw, payload.as_raw()) }) else {
                 return JNI_FALSE;
             };
-            // Wiped if dropped by a panic before the bridge has it.
+            // Wiped if a panic drops it before the bridge has it.
             let mut payload = Zeroizing::new(payload);
             // Event numbers are `u32`s, which Kotlin carries in an `Int` bit for bit.
             let event = event.cast_unsigned();
@@ -1654,12 +1502,10 @@ mod jni_exports {
         })
     }
 
-    /// Main thread. Runs the plugin replies and events, then the values sent through
-    /// `ui_channel`, waiting for the UI thread (see `Host::deliver_plugin`). True when a frame
-    /// is wanted. Kotlin posts it when `nativePluginReply` or `nativePluginEvent` returns true,
-    /// and once every time `nativePluginWait` returns (the wake, or an answer Rust gave for a
-    /// message it could not hand over), and, while there is no surface (so no frame runs plugin
-    /// work), once after a call into the app.
+    /// Main thread. Runs the plugin replies and events that wait, then the values sent through
+    /// `ui_channel`. True when a frame is wanted. Kotlin posts it when a reply or event asks for
+    /// it, whenever `nativePluginWait` returns, and after a call into the app while there is no
+    /// surface.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginDeliver<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1675,11 +1521,9 @@ mod jni_exports {
         })
     }
 
-    /// Main thread. Closes the plugin queue and waits for nothing: the pump wakes, takes each call
-    /// that still waits (`nativePluginWait`) and then gets null, pending calls fail with
-    /// `HostGone`, and later replies and events are dropped. What no pump takes is dropped (wiped)
-    /// when the host is destroyed. Idempotent. Never touches the host. A zero, unknown or
-    /// released `bridge` does nothing.
+    /// Main thread. Closes the plugin queue without waiting. The pump takes the calls that still
+    /// wait, then gets null. Pending calls fail with `HostGone`, and later replies and events are
+    /// dropped.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginClose<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1693,10 +1537,8 @@ mod jni_exports {
         });
     }
 
-    /// Frees a plugin handle: its entry leaves `PLUGIN_BRIDGES`, and the queue goes once no
-    /// running call holds it. Kotlin calls it once per handle, after the pump thread has ended
-    /// (its `nativePluginWait` returned null), and zeroes its copy. A zero, unknown or released
-    /// handle frees nothing, so a second release is harmless.
+    /// Releases a plugin handle. Kotlin calls it once the pump thread has ended. A second release
+    /// does nothing.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_framebind_host_RustBridge_nativePluginRelease<'caller>(
         _env: EnvUnowned<'caller>,
@@ -1704,7 +1546,6 @@ mod jni_exports {
         bridge: jlong,
     ) {
         guarded("nativePluginRelease", (), || {
-            // A zero, unknown or released handle frees nothing.
             PLUGIN_BRIDGES.release(bridge);
         });
     }
