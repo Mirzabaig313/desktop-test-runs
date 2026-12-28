@@ -167,6 +167,13 @@ const fn name(choice: BackendChoice) -> &'static str {
 /// The line a window logs when its Direct3D device draws on the CPU: WARP, or a `Hardware` device on
 /// the Basic Render Driver of a machine with no GPU driver. The `render_backend=` line alone cannot
 /// tell the second from a GPU, so a report of a slow frame says where it was drawn.
+#[cfg_attr(
+    not(target_os = "windows"),
+    expect(
+        dead_code,
+        reason = "only the Direct3D kinds log it, and they are not built off Windows"
+    )
+)]
 pub(crate) const RENDER_CPU_LINE: &str = "render_cpu=1";
 
 /// Makes one backend for the window, without a fallback, and logs [`RENDER_CPU_LINE`] on `log` for

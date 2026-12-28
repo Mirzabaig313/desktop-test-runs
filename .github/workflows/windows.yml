@@ -162,6 +162,20 @@ jobs:
           cargo test --locked -p framebind-windows --lib accessibility::machine_tests:: -- --nocapture --test-threads=1 > "$RUNNER_TEMP/a11y.log" 2>&1 || status=$?
           echo "::notice title=Accessibility machine tests (exit $status)::$(grep -E '=|machine_tests::|ok$|FAILED|panicked|^test result' "$RUNNER_TEMP/a11y.log" | grep -vE 'Running|Compiling' | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           exit "$status"
+      - name: Direct3D scene set and steady frame
+        # The scene set on WARP and on the GPU's adapter (the Basic Render Driver here) against the
+        # CPU reference, the steady frame's allocations in release, and the gallery on Direct3D.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        run: |
+          status=0
+          log="$RUNNER_TEMP/d3dset.log"
+          cargo test --locked -p framebind-gallery -- --include-ignored warp_draws_the_scene_set_within_the_bound every_frame_stays_within_the_d3d_bound > "$log" 2>&1 || status=$?
+          cargo test --locked -p framebind-render --release --lib a_steady_frame_allocates_nothing >> "$log" 2>&1 || status=$?
+          cargo test --locked -p framebind-windows -- --include-ignored --test-threads=1 the_gallery_presents_on_direct3d_and_rests direct3d_presents_cleared_frames_in_a_window warp_presents_cleared_frames >> "$log" 2>&1 || status=$?
+          echo "::notice title=Direct3D scene set (exit $status)::$({ grep -E '^test |test result|panicked|bound|level' "$log" | grep -vE 'Running|Compiling' | tail -40; } | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit "$status"
+
       - name: Clippy
         # Also after a failed test step, so one run reports both.
         if: ${{ !cancelled() }}
