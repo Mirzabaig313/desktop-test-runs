@@ -65,7 +65,12 @@ final class FieldsModelTests: XCTestCase {
         let placeholders = try regexMatches(#"\.placeholder\("([^"]*)"\)"#, in: source)
         XCTAssertEqual(placeholders.map { $0[0] }, FieldsModel.placeholders)
         let sections = try regexMatches(#"section\(\s*"([^"]*)",\s*Some\("([^"]*)"\)"#, in: source)
-        XCTAssertEqual(sections.map { [$0[0], $0[1]] }, FieldsModel.sections.map { [$0.0, $0.1] })
+        // SwiftUI has no setting for what a capture hides, so the twin has no such card.
+        let galleryOnly = "Screen capture"
+        XCTAssertEqual(sections.filter { $0[0] == galleryOnly }.count, 1)
+        XCTAssertEqual(
+            sections.filter { $0[0] != galleryOnly }.map { [$0[0], $0[1]] },
+            FieldsModel.sections.map { [$0.0, $0.1] })
         let labels = try regexMatches(#"\.reveal_label\("([^"]*)"\)"#, in: source)
         XCTAssertEqual(labels.map { $0[0] }, [FieldsModel.codeRevealLabel])
     }

@@ -95,6 +95,7 @@ extension HostView {
         // AppKit applies the allowed sources when the context becomes active.
         context.deactivate()
         context.activate()
+        if !textInputHeld { context.deactivate() }
     }
 
     /// Gives the user's input source back to the other apps, until `resumeInputSources()`.
@@ -148,7 +149,14 @@ extension HostView {
     /// Tells Rust when the text input starts or stops holding the keyboard.
     private func holdTextInput(_ held: Bool) {
         guard held != textInputHeld else { return }
+        let last = inputContext
         textInputHeld = held
+        // The view stays the first responder, so AppKit does not ask for its context again.
+        if held {
+            if window?.isKeyWindow == true, window?.firstResponder === self { inputContext?.activate() }
+        } else if inputContext == nil, let last, NSTextInputContext.current === last {
+            last.deactivate()
+        }
         onTextInputHeld?(held)
     }
 }

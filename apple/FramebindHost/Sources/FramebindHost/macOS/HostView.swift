@@ -127,6 +127,13 @@ final class HostView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// Nil while no field has the focus: macOS starts its text services, such as AutoFill's helper,
+    /// for a window whose first responder has a context. It stays while the input sources are
+    /// restricted, since only the context can give them back.
+    override var inputContext: NSTextInputContext? {
+        textInputHeld || romanInputOnly ? super.inputContext : nil
+    }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
         if became { onFirstResponderChange?(true) }
