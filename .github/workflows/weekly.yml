@@ -7,12 +7,12 @@
 name: weekly
 
 on:
-  push:
-    branches: [ci-trial]
-    paths: [".github/weekly-now"]
   schedule:
     - cron: "41 2 * * 6"
   workflow_dispatch:
+  push:
+    branches: [ci-trial]
+    paths: [".github/weekly-now"]
 
 permissions:
   contents: read
@@ -42,7 +42,7 @@ jobs:
       matrix:
         # Each entry of `targets` is a target and the longest input it takes (0: the fuzzer's own
         # choice). The numbers are those of docs/guides/testing.md, "Fuzzing". `image_decode/png` is
-        # the target `image_decode` over the seeds of that format, with 5 s for one input, not 30.
+        # the target `image_decode` over the seeds of that format.
         include:
           - name: fonts
             runner: ubuntu-24.04
@@ -68,6 +68,12 @@ jobs:
             runner: ubuntu-24.04
             seconds: 600
             targets: secure_store_blob:33000 secure_store_reply:16600 secure_store_request:16600
+          - name: what other programs send
+            runner: ubuntu-24.04
+            seconds: 300
+            targets: >-
+              portal_answer:0 network_status:0 file_dialog_response:0 keyring_answer:0 app_call:0
+              host_bus_message:0 toast_launch:0
           # `xcode-27` is GitHub's own label for a Mac with macOS 27 and Xcode 27.
           - name: Apple's picture decoder
             runner: xcode-27
@@ -117,6 +123,7 @@ jobs:
           ./seed-image-profile.sh
           ./seed-secure-store-vectors.sh
           ./seed-secure-store-blobs.sh
+          ./seed-bus-messages.sh
           mkdir -p corpus/fonts_xml corpus/decode_utf16
           cp ../crates/framebind-android/tests/fixtures/fonts.xml corpus/fonts_xml/
           awk 'BEGIN { print "<familyset>"; for (i = 0; i < 2048; i++) print "<family><font>a.ttf</font></family>"; print "</familyset>" }' >corpus/fonts_xml/many-families
@@ -135,9 +142,9 @@ jobs:
           for entry in $TARGETS; do
             name="${entry%%:*}"
             target="${name%%/*}"
-            corpus=() limit=30
-            if [ "$name" != "$target" ]; then corpus=("corpus/$name") limit=5; fi
-            options=(-max_total_time="$SECONDS_EACH" -timeout="$limit" -seed="$seed")
+            corpus=()
+            if [ "$name" != "$target" ]; then corpus=("corpus/$name"); fi
+            options=(-max_total_time="$SECONDS_EACH" -timeout=30 -seed="$seed")
             if [ "${entry##*:}" != 0 ]; then options+=(-max_len="${entry##*:}"); fi
             echo "::group::$target: build"
             cargo fuzz build "$target"

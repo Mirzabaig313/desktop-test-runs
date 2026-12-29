@@ -7,4 +7,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
-framebind_desktop::app!(|| framebind_desktop::AppConfig::new(dashboard::app));
+framebind_desktop::app!(|| {
+    framebind_desktop::AppConfig::new(dashboard::app).with_window_size(1200, 800)
+});
