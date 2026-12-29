@@ -11,7 +11,7 @@ import subprocess
 
 lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
 
-RUSAGE_INFO_V4 = 4
+RUSAGE_INFO_V6 = 6
 PROC_PIDT_SHORTBSDINFO = 13
 HOST_CPU_LOAD_INFO = 3
 SPAWN_SETPGROUP, SPAWN_SETSIGDEF, SPAWN_CLOEXEC_DEFAULT = 0x2, 0x4, 0x4000
@@ -22,7 +22,7 @@ def fields(names, kind):
 
 
 class RusageInfo(ctypes.Structure):
-    """rusage_info_v4 of <sys/resource.h>."""
+    """rusage_info_v6 of <sys/resource.h>."""
 
     _fields_ = [("uuid", ctypes.c_uint8 * 16)] + fields(
         "user_time system_time pkg_idle_wkups interrupt_wkups pageins wired_size resident_size "
@@ -31,9 +31,10 @@ class RusageInfo(ctypes.Structure):
         "diskio_bytesread diskio_byteswritten qos_default qos_maintenance qos_background "
         "qos_utility qos_legacy qos_user_initiated qos_user_interactive billed_system_time "
         "serviced_system_time logical_writes lifetime_max_phys_footprint instructions cycles "
-        "billed_energy serviced_energy interval_max_phys_footprint runnable_time",
+        "billed_energy serviced_energy interval_max_phys_footprint runnable_time flags user_ptime "
+        "system_ptime pinstructions pcycles energy_nj penergy_nj",
         ctypes.c_uint64,
-    )
+    ) + [("rest", ctypes.c_uint64 * 14)]
 
 
 class ShortInfo(ctypes.Structure):
@@ -62,6 +63,7 @@ class Usage:
     def __init__(self, info):
         self.start = info.start_abstime
         self.cpu_s = (info.user_time + info.system_time) * SECONDS_PER_TICK
+        self.energy_j = info.energy_nj / 1e9
         self.footprint = info.phys_footprint
         self.peak = info.lifetime_max_phys_footprint
 
@@ -69,7 +71,7 @@ class Usage:
 def usage(pid):
     """None when the process is gone. Raises when the system refuses to answer."""
     info = RusageInfo()
-    if lib.proc_pid_rusage(pid, RUSAGE_INFO_V4, ctypes.byref(info)) == 0:
+    if lib.proc_pid_rusage(pid, RUSAGE_INFO_V6, ctypes.byref(info)) == 0:
         return Usage(info)
     code = ctypes.get_errno()
     if code == errno.ESRCH:

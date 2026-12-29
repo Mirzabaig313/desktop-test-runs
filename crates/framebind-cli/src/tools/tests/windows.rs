@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::system::fake::FakeSystem;
 use crate::system::{Captured, Os};
 use crate::tools::windows::{
-    Lookup, Processor, Registry, WindowsSdk, build_tools, system_file, windows_sdk,
+    Lookup, Processor, Registry, WindowsSdk, build_tools, signtool, system_file, windows_sdk,
 };
 
 const ROOT: &str = r"D:\Kits\10\";
@@ -348,4 +348,61 @@ fn a_long_path_is_whole() {
         .file(&runtime(root, "10.0.22621.0", "x64"), b"");
     let sdk = sdk_in(&machine, (root, root), Processor::X64);
     assert_eq!(found(&sdk), (22621, true));
+}
+
+fn signtool_file(version: &str, processor: &str) -> PathBuf {
+    Path::new(ROOT)
+        .join("bin")
+        .join(version)
+        .join(processor)
+        .join("signtool.exe")
+}
+
+fn signtool_in(machine: &FakeSystem, processor: Processor) -> Lookup<PathBuf> {
+    let answer = |_: &[&str]| printed(&format!("    InstallationFolder    REG_SZ    {ROOT}\r\n"));
+    with_registry(machine, answer, |registry| {
+        signtool(machine, registry, processor)
+    })
+}
+
+#[test]
+fn the_newest_signtool_of_the_sdk_is_found() {
+    let mut machine = machine();
+    machine
+        .variable("PATH", r"C:\elsewhere")
+        .executable(&Path::new(r"C:\elsewhere").join("signtool.exe"));
+    assert_eq!(signtool_in(&machine, Processor::X64), Lookup::Missing);
+    for (version, processor) in [
+        ("10.0.9999.0", "x64"),
+        ("10.0.22621.0", "x64"),
+        ("10.0.22621.0", "arm64"),
+        ("10.0.26100.0", "arm64"),
+        ("10.0.26100.0", "x86"),
+        ("wdf", "x64"),
+    ] {
+        machine.executable(&signtool_file(version, processor));
+    }
+    assert_eq!(
+        signtool_in(&machine, Processor::X64),
+        Lookup::Found(signtool_file("10.0.22621.0", "x64"))
+    );
+    assert_eq!(
+        signtool_in(&machine, Processor::Arm64),
+        Lookup::Found(signtool_file("10.0.26100.0", "arm64"))
+    );
+}
+
+#[test]
+fn a_developer_prompt_names_the_signtool() {
+    let mut machine = machine();
+    machine
+        .variable("WindowsSdkDir", ROOT)
+        .variable("WindowsSDKVersion", r"10.0.22621.0\")
+        .executable(&signtool_file("10.0.22621.0", "x64"));
+    let found = with_registry(
+        &machine,
+        |words| panic!("{words:?}"),
+        |registry| signtool(&machine, registry, Processor::X64),
+    );
+    assert_eq!(found, Lookup::Found(signtool_file("10.0.22621.0", "x64")));
 }

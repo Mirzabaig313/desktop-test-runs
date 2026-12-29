@@ -34,13 +34,15 @@ pub(crate) const HELP: &str = concat!(
     "      builds the app for an iPhone (.ipa), the iOS Simulator (.zip) or the Mac (.app), on a Mac;",
     " ad hoc signed unless --sign is given (an iPhone takes --sign with --profile, a Mac --sign",
     " alone)\n",
-    "  build linux [debug|release] [--exec <path>] [--allow-screenshots]\n",
+    "  build linux [debug|release] [--exec <path>] [--sign <key>] [--allow-screenshots]\n",
     "      builds the app for Linux, on Linux: a folder with the program and its desktop entry, and for a",
     " release an archive of it; --exec is the path the program will be installed at (without it",
-    " a release names the program alone)\n",
-    "  build windows [debug|release] [--allow-screenshots]\n",
+    " a release names the program alone); --sign writes a release's signature beside the archive, with",
+    " your GnuPG key of that name\n",
+    "  build windows [debug|release] [--sign <certificate>] [--allow-screenshots]\n",
     "      builds the app for Windows, on Windows: a folder with the program, and for a release a .zip of",
-    " it\n",
+    " it; --sign signs a release with the certificate of that name, or with that thumbprint, in your",
+    " certificate store\n",
     "  run [debug|release] [--device <serial>]\n",
     "      builds, installs and starts the app on an Android device, then follows its log\n",
     "  run ios|ios-sim|mac [debug|release] [--device <id>] [--sign <identity> [--profile <file>]]\n",
@@ -186,7 +188,7 @@ pub(crate) struct BuildOptions {
     pub(crate) allow_screenshots: bool,
     /// Everything after `--`.
     pub(crate) gradle_arguments: Vec<String>,
-    /// `--sign`: the name of the signing identity.
+    /// `--sign`: the name of the signing identity, the certificate or the key.
     pub(crate) sign: Option<String>,
     pub(crate) provisioning_profile: Option<PathBuf>,
     /// `--exec`: where a Linux package installs the program. Checked by [`is_exec_path`].
@@ -554,10 +556,11 @@ fn check_platform_options(parsed: &BuildOptions, abi_given: bool) -> Result<(), 
     let signing = parsed.sign.is_some() || parsed.provisioning_profile.is_some();
     let refused = match parsed.platform {
         Platform::Linux | Platform::Windows => {
-            return check_desktop_options(parsed, abi_given || signing);
+            let others = abi_given || parsed.provisioning_profile.is_some();
+            return check_desktop_options(parsed, others);
         }
         _ if parsed.exec.is_some() => "--exec is for the Linux build",
-        Platform::Android if signing => "--sign and --profile are for the Apple builds",
+        Platform::Android if signing => "--sign and --profile are not for the Android build",
         Platform::Android => return Ok(()),
         _ if abi_given || parsed.allow_screenshots || !parsed.gradle_arguments.is_empty() => {
             "--abi, --allow-screenshots and the arguments after -- are for the Android build"
@@ -587,9 +590,9 @@ fn check_desktop_options(parsed: &BuildOptions, others: bool) -> Result<(), Fail
     let is_windows = parsed.platform == Platform::Windows;
     let refused = if others || !parsed.gradle_arguments.is_empty() {
         if is_windows {
-            "--abi, --sign, --profile and the arguments after -- are not for the Windows build"
+            "--abi, --profile and the arguments after -- are not for the Windows build"
         } else {
-            "--abi, --sign, --profile and the arguments after -- are not for the Linux build"
+            "--abi, --profile and the arguments after -- are not for the Linux build"
         }
     } else if is_windows && parsed.exec.is_some() {
         "--exec is for the Linux build"
@@ -597,10 +600,20 @@ fn check_desktop_options(parsed: &BuildOptions, others: bool) -> Result<(), Fail
         "a release build refuses --allow-screenshots (local test builds only)"
     } else if !parsed.exec.as_deref().is_none_or(is_exec_path) {
         "--exec takes the installed program's absolute path in plain ASCII, with no = and no %"
+    } else if parsed.sign.is_some() && parsed.profile == Profile::Debug {
+        "--sign goes with a release build on Linux and Windows"
+    } else if !parsed.sign.as_deref().is_none_or(is_signer_name) {
+        "--sign takes the name of a certificate or a key, not starting with - or /"
     } else {
         return Ok(());
     };
     Err(Failure::bad_arguments(refused))
+}
+
+/// Whether `name` can go to `signtool` or `gpg`. `signtool` takes a word that starts with `/` or `-`
+/// as an option, and `gpg` one with `-`.
+fn is_signer_name(name: &str) -> bool {
+    !name.trim().is_empty() && !name.starts_with(['-', '/']) && !name.contains(char::is_control)
 }
 
 /// Whether `path` can be the `Exec` key of a desktop entry.
@@ -650,9 +663,15 @@ fn run(options: &[String]) -> Result<RunOptions, Failure> {
             "a Windows run has no device; --device is for a phone or a simulator",
         ));
     }
-    if !matches!(parsed.platform, Platform::Linux | Platform::Windows) && parsed.check {
+    let is_desktop = matches!(parsed.platform, Platform::Linux | Platform::Windows);
+    if !is_desktop && parsed.check {
         return Err(Failure::bad_arguments(
             "--check is for the Linux and the Windows run",
+        ));
+    }
+    if is_desktop && parsed.sign.is_some() {
+        return Err(Failure::bad_arguments(
+            "--sign is for framebind build; a Linux or a Windows run is not signed",
         ));
     }
     check_platform_options(&parsed.build_options(), false)?;

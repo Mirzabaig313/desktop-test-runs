@@ -4,8 +4,8 @@ import statistics
 
 COLUMNS = (
     "round place app rows table run status note start_ms cpu_s gpu_s frames screen_frames "
-    "screen_cpu_s end_bytes peak_bytes peak_bytes_each work_s processes others_cpu_s not_front_s "
-    "exit_code"
+    "screen_cpu_s energy_j machine_w end_bytes peak_bytes peak_bytes_each work_s processes "
+    "others_cpu_s not_front_s exit_code"
 ).split()
 
 ABOUT_NUMBERS = """\
@@ -21,7 +21,11 @@ An app that draws fewer frames uses less processor time and is not better for it
 the system draw shows few or none here.
 - **On screen** counts the same for the window server, which puts every app's window on the screen, \
 together with anything else that changes there. **Window server** is its processor time, which is in \
-no app's number."""
+no app's number.
+- **Whole Mac** is the average power of the whole machine during the work, from its own sensor: \
+processor, graphics chip, memory, screen, and whatever else runs. It is what empties a battery. The \
+first moments do not count, since the sensor follows late. **Processor J** is the energy of the \
+app's own processor work, as the system counts it."""
 
 
 def middle(rows, column, scale=1.0, digits=0):
@@ -40,7 +44,8 @@ def table(head, lines):
 
 
 HEAD = (
-    "App,Runs,Start ms,Processor s,GPU s,Frames,On screen,Window server s,Memory MB,Peak MB,Work s"
+    "App,Runs,Start ms,Processor s,GPU s,Frames,On screen,Window server s,Processor J,Whole Mac W,"
+    "Memory MB,Peak MB,Work s"
 ).split(",")
 
 
@@ -55,6 +60,8 @@ def _line(name, rows):
         middle(good, "frames"),
         middle(good, "screen_frames"),
         middle(good, "screen_cpu_s", digits=2),
+        middle(good, "energy_j", digits=2),
+        middle(good, "machine_w", digits=2),
         middle(good, "end_bytes", 1e6, 1),
         middle(good, "peak_bytes", 1e6, 1),
         middle(good, "work_s", digits=2),

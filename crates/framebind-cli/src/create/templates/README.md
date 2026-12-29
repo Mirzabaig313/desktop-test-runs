@@ -103,5 +103,13 @@ No signing identity, provisioning profile or team id is in these files: `apple.t
 
 The app id is `{{id}}`. An id under `com.example` is an example: set your own in `framebind-desktop.properties` (`desktop.id`), or make the app again with `framebind create <folder> --id <your id>`.
 
-The program is not signed. Windows warns before it starts an unsigned program it does not know.
+A release is signed with `--sign`; without it, Windows warns before it starts a program it does not know.
 {{/desktop}}
+{{#windows}}
+
+`framebind build windows release --sign "<name on your certificate>"` signs the program with the certificate in your certificate store.
+{{/windows}}
+{{#linux}}
+
+`framebind build linux release --sign <name of your GnuPG key>` writes a signature beside the archive, as `<archive>.asc`.
+{{/linux}}

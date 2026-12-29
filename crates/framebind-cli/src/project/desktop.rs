@@ -26,7 +26,18 @@ const ID_KEY: &str = "desktop.id";
 
 const CATEGORIES_KEY: &str = "desktop.categories";
 
-const KEYS: [&str; 5] = [PLATFORMS_KEY, CRATE_KEY, TITLE_KEY, ID_KEY, CATEGORIES_KEY];
+const TIMESTAMP_KEY: &str = "windows.timestamp";
+
+const KEYS: [&str; 6] = [
+    PLATFORMS_KEY,
+    CRATE_KEY,
+    TITLE_KEY,
+    ID_KEY,
+    CATEGORIES_KEY,
+    TIMESTAMP_KEY,
+];
+
+const MAX_ADDRESS_BYTES: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesktopSettings {
@@ -40,6 +51,8 @@ pub(crate) struct DesktopSettings {
     pub(crate) id: String,
     /// The categories of the Linux menu, each followed by `;`. The file may leave them out.
     pub(crate) categories: Option<String>,
+    /// The timestamp server of a signed Windows release. The file may leave it out.
+    pub(crate) timestamp: Option<String>,
 }
 
 /// `None` when the app has no `framebind-desktop.properties`.
@@ -86,12 +99,21 @@ pub(crate) fn read_desktop(
             )
         })?),
     };
+    let timestamp = properties.get(TIMESTAMP_KEY).map(str::to_owned);
+    if !timestamp.as_deref().is_none_or(is_server_address) {
+        return Err(malformed(
+            TIMESTAMP_KEY,
+            "the address of a timestamp server: http:// or https://, a host name, and if needed a \
+             port and a path of letters, digits, -, ., _, ~ and /",
+        ));
+    }
     Ok(Some(DesktopSettings {
         platforms,
         crate_name,
         title,
         id,
         categories,
+        timestamp,
     }))
 }
 
@@ -106,6 +128,39 @@ fn entry_categories(list: &str) -> Option<String> {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     };
     names.split(';').all(is_name).then(|| format!("{names};"))
+}
+
+/// Whether `text` is an address with nothing in it but a host, a port and a path: no user name, no
+/// query and no escape. The tool prints it.
+fn is_server_address(text: &str) -> bool {
+    let rest = text
+        .strip_prefix("http://")
+        .or_else(|| text.strip_prefix("https://"));
+    let Some(rest) = rest.filter(|_| text.len() <= MAX_ADDRESS_BYTES) else {
+        return false;
+    };
+    let (server, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let (host, port) = match server.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (server, None),
+    };
+    let is_label = |label: &str| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    };
+    let is_port = |port: &str| {
+        port.bytes().all(|byte| byte.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port != 0)
+    };
+    host.split('.').all(is_label)
+        && port.is_none_or(is_port)
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte))
 }
 
 fn malformed(key: &str, what: &str) -> Failure {

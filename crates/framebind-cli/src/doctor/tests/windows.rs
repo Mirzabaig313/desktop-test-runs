@@ -5,11 +5,12 @@ use crate::arguments::DoctorOptions;
 use crate::doctor::{Check, Level, Row, doctor};
 use crate::system::Os;
 
-const WINDOWS_CHECKS: [Check; 10] = [
+const WINDOWS_CHECKS: [Check; 11] = [
     Check::WindowsVersion,
     Check::MsvcTarget,
     Check::CppBuildTools,
     Check::WindowsSdk,
+    Check::SignTool,
     Check::Direct3D11,
     Check::VulkanRuntime,
     Check::VulkanDrivers,
@@ -56,9 +57,10 @@ const REGISTRY_REFUSED: &str =
     "not checked: reg.exe reads nothing here; a policy of this PC may forbid it";
 
 /// The rows that read the registry.
-const REGISTRY_ROWS: [Check; 4] = [
+const REGISTRY_ROWS: [Check; 5] = [
     Check::WindowsVersion,
     Check::WindowsSdk,
+    Check::SignTool,
     Check::VulkanDrivers,
     Check::LongPaths,
 ];
@@ -242,6 +244,7 @@ fn a_healthy_windows_machine_names_what_it_found() {
         "ok   MSVC target: x86_64-pc-windows-msvc\n",
         "ok   C++ build tools: found\n",
         "ok   Windows SDK: 10.0.26100\n",
+        "ok   signing tool: signtool.exe not found; only a release build with --sign needs it\n",
         "ok   Direct3D 11: found\n",
         "ok   Vulkan runtime: found\n",
         "ok   Vulkan drivers: 1 driver entry\n",
@@ -776,4 +779,17 @@ fn fix_never_writes_the_registry() {
     for run in registry_runs {
         assert_eq!(run.arguments()[0], "query");
     }
+}
+
+#[test]
+fn a_signing_tool_is_only_reported() {
+    let mut machine = windows();
+    let folder = Path::new(KITS_ROOT).join("bin").join("10.0.26100.0");
+    let program = folder.join("x64").join("signtool.exe");
+    machine.fake.executable(&program);
+    let row = row(&machine, Check::SignTool);
+    assert_eq!(
+        (row.level, row.found.as_str()),
+        (Level::Ok, "signtool.exe found")
+    );
 }

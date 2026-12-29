@@ -8,6 +8,8 @@
 //! Runs share the folders `target/sdk-template*`, so start only one at a time.
 
 mod support;
+#[cfg(windows)]
+mod throwaway_certificate;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -407,13 +409,20 @@ fn take_crates_from_here(folder: &TempFolder, patches: &[String]) {
 }
 
 #[cfg(any(target_os = "linux", windows))]
+fn framebind_command(app: &Path, target: &Path, words: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_framebind"));
+    command
+        .args(words)
+        .current_dir(app)
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_INCREMENTAL", "0");
+    command
+}
+
+#[cfg(any(target_os = "linux", windows))]
 fn framebind(app: &Path, target: &Path, words: &[&str]) -> (String, String) {
     let output = until_at_rest(|| {
-        Command::new(env!("CARGO_BIN_EXE_framebind"))
-            .args(words)
-            .current_dir(app)
-            .env("CARGO_TARGET_DIR", target)
-            .env("CARGO_INCREMENTAL", "0")
+        framebind_command(app, target, words)
             .output()
             .expect("the framebind binary runs")
     });
@@ -496,6 +505,96 @@ fn the_linux_build_ships_and_runs() {
     assert!(printed.contains("\nglibc: 2."), "{printed}");
     assert_eq!(std::fs::read(unpacked.join(asset)).ok(), Some(ASSET.into()));
     assert_check_passes(&unpacked.join("hello"));
+
+    signs_with_a_throwaway_key(&folder, &app, &target);
+    framebind(&["build", "linux", "release"]);
+    assert!(!Path::new(&format!("{archive}.asc")).exists(), "stale");
+}
+
+/// A GnuPG home of the test's own. Its programs end when this drops.
+#[cfg(target_os = "linux")]
+struct GnupgHome(PathBuf);
+
+#[cfg(target_os = "linux")]
+impl GnupgHome {
+    fn run(&self, words: &[&str]) -> Output {
+        let mut gpg = Command::new("gpg");
+        gpg.env("GNUPGHOME", &self.0).args(words);
+        gpg.output().expect("gpg starts")
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for GnupgHome {
+    fn drop(&mut self) {
+        let mut stop = Command::new("gpgconf");
+        stop.env("GNUPGHOME", &self.0).args(["--kill", "all"]);
+        drop(stop.output());
+    }
+}
+
+/// `build linux release --sign` with a real `gpg`. Left out, with a line, where there is none.
+#[cfg(target_os = "linux")]
+fn signs_with_a_throwaway_key(folder: &TempFolder, app: &Path, target: &Path) {
+    use std::os::unix::fs::DirBuilderExt;
+
+    const KEY: &str = "Framebind Throwaway <throwaway@example.com>";
+    if Command::new("gpg").arg("--version").output().is_err() {
+        println!("gpg is not on this machine: --sign was NOT tried");
+        return;
+    }
+    let home = folder.path.join("gnupg");
+    let mut private = std::fs::DirBuilder::new();
+    private.mode(0o700).create(&home).expect("the folder");
+    let home = GnupgHome(home);
+    let made = home.run(&[
+        "--batch",
+        "--passphrase",
+        "",
+        "--quick-generate-key",
+        KEY,
+        "ed25519",
+        "sign",
+        "1d",
+    ]);
+    assert!(made.status.success(), "{}", error_tail(&made));
+    let signed = |name: &str| {
+        framebind_command(
+            app,
+            target,
+            &["-v", "build", "linux", "release", "--sign", name],
+        )
+        .env("GNUPGHOME", &home.0)
+        .output()
+        .expect("the framebind binary runs")
+    };
+    let output = signed("throwaway@example.com");
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+    let messages = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{printed}{messages}");
+    assert!(printed.contains("\nok signature\n"), "{printed}");
+    let shown = format!("{printed}{messages}").to_lowercase();
+    assert!(!shown.contains("throwaway"), "{shown}");
+    let place = |word: &str| {
+        let mut lines = printed.lines();
+        lines
+            .find_map(|line| line.strip_prefix(word))
+            .expect("the line")
+    };
+    let (archive, signature) = (place("ARCHIVE: "), place("SIGNATURE: "));
+    assert_eq!(signature, format!("{archive}.asc"));
+    let checked = home.run(&["--verify", signature, archive]);
+    assert!(checked.status.success(), "{}", error_tail(&checked));
+    println!("gpg --verify: passed\n{printed}");
+
+    let before = std::fs::read(archive).expect("the archive");
+    let output = signed("nobody@example.com");
+    assert_eq!(output.status.code(), Some(1), "no such key");
+    let messages = String::from_utf8_lossy(&output.stderr);
+    assert!(messages.contains("gpg could not sign"), "{messages}");
+    assert!(!messages.contains("nobody"), "{messages}");
+    assert!(std::fs::read(archive).expect("the archive") == before);
+    assert!(Path::new(signature).exists(), "the last build stays");
 }
 
 /// `None` when Windows shows an error box instead of starting the program.
@@ -573,6 +672,8 @@ fn the_windows_build_ships_and_runs() {
     std::fs::copy(&release, &program).expect("the program is copied");
     assert_eq!(check_code(&program), code, "a planted DLL was looked at");
 
+    signs_with_a_throwaway_certificate(&folder, &app, &target, code);
+
     // Without the flag the planted file stops the program.
     let script = app.join(r"crates\hello-desktop\build.rs");
     let text = std::fs::read_to_string(&script).expect("the build script");
@@ -586,6 +687,68 @@ fn the_windows_build_ships_and_runs() {
     std::fs::copy(target.join(r"release\hello.exe"), &program).expect("the program is copied");
     let code = check_code(&program);
     assert!(!matches!(code, Some(0..=101)), "it started: {code:?}");
+}
+
+/// `build windows release --sign` with a certificate of its own. It changes the certificate stores
+/// of the machine, so it runs on a throwaway machine only, and else says that it was left out.
+#[cfg(windows)]
+fn signs_with_a_throwaway_certificate(
+    folder: &TempFolder,
+    app: &Path,
+    target: &Path,
+    code: Option<i32>,
+) {
+    use throwaway_certificate::{Certificate, NAME, Trusted, is_throwaway_machine};
+
+    if !is_throwaway_machine() {
+        println!("not marked as a throwaway machine: --sign was NOT tried");
+        return;
+    }
+    let release = |name: &str| {
+        let words = ["-v", "build", "windows", "release", "--sign", name];
+        let output = framebind_command(app, target, &words).output();
+        let output = output.expect("the framebind binary runs");
+        let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+        let messages = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!printed.contains(name), "{printed}");
+        assert!(!messages.contains(name), "{messages}");
+        (output.status.code(), printed, messages)
+    };
+    let certificate = Certificate::new();
+    let (ended, printed, messages) = release(NAME);
+    assert_eq!(ended, Some(1), "not trusted: {printed}{messages}");
+    assert!(messages.contains("does not trust"), "{messages}");
+    println!("an untrusted certificate stopped the build");
+
+    let trusted = Trusted::new(&certificate, &folder.path);
+    for name in [certificate.thumbprint(), NAME] {
+        let (ended, printed, messages) = release(name);
+        assert_eq!(ended, Some(0), "{printed}{messages}");
+        assert!(printed.contains("ok signature"), "{printed}");
+        let archive = printed
+            .lines()
+            .find_map(|line| line.strip_prefix("ARCHIVE: "))
+            .expect("an archive");
+        let signtool = messages
+            .lines()
+            .find_map(|line| line.split_once(" verify /pa "))
+            .expect("the check's own line")
+            .0;
+        let unpacked = folder.path.join(if name == NAME { "name" } else { "hash" });
+        std::fs::create_dir(&unpacked).expect("the folder");
+        let mut tar = Command::new(r"C:\Windows\System32\tar.exe");
+        tar.args(["-xf", archive]).current_dir(&unpacked);
+        succeed("tar", &mut tar);
+        let inside = Path::new(archive).file_stem().expect("a name");
+        let program = unpacked.join(inside).join("hello.exe");
+        let mut verify = Command::new(signtool);
+        verify.args(["verify", "/pa"]).arg(&program);
+        succeed("signtool verify", &mut verify);
+        assert_eq!(check_code(&program), code, "the signed program starts");
+        println!("signed, packed, verified and started\n{printed}");
+    }
+    drop(trusted);
+    drop(certificate);
 }
 
 /// Runs the build script as cargo does. `resources` is the tool's variable.

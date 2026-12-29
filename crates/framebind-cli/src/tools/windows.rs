@@ -316,11 +316,7 @@ pub(crate) fn windows_sdk(
     registry: &Registry<'_>,
     processor: Processor,
 ) -> Lookup<WindowsSdk> {
-    let prompt = prompt_sdk(system);
-    let root = match &prompt {
-        Some((root, _)) => Lookup::Found(root.clone()),
-        None => registry.folder(system, SDK_KEY, "InstallationFolder"),
-    };
+    let root = sdk_root(system, registry);
     let runtime_root = registry.folder(system, KITS_KEY, "KitsRoot10");
     let (libraries, runtimes) = match (root, runtime_root) {
         (Lookup::Unread(why), _) | (_, Lookup::Unread(why)) => return Lookup::Unread(why),
@@ -348,7 +344,7 @@ pub(crate) fn windows_sdk(
     };
     // What rustc chooses: the last name in text order that has the x64 library, and the last with a
     // folder of the C runtime.
-    let chosen = prompt.map(|(_, version)| version).or_else(|| {
+    let chosen = prompt_sdk(system).map(|(_, version)| version).or_else(|| {
         let with_x64 = names.iter().filter(|name| has_system(name, "x64"));
         with_x64.max().cloned()
     });
@@ -367,6 +363,40 @@ pub(crate) fn windows_sdk(
         build,
         links,
     })
+}
+
+/// `signtool.exe` of the newest Windows SDK that has it for `processor`.
+///
+/// It is a part of the SDK that can be left out, so its version may not be that of [`windows_sdk`].
+pub(crate) fn signtool(
+    system: &dyn System,
+    registry: &Registry<'_>,
+    processor: Processor,
+) -> Lookup<PathBuf> {
+    let programs = match sdk_root(system, registry) {
+        Lookup::Found(root) => root.join("bin"),
+        Lookup::Missing => return Lookup::Missing,
+        Lookup::Unread(why) => return Lookup::Unread(why),
+    };
+    system
+        .list_dir(&programs)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|name| Some((sdk_version(name.to_str()?)?, name)))
+        .filter_map(|(version, name)| {
+            let folder = programs.join(name).join(processor.folder());
+            Some((version, runnable(system, folder.join("signtool.exe"))?))
+        })
+        .max_by_key(|(version, _)| *version)
+        .map_or(Lookup::Missing, |(_, program)| Lookup::Found(program))
+}
+
+/// The folder of the Windows SDK: the one a developer prompt names, else the installed one.
+fn sdk_root(system: &dyn System, registry: &Registry<'_>) -> Lookup<PathBuf> {
+    match prompt_sdk(system) {
+        Some((root, _)) => Lookup::Found(root),
+        None => registry.folder(system, SDK_KEY, "InstallationFolder"),
+    }
 }
 
 /// The SDK a Visual Studio developer prompt names. rustc takes it before it reads the registry.

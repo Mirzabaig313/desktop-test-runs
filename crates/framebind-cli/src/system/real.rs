@@ -166,6 +166,9 @@ impl System for RealSystem {
         if !invocation.reads_input() {
             command.stdin(Stdio::null());
         }
+        if !invocation.shows_output() {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
         let status = command.status()?;
         Ok(Status {
             code: status.code(),

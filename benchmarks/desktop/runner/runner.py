@@ -17,6 +17,7 @@ import queue
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,8 @@ EXIT_LIMIT_S = 10.0
 DISTURBED_CORES = 1.0
 # A shorter moment behind another window can be a notification.
 NOT_FRONT_S = 0.3
+# The power sensor has a new value once a second, and shows new work in full after almost three.
+SENSOR_LAG_S = 3.0
 
 App = namedtuple("App", "name program bundle arguments first_frame version")
 Case = namedtuple("Case", "rows table run")
@@ -124,7 +127,8 @@ class Meter:
 
     def __init__(self, counters, root):
         self.counters, self.root = counters, root
-        self.cpu, self.peaks, self.before = {}, {}, {}
+        self.cpu, self.energy, self.peaks, self.before = {}, {}, {}, {}
+        self.watts = []
         self.footprint = self.peak = self.processes = 0
         self.frames, self.server, self.not_front = None, counters.window_server(), 0
 
@@ -136,22 +140,27 @@ class Meter:
                 # An id can be given again, so the start time belongs to the key.
                 found[pid, usage.start] = usage
         for key, usage in found.items():
-            self.cpu[key], self.peaks[key] = usage.cpu_s, usage.peak
+            self.cpu[key], self.energy[key] = usage.cpu_s, usage.energy_j
+            self.peaks[key] = usage.peak
         self.footprint = sum(usage.footprint for usage in found.values())
         self.peak = max(self.peak, self.footprint)
         self.processes = max(self.processes, len(found))
         if self.frames:
             self.frames.look_for(pids)
             self.not_front += self.counters.front() != self.root
+            power = self.power() if time.monotonic() - self.began > SENSOR_LAG_S else None
+            if power is not None:
+                self.watts.append(power)
         return pids
 
     def begin(self):
+        from energy import watts
         from gpu import FrameCount
 
         frames = FrameCount(self.server)
         frames.start(self.sample())
-        self.frames, self.before = frames, dict(self.cpu)
-        self.began = time.monotonic()
+        self.began, self.power = time.monotonic(), watts
+        self.frames, self.before = frames, (dict(self.cpu), dict(self.energy))
         self.server_before = self._server_cpu_s()
         self.machine_before = self.counters.machine_cpu_s()
 
@@ -166,13 +175,18 @@ class Meter:
         self.frames.stop()
         seconds = time.monotonic() - self.began
         machine = self.counters.machine_cpu_s() - self.machine_before
-        cpu = sum(cpu - self.before.get(key, 0.0) for key, cpu in self.cpu.items())
+        cpu, energy = (
+            sum(value - before.get(key, 0.0) for key, value in now.items())
+            for now, before in zip((self.cpu, self.energy), self.before)
+        )
         return dict(
             cpu_s=round(cpu, 4),
             gpu_s=round(self.frames.app.seconds(), 4),
             frames=self.frames.app.frames,
             screen_frames=self.frames.screen.frames,
             screen_cpu_s=round(self._server_cpu_s() - self.server_before, 2),
+            energy_j=round(energy, 3),
+            machine_w=round(statistics.mean(self.watts), 2) if self.watts else None,
             end_bytes=self.footprint,
             peak_bytes=self.peak,
             peak_bytes_each=sum(self.peaks.values()),
@@ -306,6 +320,7 @@ def measure(counters, app, case, limit, errors):
 
 def about_machine(counters):
     """What the numbers depend on: the Mac, its graphics and its screen."""
+    from energy import watts
 
     def ask(*command):
         return subprocess.run(command, capture_output=True, text=True).stdout.strip()
@@ -318,15 +333,18 @@ def about_machine(counters):
     wanted = ("Chipset Model", "Metal", "Resolution", "UI Looks like")
     graphics = [line.strip() for line in displays if line.strip().startswith(wanted)]
     power = ask("pmset", "-g", "batt").splitlines()[:1]
-    before = counters.machine_cpu_s()
-    time.sleep(5)
+    before, readings = counters.machine_cpu_s(), []
+    for _ in range(50):
+        time.sleep(0.1)
+        readings.append(watts())
     at_rest = (counters.machine_cpu_s() - before) / 5
+    drew = f"{statistics.mean(readings):.2f} W" if None not in readings else "power unknown"
     version = ask("sw_vers", "-productVersion")
     return [
         f"{model}, {chip}, {cores} cores, {int(memory) / 2**30:.0f} GB, macOS {version}",
         "Graphics: " + ("; ".join(graphics) or "none found"),
         *power,
-        f"Before the first run, the machine used {at_rest:.2f} cores.",
+        f"Before the first run, the machine used {at_rest:.2f} cores ({drew}).",
     ]
 
 
@@ -342,7 +360,7 @@ def run_all(counters, apps, cases, runs, limit, folder, about, pause=PAUSE_S):
                 print(f"== {app.name} {case} round {number}", file=errors, flush=True)
                 row = dict(measure(counters, app, case, limit, errors), round=number, place=place)
                 rows.append(row)
-                values = (row.get(column, "") for column in COLUMNS)
+                values = ("" if row.get(name) is None else row[name] for name in COLUMNS)
                 print(*values, sep="\t", file=raw, flush=True)
                 print(
                     f"{done} of {len(steps)}, {(time.monotonic() - began) / 60:.1f} min: {app.name}, "

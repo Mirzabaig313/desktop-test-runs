@@ -1,6 +1,6 @@
 # framebind-cli
 
-The `framebind` tool of Framebind, a Rust GPU UI framework. It creates, checks, builds and runs a
+The `framebind` tool of Framebind, a cross-platform UI framework. It creates, checks, builds and runs a
 Framebind app by running the developer's own tools (cargo, rustup, Gradle, adb, and on a Mac the
 Apple tools). It keeps no log file and sends nothing anywhere except through the tools it runs.
 

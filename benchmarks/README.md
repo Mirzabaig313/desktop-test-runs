@@ -13,7 +13,7 @@ The bar is the native app, not another cross-platform framework. On Android it i
 | [`android-flutter/`](android-flutter/README.md) | Home, Pages, List, Controls, Feed, Sheets and Transition in Flutter with Material 3 | Context only |
 | [`apple-swiftui/`](apple-swiftui/README.md) | The gallery's pages in SwiftUI with the system's own styles | The native comparison on Apple systems |
 
-[`desktop/SPEC.md`](desktop/SPEC.md) describes one dashboard, built in Framebind, GPUI, Rune, AwAUI and One, each in its folder beside it. [`desktop/runner`](desktop/runner/README.md) measures the finished apps on a Mac from outside: processor time, memory, start and the frames that reach the screen. It shows where Framebind stands among desktop frameworks; the bar stays the native app. No result is recorded yet.
+[`desktop/SPEC.md`](desktop/SPEC.md) describes one dashboard, built in Framebind, GPUI, Rune, AwAUI and One, each in its folder beside it. [`desktop/runner`](desktop/runner/README.md) measures the finished apps on a Mac from outside: processor time and energy, memory, start and the frames that reach the screen. It shows where Framebind stands among desktop frameworks; the bar stays the native app. No results are published here yet.
 
 The gallery is Framebind's sample app. None of the comparison apps is published, and their libraries are dependencies of these apps only, never of the framework.
 

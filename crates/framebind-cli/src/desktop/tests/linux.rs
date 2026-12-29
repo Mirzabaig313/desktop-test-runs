@@ -10,8 +10,8 @@ use crate::arguments::{BuildOptions, Profile};
 use crate::binary::tests::elf::{linux_program, versioned_program};
 use crate::exit::Outcome;
 use crate::pins::{FRAMEWORK_VERSION, LINUX_TARGETS};
-use crate::system::fake::in_unix_form;
-use crate::system::{Captured, Os, SharedMode};
+use crate::system::fake::{RunMode, in_unix_form};
+use crate::system::{Captured, Os, SharedMode, System};
 
 const DEBUG: &str = "target/desktop/linux/debug";
 const OUT: &str = "target/desktop/linux";
@@ -845,4 +845,155 @@ fn a_service_file_that_starts_nothing_is_not_written() {
     }
     let console = with_tar(Machine::new(), 0).builds(&options(Profile::Release));
     assert!(!console.out().contains(NO_SERVICE), "no plugin, no line");
+}
+
+const GPG: &str = "/usr/bin/gpg";
+const WORK: &str = "/work/hello/target/desktop/linux/.release.1-0.framebind-tmp";
+const KEY: &str = "SECRET Name <secret@example.com>";
+
+fn signed() -> BuildOptions {
+    BuildOptions {
+        sign: Some(KEY.to_owned()),
+        ..options(Profile::Release)
+    }
+}
+
+/// With a `gpg` that ends with these two codes.
+fn with_gpg(mut machine: Machine, sign: i32, verify: i32) -> Machine {
+    let archive = format!("{ARCHIVE_NAME}.tar.gz");
+    let signature = format!("{archive}.asc");
+    let arguments = [
+        "--armor",
+        "--detach-sign",
+        "--local-user",
+        KEY,
+        "--output",
+        &signature,
+        &archive,
+    ];
+    let says = |code| Captured::exited(code, KEY, KEY);
+    machine
+        .fake
+        .executable(Path::new(GPG))
+        .replace_answer(GPG, &arguments, says(sign))
+        .effect(
+            GPG,
+            &arguments,
+            &Path::new(WORK).join(&signature),
+            b"signature",
+        )
+        .replace_answer(GPG, &["--verify", &signature, &archive], says(verify));
+    machine
+}
+
+#[test]
+fn a_signed_release_has_a_checked_signature_beside_the_archive() {
+    let machine = with_gpg(with_tar(Machine::new(), 0), 0, 0);
+    let console = machine.builds(&signed());
+    let archive = format!("{ARCHIVE_NAME}.tar.gz");
+    let runs = machine.fake.recorded();
+    let [.., (_, tar), (sign_mode, sign), (verify_mode, verify)] = &runs[..] else {
+        panic!("{runs:?}");
+    };
+    assert_eq!(tar.program(), Path::new(TAR));
+    assert_eq!(
+        sign.arguments(),
+        [
+            "--armor",
+            "--detach-sign",
+            "--local-user",
+            KEY,
+            "--output",
+            &format!("{archive}.asc"),
+            &archive,
+        ]
+    );
+    assert_eq!(
+        verify.command_line(),
+        format!("{GPG} --verify {archive}.asc {archive}")
+    );
+    for (mode, run) in [(sign_mode, sign), (verify_mode, verify)] {
+        assert_eq!(*mode, RunMode::Streamed);
+        assert_eq!(in_unix_form(&run.folder().to_string_lossy()), WORK);
+        assert!(!run.shows_output(), "gpg names the key");
+    }
+    assert!(sign.reads_input(), "gpg can ask for a passphrase");
+    assert_eq!(machine.text(&format!("{OUT}/{archive}.asc")), "signature");
+    let printed = console.out();
+    assert!(
+        printed.contains("ok archive\nok signature\nsize: "),
+        "{printed}"
+    );
+    let place = format!("/work/hello/{OUT}/{archive}");
+    assert!(
+        printed.ends_with(&format!("\nARCHIVE: {place}\nSIGNATURE: {place}.asc\n")),
+        "{printed}"
+    );
+    assert!(!(printed + &console.err()).contains("SECRET"));
+}
+
+#[test]
+fn an_old_signature_never_stays_beside_a_new_archive() {
+    let machine = with_gpg(with_tar(Machine::new(), 0), 0, 0);
+    let signature = format!("{ARCHIVE_NAME}.tar.gz.asc");
+    machine.builds(&signed());
+    assert!(machine.files_in(OUT).contains(&signature));
+    let runs = machine.ran().len();
+    let console = machine.builds(&options(Profile::Release));
+    assert!(!machine.files_in(OUT).contains(&signature));
+    assert!(!console.out().contains("SIGNATURE"));
+    assert!(!console.out().contains("signature"));
+    assert!(!machine.ran()[runs..].iter().any(|run| run.starts_with(GPG)));
+
+    // One of another hand goes too, before anything can fail.
+    let mut machine = with_tar(Machine::new(), 2);
+    let place = Path::new("/work/hello").join(OUT).join(&signature);
+    machine.fake.file(&place, b"old");
+    machine.refuses(&options(Profile::Release));
+    assert!(!machine.fake.exists(&place));
+}
+
+#[test]
+fn a_failed_signature_leaves_the_last_build() {
+    let sentences = [
+        (2, 0, "gpg could not sign the archive;"),
+        (0, 1, "gpg --verify refused the new signature;"),
+    ];
+    for (sign, verify, sentence) in sentences {
+        let mut machine = with_gpg(with_tar(Machine::new(), 0), 0, 0);
+        machine.builds(&signed());
+        let before = machine.files_in(OUT);
+        assert_eq!(before.len(), 5, "{before:?}");
+        for file in &before {
+            let place = Path::new("/work/hello").join(OUT).join(file);
+            machine.fake.file(&place, b"the last build");
+        }
+        let machine = with_gpg(machine, sign, verify);
+        let failure = machine.refuses(&signed());
+        assert_eq!(failure.outcome(), Outcome::StepFailed);
+        let shown = format!("{failure} {failure:?}");
+        assert!(shown.starts_with(sentence), "{shown}");
+        assert!(!shown.contains("SECRET"), "{shown}");
+        assert_eq!(machine.files_in(OUT), before);
+        for file in &before {
+            assert_eq!(machine.text(&format!("{OUT}/{file}")), "the last build");
+        }
+    }
+}
+
+#[test]
+fn a_program_that_fails_its_check_is_not_signed() {
+    let mut machine = with_gpg(with_tar(Machine::new(), 0), 0, 0);
+    machine.makes(&linux_program(&[C, "libssl.so.3"], &[], Some(LOADER)));
+    machine.refuses(&signed());
+    assert!(!machine.ran().iter().any(|run| run.starts_with(GPG)));
+}
+
+#[test]
+fn a_signed_release_needs_gpg_before_any_tool() {
+    let machine = with_tar(Machine::new(), 0);
+    let failure = machine.refuses(&signed());
+    assert_eq!(failure.outcome(), Outcome::Setup);
+    assert!(failure.to_string().starts_with("gpg is not on PATH"));
+    assert!(machine.ran().is_empty());
 }

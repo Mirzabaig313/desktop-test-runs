@@ -13,11 +13,12 @@ use crate::system::Os;
 use crate::tools::windows::{self, Lookup, MIN_WINDOWS_BUILD, Processor, Registry, ToolsKind};
 
 /// In the report's order.
-const WINDOWS_CHECKS: [Check; 10] = [
+const WINDOWS_CHECKS: [Check; 11] = [
     Check::WindowsVersion,
     Check::MsvcTarget,
     Check::CppBuildTools,
     Check::WindowsSdk,
+    Check::SignTool,
     Check::Direct3D11,
     Check::VulkanRuntime,
     Check::VulkanDrivers,
@@ -97,8 +98,13 @@ fn build_rows(
     installed: &InstalledTargets,
     host: &Host,
     registry: Opened<'_>,
-) -> [Row; 3] {
-    let checks = [Check::MsvcTarget, Check::CppBuildTools, Check::WindowsSdk];
+) -> [Row; 4] {
+    let checks = [
+        Check::MsvcTarget,
+        Check::CppBuildTools,
+        Check::WindowsSdk,
+        Check::SignTool,
+    ];
     let host = match host {
         Ok(host) => host,
         Err(why) => return checks.map(|check| Row::warn(check, *why)),
@@ -123,6 +129,7 @@ fn build_rows(
         ),
         build_tools_row(machine, processor),
         sdk_row(machine, registry, processor),
+        signtool_row(machine, registry, processor),
     ]
 }
 
@@ -168,6 +175,19 @@ fn sdk_row(machine: &Machine<'_>, registry: Opened<'_>, processor: Processor) ->
             hints::windows_sdk(),
         ),
         Lookup::Unread(why) => Row::warn(check, why),
+    }
+}
+
+/// Most builds are not signed, so a missing one is no warning.
+fn signtool_row(machine: &Machine<'_>, registry: Opened<'_>, processor: Processor) -> Row {
+    let check = Check::SignTool;
+    match registry.map(|registry| windows::signtool(machine.system, registry, processor)) {
+        Ok(Lookup::Found(_)) => Row::ok(check, "signtool.exe found"),
+        Ok(Lookup::Missing) => Row::ok(
+            check,
+            "signtool.exe not found; only a release build with --sign needs it",
+        ),
+        Ok(Lookup::Unread(why)) | Err(why) => Row::warn(check, why),
     }
 }
 

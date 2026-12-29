@@ -1,0 +1,79 @@
+# Trial only: signs an app with a certificate made for the test, on a machine that is thrown away.
+name: sign-try
+
+on:
+  push:
+    branches: [ci-trial]
+    paths: [".github/workflows/sign-try.yml"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUST_BACKTRACE: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: Sign an app for Windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Check files out as they are
+        run: git config --global core.autocrlf false
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+      - name: Give the Vulkan loader a software driver
+        if: ${{ !cancelled() }}
+        # The machine has no Vulkan driver. Chrome and Edge bring SwiftShader, Vulkan on the CPU, and
+        # a newer loader than the one in System32, which answers Vulkan 1.0 where the renderer needs
+        # 1.1. The tests load the loader from System32 alone, and the loader ignores VK_DRIVER_FILES in
+        # an elevated process, so the driver goes in the registry. The machine is thrown away after.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $places = "C:\Program Files\Google\Chrome\Application", "C:\Program Files (x86)\Microsoft\Edge\Application"
+          $driver = Get-ChildItem -Path $places -Filter vk_swiftshader_icd.json -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $driver) { throw "no SwiftShader driver in Chrome or Edge" }
+          $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+          New-ItemProperty -Path $key -Name $driver.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+          $system = Join-Path $env:SystemRoot "System32\vulkan-1.dll"
+          $beside = Join-Path $driver.DirectoryName "vulkan-1.dll"
+          $has = if (Test-Path $system) { [version](Get-Item $system).VersionInfo.FileVersionRaw } else { [version]"0.0" }
+          if ((Test-Path $beside) -and ([version](Get-Item $beside).VersionInfo.FileVersionRaw -gt $has)) {
+            if (Test-Path $system) {
+              takeown /f $system | Out-Null
+              icacls $system /grant "*S-1-5-32-544:F" | Out-Null
+            }
+            Copy-Item $beside $system -Force
+          }
+          Write-Output "$($driver.FullName), loader $([version](Get-Item $system).VersionInfo.FileVersionRaw)"
+      - name: Build, sign, check and start
+        env:
+          FRAMEBIND_LOOPBACK_ROOTS: machine
+        run: |
+          cargo fetch --locked
+          cargo test --locked -p framebind-cli --test template -- --ignored --nocapture --test-threads=1 \
+            the_windows_build_ships_and_runs | tee "$RUNNER_TEMP/app.log"
+          grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/app.log"
+          test "$(grep -c '^signed, packed, verified and started' "$RUNNER_TEMP/app.log")" = 2
+      - name: Nothing of the certificate is left
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $left = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\Root, Cert:\CurrentUser\Root | Where-Object Subject -like "*Throwaway Signer*"
+          if ($left) { throw "a certificate is still there" }
+          Write-Output "no certificate left"

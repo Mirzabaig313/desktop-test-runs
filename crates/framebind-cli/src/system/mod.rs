@@ -64,6 +64,8 @@ pub(crate) struct Invocation {
     variables_removed: Vec<String>,
     /// See [`Invocation::without_input`].
     input_closed: bool,
+    /// See [`Invocation::without_output`].
+    output_dropped: bool,
 }
 
 impl Invocation {
@@ -76,6 +78,7 @@ impl Invocation {
             variables_set: Vec::new(),
             variables_removed: Vec::new(),
             input_closed: false,
+            output_dropped: false,
         }
     }
 
@@ -109,6 +112,18 @@ impl Invocation {
     /// Whether a streamed run reads the tool's standard input.
     pub(crate) fn reads_input(&self) -> bool {
         !self.input_closed
+    }
+
+    /// Throws both outputs of a streamed run away, for a tool that names a person. It can still
+    /// open the terminal itself, as `gpg` does to ask for a passphrase.
+    pub(crate) fn without_output(mut self) -> Self {
+        self.output_dropped = true;
+        self
+    }
+
+    /// Whether a streamed run writes on the terminal.
+    pub(crate) fn shows_output(&self) -> bool {
+        !self.output_dropped
     }
 
     pub(crate) fn program(&self) -> &Path {
@@ -317,7 +332,7 @@ pub(crate) trait System {
     fn start_server(&self, invocation: &Invocation) -> io::Result<Status>;
 
     /// Runs a tool on the terminal. It reads standard input unless [`Invocation::without_input`]
-    /// was called.
+    /// was called, and shows its output unless [`Invocation::without_output`] was.
     fn stream(&self, invocation: &Invocation) -> io::Result<Status>;
 
     /// Runs `log` and `app` on the terminal until one of them ends, then stops the other.

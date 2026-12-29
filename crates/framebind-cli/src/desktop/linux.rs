@@ -15,6 +15,7 @@ use super::route::{
     Built, CargoBuild, DesktopApp, OutFolder, Purpose, Request, find_app, program_name,
 };
 use super::ship::{Archive, Parts, Shipment, packs, run_tar, unread};
+use super::signing::Gpg;
 use crate::arguments::is_exec_path;
 use crate::binary::BinaryFile;
 use crate::binary::elf::{self, ElfLinks, ElfMachine};
@@ -68,6 +69,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
     }
     let app = find_app(system, "linux", |platforms| platforms.linux)?;
     let tar = packs(request).then(|| find_tar(system)).transpose()?;
+    let gpg = Gpg::find(request)?;
     let shown = format!("target/desktop/linux/{}", request.profile());
     let place = below(&app.folder, &shown);
     check_exec_path(request, &place)?;
@@ -90,7 +92,12 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
     let archive = tar.map(|tar| {
         let name = format!("{name}-{}-linux-{}", built.version, target.processor);
         let file = format!("{name}.tar.gz");
-        Archive { tar, name, file }
+        Archive {
+            tar,
+            name,
+            signature: Some(format!("{file}.asc")),
+            file,
+        }
     });
     let parts = LinuxParts {
         request,
@@ -99,6 +106,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
         built: &built,
         has_notifications: compiled.has_notifications,
         target,
+        gpg,
         program: below(&place, name),
     };
     let shipment = Shipment {
@@ -125,6 +133,8 @@ struct LinuxParts<'a> {
     built: &'a Program,
     has_notifications: bool,
     target: &'static Target,
+    /// For `--sign`.
+    gpg: Option<Gpg<'a>>,
     /// The program's final path, for the desktop entry.
     program: PathBuf,
 }
@@ -161,6 +171,19 @@ impl Parts for LinuxParts<'_> {
         Err(Failure::step_failed(
             "tar could not pack the release (GNU tar and gzip are needed); its error is above",
         ))
+    }
+
+    /// Linux checks no signature as a program starts, so the archive gets one.
+    fn sign_archive(
+        &self,
+        out: &OutFolder<'_>,
+        file: &str,
+        signature: &str,
+    ) -> Result<(), Failure> {
+        match &self.gpg {
+            Some(gpg) => gpg.sign(&out.work, file, signature),
+            None => Ok(()),
+        }
     }
 
     fn advice(&self) -> Option<String> {

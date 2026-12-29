@@ -337,3 +337,64 @@ fn find_refuses_a_desktop_only_app() {
     );
     assert!(find(&fake).is_ok(), "all three files");
 }
+
+#[test]
+fn a_timestamp_server_may_be_named() {
+    let timestamp = |line: &str| {
+        let settings = read(&format!("{SETTINGS}{line}"));
+        settings.expect("read").expect("a file").timestamp
+    };
+    assert_eq!(timestamp(""), None);
+    for address in [
+        "http://timestamp.digicert.com",
+        "https://freetsa.org/tsr",
+        "http://timestamp.example.com:8080/tsa/r6-advanced_1.0/~x/",
+        "http://localhost/",
+    ] {
+        let line = format!("windows.timestamp = {address}\n");
+        assert_eq!(timestamp(&line).as_deref(), Some(address));
+    }
+}
+
+#[test]
+fn a_timestamp_server_is_a_plain_web_address() {
+    let long = format!("http://example.com/{}", "zebra".repeat(40));
+    for address in [
+        "",
+        "zebra.example.com",
+        "ftp://zebra.example.com",
+        "HTTP://zebra.example.com",
+        "file:///zebra",
+        "http://",
+        "http:///zebra",
+        "http://zebra..com",
+        "http://-zebra.com",
+        "http://zebra-.com",
+        "http://zebra_.com",
+        "http://user@zebra.com",
+        "http://user:zebra@example.com",
+        "http://zebra.com:",
+        "http://zebra.com:0",
+        "http://zebra.com:+80",
+        "http://zebra.com:65536",
+        "http://zebra.com:80:80",
+        "http://[::1]/zebra",
+        "http://zebra.com/a b",
+        "http://zebra.com /a",
+        "http://zebra.com/?key=1",
+        "http://zebra.com/%41",
+        "http://zebra.com/#a",
+        "http://zebra.com/\u{e9}",
+        "http://zebra.com /sha1",
+        &long,
+    ] {
+        let message = refusal(&format!("{SETTINGS}windows.timestamp = {address}\n"));
+        assert!(
+            message.starts_with(
+                "windows.timestamp in framebind-desktop.properties is not the address of a"
+            ),
+            "{address}: {message}"
+        );
+        assert!(!message.contains("zebra"), "{address}: {message}");
+    }
+}

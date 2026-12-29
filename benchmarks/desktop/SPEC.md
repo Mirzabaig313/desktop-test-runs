@@ -59,4 +59,4 @@ With 1,000 and 100,000 rows, virtual; with 1,000 rows also `--table all`. The 1,
 
 ## What is measured
 
-A runner outside the apps starts each one, reads the marks and asks the system: processor time of the app's processes between `begin` and `end`, memory (physical footprint) at `end` and its peak, the time from the start of the process to `first-frame`, and the size of the finished app. Every number is a median of five runs, the apps take turns, and all of them run on one machine in one session. No app reports a number about itself.
+A runner outside the apps starts each one, reads the marks and asks the system: processor time of the app's processes between `begin` and `end`, memory (physical footprint) at `end` and its peak, the power of the whole machine and the energy of the app's processor work, the time from the start of the process to `first-frame`, and the size of the finished app. Every number is a median of five runs, the apps take turns, and all of them run on one machine in one session. No app reports a number about itself.

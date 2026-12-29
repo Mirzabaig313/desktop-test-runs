@@ -90,6 +90,7 @@ enum Check {
     MsvcTarget,
     CppBuildTools,
     WindowsSdk,
+    SignTool,
     Direct3D11,
     VulkanRuntime,
     VulkanDrivers,
@@ -141,6 +142,7 @@ impl Check {
             Self::MsvcTarget => "MSVC target",
             Self::CppBuildTools => "C++ build tools",
             Self::WindowsSdk => "Windows SDK",
+            Self::SignTool => "signing tool",
             Self::Direct3D11 => "Direct3D 11",
             Self::VulkanRuntime => "Vulkan runtime",
             Self::VulkanDrivers => "Vulkan drivers",
@@ -187,6 +189,7 @@ impl Check {
                 | Self::MsvcTarget
                 | Self::CppBuildTools
                 | Self::WindowsSdk
+                | Self::SignTool
                 | Self::Direct3D11
                 | Self::VulkanRuntime
                 | Self::VulkanDrivers

@@ -19,8 +19,25 @@ pub(super) trait Parts {
         Ok(())
     }
 
+    /// Signs the program in the folder that ships, where the system checks a program's signature.
+    /// Called for `--sign`.
+    fn sign_program(&self, _program: &Path) -> Result<(), Failure> {
+        Ok(())
+    }
+
     /// Packs the folder as `file` in the work folder. Inside the archive it is called `name`.
     fn pack(&self, tar: &Path, out: &OutFolder<'_>, name: &str, file: &str) -> Result<(), Failure>;
+
+    /// Writes the signature of the packed `file` beside it, as `signature` in the work folder.
+    /// Called for `--sign` when the archive has one.
+    fn sign_archive(
+        &self,
+        _out: &OutFolder<'_>,
+        _file: &str,
+        _signature: &str,
+    ) -> Result<(), Failure> {
+        Ok(())
+    }
 
     /// What the developer has to know to use the result.
     fn advice(&self) -> Option<String> {
@@ -33,6 +50,8 @@ pub(super) struct Archive {
     pub(super) tar: PathBuf,
     pub(super) name: String,
     pub(super) file: String,
+    /// The file name of the archive's own signature. `None` where the program is signed instead.
+    pub(super) signature: Option<String>,
 }
 
 /// One build, after cargo made the program.
@@ -53,15 +72,14 @@ impl Shipment<'_> {
     /// Runs every step and returns the program's path.
     pub(super) fn ship(self, parts: &dyn Parts) -> Result<PathBuf, Failure> {
         let system = self.request.system;
-        let archive_place = self.archive_place();
-        // Removed first, so a build that fails does not leave an older archive beside it.
-        if let Some(place) = &archive_place {
-            system
-                .remove_file(place)
-                .map_err(|_| cannot_replace_archive())?;
+        // Removed first, so a build that fails does not leave an older archive beside it. A signed
+        // build removes it once everything is signed: a signature can fail for a reason that has
+        // nothing to do with the app, such as a timestamp server that does not answer.
+        if !self.is_signed() {
+            self.remove_old_archive()?;
         }
         let out = OutFolder::make(system, self.place.clone(), self.shown.clone())?;
-        let made = self.make(&out, archive_place.as_deref(), parts);
+        let made = self.make(&out, parts);
         if !out.discard_work() {
             self.request.warn(&format!(
                 "note: {} cannot be removed, perhaps because a program in it still runs; delete it once \
@@ -73,17 +91,26 @@ impl Shipment<'_> {
         Ok(self.place.join(self.name))
     }
 
-    fn archive_place(&self) -> Option<PathBuf> {
-        let archive = self.archive.as_ref()?;
-        Some(self.place.with_file_name(&archive.file))
+    fn is_signed(&self) -> bool {
+        self.request.options.sign.is_some()
     }
 
-    fn make(
-        &self,
-        out: &OutFolder<'_>,
-        archive_place: Option<&Path>,
-        parts: &dyn Parts,
-    ) -> Result<(), Failure> {
+    /// Removes the archive of an earlier build, and before it its signature, which must never lie
+    /// beside another archive.
+    fn remove_old_archive(&self) -> Result<(), Failure> {
+        let Some(archive) = &self.archive else {
+            return Ok(());
+        };
+        for file in archive.signature.iter().chain([&archive.file]) {
+            self.request
+                .system
+                .remove_file(&self.place.with_file_name(file))
+                .map_err(|_| cannot_replace_archive())?;
+        }
+        Ok(())
+    }
+
+    fn make(&self, out: &OutFolder<'_>, parts: &dyn Parts) -> Result<(), Failure> {
         let request = self.request;
         let system = request.system;
         let program = out.path.join(self.name);
@@ -92,6 +119,9 @@ impl Shipment<'_> {
         request.say("ok program")?;
         if request.is_release() {
             warn_of_machine_paths(request, self.app, &program)?;
+        }
+        if self.is_signed() {
+            parts.sign_program(&program)?;
         }
         parts.fill(out)?;
         if let Some(assets) = &self.app.assets {
@@ -105,15 +135,17 @@ impl Shipment<'_> {
             parts.pack(&archive.tar, out, &archive.name, &archive.file)?;
             request.say("ok archive")?;
         }
+        let signature = self.signature();
+        if let (Some(archive), Some(signature)) = (&self.archive, signature) {
+            parts.sign_archive(out, &archive.file, signature)?;
+        }
+        if self.is_signed() {
+            self.remove_old_archive()?;
+        }
         out.place()?;
-        if let (Some(archive), Some(place)) = (&self.archive, archive_place) {
-            rename_when_free(system, &out.work.join(&archive.file), place).map_err(|_| {
-                Failure::step_failed(format!(
-                    "the new archive cannot be put beside {}, perhaps because another program holds it \
-                     open; the folder is the new one, so build again for the archive",
-                    self.shown
-                ))
-            })?;
+        let archive_file = self.archive.as_ref().map(|archive| archive.file.as_str());
+        for file in archive_file.into_iter().chain(signature) {
+            self.place_beside(out, file)?;
         }
         request.say(&format!("size: {size} bytes"))?;
         if let Some(line) = runs_on.filter(|_| request.is_release()) {
@@ -124,10 +156,31 @@ impl Shipment<'_> {
         if let Some(line) = parts.advice() {
             request.say(&line)?;
         }
-        match archive_place {
-            Some(place) => request.say(&format!("ARCHIVE: {}", place.display())),
-            None => Ok(()),
+        for (word, file) in [("ARCHIVE", archive_file), ("SIGNATURE", signature)] {
+            if let Some(file) = file {
+                let place = self.place.with_file_name(file);
+                request.say(&format!("{word}: {}", place.display()))?;
+            }
         }
+        Ok(())
+    }
+
+    /// The file name of the archive's signature, when this build writes one.
+    fn signature(&self) -> Option<&str> {
+        let archive = self.archive.as_ref().filter(|_| self.is_signed())?;
+        archive.signature.as_deref()
+    }
+
+    /// Moves `file` from the work folder to its place beside the folder that ships.
+    fn place_beside(&self, out: &OutFolder<'_>, file: &str) -> Result<(), Failure> {
+        let place = self.place.with_file_name(file);
+        rename_when_free(self.request.system, &out.work.join(file), &place).map_err(|_| {
+            Failure::step_failed(format!(
+                "the new archive cannot be put beside {}, perhaps because another program holds it \
+                 open; the folder is the new one, so build again for the archive",
+                self.shown
+            ))
+        })
     }
 }
 

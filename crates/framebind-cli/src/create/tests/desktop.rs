@@ -252,6 +252,7 @@ fn the_settings_take_the_id_and_label() {
         assert_eq!(settings.crate_name, "hello-desktop", "{list}");
         assert_eq!(settings.title, "My Notes = 1", "{list}");
         assert_eq!(settings.id, "org.acme.my_notes", "{list}");
+        assert_eq!(settings.timestamp, None, "only named in a comment");
     }
 }
 
@@ -397,6 +398,8 @@ fn the_readme_names_the_desktop_half() {
         "C++ build tools",
         "`RUSTFLAGS`",
         "MSVC target",
+        "`framebind build windows release --sign ",
+        "`framebind build linux release --sign ",
         "The app id is `com.example.hello_app`",
     ] {
         assert!(readme.contains(part), "{part}");

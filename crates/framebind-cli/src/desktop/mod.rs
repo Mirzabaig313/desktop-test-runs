@@ -2,8 +2,8 @@
 //! for.
 //!
 //! `route` finds the app, builds the program and holds the folder that ships. `ship` takes the
-//! program from cargo to that folder and the archive. `launch` starts it. `linux` and `windows`
-//! hold what differs.
+//! program from cargo to that folder and the archive. `signing` signs a release. `launch` starts it.
+//! `linux` and `windows` hold what differs.
 //!
 //! Only `framebind-desktop.properties` and the Cargo files are read, so an app with a broken
 //! Android or Apple half still builds.
@@ -14,6 +14,7 @@ mod linux;
 pub(crate) mod resources;
 mod route;
 mod ship;
+mod signing;
 mod windows;
 
 #[cfg(test)]

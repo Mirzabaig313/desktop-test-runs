@@ -9,6 +9,7 @@ fn settings(categories: Option<&str>) -> DesktopSettings {
         title: "Hello App".to_owned(),
         id: "com.example.hello_app".to_owned(),
         categories: categories.map(str::to_owned),
+        timestamp: None,
     }
 }
 

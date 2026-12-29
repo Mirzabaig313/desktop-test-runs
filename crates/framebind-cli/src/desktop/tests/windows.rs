@@ -1282,3 +1282,211 @@ fn no_line_prints_a_setting_or_a_path() {
     assert!(!printed.contains("SECRET"), "{printed}");
     assert!(!printed.contains("com.example"), "{printed}");
 }
+
+const CERTIFICATE: &str = "SECRET Software";
+const THUMBPRINT: &str = "0123456789abcdef0123456789ABCDEF01234567";
+const TIMESTAMP: &str = "http://timestamp.digicert.com";
+
+fn signed(name: &str) -> BuildOptions {
+    BuildOptions {
+        sign: Some(name.to_owned()),
+        ..options(Profile::Release)
+    }
+}
+
+fn signtool() -> String {
+    text_of(&below(KITS, "bin/10.0.26100.0/x64/signtool.exe"))
+}
+
+/// The program in the work folder.
+fn new_program() -> PathBuf {
+    below(work_folder("release"), "release/hello.exe")
+}
+
+fn sign_arguments(by: &'static str, name: &str, server: &str) -> Vec<String> {
+    let program = text_of(&new_program());
+    ["sign", "/s", "My", by, name, "/fd", "SHA256", "/tr", server]
+        .into_iter()
+        .chain(["/td", "SHA256", &program])
+        .map(str::to_owned)
+        .collect()
+}
+
+impl Machine {
+    /// Adds a `signtool.exe` that ends with these two codes.
+    fn signs(&mut self, arguments: &[String], sign: i32, verify: i32) {
+        let program = text_of(&new_program());
+        let says = |code| Captured::exited(code, CERTIFICATE, CERTIFICATE);
+        self.fake
+            .executable(Path::new(&signtool()))
+            .replace_answer(&signtool(), &words(arguments), says(sign))
+            .effect(&signtool(), &words(arguments), &new_program(), b"signed")
+            .replace_answer(&signtool(), &["verify", "/pa", &program], says(verify));
+    }
+}
+
+#[test]
+fn a_signed_release_packs_the_signed_program() {
+    for (name, by) in [
+        (CERTIFICATE, "/n"),
+        (THUMBPRINT, "/sha1"),
+        (&THUMBPRINT[1..], "/n"),
+        ("g123456789abcdef0123456789abcdef01234567", "/n"),
+    ] {
+        let mut machine = Machine::new();
+        machine.packs(0);
+        let arguments = sign_arguments(by, name, TIMESTAMP);
+        machine.signs(&arguments, 0, 0);
+        machine.fake.watch(&new_program());
+        let console = machine.builds(&signed(name));
+        let runs = machine.fake.invocations();
+        let [.., cargo, sign, verify, tar] = &runs[..] else {
+            panic!("{runs:?}");
+        };
+        assert_eq!(cargo.program(), Path::new(&cargo_tool("cargo.exe")));
+        assert_eq!(tar.program(), Path::new(&system32("tar.exe")));
+        assert_eq!(sign.arguments(), words(&arguments));
+        assert_eq!(
+            verify.arguments(),
+            ["verify", "/pa", &text_of(&new_program())]
+        );
+        for run in [sign, verify] {
+            assert_eq!(run.program(), Path::new(&signtool()));
+            assert_eq!(Some(run.folder()), Path::new(&signtool()).parent());
+        }
+        // The checked program was there before it was signed.
+        let noted = machine.fake.watched_at_runs();
+        let unsigned = noted[runs.len() - 3][0].as_ref().expect("the program");
+        assert_eq!(unsigned.0, exe(&good(Profile::Release)));
+        let shipped = below(ROOT, "target/desktop/windows/release/hello.exe");
+        assert_eq!(machine.fake.read(&shipped).expect("the program"), b"signed");
+        let printed = console.out();
+        assert!(
+            printed.starts_with(&format!(
+                "ok cargo\nok program\ntimestamp: {TIMESTAMP} gets a hash, never the program\n\
+                 ok signature\nok archive\nsize: 6 bytes\nAPP: "
+            )),
+            "{printed}"
+        );
+        assert!(!printed.contains("SIGNATURE"), "{printed}");
+        let printed = printed + &console.err();
+        assert!(!printed.contains("SECRET"), "{printed}");
+        assert!(!printed.contains("123456789"), "{printed}");
+    }
+}
+
+#[test]
+fn the_settings_name_another_timestamp_server() {
+    let server = "https://time.example.com/rfc3161";
+    let mut machine = Machine::new();
+    machine.packs(0);
+    let file = below(ROOT, "framebind-desktop.properties");
+    let settings = format!("{SETTINGS}windows.timestamp = {server}\n");
+    machine.fake.file(&file, settings.as_bytes());
+    machine.signs(&sign_arguments("/n", CERTIFICATE, server), 0, 0);
+    let console = machine.builds(&signed(CERTIFICATE));
+    assert!(console.out().contains(&format!("timestamp: {server} ")));
+}
+
+#[test]
+fn a_failed_signature_leaves_the_last_build() {
+    let sentences = [
+        (1, 0, "signtool could not sign the program;"),
+        (2, 0, "signtool could not sign the program;"),
+        (0, 1, "signtool verify refused the signature: this computer"),
+    ];
+    for (sign, verify, sentence) in sentences {
+        let mut machine = Machine::new();
+        machine.packs(0);
+        machine.builds(&options(Profile::Release));
+        let before = machine.files_in("target/desktop/windows");
+        assert_eq!(before.len(), 3, "{before:?}");
+        machine.signs(&sign_arguments("/n", CERTIFICATE, TIMESTAMP), sign, verify);
+        let failure = machine.refuses(&signed(CERTIFICATE));
+        assert_eq!(failure.outcome(), Outcome::StepFailed);
+        let shown = format!("{failure} {failure:?}");
+        assert!(shown.starts_with(sentence), "{shown}");
+        assert!(!shown.contains("SECRET"), "{shown}");
+        assert_eq!(machine.files_in("target/desktop/windows"), before);
+        let shipped = below(ROOT, "target/desktop/windows/release/hello.exe");
+        assert_eq!(
+            machine.fake.read(&shipped).expect("the program"),
+            exe(&good(Profile::Release)),
+            "the last one"
+        );
+    }
+}
+
+#[test]
+fn several_fitting_certificates_need_the_thumbprint() {
+    let mut machine = Machine::new();
+    machine.signs(&sign_arguments("/n", CERTIFICATE, TIMESTAMP), 1, 0);
+    let failure = machine.refuses(&signed(CERTIFICATE)).to_string();
+    assert!(
+        failure.contains("when more than one does, give the thumbprint, 40 hex digits"),
+        "{failure}"
+    );
+    let ran = machine.ran();
+    assert!(!ran.iter().any(|run| run.starts_with("tar.exe")), "{ran:?}");
+}
+
+#[test]
+fn a_program_that_fails_its_check_is_not_signed() {
+    let mut machine = Machine::new();
+    machine.makes(
+        Profile::Release,
+        &Options {
+            subsystem: SUBSYSTEM_CONSOLE,
+            ..good(Profile::Release)
+        },
+    );
+    machine.signs(&sign_arguments("/n", CERTIFICATE, TIMESTAMP), 0, 0);
+    machine.refuses(&signed(CERTIFICATE));
+    let ran = machine.ran();
+    assert!(
+        !ran.iter().any(|run| run.starts_with("signtool")),
+        "{ran:?}"
+    );
+}
+
+#[test]
+fn a_signed_release_needs_signtool_before_cargo_runs() {
+    let mut missing = Machine::new();
+    // Neither PATH nor the current folder is looked at.
+    missing
+        .fake
+        .executable(Path::new(&cargo_tool("signtool.exe")))
+        .executable(&below(ROOT, "signtool.exe"));
+    let mut unread = Machine::new();
+    unread.signs(&sign_arguments("/n", CERTIFICATE, TIMESTAMP), 0, 0);
+    let refused = Captured::exited(1, "", "");
+    unread
+        .fake
+        .replace_answer(&system32("reg.exe"), &BUILD_QUERY, refused);
+    for (machine, sentence) in [
+        (missing, "signtool.exe is not in the Windows SDK of this PC"),
+        (unread, "the Windows SDK's folder cannot be read"),
+    ] {
+        let failure = machine.refuses(&signed(CERTIFICATE));
+        assert_eq!(failure.outcome(), Outcome::Setup);
+        assert!(failure.to_string().starts_with(sentence), "{failure}");
+        let ran = machine.ran();
+        assert!(!ran.iter().any(|run| run.starts_with("cargo")), "{ran:?}");
+    }
+}
+
+#[test]
+fn a_build_without_sign_never_looks_for_signtool() {
+    let mut machine = Machine::new();
+    machine.packs(0);
+    let before = {
+        machine.builds(&options(Profile::Release));
+        machine.ran()
+    };
+    let mut machine = Machine::new();
+    machine.packs(0);
+    machine.signs(&sign_arguments("/n", CERTIFICATE, TIMESTAMP), 0, 0);
+    machine.builds(&options(Profile::Release));
+    assert_eq!(machine.ran(), before);
+    assert!(!before.iter().any(|run| run.starts_with("signtool")));
+}

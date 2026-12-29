@@ -724,7 +724,7 @@ fn an_apple_platform_refuses_the_android_options() {
 
 #[test]
 fn signing_options_go_where_the_build_takes_them() {
-    let android = "--sign and --profile are for the Apple builds";
+    let android = "--sign and --profile are not for the Android build";
     assert_eq!(refusal(&["build", "--sign", "Id"]), android);
     assert_eq!(refusal(&["build", "--profile", "p"]), android);
     let together = "an iPhone build takes --sign and --profile together";
@@ -871,7 +871,7 @@ fn run_passes_the_signing_options_where_they_apply() {
 fn run_refuses_what_the_platform_does_not_take() {
     assert_eq!(
         refusal(&["run", "--sign", "Id"]),
-        "--sign and --profile are for the Apple builds"
+        "--sign and --profile are not for the Android build"
     );
     assert_eq!(
         refusal(&["run", "ios", "--sign", "Id"]),
@@ -940,14 +940,12 @@ fn a_release_refuses_allow_screenshots() {
 fn linux_refuses_the_other_platforms_options() {
     for words in [
         &["build", "linux", "--abi", "all"][..],
-        &["build", "linux", "--sign", "Id"][..],
         &["build", "linux", "--profile", "p"][..],
         &["build", "linux", "--", "-x"][..],
-        &["run", "linux", "--sign", "Id"][..],
     ] {
         assert_eq!(
             refusal(words),
-            "--abi, --sign, --profile and the arguments after -- are not for the Linux build"
+            "--abi, --profile and the arguments after -- are not for the Linux build"
         );
     }
     assert_eq!(
@@ -1006,14 +1004,12 @@ fn windows_takes_a_build_type_screenshots_and_check() {
 fn windows_refuses_the_other_platforms_options() {
     for words in [
         &["build", "windows", "--abi", "all"][..],
-        &["build", "windows", "--sign", "Id"][..],
         &["build", "windows", "--profile", "p"][..],
         &["build", "windows", "--", "-x"][..],
-        &["run", "windows", "--sign", "Id"][..],
     ] {
         assert_eq!(
             refusal(words),
-            "--abi, --sign, --profile and the arguments after -- are not for the Windows build"
+            "--abi, --profile and the arguments after -- are not for the Windows build"
         );
     }
     assert_eq!(
@@ -1028,4 +1024,89 @@ fn windows_refuses_the_other_platforms_options() {
         refusal(&["run", "windows", "--device", "x"]),
         "a Windows run has no device; --device is for a phone or a simulator"
     );
+}
+
+#[test]
+fn a_desktop_release_takes_a_name_to_sign_with() {
+    for platform in ["linux", "windows"] {
+        for name in [
+            "Contoso Software",
+            "releases@example.com",
+            "0123456789abcdef0123456789ABCDEF01234567",
+            "Caf\u{e9} & Co - GmbH/Apps",
+        ] {
+            let options = build_options(&["build", platform, "release", "--sign", name]);
+            assert_eq!(options.sign.as_deref(), Some(name));
+        }
+        let options = build_options(&["build", platform, "release"]);
+        assert_eq!(options.sign, None);
+    }
+}
+
+#[test]
+fn only_a_desktop_release_build_is_signed() {
+    for platform in ["linux", "windows"] {
+        for words in [
+            &["build", platform, "--sign", "SECRET"][..],
+            &["build", platform, "debug", "--sign", "SECRET"][..],
+        ] {
+            assert_eq!(
+                refusal(words),
+                "--sign goes with a release build on Linux and Windows"
+            );
+        }
+        for words in [
+            &["run", platform, "--sign", "SECRET"][..],
+            &["run", platform, "release", "--sign", "SECRET"][..],
+        ] {
+            assert_eq!(
+                refusal(words),
+                "--sign is for framebind build; a Linux or a Windows run is not signed"
+            );
+        }
+        let both = refusal(&[
+            "build",
+            platform,
+            "release",
+            "--sign",
+            "SECRET",
+            "--profile",
+            "SECRET",
+        ]);
+        assert!(both.starts_with("--abi, --profile and"), "{both}");
+    }
+}
+
+/// `signtool` and `gpg` would take such a value as an option of their own.
+#[test]
+fn a_name_that_could_be_an_option_is_refused() {
+    let not_a_name = "--sign takes the name of a certificate or a key, not starting with - or /";
+    for platform in ["linux", "windows"] {
+        for value in [
+            "-", "-a", "/a", "/SECRET", " ", "\t", "a\nb", "a\u{0}b", "a\u{7f}",
+        ] {
+            let option = format!("--sign={value}");
+            assert_eq!(
+                refusal(&["build", platform, "release", &option]),
+                not_a_name,
+                "{value:?}"
+            );
+        }
+        assert_eq!(
+            refusal(&["build", platform, "release", "--sign=--SECRET"]),
+            "--sign takes an identity, not an option"
+        );
+        for words in [
+            &["build", platform, "release", "--sign="][..],
+            &["build", platform, "release", "--sign", ""][..],
+            &["build", platform, "release", "--sign"][..],
+            &["build", platform, "release", "--sign", "-a"][..],
+        ] {
+            assert_eq!(refusal(words), "--sign needs a value");
+        }
+        assert_eq!(
+            refusal(&["build", platform, "release", "--sign", "-"]),
+            not_a_name
+        );
+    }
 }

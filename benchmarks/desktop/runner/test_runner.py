@@ -89,12 +89,14 @@ class Files(unittest.TestCase):
 
 class Summary(unittest.TestCase):
     def test_medians_and_every_odd_run_are_shown(self):
-        rows = [row("a", 1, cpu_s=1.0), row("a", 2, "disturbed", cpu_s=9.0), row("a", 3, cpu_s=2.0)]
+        rows = [row("a", 1, cpu_s=1.0, machine_w=5.0), row("a", 2, "disturbed", cpu_s=9.0)]
+        rows += [row("a", 3, cpu_s=2.0, machine_w=None)]
         rows += [row("b", 0, cpu_s=7.0), row("b", 1, "failed", cpu_s=5.0)]
         text = results.summary([app("a"), app("b")], {"a": 2_500_000, "b": 1}, rows, ["A Mac"])
         self.assertIn("| a | 2.50 | 1 |", text)
         self.assertIn("| a | 3 of 3 | - | 2.00 (1.00 to 9.00) |", text)
         self.assertIn("| b | 0 of 1 | - | - |", text)
+        self.assertIn("| 5.00 (5.00 to 5.00) |", text, "a run without a sensor has no part")
         self.assertIn("- a, rest, 1,000 rows, virtual, round 2: disturbed, why", text)
         self.assertIn("- b, rest, 1,000 rows, virtual, round 1: failed, why", text)
 
@@ -119,7 +121,8 @@ class Counters(unittest.TestCase):
         found = self.measure(app("a", "work", "200"))
         self.assertEqual((found["status"], found["exit_code"]), ("ok", 0), found)
         self.assertTrue(300 < found["start_ms"] < 2_000, found)
-        self.assertTrue(0.4 <= found["cpu_s"] < 0.9, found)
+        # 0.4 s of work, of which some hundredths pass before the first reading.
+        self.assertTrue(0.35 <= found["cpu_s"] < 0.6, found)
         self.assertTrue(200 * MB < found["peak_bytes"] < 300 * MB, found)
         self.assertLess(found["end_bytes"], 100 * MB, "the memory was given back")
         self.assertTrue(0.6 < found["work_s"] < 1.5, found)
@@ -129,7 +132,7 @@ class Counters(unittest.TestCase):
             found = self.measure(app("a", behaviour, "100"))
             self.assertEqual(found["status"], "ok", found)
             self.assertGreaterEqual(found["processes"], 2, found)
-            self.assertGreaterEqual(found["cpu_s"], 0.4, found)
+            self.assertGreaterEqual(found["cpu_s"], 0.35, found)
             self.assertGreater(found["end_bytes"], 100 * MB, found)
 
     def test_the_helpers_of_a_web_view_are_counted(self):
@@ -155,6 +158,22 @@ class Counters(unittest.TestCase):
     def test_an_app_that_does_not_draw_has_no_frames(self):
         found = self.measure(app("a", "work"))
         self.assertEqual((found["frames"], found["gpu_s"]), (0, 0), found)
+
+    def test_the_energy_is_that_of_the_work(self):
+        import energy
+
+        if energy.watts() is None:
+            self.skipTest("a virtual Mac has no power sensor")
+        with mock.patch.object(runner, "SENSOR_LAG_S", 0.2):
+            found = self.measure(app("a", "work"))
+        self.assertTrue(0.1 < found["energy_j"] < 8, f"0.4 s of one core: {found}")
+        self.assertTrue(1 < found["machine_w"] < 300, found)
+
+    def test_a_mac_without_a_power_sensor_is_measured_all_the_same(self):
+        with mock.patch("energy.watts", lambda: None):
+            found = self.measure(app("a", "work"))
+            self.assertIn("(power unknown)", runner.about_machine(self.counters)[-1])
+        self.assertEqual((found["status"], found["machine_w"]), ("ok", None), found)
 
     def test_processor_time_of_ps_is_read(self):
         self.assertAlmostEqual(self.counters.seconds_of(" 1:02.34"), 62.34)

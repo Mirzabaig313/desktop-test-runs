@@ -21,8 +21,10 @@ def burn(seconds):
 def hold(megabytes):
     """Memory of its own that goes back to the system at `close`."""
     held = mmap.mmap(-1, max(1, megabytes) << 20)
+    # Made once: new random bytes for each megabyte would be processor time of their own.
+    block = os.urandom(1 << 20)
     for _ in range(megabytes):
-        held.write(os.urandom(1 << 20))
+        held.write(block)
     return held
 
 

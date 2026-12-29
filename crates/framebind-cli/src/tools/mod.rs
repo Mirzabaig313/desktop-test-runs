@@ -129,6 +129,11 @@ pub(crate) fn tar(system: &dyn System) -> Option<PathBuf> {
     on_path(system, "tar")
 }
 
+/// GnuPG, which signs the archive of a Linux release.
+pub(crate) fn gpg(system: &dyn System) -> Option<PathBuf> {
+    on_path(system, "gpg")
+}
+
 /// The `host:` line of `rustc -vV`, whose run `captured` is.
 pub(crate) fn host_triple(captured: &Captured) -> Option<String> {
     if !captured.status.succeeded() {

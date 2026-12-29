@@ -15,6 +15,7 @@ use super::route::{
     Built, CargoBuild, DesktopApp, OutFolder, Request, find_app, program_name, rename_when_free,
 };
 use super::ship::{Archive, Parts, Shipment, packs, run_tar, unread};
+use super::signing::SignTool;
 use crate::binary::pe::{
     self, LOAD_LIBRARY_SEARCH_SYSTEM32, PeImage, PeMachine, SUBSYSTEM_WINDOWS,
 };
@@ -85,6 +86,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
     };
     let processor = processor(&app, request)?;
     check_tools(&app, request, processor)?;
+    let signtool = SignTool::find(request, &app, processor)?;
     let target = processor.target();
     app.ready(request, target)?;
     let package = app.package(request)?;
@@ -122,7 +124,12 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
     let archive = tar.map(|tar| {
         let name = format!("{stem}-{}-windows-{processor_name}", built.version);
         let file = format!("{name}.zip");
-        Archive { tar, name, file }
+        Archive {
+            tar,
+            name,
+            file,
+            signature: None,
+        }
     });
     let profile = request.profile();
     let shipment = Shipment {
@@ -139,7 +146,11 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
         shown: format!("target/desktop/windows/{profile}"),
         archive,
     };
-    let program = shipment.ship(&WindowsParts { request, machine })?;
+    let program = shipment.ship(&WindowsParts {
+        request,
+        machine,
+        signtool,
+    })?;
     Ok(Built {
         program,
         folder: app.folder,
@@ -307,6 +318,8 @@ fn read_icon(request: &Request<'_>, package: &Package) -> Result<Vec<u8>, Failur
 struct WindowsParts<'a> {
     request: &'a Request<'a>,
     machine: PeMachine,
+    /// For `--sign`.
+    signtool: Option<SignTool<'a>>,
 }
 
 impl Parts for WindowsParts<'_> {
@@ -321,6 +334,13 @@ impl Parts for WindowsParts<'_> {
         }
         check_link(&image, self.request.is_release()).map_err(Failure::step_failed)?;
         Ok(None)
+    }
+
+    fn sign_program(&self, program: &Path) -> Result<(), Failure> {
+        match &self.signtool {
+            Some(signtool) => signtool.sign(program),
+            None => Ok(()),
+        }
     }
 
     /// Windows' `tar.exe` is libarchive. `-a` picks zip by the file's name. It cannot rename what

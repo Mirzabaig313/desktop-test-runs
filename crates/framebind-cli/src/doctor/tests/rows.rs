@@ -920,6 +920,7 @@ fn every_row_prints_in_the_spec_order() {
             Check::MsvcTarget,
             Check::CppBuildTools,
             Check::WindowsSdk,
+            Check::SignTool,
             Check::Direct3D11,
             Check::VulkanRuntime,
             Check::VulkanDrivers,
