@@ -1,8 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
 <title id="title">Framebind app icon</title>
-<desc id="desc">An open rounded frame surrounds a settled square, representing application state bound to an on-demand renderer.</desc>
-<rect width="512" height="512" rx="112" fill="#101513"/><g transform="translate(64 64) scale(16)">
-  <path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3" fill="none" stroke="#F2F5F3" stroke-width="3" stroke-linejoin="round"/>
-  <rect x="10" y="10" width="4" height="4" rx=".5" fill="#71D6BD"/>
-</g>
+<desc id="desc">One band that makes a frame and folds at two corners. Its front is the letter F; its red back closes the frame.</desc>
+<rect width="512" height="512" rx="112" fill="#241468"/><g transform="translate(87.27 87.27) scale(3.3745)"><path d="M6 36C6 16.2 16.2 6 36 6L74 6L94 26L36 26C29.4 26 26 29.4 26 36L26 94L6 74Z" fill="#fff"/><path d="M25 41L51 41L69 59L25 59Z" fill="#fff"/><path d="M94 30L94 64C94 83.8 83.8 94 64 94L30 94L30 74L64 74C70.6 74 74 70.6 74 64L74 30Z" fill="#ED2939"/><path d="M74 6L94 26L74 26Z" fill="#CFC6F5"/><path d="M6 74L26 74L26 94Z" fill="#CFC6F5"/></g>
 </svg>
