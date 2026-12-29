@@ -50,9 +50,9 @@ pub(crate) const WINDOWS_TARGETS: [&str; 2] = ["x86_64-pc-windows-msvc", "aarch6
 /// The DLLs a Windows app may import without a warning, in lowercase. All are part of Windows 10
 /// version 1809. DLLs the host opens at run time are not listed.
 ///
-/// The first seventeen are the imports of a new app. The next four belong to Framebind's own plugins,
+/// The first nineteen are the imports of a new app. The next three belong to Framebind's own plugins,
 /// the last two to parts of Rust's standard library that a new app does not use.
-pub(crate) const WINDOWS_SYSTEM_DLLS: [&str; 23] = [
+pub(crate) const WINDOWS_SYSTEM_DLLS: [&str; 24] = [
     "advapi32.dll",
     "api-ms-win-core-synch-l1-2-0.dll",
     "api-ms-win-core-winrt-l1-1-0.dll",
@@ -68,11 +68,12 @@ pub(crate) const WINDOWS_SYSTEM_DLLS: [&str; 23] = [
     "ntdll.dll",
     "ole32.dll",
     "oleaut32.dll",
+    "shell32.dll",
+    "uiautomationcore.dll",
     "user32.dll",
     "wtsapi32.dll",
     "crypt32.dll",
     "iphlpapi.dll",
-    "shell32.dll",
     "winhttp.dll",
     "userenv.dll",
     "ws2_32.dll",

@@ -300,6 +300,7 @@ fn a_stopped_tool_takes_the_app_with_it() {
 #[test]
 fn a_signed_release_prints_no_name() {
     const NAME: &str = "Zebra Name <zebra@example.com>";
+    const FINGERPRINT: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
     let folder = TempFolder::new("linux-sign");
     let app = app(&folder, own_binary());
     let root = app.parent().expect("a parent");
@@ -311,6 +312,12 @@ fn a_signed_release_prints_no_name() {
                 r#"printf '%s\n' "$@" >> '{}'
 echo 'using "{NAME}"'
 echo 'using "{NAME}"' >&2
+if [ "$1" = --batch ]; then
+    echo 'sec:u:255:22:89ABCDEF01234567:1767000000:::u:::scSC:::+::ed25519:::0:'
+    echo 'fpr:::::::::{FINGERPRINT}:'
+    echo 'uid:u::::1767000000::22::{NAME}::::::::::0:'
+    exit 0
+fi
 [ "$1" = --armor ] && echo signature > "$6"
 exit {code}"#,
                 log.display()
@@ -329,6 +336,8 @@ exit {code}"#,
     let line =
         format!("/gpg --armor --detach-sign --local-user <identity> --output {name}.asc {name}\n");
     assert!(error.contains(&line), "{error}");
+    let list = "/gpg --batch --with-colons --list-secret-keys <identity>\n";
+    assert!(error.contains(list), "{error}");
     assert!(error.contains(&format!("/gpg --verify {name}.asc {name}\n")));
     assert!(printed.ends_with(&format!("SIGNATURE: {}/{name}.asc\n", out.display())));
     assert_eq!(
@@ -337,6 +346,7 @@ exit {code}"#,
     );
     let given = fs::read_to_string(&log).expect("gpg ran");
     assert!(given.contains(&format!("\n{NAME}\n")), "as one argument");
+    assert!(given.contains(&format!("--local-user\n{FINGERPRINT}\n")));
 
     gpg(2);
     let output = framebind(&app, &words);

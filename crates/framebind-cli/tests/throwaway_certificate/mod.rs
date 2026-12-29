@@ -3,6 +3,9 @@
 //! `signtool` takes the certificate from the current user's store, and the trust goes into the
 //! machine's store, where nobody is asked to confirm it. Both are removed when the values drop, also
 //! after a failed test. The key cannot be exported and the certificate ends after a day.
+//!
+//! A test that is killed removes nothing: the certificate, its key and the trust stay. So this runs
+//! only on machines that are thrown away afterwards ([`is_throwaway_machine`]).
 
 use std::path::Path;
 use std::process::Command;

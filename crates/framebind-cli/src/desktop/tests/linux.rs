@@ -858,15 +858,42 @@ fn signed() -> BuildOptions {
     }
 }
 
-/// With a `gpg` that ends with these two codes.
+const FINGERPRINT: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
+const OTHER_FINGERPRINT: &str = "89ABCDEF0123456789ABCDEF0123456789ABCDEF";
+const LIST: [&str; 3] = ["--batch", "--with-colons", "--list-secret-keys"];
+
+/// A key as `gpg --with-colons` lists it, with a subkey whose fingerprint is never the key's.
+fn listed(validity: &str, capabilities: &str, fingerprint: &str) -> String {
+    format!(
+        "sec:{validity}:255:22:89ABCDEF01234567:1767000000:1798000000::u:::{capabilities}:::+::ed25519:::0:\n\
+         fpr:::::::::{fingerprint}:\n\
+         grp:::::::::1111111111111111111111111111111111111111:\n\
+         uid:u::::1767000000::2222222222222222222222222222222222222222::{KEY}::::::::::0:\n\
+         ssb:u:255:22:3333333333333333:1767000000::::::s:::+::ed25519::\n\
+         fpr:::::::::4444444444444444444444444444444444444444:\n"
+    )
+}
+
+/// With a `gpg` that answers `query` with this list of keys.
+fn lists(machine: &mut Machine, query: &str, code: i32, output: &str) {
+    let arguments = [LIST[0], LIST[1], LIST[2], query];
+    machine.fake.executable(Path::new(GPG)).replace_answer(
+        GPG,
+        &arguments,
+        Captured::exited(code, output, KEY),
+    );
+}
+
+/// With a `gpg` that has one key and ends with these two codes.
 fn with_gpg(mut machine: Machine, sign: i32, verify: i32) -> Machine {
+    lists(&mut machine, KEY, 0, &listed("u", "scESC", FINGERPRINT));
     let archive = format!("{ARCHIVE_NAME}.tar.gz");
     let signature = format!("{archive}.asc");
     let arguments = [
         "--armor",
         "--detach-sign",
         "--local-user",
-        KEY,
+        FINGERPRINT,
         "--output",
         &signature,
         &archive,
@@ -902,7 +929,7 @@ fn a_signed_release_has_a_checked_signature_beside_the_archive() {
             "--armor",
             "--detach-sign",
             "--local-user",
-            KEY,
+            FINGERPRINT,
             "--output",
             &format!("{archive}.asc"),
             &archive,
@@ -918,6 +945,15 @@ fn a_signed_release_has_a_checked_signature_beside_the_archive() {
         assert!(!run.shows_output(), "gpg names the key");
     }
     assert!(sign.reads_input(), "gpg can ask for a passphrase");
+    let ran = machine.ran();
+    let place_of = |program: &str| ran.iter().position(|run| run.starts_with(program));
+    assert!(
+        place_of(GPG) < place_of(CARGO),
+        "the key is looked up first"
+    );
+    let (mode, list) = &runs[place_of(GPG).expect("gpg ran")];
+    assert_eq!(*mode, RunMode::Captured);
+    assert_eq!(list.arguments(), [LIST[0], LIST[1], LIST[2], KEY]);
     assert_eq!(machine.text(&format!("{OUT}/{archive}.asc")), "signature");
     let printed = console.out();
     assert!(
@@ -986,7 +1022,12 @@ fn a_program_that_fails_its_check_is_not_signed() {
     let mut machine = with_gpg(with_tar(Machine::new(), 0), 0, 0);
     machine.makes(&linux_program(&[C, "libssl.so.3"], &[], Some(LOADER)));
     machine.refuses(&signed());
-    assert!(!machine.ran().iter().any(|run| run.starts_with(GPG)));
+    assert!(
+        !machine
+            .ran()
+            .iter()
+            .any(|run| run.contains("--detach-sign"))
+    );
 }
 
 #[test]
@@ -996,4 +1037,128 @@ fn a_signed_release_needs_gpg_before_any_tool() {
     assert_eq!(failure.outcome(), Outcome::Setup);
     assert!(failure.to_string().starts_with("gpg is not on PATH"));
     assert!(machine.ran().is_empty());
+}
+
+/// The failure of a signed build that stops before cargo, or `None` when it signs.
+fn refusal_of_key(name: &str, query: &str, code: i32, output: &str) -> Option<String> {
+    let mut machine = with_gpg(with_tar(Machine::new(), 0), 0, 0);
+    lists(&mut machine, query, code, output);
+    let given = BuildOptions {
+        sign: Some(name.to_owned()),
+        ..options(Profile::Release)
+    };
+    let (Err(failure), _) = machine.build_for(&given, Purpose::Ship) else {
+        assert!(
+            machine
+                .ran()
+                .iter()
+                .any(|run| run.contains("--detach-sign"))
+        );
+        return None;
+    };
+    assert_eq!(failure.outcome(), Outcome::Setup);
+    assert!(!machine.ran().iter().any(|run| run.starts_with(CARGO)));
+    let shown = format!("{failure} {failure:?}");
+    assert!(
+        !shown.contains("SECRET") && !shown.contains(name),
+        "{shown}"
+    );
+    Some(failure.to_string())
+}
+
+/// `gpg` matches a bare address as a part of one: `bob@` finds `notbob@` too.
+#[test]
+fn an_address_and_a_fingerprint_are_asked_for_exactly() {
+    let long = "0123456789abcdef".repeat(4);
+    for (name, query) in [
+        ("bob@example.com", "<bob@example.com>"),
+        ("Bob <bob@example.com>", "Bob <bob@example.com>"),
+        ("Bob Example", "Bob Example"),
+        ("a@b@example.com", "a@b@example.com"),
+        (FINGERPRINT, FINGERPRINT),
+        ("0x0123456789ABCDEF0123456789ABCDEF01234567", FINGERPRINT),
+        (
+            "0123 4567 89AB CDEF 0123  4567 89AB CDEF 0123 4567",
+            FINGERPRINT,
+        ),
+        (&long, &long),
+        (&FINGERPRINT[1..], &FINGERPRINT[1..]),
+    ] {
+        let key = listed("u", "scESC", FINGERPRINT);
+        assert_eq!(refusal_of_key(name, query, 0, &key), None, "{name}");
+    }
+}
+
+#[test]
+fn only_one_usable_key_signs() {
+    let good = listed("u", "scESC", FINGERPRINT);
+    let also_good = listed("-", "SC", OTHER_FINGERPRINT);
+    let useless = [
+        listed("e", "sc", OTHER_FINGERPRINT),
+        listed("r", "scSC", OTHER_FINGERPRINT),
+        listed("d", "scSC", OTHER_FINGERPRINT),
+        listed("i", "scSC", OTHER_FINGERPRINT),
+        listed("u", "scSCD", OTHER_FINGERPRINT),
+        listed("u", "cEC", OTHER_FINGERPRINT),
+    ];
+    let none = "no key of yours that can sign fits --sign;";
+    let several = "more than one of your keys fits --sign; give the key's fingerprint";
+    let refusal = |code, output: &str| refusal_of_key(KEY, KEY, code, output);
+    for key in &useless {
+        let refused = refusal(0, key).expect(key);
+        assert!(refused.starts_with(none), "{refused}");
+        assert_eq!(refusal(0, &format!("{key}{good}")), None, "{key}");
+        assert_eq!(refusal(0, &format!("{good}{key}")), None, "{key}");
+    }
+    for code in [0, 2] {
+        let refused = refusal(code, "").expect("no key");
+        assert!(refused.starts_with(none), "{refused}");
+    }
+    let two = format!("{good}{also_good}");
+    assert_eq!(refusal(0, &two).as_deref(), Some(several));
+}
+
+#[test]
+fn an_unreadable_list_of_keys_stops_the_build() {
+    let good = listed("u", "scESC", FINGERPRINT);
+    let no_fingerprint = good.replace(&format!("fpr:::::::::{FINGERPRINT}:\n"), "");
+    for (code, output) in [
+        (2, good.as_str()),
+        (0, "sec\n"),
+        (0, "sec:u:255\n"),
+        (0, &no_fingerprint),
+        (0, &format!("{no_fingerprint}{good}")),
+        (
+            0,
+            &format!("{}\n{good}", no_fingerprint.lines().next().expect("a line")),
+        ),
+        (0, no_fingerprint.lines().next().expect("a line")),
+        (0, &listed("", "scESC", FINGERPRINT)),
+        (0, &listed("?", "scESC", FINGERPRINT)),
+        (0, &listed("uu", "scESC", FINGERPRINT)),
+        (0, &listed("u", "scESC", &FINGERPRINT[1..])),
+        (
+            0,
+            &listed("u", "scESC", "-123456789ABCDEF0123456789ABCDEF01234567"),
+        ),
+    ] {
+        let refused = refusal_of_key(KEY, KEY, code, output).expect(output);
+        assert!(
+            refused.starts_with("gpg's list of your keys cannot be read"),
+            "{output}: {refused}"
+        );
+    }
+}
+
+/// Another build of the same app may end while this one packs.
+#[test]
+fn a_signature_that_appears_during_the_build_goes_too() {
+    let mut machine = with_tar(Machine::new(), 0);
+    let signature = format!("{ARCHIVE_NAME}.tar.gz.asc");
+    let place = Path::new("/work/hello").join(OUT).join(&signature);
+    let arguments = tar_arguments();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    machine.fake.effect(TAR, &arguments, &place, b"of another");
+    machine.builds(&options(Profile::Release));
+    assert!(!machine.files_in(OUT).contains(&signature));
 }

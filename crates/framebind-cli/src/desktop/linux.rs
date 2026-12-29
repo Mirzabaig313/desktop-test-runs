@@ -69,7 +69,7 @@ pub(super) fn build(request: &Request<'_>) -> Result<Built, Failure> {
     }
     let app = find_app(system, "linux", |platforms| platforms.linux)?;
     let tar = packs(request).then(|| find_tar(system)).transpose()?;
-    let gpg = Gpg::find(request)?;
+    let gpg = Gpg::find(request, &app)?;
     let shown = format!("target/desktop/linux/{}", request.profile());
     let place = below(&app.folder, &shown);
     check_exec_path(request, &place)?;

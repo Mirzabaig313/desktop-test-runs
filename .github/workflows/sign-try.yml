@@ -1,4 +1,4 @@
-# Trial only: signs an app with a certificate made for the test, on a machine that is thrown away.
+# Trial only, second run: signs an app with a certificate made for the test, on a machine that is thrown away.
 name: sign-try
 
 on:

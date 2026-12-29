@@ -533,12 +533,38 @@ impl Drop for GnupgHome {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl GnupgHome {
+    fn make_key(&self, user: &str) {
+        let made = self.run(&[
+            "--batch",
+            "--passphrase",
+            "",
+            "--quick-generate-key",
+            user,
+            "ed25519",
+            "sign",
+            "1d",
+        ]);
+        assert!(made.status.success(), "{}", error_tail(&made));
+    }
+
+    /// The fingerprint in the first line of `words`' output that starts with `start`.
+    fn fingerprint(&self, words: &[&str], start: &str, separator: char, field: usize) -> String {
+        let output = self.run(words);
+        assert!(output.status.success(), "{}", error_tail(&output));
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut lines = text.lines();
+        let line = lines.find(|line| line.starts_with(start)).expect(start);
+        line.split(separator).nth(field).expect(start).to_owned()
+    }
+}
+
 /// `build linux release --sign` with a real `gpg`. Left out, with a line, where there is none.
 #[cfg(target_os = "linux")]
 fn signs_with_a_throwaway_key(folder: &TempFolder, app: &Path, target: &Path) {
     use std::os::unix::fs::DirBuilderExt;
 
-    const KEY: &str = "Framebind Throwaway <throwaway@example.com>";
     if Command::new("gpg").arg("--version").output().is_err() {
         println!("gpg is not on this machine: --sign was NOT tried");
         return;
@@ -547,34 +573,38 @@ fn signs_with_a_throwaway_key(folder: &TempFolder, app: &Path, target: &Path) {
     let mut private = std::fs::DirBuilder::new();
     private.mode(0o700).create(&home).expect("the folder");
     let home = GnupgHome(home);
-    let made = home.run(&[
-        "--batch",
-        "--passphrase",
-        "",
-        "--quick-generate-key",
-        KEY,
-        "ed25519",
-        "sign",
-        "1d",
-    ]);
-    assert!(made.status.success(), "{}", error_tail(&made));
     let signed = |name: &str| {
-        framebind_command(
-            app,
-            target,
-            &["-v", "build", "linux", "release", "--sign", name],
-        )
-        .env("GNUPGHOME", &home.0)
-        .output()
-        .expect("the framebind binary runs")
+        let words = ["-v", "build", "linux", "release", "--sign", name];
+        let mut build = framebind_command(app, target, &words);
+        let output = build.env("GNUPGHOME", &home.0).output();
+        let output = output.expect("the framebind binary runs");
+        let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+        let messages = String::from_utf8_lossy(&output.stderr).into_owned();
+        let shown = format!("{printed}{messages}").to_lowercase();
+        assert!(
+            !shown.contains("throwaway") && !shown.contains("example.com"),
+            "{shown}"
+        );
+        (output.status.code(), printed, messages)
     };
-    let output = signed("throwaway@example.com");
-    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
-    let messages = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{printed}{messages}");
+
+    // `gpg` alone takes this key for bob's: the address is a part of its own.
+    home.make_key("Throwaway Notbob <notbob@example.com>");
+    let (ended, _, messages) = signed("bob@example.com");
+    assert_eq!(ended, Some(2), "{messages}");
+    assert!(messages.contains("no key of yours"), "{messages}");
+
+    home.make_key("Throwaway Bob <bob@example.com>");
+    let list = [
+        "--batch",
+        "--with-colons",
+        "--list-secret-keys",
+        "<bob@example.com>",
+    ];
+    let bob = home.fingerprint(&list, "fpr:", ':', 9);
+    let (ended, printed, messages) = signed("bob@example.com");
+    assert_eq!(ended, Some(0), "{printed}{messages}");
     assert!(printed.contains("\nok signature\n"), "{printed}");
-    let shown = format!("{printed}{messages}").to_lowercase();
-    assert!(!shown.contains("throwaway"), "{shown}");
     let place = |word: &str| {
         let mut lines = printed.lines();
         lines
@@ -583,16 +613,20 @@ fn signs_with_a_throwaway_key(folder: &TempFolder, app: &Path, target: &Path) {
     };
     let (archive, signature) = (place("ARCHIVE: "), place("SIGNATURE: "));
     assert_eq!(signature, format!("{archive}.asc"));
-    let checked = home.run(&["--verify", signature, archive]);
-    assert!(checked.status.success(), "{}", error_tail(&checked));
-    println!("gpg --verify: passed\n{printed}");
+    let verify = ["--status-fd", "1", "--verify", signature, archive];
+    let signer = home.fingerprint(&verify, "[GNUPG:] VALIDSIG ", ' ', 2);
+    assert_eq!(signer, bob, "signed by bob's key");
+    println!("gpg --verify: passed, bob's key\n{printed}");
 
     let before = std::fs::read(archive).expect("the archive");
-    let output = signed("nobody@example.com");
-    assert_eq!(output.status.code(), Some(1), "no such key");
-    let messages = String::from_utf8_lossy(&output.stderr);
-    assert!(messages.contains("gpg could not sign"), "{messages}");
-    assert!(!messages.contains("nobody"), "{messages}");
+    for (name, sentence) in [
+        ("Throwaway", "more than one of your keys fits --sign"),
+        ("nobody@example.com", "no key of yours"),
+    ] {
+        let (ended, _, messages) = signed(name);
+        assert_eq!(ended, Some(2), "{messages}");
+        assert!(messages.contains(sentence), "{messages}");
+    }
     assert!(std::fs::read(archive).expect("the archive") == before);
     assert!(Path::new(signature).exists(), "the last build stays");
 }
@@ -632,9 +666,13 @@ fn the_windows_build_ships_and_runs() {
     add_asset(&app.join("assets/images/beach.jpg"));
     take_crates_from_here(&folder, &patches);
     framebind(&app, &target, &["build", "windows", "--allow-screenshots"]);
-    framebind(&app, &target, &["build", "windows"]);
+    let (_, debug_messages) = framebind(&app, &target, &["build", "windows"]);
     let (printed, messages) = framebind(&app, &target, &["build", "windows", "release"]);
     assert!(!messages.contains("holds a path"), "{messages}");
+    // `WINDOWS_SYSTEM_DLLS` holds every import of a new app.
+    for messages in [&debug_messages, &messages] {
+        assert!(!messages.contains("the program needs"), "{messages}");
+    }
     let archive = printed
         .lines()
         .find_map(|line| line.strip_prefix("ARCHIVE: "))

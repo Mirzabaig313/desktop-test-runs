@@ -139,9 +139,9 @@ impl Shipment<'_> {
         if let (Some(archive), Some(signature)) = (&self.archive, signature) {
             parts.sign_archive(out, &archive.file, signature)?;
         }
-        if self.is_signed() {
-            self.remove_old_archive()?;
-        }
+        // In every build: another one of this app may have ended meanwhile, and its signature must not
+        // stay beside this archive.
+        self.remove_old_archive()?;
         out.place()?;
         let archive_file = self.archive.as_ref().map(|archive| archive.file.as_str());
         for file in archive_file.into_iter().chain(signature) {
